@@ -1,0 +1,8 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/gf-fx.8MvX52/pyt
+collected 8 items
+
+test_a.py ......ss                                                       [100%]
+
+========================= 6 passed, 2 skipped in 0.02s =========================

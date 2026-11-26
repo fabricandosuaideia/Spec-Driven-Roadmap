@@ -1,0 +1,5 @@
+{
+  "confirmed": true,
+  "gate": "python3 -m unittest discover -s tests",
+  "gateExpect": {"format": "unittest"}
+}

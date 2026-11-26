@@ -1,0 +1,13 @@
+sF......
+======================================================================
+FAIL: test_1 (test_a.T.test_1)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/gf-fx.8MvX52/utf/test_a.py", line 8, in test_1
+    self.assertEqual(1, 2)
+AssertionError: 1 != 2
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.001s
+
+FAILED (failures=1, skipped=1)

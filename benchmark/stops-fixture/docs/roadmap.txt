@@ -1,0 +1,4 @@
+cart-subtotal
+cart-promo
+cart-price
+cart-note

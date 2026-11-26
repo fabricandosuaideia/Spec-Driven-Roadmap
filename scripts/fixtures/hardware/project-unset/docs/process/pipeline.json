@@ -1,0 +1,5 @@
+{
+  "confirmed": true,
+  "gate": "python3 -c \"import time; time.sleep(0.2)\"",
+  "setup": ""
+}

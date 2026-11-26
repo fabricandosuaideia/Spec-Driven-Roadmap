@@ -1,0 +1,9 @@
+"""pauta-team-membership."""
+
+
+def allowed(value):
+    return bool(value)
+
+
+def supported():
+    return True

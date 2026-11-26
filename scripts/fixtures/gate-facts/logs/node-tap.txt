@@ -1,0 +1,40 @@
+TAP version 13
+# Subtest: t0
+ok 1 - t0 # SKIP
+  ---
+  duration_ms: 0.79487
+  type: 'test'
+  ...
+# Subtest: t1
+ok 2 - t1 # SKIP
+  ---
+  duration_ms: 0.11135
+  type: 'test'
+  ...
+# Subtest: u0
+ok 3 - u0
+  ---
+  duration_ms: 0.181933
+  type: 'test'
+  ...
+# Subtest: u1
+ok 4 - u1
+  ---
+  duration_ms: 0.125907
+  type: 'test'
+  ...
+# Subtest: u2
+ok 5 - u2
+  ---
+  duration_ms: 0.23297
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 2
+# todo 0
+# duration_ms 77.582515

@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Record that the project's batch barrier passed on one commit of the main branch.
+
+Why this exists: a run that stops inside its barrier leaves merges no green barrier proved, and the
+next run must not build on top of them. plan-pipeline.py reads the commit recorded here to know
+whether the barrier is owed. The barrier agent runs this on a green exit, and it is a script of its
+own — not a flag of plan-pipeline.py — because the Workflow harness relays the request that launched
+the run to every agent, and that request says to run plan-pipeline.py: a role told to run it too
+cannot be told from one obeying the relay.
+
+    python3 record-barrier.py --root <project> --sha <commit the barrier ran on>
+    python3 record-barrier.py --selftest
+
+The record lives inside the git directory (no commit, no HEAD moved, shared by every worktree). It
+refuses a commit the main branch (`mainBranch` in docs/process/pipeline.json, default main) does not
+contain. Exit codes: 0 recorded, 1 refused or --selftest failed, 2 usage.
+"""
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _plan():
+    spec = importlib.util.spec_from_file_location("plan_pipeline", os.path.join(HERE, "plan-pipeline.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def record(root, sha):
+    plan = _plan()
+    cfg_path = os.path.join(root, plan.CONFIG)
+    cfg = json.load(open(cfg_path, encoding="utf-8")) if os.path.isfile(cfg_path) else {}
+    return plan.record_barrier(root, cfg.get("mainBranch") or "main", sha)
+
+
+def selftest():
+    failures = []
+
+    def expect(name, cond):
+        print(("  ok   " if cond else "  FAIL ") + name)
+        if not cond:
+            failures.append(name)
+    repo = tempfile.mkdtemp(prefix="record-barrier-selftest-")
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    try:
+        def git(*a):
+            return subprocess.run(["git", "-C", repo] + list(a), capture_output=True, text=True, env=env, check=True).stdout.strip()
+        subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+        git("commit", "-q", "--allow-empty", "-m", "one")
+        h1 = git("rev-parse", "HEAD")
+        git("commit", "-q", "--allow-empty", "-m", "two")
+        plan = _plan()
+        expect("nothing is recorded to begin with", not os.path.isfile(plan.barrier_state_path(repo)))
+        rc = main(["--root", repo, "--sha", h1])
+        expect("a commit of the main branch is recorded", rc == 0 and json.load(open(plan.barrier_state_path(repo)))["sha"] == h1)
+        orphan = git("commit-tree", "-m", "orphan", git("rev-parse", "HEAD^{tree}"))
+        rc = main(["--root", repo, "--sha", orphan])
+        expect("a commit the main branch does not contain is refused, and the old record stands",
+               rc == 1 and json.load(open(plan.barrier_state_path(repo)))["sha"] == h1)
+        expect("a name that is no commit is refused", main(["--root", repo, "--sha", "nope"]) == 1)
+        expect("the record is no tracked file", git("status", "--porcelain") == "")
+        # review of manager mode (R4, MINOR-1): the write went to a fixed `<record>.tmp` and followed a link planted at that name. A sentinel in a directory of its own
+        # stands for "anything else on the machine": nothing may write to it.
+        sentinel_dir = tempfile.mkdtemp(prefix="record-barrier-sentinel-")
+        try:
+            sentinel = os.path.join(sentinel_dir, "victim.txt")
+            with open(sentinel, "w") as fh:
+                fh.write("untouched\n")
+            seen = hashlib.sha256(open(sentinel, "rb").read()).hexdigest()
+            record = plan.barrier_state_path(repo)
+            gitdir = os.path.dirname(record)
+            fixed_tmp = record + ".tmp"
+            os.symlink(sentinel, fixed_tmp)
+            rc = main(["--root", repo, "--sha", h1])
+            expect("a link planted at the old fixed temporary name is not written through: the sentinel is unchanged and the record is made",
+                   rc == 0 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and json.load(open(record))["sha"] == h1)
+            expect("the record is a regular file readable by its owner only, and no temporary file is left in the git directory",
+                   stat.S_ISREG(os.lstat(record).st_mode) and (os.lstat(record).st_mode & 0o077) == 0
+                   and not [n for n in os.listdir(gitdir) if n.startswith("." + os.path.basename(record)) and n.endswith(".tmp")])
+            os.unlink(fixed_tmp)
+            os.unlink(record)
+            os.symlink(sentinel, record)
+            rc = main(["--root", repo, "--sha", h1])
+            expect("a link at the record itself is refused (exit 1), the sentinel is unchanged and the link is still a link",
+                   rc == 1 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and os.path.islink(record))
+            try:
+                plan.barrier_pending(repo, {"barrierGate": "make all"})
+                read_refused = False
+            except RuntimeError as e:
+                read_refused = "symbolic link" in str(e)
+            expect("and a link at the record is not read as one either", read_refused)
+            os.unlink(record)
+            rc = main(["--root", repo, "--sha", h1])
+            expect("with the link gone the record is made again", rc == 0 and json.load(open(record))["sha"] == h1)
+            exists = []
+            real_open = os.open
+
+            def watch(path, flags, *rest, **kw):
+                if str(path).endswith(".tmp"):
+                    exists.append((flags & os.O_EXCL, flags & getattr(os, "O_NOFOLLOW", 0)))
+                return real_open(path, flags, *rest, **kw)
+            os.open = watch
+            try:
+                main(["--root", repo, "--sha", h1])
+            finally:
+                os.open = real_open
+            expect("the temporary file is made with O_EXCL and O_NOFOLLOW", exists and all(e and (f or not hasattr(os, "O_NOFOLLOW")) for e, f in exists))
+        finally:
+            shutil.rmtree(sentinel_dir, ignore_errors=True)
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+    print("\n%d failed" % len(failures))
+    return 1 if failures else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--root")
+    ap.add_argument("--sha", help="the main-branch commit the barrier ran on and passed")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args(argv)
+    sdrlib = _plan().sdrlib  # plan-pipeline.py loads the library; this script takes the git isolation from it
+    if a.selftest:
+        with sdrlib.git_isolation():  # the selftest's repositories are its own, whatever the caller's GIT_* and TMPDIR are
+            return selftest()
+    sdrlib.scrub_git_environ()  # a hook's GIT_DIR or GIT_INDEX_FILE is no reason to record on another repository
+    if not (a.root and a.sha and os.path.isdir(a.root)):
+        print("give --root <project-root> and --sha <commit>", file=sys.stderr)
+        return 2
+    try:
+        print("recorded: the barrier passed on %s" % record(os.path.abspath(a.root), a.sha)[:9], file=sys.stderr)
+    except RuntimeError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

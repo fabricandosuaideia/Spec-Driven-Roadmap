@@ -1,0 +1,158 @@
+{
+ "release": "v1.4.1",
+ "source": "https://github.com/github/spec-kit@4b570b6e9758a12d8b10c0def8da6f1bf5f750f1",
+ "command": "specify init --here --force --non-interactive --integration claude --script sh --ignore-agent-tools",
+ "cli": "specify 1.4.1",
+ "license": "MIT",
+ "extras": {
+  "LICENSE": "2510b446bc1f0cf9702453075d20cd88631e20e5642658edb7325d9c1eb534f7",
+  "NOTICE.md": "f75e25e2598d958f6378a4e686ef3de8b0c6d7d68968ce71004967b3e0d2543f"
+ },
+ "files": [
+  {
+   "path": ".claude/skills/speckit-analyze/SKILL.md",
+   "sha256": "3237cd827194efaf6bb06ba05ef9bc1a703a223d362f5e34d0558c5a38ae34d0",
+   "mode": "100644"
+  },
+  {
+   "path": ".claude/skills/speckit-checklist/SKILL.md",
+   "sha256": "5dc436df0c727e9078bf182dd385e5cb1b60ee67ebe644d3f659ec12e3b78abb",
+   "mode": "100644"
+  },
+  {
+   "path": ".claude/skills/speckit-clarify/SKILL.md",
+   "sha256": "164f49ef87cb2e922585316f5281b455a8e1940b1efd25317d517a567acae472",
+   "mode": "100644"
+  },
+  {
+   "path": ".claude/skills/speckit-constitution/SKILL.md",
+   "sha256": "60c27f3962e78edf204b2b2e7cba91a616980860b61d6bf2051dc6965d483dda",
+   "mode": "100644"
+  },
+  {
+   "path": ".claude/skills/speckit-converge/SKILL.md",
+   "sha256": "9f93c1d573592f146670202210128ed24a9d75c92133951b19a2bb0e34eac13b",
+   "mode": "100644"
+  },
+  {
+   "path": ".claude/skills/speckit-implement/SKILL.md",
+   "sha256": "7186d59488f89dcf23abd17baed118b05c242d4f62f1de3f9f44625a2b1728f0",
+   "mode": "100644"
+  },
+  {
+   "path": ".claude/skills/speckit-plan/SKILL.md",
+   "sha256": "9e97fc0b4ce895c70a1ea720dc0377618c23e27c83ecf4d87b6e0f6c323790a4",
+   "mode": "100644"
+  },
+  {
+   "path": ".claude/skills/speckit-specify/SKILL.md",
+   "sha256": "044bfaa8d053f1bb4006f318fdf691fabf7da71e1f0ec4908527d5c8eddc61d5",
+   "mode": "100644"
+  },
+  {
+   "path": ".claude/skills/speckit-tasks/SKILL.md",
+   "sha256": "d148aeda1011260c4465c5f105fa1e045a0b0224ccb3e6e0c1ec32c732cae1ae",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/.gitignore",
+   "sha256": "0a61c5378b0bb2e0f85babff99c8b166f2170a2c12378cd17d929aa19296ec88",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/init-options.json",
+   "sha256": "55d02d4966805f34f438e559bbb2ef94575e45ac03fcfca8ee7d478cccd40989",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/integration.json",
+   "sha256": "0bd33ce6b9bf73e0aa9c9b8e182a0ce391979fe18bce72ca4fcadbb57c488a99",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/integrations/claude.manifest.json",
+   "sha256": "a9fdfdee3a77c7a4c4f157a3b2af306fd98e6092a24df8ecaad480b75b4262b6",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/integrations/speckit.manifest.json",
+   "sha256": "2ad198a45c5afcb022c70099b29e5ca5b57661f14081a7ab1b1dcefab90aacae",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/memory/.constitution-template.json",
+   "sha256": "8fc4b39294bae0c10d59547ad7d415b6f0e890d656cbf7171dd567f4e9054711",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/memory/constitution.md",
+   "sha256": "ce7549540fa45543cca797a150201d868e64495fdff39dc38246fb17bd4024b3",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/scripts/bash/check-prerequisites.sh",
+   "sha256": "e127735bbc5ac42181e2a3c773a2d639979f865f18e74a1a977cdf53392a0a7d",
+   "mode": "100755"
+  },
+  {
+   "path": ".specify/scripts/bash/common.sh",
+   "sha256": "53cb1c23e349db4586c272436ce35c6e2f36a9c0b5351a85e0b216d9887a26b7",
+   "mode": "100755"
+  },
+  {
+   "path": ".specify/scripts/bash/create-new-feature.sh",
+   "sha256": "1e422acb000ab106b63ba1f9f9258bbcdc5b5c93f4e9f88588c0e671ad61b872",
+   "mode": "100755"
+  },
+  {
+   "path": ".specify/scripts/bash/resolve-template.sh",
+   "sha256": "829e227096abc8bf0889889ec9f792f503ca5d395b7836a8a7eb739ee75214e7",
+   "mode": "100755"
+  },
+  {
+   "path": ".specify/scripts/bash/setup-plan.sh",
+   "sha256": "d378ec66ba20d2da01c71dad8935062c1c27f0bba890be9a6d3dda52ea056a4e",
+   "mode": "100755"
+  },
+  {
+   "path": ".specify/scripts/bash/setup-tasks.sh",
+   "sha256": "4a33dd1e6c32ddc7d570f4b538572c54069192573eed0ec654d9fb826e31a4fe",
+   "mode": "100755"
+  },
+  {
+   "path": ".specify/templates/checklist-template.md",
+   "sha256": "856532b3cb66171c662cc16f16b31a5856e4655a8666aad1e545bbfc7f603ca1",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/templates/constitution-template.md",
+   "sha256": "ce7549540fa45543cca797a150201d868e64495fdff39dc38246fb17bd4024b3",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/templates/plan-template.md",
+   "sha256": "7e637502d41eccf0ca672496636365691fdca62ef37b27ec07fcb412dbfa90d4",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/templates/spec-template.md",
+   "sha256": "3945437fc35cd30a5b2bf7beea680337c3516826d3efa5a6b92c4a7eca1ba28e",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/templates/tasks-template.md",
+   "sha256": "fc29a233f6f5a27ca31f1aa46b596af6500c627441c6e62b2bc4a1d721525842",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/workflows/speckit/workflow.yml",
+   "sha256": "dc0409237d62f267b2d496022cbafadb1fcebe2c1335127fead51dbcd5acbd84",
+   "mode": "100644"
+  },
+  {
+   "path": ".specify/workflows/workflow-registry.json",
+   "sha256": "b6c91bd8651a3e8c0960ac6392df69730ea7acbf15d8c3dbb3818c48f01b4822",
+   "mode": "100644"
+  }
+ ]
+}

@@ -1,0 +1,46 @@
+{
+ "features": [
+  {
+   "name": "pauta-account-signup",
+   "files": [
+    "src/account_signup.py",
+    "tests/test_account_signup.py"
+   ]
+  },
+  {
+   "name": "pauta-agenda-items",
+   "files": [
+    "src/agenda_items.py",
+    "tests/test_agenda_items.py"
+   ]
+  },
+  {
+   "name": "pauta-agenda-lifecycle",
+   "files": [
+    "src/agenda_lifecycle.py",
+    "tests/test_agenda_lifecycle.py"
+   ]
+  },
+  {
+   "name": "pauta-team-membership",
+   "files": [
+    "src/team_membership.py",
+    "tests/test_team_membership.py"
+   ]
+  },
+  {
+   "name": "pauta-team-invites",
+   "files": [
+    "src/team_invites.py",
+    "tests/test_team_invites.py"
+   ]
+  },
+  {
+   "name": "pauta-user-profile",
+   "files": [
+    "src/user_profile.py",
+    "tests/test_user_profile.py"
+   ]
+  }
+ ]
+}

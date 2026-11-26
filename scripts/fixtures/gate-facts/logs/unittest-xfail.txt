@@ -1,0 +1,7 @@
+..xxus
+======================================================================
+UNEXPECTED SUCCESS: test_e (test_x.T.test_e)
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+FAILED (skipped=1, expected failures=2, unexpected successes=1)

@@ -1,0 +1,13 @@
+﹣ t0 (1.404192ms) # SKIP
+﹣ t1 (0.218502ms) # SKIP
+✔ u0 (0.289426ms)
+✔ u1 (0.220787ms)
+✔ u2 (0.308513ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 87.801362

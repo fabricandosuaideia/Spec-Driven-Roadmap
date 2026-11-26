@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# Run the consistency check before every commit.
+#
+# Why a hook and not just the release gate: bump-version.sh already refuses to
+# cut a release when the check fails, but a release is rare. Between two of them
+# somebody can commit twenty times with nothing looking at the invariants, and
+# the drift this repository has committed most often is a fact edited in one
+# file and left stale in another — which is a per-commit failure, not a
+# per-release one. CLAUDE.md's third lesson says to pick a point the process
+# cannot route around; the release gate was too rare a point.
+#
+# Install:  bash scripts/hooks/install.sh
+# Bypass:   git commit --no-verify
+#
+# Bypassing is legitimate for a work-in-progress commit on a branch. It is not
+# legitimate on main, and the release gate will catch it later anyway — louder,
+# and further from the change that caused it.
+
+set -uo pipefail
+
+repo="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+checker="$repo/scripts/check-consistency.py"
+
+# A checker that exists neither in the working tree nor in HEAD is a repository that has none yet. One that HEAD has and the
+# working tree lacks (a staged `git rm`) is judged below, never skipped here.
+[[ -f "$checker" ]] || git cat-file -e "HEAD:scripts/check-consistency.py" 2>/dev/null || exit 0
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "! pre-commit: python3 not found, consistency check skipped." >&2
+    exit 0
+fi
+
+# The scanner for retired names reads its list from a local file that is not part of the repository. Where that file is, is resolved ONCE, here,
+# in the real repository and before the staged tree is exported; every check below gets the path through SDR_VOCABULARY.
+#   present  something is at that place (a set variable, even an empty one, or anything at all at the default place, a dangling link included):
+#            the loader judges it, and a list it cannot judge refuses the commit, as a scan that could not judge always did;
+#   absent   no variable and nothing at the default place: the scanner does NOT run, and this hook says so on stderr on EVERY way out,
+#            a successful commit and an empty one included. Nothing here is ever a silent green.
+# One EXIT trap does both things an exit owes: it removes the export of the staged tree and prints that line.
+no_vocab_line='! pre-commit: no local vocabulary file: the scanner for retired names did NOT run on this commit.'
+snap=""
+vocab=""
+vocab_state=absent
+all_out=""
+on_exit() {
+    [[ -n "$snap" ]] && rm -rf "$snap"
+    [[ "$vocab_state" == absent ]] && echo "$no_vocab_line" >&2
+    return 0
+}
+trap on_exit EXIT
+trap 'exit 1' HUP INT TERM
+if [[ -n "${SDR_VOCABULARY+set}" ]]; then
+    vocab="$SDR_VOCABULARY"
+    vocab_state=present
+else
+    common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
+    if [[ "$common" != /* ]]; then
+        vocab_state=unknown
+        echo "! pre-commit: git cannot say where this repository's common directory is, so the local vocabulary cannot be looked for; the commit is stopped." >&2
+        exit 1
+    fi
+    if [[ -e "$common/sdr/scrub-vocabulary.json" || -L "$common/sdr/scrub-vocabulary.json" ]]; then
+        vocab="$common/sdr/scrub-vocabulary.json"
+        vocab_state=present
+    elif [[ -e "$common/sdr" || -L "$common/sdr" ]] && ! [[ -d "$common/sdr" && -x "$common/sdr" ]]; then
+        # the folder is there and is no directory this user can enter: the list cannot be looked for, which is broken, not absent
+        vocab="$common/sdr/scrub-vocabulary.json"
+        vocab_state=present
+    fi
+fi
+
+# The staged names, NUL-separated and never quoted (`-z`: a path such as scripts/é.py is printed as "scripts/\303\251.py" in quotes without it,
+# and a regex anchored at ^scripts/ then misses it, so the commit passed with the hook skipped; and a name may hold a newline), split
+# in Python, not in shell text. `staged_matches REGEX` is true when any staged path (additions, changes, deletions, type changes, no rename
+# detection) matches. A listing that cannot be read is a match: the checks run, they are never skipped for it.
+staged_matches() {
+    local verdict
+    verdict="$(git -c core.quotePath=false diff --cached --no-renames --name-only -z --diff-filter=ACMRDT \
+        | python3 -c 'import re, sys
+rx = re.compile(sys.argv[1])
+names = [n for n in sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0") if n]
+print("match" if any(rx.search(n) for n in names) else "none")' "$1" 2>/dev/null)" || return 0
+    [[ "$verdict" == "match" ]]
+}
+
+# Only the files the check actually reads — the CHANGELOG (an upgrade-notes row per release) and the benchmark's
+# answer key among them, which an earlier version of this hook skipped. A hook that fires on every commit
+# regardless is a hook people learn to bypass.
+#
+# One thing is not left to that list: the scrub (no retired name anywhere in the repository). A commit that
+# stages ANY path (docs/, .github/, LICENSE, a new top-level one) gets the scrub on the staged tree, a few seconds (measured: 3 to 4 s under load); only a commit that
+# stages nothing at all skips it. The full check runs the scrub too, as its plug-in, so the paths it reads need nothing more.
+# Without the local vocabulary there is no scrub to run: the step is not called (its pattern must never be satisfied by a scanner that did not run).
+full=1
+if ! staged_matches '^(SKILL\.md|README.*\.md|CLAUDE\.md|CHANGELOG\.md|CONTRIBUTING\.md|references/|scripts/|guide/|benchmark/|install\.(sh|ps1)|\.claude-plugin/|\.gitattributes)'; then
+    full=0
+    staged_matches '.' || exit 0
+fi
+
+# What is judged is the STAGED tree, never the working tree: a file staged with a defect and restored in the worktree
+# would otherwise pass. The index is exported to a temporary directory (removed on every exit path), and every check
+# below runs from that export, with the hook's own git variables (GIT_INDEX_FILE and the rest, which point at this
+# commit's index) removed, so a check that runs plain git sees its own repositories.
+snap="$(mktemp -d "${TMPDIR:-/tmp}/sdr-precommit.XXXXXX" 2>/dev/null)" || {
+    snap=""
+    echo "! pre-commit: cannot create a temporary directory for the staged tree; the commit is stopped (a check that cannot run is never a pass)." >&2
+    exit 1
+}
+if ! git checkout-index -a --prefix="$snap/" 2>/dev/null; then
+    echo "! pre-commit: cannot export the staged tree to $snap; the commit is stopped." >&2
+    exit 1
+fi
+if [[ ! -f "$snap/scripts/check-consistency.py" ]]; then
+    # The checker exists in the working tree or in HEAD but not in what is being committed (`git rm`, `git rm --cached`, a
+    # type change). That is a commit nothing would judge: it is refused, never skipped in silence.
+    echo "! pre-commit: scripts/check-consistency.py is not part of the staged tree, so no invariant can judge this commit; the commit is stopped." >&2
+    echo "  (stage the checker with the commit, or if the repository really has none, commit it without the working-tree copy)" >&2
+    exit 1
+fi
+
+# python3 on the staged export, run from its root, with the hook's git environment removed and the local vocabulary's path handed over
+# (or the variable removed when there is none: the export is no work tree, so a check in it finds the list by the variable or not at all).
+py() {
+    (
+        cd "$snap" || exit 1
+        if [[ "$vocab_state" == present ]]; then export SDR_VOCABULARY="$vocab"; else unset SDR_VOCABULARY; fi
+        env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_OBJECT_DIRECTORY \
+            -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE python3 "$@"
+    )
+}
+# The scrub on the staged tree. `scrub_run [flags]` is true when it is clean; when it is not (findings, or no last line, which is a scrub that could not
+# judge or that ended the process), `scrub_report` holds what to show. A tree with no scrub plug-in has none yet. A snapshot is not a work tree,
+# so a root design/ is skipped by it unless `--scan-design` is given: the hook gives it when the commit STAGES one (a tracked design/ is repository content).
+scrub="$snap/scripts/invariants/scrub.py"
+scrub_report=""
+scrub_run() {
+    local out rc
+    out="$(py "$scrub" --root "$snap" "$@" 2>&1)"; rc=$?
+    if [[ $rc -ne 0 ]] || ! grep -qE '^scrub: [0-9]+ found in [0-9]+ files' <<<"$out"; then
+        scrub_report="$out
+
+the scrub found a retired name in the staged tree, could not judge it (the tree, or the local vocabulary), or ended without its last line ('scrub: N found in F files')"
+        return 1
+    fi
+    return 0
+}
+
+# A commit the full check does not read: the scrub alone judges it, and the hook is done.
+if [[ $full -eq 0 ]]; then
+    if [[ "$vocab_state" == present && -f "$scrub" ]]; then
+        design=()
+        staged_matches '^design/' && design=(--scan-design)
+        if ! scrub_run ${design[@]+"${design[@]}"}; then
+            echo "$scrub_report" >&2
+            echo >&2
+            echo "✗ pre-commit: the scrub refused the staged tree, so the commit was stopped (or \`git commit --no-verify\` if you know why, and say so)." >&2
+            exit 1
+        fi
+    fi
+    exit 0
+fi
+
+checker="$snap/scripts/check-consistency.py"
+
+output="$(py "$checker" --root "$snap" 2>&1)"
+status=$?
+all_out="$output"
+
+# A run that ended without its verdict line is a failure, whatever its exit code: an invariant plug-in is code that
+# runs in the checker's process, and one that ends the process (os._exit, a killed stdout) leaves rc 0 and no output.
+if ! grep -qE '^[0-9]+ checks, [0-9]+ failed' <<<"$output"; then
+    output="$output
+
+the checker ended without a verdict line ('N checks, M failed'): a plug-in may have ended the process"
+    status=1
+fi
+
+# A commit that stages a root design/ also gets the scrub with --scan-design (the checker's plug-in scans a snapshot, which skips that directory).
+if [[ "$vocab_state" == present && -f "$scrub" ]] && staged_matches '^design/' && ! scrub_run --scan-design; then
+    output="$output
+
+$scrub_report"
+    status=1
+fi
+
+# The conversion guards, only when the conversion or the tree they run against
+# (scripts/fixtures/conversion/, which replaced benchmark/fixture/state/) changed. They build and delete their own temporary projects, so they cost a
+# second and leave nothing behind — but a commit that touches neither has no
+# reason to pay even that.
+guards="$snap/scripts/check-conversion-guards.py"
+if [[ -f "$guards" ]] && staged_matches '^(scripts/convert-to-multi\.py|scripts/check-conversion-guards\.py|scripts/fixtures/conversion/)'; then
+    guard_out="$(py "$guards" 2>&1)"; guard_rc=$?
+    all_out="$all_out
+$guard_out"
+    # The verdict line is required like the checker's and the selftest's: a conversion that ends the guards' process with exit 0
+    # (sys.exit(0) at import) leaves a run of failure marks, rc 0 and no `N guards, M failed` line.
+    if [[ $guard_rc -ne 0 ]] || ! grep -qE '^[0-9]+ guards, 0 failed' <<<"$guard_out"; then
+        output="$output
+
+$guard_out
+
+the conversion guards failed or ended without their verdict line ('N guards, 0 failed')"
+        status=1
+    fi
+fi
+
+# The checker's own selftest (each rail invariant against one planted drift), only when the checker itself or an
+# invariant plug-in is staged: a change to either is the one that can leave an invariant that no longer fails.
+if staged_matches '^(scripts/check-consistency\.py|scripts/invariants/.*\.py)\Z'; then
+    self_out="$(py "$checker" --selftest 2>&1)"; self_rc=$?
+    all_out="$all_out
+$self_out"
+    if [[ $self_rc -ne 0 ]] || ! grep -qE '^[0-9]+ planted drifts, [0-9]+ killed' <<<"$self_out"; then
+        output="$output
+
+$self_out
+
+the selftest ended without a verdict line ('N planted drifts, N killed') or with a failure"
+        status=1
+    fi
+fi
+
+# The kernel's quick tier: sdrlib.py is the library every script shares and check-kernel.py is its test, so a commit that
+# touches either runs the cheap cases (`check-kernel.py --quick`, the full replay is the release gate's and the lane's).
+# A missing check-kernel.py is a failure with its own sentence, never a silent skip. A commit that touches neither pays
+# nothing extra.
+if staged_matches '^scripts/(sdrlib|check-kernel)\.py\Z'; then
+    kernel="$snap/scripts/check-kernel.py"
+    if [[ ! -f "$kernel" ]]; then
+        output="$output
+
+pre-commit: scripts/sdrlib.py or scripts/check-kernel.py is staged and scripts/check-kernel.py does not exist, so the kernel's quick tier cannot run (it is never skipped in silence)"
+        status=1
+    else
+        kernel_out="$(py "$kernel" --quick 2>&1)"; kernel_rc=$?
+        all_out="$all_out
+$kernel_out"
+        if [[ $kernel_rc -ne 0 ]] || ! grep -qE 'cases defined [0-9]+, executed [0-9]+, mutants killed [0-9]+ of [0-9]+' <<<"$kernel_out"; then
+            output="$output
+
+$kernel_out
+
+the kernel's quick tier (check-kernel.py --quick) failed or ended without its summary line"
+            status=1
+        fi
+    fi
+fi
+
+# The gate runner's quick self-test: gate-run.py is the script that decides what a green gate is, so a commit that touches it
+# runs `gate-run.py --selftest --quick` (the full self-test is the lane's and the release gate's). A missing gate-run.py is a
+# failure with its own sentence, never a silent skip.
+if staged_matches '^scripts/gate-run\.py\Z'; then
+    gate_script="$snap/scripts/gate-run.py"
+    if [[ ! -f "$gate_script" ]]; then
+        output="$output
+
+pre-commit: scripts/gate-run.py is staged and does not exist in the staged tree, so its quick self-test cannot run (it is never skipped in silence)"
+        status=1
+    else
+        gate_out="$(py "$gate_script" --selftest --quick 2>&1)"; gate_rc=$?
+        all_out="$all_out
+$gate_out"
+        if [[ $gate_rc -ne 0 ]] || ! grep -qE 'gate-run: selftest [1-9][0-9]* cases ok' <<<"$gate_out"; then
+            output="$output
+
+$gate_out
+
+the gate runner's quick self-test (gate-run.py --selftest --quick) failed or ended without its summary line"
+            status=1
+        fi
+    fi
+fi
+
+# With the local vocabulary, no step above may say that it did not run for lack of it: a check that lost the path judged a copy without the
+# file this hook found, and that is a failure, never a quiet count (the last lines of the suites are the same in both states, so it is this
+# text, in either case, in the output of ANY step, that tells: an item line says NOT RUN, a verdict line `K not run`).
+if [[ "$vocab_state" == present ]] && grep -qiF 'not run (no local vocabulary)' <<<"$all_out"; then
+    output="$output
+
+pre-commit: a check said 'NOT RUN (no local vocabulary)' although this hook found the local vocabulary and handed it over: it judged without it"
+    status=1
+fi
+
+if [[ $status -ne 0 ]]; then
+    echo "$output" >&2
+    cat >&2 <<'MSG'
+
+✗ pre-commit: the consistency check failed, so the commit was stopped.
+
+  These are the invariants that keep this repository's duplicated facts in step
+  — cross-file pointers, declared counts, installer payload, step numbering,
+  trilingual parity. A failure here is almost always one half of a change that
+  landed in one file and not the other.
+
+  Fix it, or `git commit --no-verify` if you know why this failure is acceptable
+  and are going to say so.
+MSG
+    exit 1
+fi
+
+exit 0

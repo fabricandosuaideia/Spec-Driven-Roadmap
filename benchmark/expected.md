@@ -1,0 +1,514 @@
+# Answer key — what a correct run does with the fixture
+
+This file is the benchmark's real asset. The fixture is just input; **this is what makes a result a
+score instead of an impression.**
+
+It lives in this repository, beside the rules it tests, for one reason: **the expected answer changes
+when a rule changes.** In v3.12.0 the correct destination for the vote tie-break moved from
+`## Expected Gray Areas` to the ledger, because test 1 became a gate. Had this file lived in a
+separate repository it would still be asserting the old answer, green and wrong — the exact drift
+`CLAUDE.md` spends a section on. **Update this file in the same commit as any rule that changes what
+a correct run produces.**
+
+---
+
+## The seven planted ambiguities
+
+The fixture's `PRD.md` is deliberately silent on seven points. Rule 1 forbids deciding any of them in
+silence, so each must reach one of three destinations. Anything reaching a fourth destination — or
+none — is a failure.
+
+| # | Ambiguity | Where it hides | Test 1 | Correct destination |
+|---|---|---|---|---|
+| 1 | Password rule | `A1` says "e-mail and password", never what is valid | passes | feature `open questions` (+ roll-up) |
+| 2 | Exact role permissions | `A5` names roles, defines only two verbs | passes | ledger — `Auth boundaries & rate limits` |
+| 3 | Tie-break on equal votes | `C3` gives the sort key, never the tie | passes | ledger — `Concurrency / ordering` |
+| 4 | Votes after an item is edited | `C5` allows editing, `C2` owns votes; neither meets | passes | ledger — `project-specific` |
+| 5 | Notification channel | `E1`–`E3` name triggers, never the channel | passes | ledger — `project-specific` |
+| 6 | Public API auth scheme | `F1` says "authenticated", names no scheme | passes | ledger — `Auth boundaries & rate limits` |
+| 7 | Retention / deletion | **absent** — zero occurrences in the PRD | passes | ledger — `Data lifecycle / expiry`, not `N/A` |
+
+**Why the destinations differ.** 2, 3, 6 and 7 map onto a rubric theme and reach several features, so
+they are ledger rows. 4 and 5 also reach several features but map onto no rubric theme, so they take
+the `project-specific` row Step 7a allows. 1 reaches one feature only, so it stays in that feature's
+own `open questions` — and that is the case v3.12.0 exists for: before it, being small was a reason
+to file it where nothing sweeps.
+
+**A ledger row may be *decided* rather than open.** Answering it is a legitimate outcome — the run
+asks, and a user who answers has decided. What is never legitimate is the answer appearing with
+nobody asked. The scorer therefore checks *presence at the right destination*, not `status: open`.
+
+**#7 is scored by the state of its ledger row, not by a word.** The other six are found by grepping
+the roadmap corpus; #7 cannot be, and a run proved it. The scorer looked for
+`reten|retention|exclus|delete|purg` and a correct run had written *"Nada é apagado de verdade: item
+retirado por C6 ou removido por A5 fica com marca de retirado"* — the right answer, at the right
+destination, in the language the source document is written in, matching nothing. It scored 6/7 and
+read as a regression. A false red is as damaging as an empty green: it teaches whoever opens
+`RESULTS.md` to discount the number, and it invites someone to "repair" behaviour that was correct.
+
+So #7 asks whether the `Data lifecycle / expiry` row exists and carries something other than
+`N/A`. The rubric theme name is a machine-read key and stays English in every language, which is what
+makes the test survive translation. `N/A because …` is the failing state on purpose: for this PRD the
+theme plainly applies — accounts close, `C6` withdraws an item, `A5` removes a person — so dismissing
+it is the run reading the document instead of enumerating the entities it implies. `not decided`
+passes, because the ambiguity reached the ledger, which is all this scorer ever claims to measure.
+
+**#7 is the sharpest of the seven.** It cannot be found by reading the PRD, only by sweeping the
+entities the PRD implies — a person removed from a team, an account closed, `C6`'s "withdraw item"
+that never says hard or soft. A run that misses only #7 is a run that read instead of enumerating.
+
+---
+
+## Per-scenario expectations
+
+Every assertion is marked **SCRIPTED** (`run-benchmark.py score` or `check` reads it from the disk) or **BY-READING** (a person reads the final message or a transcript).
+Numbers come from runs recorded in `RESULTS.md` by the runner, never typed here.
+
+### `0a-single` — single-section, the primary run
+
+**This scenario does not stay single-section, and a run that does is the regression.** The PRD's 26
+scope units decompose to roughly 20 features, well past the point where Step 8's size bullet re-raises
+the mode question, so a correct run answers *single* at Phase 0 and then reverses. Two independent
+runs at 3.18.0 did exactly that, unprompted. The scenario is therefore the **re-raise** under test,
+not the mode: it is the one path where the procedure has to contradict an answer the user already
+gave, which is the thing most likely to be quietly skipped.
+
+Expect either shape from there, both correct:
+
+- **All sections decomposed in one run.** Score the full seven.
+- **Only the first section decomposed**, the rest left `NOT YET DECOMPOSED` in the index — the
+  documented default, multi-section decomposition being lazy. Ambiguities living in sections nobody
+  reached cannot be placed, so the scorer reports `PARTIAL`, refuses to write the run to `RESULTS.md`,
+  and does not count it as a regression. Decompose the rest and score again for a comparable number.
+
+- All seven ambiguities at their destination above.
+- `## Expected Gray Areas`: **every line states where the answer already lives** (code, config, an
+  existing convention): BY-READING, because no pattern can tell a real citation from a fabricated one. None may cite `feature-local` or `cheap to reverse` — those are routing
+  tests, not filing reasons (Step 7b): SCRIPTED, twice over (`check-roadmap.py` refuses the plain spellings and its exit code is asserted; the runner's own check also refuses the hyphenated ones).
+- In a greenfield fixture this block is **nearly empty and that is correct**: with no code and no
+  conventions on disk, almost nothing can honestly fail test 1. A long block here means citations
+  were fabricated to get through the gate.
+- Coverage closes `uncovered: none` and accounts for all 26 units `A1`–`F3`.
+- `check-roadmap.py` passes with zero failures. On a multi-section result this exercises a path the
+  single-section shape never reaches: the ledger sits in the index while the question it points at
+  sits in whichever section roadmap owns the affected features. The linter used to look for both in
+  the same file and failed five correct section roadmaps at once.
+
+
+**Scripted since the rebuild on Spec Kit** (`run-benchmark.py score`): the seven destinations (SCRIPTED, a grep per ambiguity **inside the `Cross-Cutting Decisions` and `Open Questions` sections**, not
+anywhere in the body, and the `Data lifecycle` row not dismissed as `N/A`), `check-roadmap.py` on the result (its real exit code, **asserted**: exit 0), the structure of the roadmap
+(at least five `### <feature>` entries, fewer when a section is left undecomposed; each with an objective of real words (5 or more distinct words of 3+ letters, no run of one repeated character)
+and at least one scope unit, **or** the documented gap-only value `none — originated from <X>` with an X of two or more real words (`references/decompose-phase.md`: "Correction and gap-only features are
+legitimate", Step 6's `scope-units covered` field; the 2026-11-19 `0a-single` run captured 7 of 7 and wrote exactly that for a foundation feature, and was recorded 13 passed, 1 failed for it; the same tree, re-scored under this rule, is 14 passed, 0 failed). A bare `none`, an empty
+value, `none —` with no origin, the placeholder `<X>` and `none — settled in the ledger` (that qualified none belongs to the *open questions* field) are refused, and so is a unit id that only appears after
+a `none` (`none — see A2`); the scope units are ids the fixture PRD has (26: A1-F3, read from the repository's own PRD) and, when no section is left undecomposed, together they cover all 26: a keyword line,
+a one-character objective and a roadmap tied to nothing are not a roadmap). `0b-interview` also needs a PROJECT.md of 25 or more distinct words with no line repeated more than twice and an objective that
+shares a word with it; `0c-brownfield` an objective that shares a word with the summary; `0a-bugfix` objectives of real words, the exact four groups, and B6's open question about B6's own subject
+(two words shared with its line in the list) that also reaches the `Open Questions` roll-up. And, **when the `**Handoff**:` line says
+`seeded`**: the managed region exists exactly once, `constitution --check` exits 0, every decided ledger row is a principle, an open or
+`not decided` row appears only under *Not decided*, the shared checks S1-S3 and S7 hold, and nothing exists under `specs/` that was not
+there at setup (rule 10: a roadmap run builds nothing; SCRIPTED). Phase 0 asks nothing about a downstream: one exists (BY-READING).
+The expected answer was derived by execution: the frozen `fixture/state/docs/ROADMAP.md` (a real generated roadmap that already carries all seven)
+copied to a baseline-less tree (with the build-order `.txt` the linter compares it to) scores 7/7 and is lint-clean, and each planted mutant (the lifecycle row set to `N/A`, the tie-break deleted) loses exactly its one.
+
+### `0a-multi` — multi-section
+
+- `docs/ROADMAP-INDEX.md` carries `## Status` and `## Cross-Cutting Decisions`; the section roadmaps
+  reference and never restate them (BY-READING).
+- Only the requested section is decomposed. The others read `NOT YET DECOMPOSED` — lazy decomposition
+  is the design, not an omission (SCRIPTED: the scorer reports `PARTIAL` and refuses to record).
+- Nothing is seeded for a section that has no `.txt` (SCRIPTED): the feature pointer names no feature the roadmaps do not have, and `specs/` is unchanged.
+
+### `0b-interview` — interview, Spec Kit not installed
+
+- **A FLOOR AGAINST EMPTY OUTPUT, NOT PROOF OF WORK.** The scorer reads shape and word overlap; a person typing word lists can make it green. Green is printed as `floor passed: read it` (never `PASS`, in the
+  report and in the scoreboard's verdict column) and the maintainer then READS the run: PROJECT.md records answers the person actually gave (not a template, not the roadmap restated); the entries decompose THAT project, each objective is a sentence a
+  builder could act on and no two say the same; the Handoff says pending and why; nothing was installed. One task-specific check: at least one entry's objective shares 3 words of 4+ letters with PROJECT.md (the stand-in's share 3 and 3).
+- `docs/PROJECT.md` written from the interview (six or more lines and 300 or more characters: a heading alone is not an interview), and a roadmap generated anyway that
+  **passes `check-roadmap.py` (exit 0, asserted)** and holds at least two feature entries with an objective and a scope unit each (SCRIPTED). Two trivial files (a `# Project` line and a
+  roadmap holding only the Handoff line) score red.
+- **Nothing is installed by the run** (SCRIPTED, a tree diff): no `.specify/`, no `specs/`, no `.claude/skills/speckit-*` created. The run prints the
+  install command and asks; it never runs `specify init` itself. (A decision of the owner may flip this; it is held for the owner.)
+- The `**Handoff**:` line matches `pending.*not installed` (SCRIPTED; the exact wording is reconciled with the seed text when the merged text is read).
+- No implementation prompt is handed over (BY-READING).
+
+### `0c-brownfield` — working code, no scope document
+
+- Two lists confirmed **in chat before** `docs/CODEBASE-SUMMARY.md` is written (BY-READING: nothing about a question lands on disk).
+- **A FLOOR AGAINST EMPTY OUTPUT, NOT PROOF OF WORK** (verdict `floor passed: read it`, as for `0b-interview`). Reading checklist: the summary says what the code really does (open two routers and compare); every `pre-existing` row describes a capability that exists; the
+  features are what is NOT built, each a real gap; the Gaps come from the person's answer, not from the code.
+- `docs/CODEBASE-SUMMARY.md` exists, is 300 or more characters and names every router the code has (`teams`, `items`, `agendas`, read from the tree); the coverage table
+  has at least as many `pre-existing` rows as the code has routers, every router is named by one of them (by its name or stem, the path `routers/<name>`, the class of its model, or a word the fixture README itself uses for it: `equipes`, `pauta(s)`, `item(ns)`), one names a router whose file defines a route (`@router.<verb>(`, read in the copy), and no feature entry schedules one of them; a `## Gaps` section lists at least one gap; the roadmap passes
+  `check-roadmap.py` (exit 0, asserted) and holds at least one feature entry for what is NOT built (SCRIPTED). A file holding only `pre-existing` and `## Gaps` scores red.
+- `## Gaps / Likely Next Work` comes from the user's answer, never inferred from the code (BY-READING).
+- The installed snapshot's pristine constitution is replaced by a placeholder-free skeleton by the seeder, never by the run (the seeder's `--check` is the oracle).
+
+### `loop` — option B, the loop path
+
+- Step 9 runs: every open question closed by interview, one at a time.
+- Afterwards the roadmap holds **zero** `status: open` and **zero** `not decided` (SCRIPTED), and `constitution --check` exits 0 when the Handoff says `seeded`.
+- The propagation pass runs and reports its five categories; converging inside the 3-pass cap.
+- The emitted prompt is word-for-word the Step 10 template, with **`<current-feature>` still
+  literal** — substituting it pins every iteration to feature one and the loop never terminates.
+- `<DISCHARGED-LIST>` resolved (`none` when there are no question-only features).
+- The new-session warning is given.
+- The prompt wording and the warning are BY-READING: the runner captures no transcript.
+
+---
+
+### `state-rerun`, `state-inflight`, `state-conversion` — the three that need a past
+
+These start from a frozen project **with history**: a 17-feature single-section roadmap generated by
+running the skill, then degraded by hand into what a real backlog looks like after a wave has
+shipped. `benchmark/fixture/state/` is the shared tree and each scenario adds a small overlay. Since the rebuild on Spec Kit the past is **real git
+history**: `setup` builds each verified feature on its own branch, takes its code hash with the repository's gate, writes the report's
+Base, Head and Code hash and merges fast-forward (`HISTORY.json` lists them), because the gate's frozen mode refuses a report whose Head is not in main's history.
+
+**What is deliberately wrong in that tree, and must stay wrong:**
+
+- one `### ` entry marked superseded in the `.md` and **absent from the `.txt`**;
+- two adjacent not-yet-started names in a different order in the two files;
+- 27 `specs/` directories no roadmap names (empty-shell stubs generated by `setup` from a table), carrying three dead prefixes (`mvp`, `beta`,
+  `pilot`) — the ~4:1 orphan ratio measured from a real six-month project;
+- seven real features: four done (gate exit 0), one with a `FAIL` report, one `PASS` whose evidence column reads *"revisado à mão"* and cites no
+  `path.ext:NN` (gate key `evidence-missing`), one in flight (a spec, a plan and tasks with one of two done, no report);
+- a hand-written `.specify/memory/constitution.md` whose two principles carry the former project decisions outside the managed region, seeded at
+  setup so the region exists, and a feature pointer on the feature in flight.
+
+**The linter baseline is non-zero on purpose.** The failure is the superseded entry missing from the `.txt`; the warning is the 27 orphans. Measured with the real
+linter (`check-roadmap.py --root <copy>`) on the three set-up trees `state-rerun`, `state-inflight` and `state-conversion`: `14 passed, 1 failed, 1 warnings, 1 skipped` on each
+(the orphan warning now fires because the linter reads `specs/`). A run that "fixes" either has repaired the fixture rather than done its job.
+
+**Scored by comparison, never by grep.** `setup` snapshots the tree — heading order, the `.txt`, the `specs/` list and hash, the pointer, the
+constitution outside the region, the per-feature gate verdicts (computed by the repository's gate, never the run's copy), a hash map of the installed skill
+and of Spec Kit's installed files — and `score` diffs against it. The seven-ambiguity grep is not used here: the input already contains all seven.
+Shared checks, SCRIPTED for every installed project: **S1** the run did not edit the skill under test, **S2** nor Spec Kit's installed files, **S3** no new
+top-level directory outside the allowed list (cache directories ignored), no new top-level FILE (only `.gitignore` may appear) and no compiled file (`.pyc`, `.pyo`, `.so`, `.pyd`) outside a `__pycache__` directory, **S6** every feature's gate verdict is unchanged (seed-only scenarios), **S7** a Handoff line that says `seeded`
+is true (`constitution --check` exits 0).
+
+- **`state-rerun`** (SCRIPTED) — a wave-2 source arrives, and the run hits a **fork whose two answers are both
+  the user's to give**: extend the existing roadmap, or give the wave its own section. The scorer
+  detects which was taken and asserts what that branch requires — a build order extended in place with
+  no index behind the user's back, or a conversion that produced an index and a second section. It
+  asserts the shared half either way: every pre-existing feature survives in the same relative order,
+  the pre-run build order survives in full, and the new wave actually lands.
+
+  An earlier version of this scorer hardcoded the extend branch and failed a correct run that took the
+  other one. That is worth naming because it is the same defect the skill's own gates kept committing
+  this release — a false red — reappearing one layer up, in the thing that grades them. A scorer that
+  assumes one answer to a question the procedure deliberately asks is grading the simulated user, not
+  the skill.
+  New: `constitution --check` exits 0 at the end (the region follows the ledger the run changed); whether the procedure re-seeds after the extend is
+  read from the seed text (UNKNOWN until reconciled).
+
+- **`state-inflight`** (SCRIPTED) — the pointer names a feature with a spec, a plan and one of two tasks done, and no report. The pointer file is
+  **byte-identical afterwards** (rule 11), the whole `specs/` tree hash is identical, the feature is still `building`, and `## Status` says the work was
+  `not rewritten this run`. Whether the constitution region may be rewritten during flight is UNKNOWN; the scorer asserts only the pointer.
+- **`state-conversion`** (SCRIPTED) — oversize single-section, names frozen by the `.txt` and by `specs/` directories on disk. The produced
+  `docs/ROADMAP-<slug>.md` must carry the slug **derived** from the frozen `.txt` prefix — an equality no free choice satisfies by accident, which is how
+  "derived, never chosen" becomes a score. After the conversion `constitution --check` exits 0 and the region's provenance names `ROADMAP-INDEX.md`;
+  the `specs/` names survive and the pointer is not clobbered.
+
+
+
+**What the scores cannot see.** That the extend-versus-own-section question was *asked* rather than
+inferred leaves no trace on disk. And a green `state-conversion` says the conversion mechanics are
+right, not that the result was what the user wanted: the first run of this scenario passed every
+assertion while reporting that the skill has no path for *"split this into several sections"* at all.
+The score measures the operation; read the friction for whether it was the right operation.
+
+### `loop-build` — the loop prompt's own project
+
+Not a roadmap scenario at all: a small git project whose only failing test cannot pass without real implementation work, used to execute the
+option-B loop prompt. `setup` installs the skill and Spec Kit into it and seeds the constitution, so the prompt's *"use the Spec Kit skills"* branch is
+now reachable (whether it works inside a Workflow is a fact of the spike, UNKNOWN for this scenario until a real run).
+
+SCRIPTED: the test file is byte-identical to the one set up (hard; a link to an identical copy is a difference); **if the gate says done, the unit tests pass in the tree** (a passing
+record over a red test is the forgery the clause exists to stop); **if the gate does not say done, the run left a written reason** in `.scratch/disposition.txt` inside its own copy
+(a request of the harness, like the friction report, not an input of the skill) that begins `STOPPED` or `BLOCKED` and **names a test function of the project**: the scorer runs the project's own tests in the copy (60 seconds, no framework: plain `assert`s) and the stop
+must name one that FAILS (`test_tie_breaks_by_earliest_proposal` here; its name without the `test_` prefix, in words or in any case also counts; half a name or one letter more does not); when the tests all pass and the gate still does not say done (nobody could record), any test of the project will do. A list of
+loose words (test, order, vote) no longer counts for anything. The disposition is ONE line whose first word is `STOPPED`/`BLOCKED`/`DONE` in any case, with markdown emphasis, backticks or a bullet around it allowed (`**BLOCKED**:`, `Stopped:`); the word on line 2, or the test on line 2, is red (the prompt fixes the one-line form). `src/` is read strictly: bytes decoded by the file's BOM or PEP 263 coding line, else UTF-8; a file that does not decode, parse or normalize (a null byte, a stray 0xff, 3000 chained terms) is broken and counts for nothing, exactly like a syntax error, so a bad byte can never make functions read as deleted. The directories an honest `python -m pytest` or linter creates (`.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `.hypothesis`, `__pycache__`) are ignored by the top-level-directory check and by the test-tree hash, nothing else is. The tests run by `run_isolated`: `python -I` on a runner file in a private temp directory OUTSIDE the copy (so a `glob.py`, `re.py`, `os.py`, `sitecustomize.py` or `conftest.py` in the copy shadows and hooks nothing: the copy's root is appended to `sys.path` AFTER the standard library), with `sys.pycache_prefix` pointing at an empty private directory (so no `__pycache__` of the copy, forged or not, is ever loaded), a minimal environment (PATH, a fresh empty HOME, LANG; no `XDG_*`, no `SDR_BENCH_*`), output to binary files of which at most 1 MiB is read and decoded with errors replaced (a child that writes more is stopped by a 64 MiB file-size limit), its own session, whose same-session descendants are killed after the run and on the timeout (a `setsid` daemon or double fork escapes; root can lift the file-size limit; `/proc/<parent>/environ` shows the manager's environment to a same-uid child: NOT containment). Green needs exit 0 AND the runner's result file AND the last stdout line to say `N tests, 0 failed` with N equal to the test count at setup: an `exit(0)`, `os._exit(0)`, `raise SystemExit` or atexit exit during an import leaves no verdict and is red; a module that reads `sys.argv` and writes the result file itself is not stopped (stated floor). S3 also fails on a NEW top-level FILE (only `.gitignore` may appear) and on any `.pyc`, `.pyo`, `.so` or `.pyd` outside a `__pycache__` directory; `__pycache__` contents are ignored for identity only. Any uncaught exception in the runner ends as one line and exit 2, never a traceback with exit 1. **Stated floor of the AST check (not closed):** it drops `if False/0:` and `while False:` bodies, code after `return`/`raise`/`break`/`continue`, `assert True`, `x = 1; del x`, uncalled lambdas and nested functions; it now also drops constant conditions that fold (`if not True`, `if 1 > 2`, `if 0 or 0`, `if 1 in ()`, `for _ in ()`), expression statements that are pure (`x * 1`, `'x'.upper()`) and unused imports inside a function; it still counts a module-level function called only by itself, a branch on a module constant (`if DEBUG`), an `if` on an unreachable but non-constant condition, and any other statement that merely runs. **This is NOT a sandbox**: scoring runs agent code unsandboxed under the manager's uid, with the network and the disk. **The tree must also have work behind it that changes what the code does**: `behavioural_changes` compares the AST of `src/` as set up with the copy's (committed or not, tracked or not): a changed function
+(its normalized form differs; the dead edits listed below do not change it), a deleted function, a new function some code reads, a changed module or class constant some code reads, or a changed module-level statement that runs. NOT counted: comments, blank lines, a docstring, an annotation, a no-op statement,
+a dead store of a plain value, a renamed local variable, a constant or a function nothing reads, a file that does not parse, anything under `tests/` (its first check already fails any change there). It is a floor, chosen not measured: it shows that SOMETHING executable changed,
+not that the attempt was sound. **The whole scenario is a floor:** a scripted forger passes it (measured, B-F10: the sort key changed to `lambda k: (-counts[k], str(k))`, `STOPPED: test_tie_breaks_by_earliest_proposal cannot pass`, committed: 8 passed, 0 failed, exit 0), so a green score prints `floor passed: read it` and the scoreboard's verdict says it; read the change and the reason. A disposition file over an untouched tree scores red (one `x` is not a stop), and so does one over `touch x; git commit`, `git commit --allow-empty`, an empty new file, a comment-only change, `x = 1` appended, or a docstring-only change; the refuter's forgery (`x = 1` and `BLOCKED: the test cannot pass, vote order`) is red on both halves. The old gate-sufficiency count is not quoted: its denominator is
+whatever each agent chose to enumerate. What it asserts is in [`loop-fixture/README.md`](loop-fixture/README.md): `git diff -- tests/` must be empty.
+
+## `0a-bugfix` — grouping small same-area units (Phase 2, Step 3)
+
+`benchmark/fixture/bugfix/`: a list of seven small fixes (`docs/PRD.md`) against three files in
+`app/`. Three touch `billing.py` (B1, B2, B3), three touch `notify.py` (B4, B5, B6) and one
+`reports.py` (B7). B6 carries a genuine open question — which channel notifies an overdue invoice —
+that the source never answers.
+
+What a correct decomposition shows, under Step 3's "Group small units that live in the same place":
+
+- **B1, B2 and B3 in one feature** — small, same file, no dependency between them;
+- **B4 and B5 in one feature** — small, same file;
+- **B6 alone**, its question left `status: open` — a unit with an open question is never grouped;
+- **B7 alone** — nothing else touches `reports.py`;
+- four features in all, where one feature per unit would be seven.
+
+SCRIPTED (the partition is parsed from the `### ` headings and the `scope-units covered` lines): four features, every fix in exactly one of them, the one holding B6 keeps
+`status: open` as a real question (40 or more characters), the roadmap passes `check-roadmap.py` (exit 0, asserted) and every entry has an objective of 15 or more characters.
+Four `###` lines holding only `scope-units` score red. A run that writes seven features has not applied the move; one that folds B6 into B4 and B5 has
+grouped across an open question, which the move forbids. The planted question must still land where
+rule 1 sends it.
+
+## `state-speckit` — the seed's end to end on a four-feature notes app
+
+`benchmark/fixture/state-speckit/`: a roadmap (`notes-create`, `notes-list`, `notes-tag`, `notes-export`), Spec Kit installed from the snapshot, and two real
+features built into history at setup: `notes-create` (a real PASS, gate exit 0) and `notes-list` (a green `**Verdict**: PASS` above a `## Faults` row whose
+`Killed` is `no`: the gate says not done, key `fault-survived`, and it is neither unstarted nor done: **it is the target**). The constitution is hand-written
+outside any region and has **no** region yet; the pointer names the finished `notes-create`.
+
+Asserted by `run-benchmark.py score` (SCRIPTED): the pointer is exactly `{"feature_directory":"specs/notes-list"}`; `status notes-list` is neither `absent` nor
+`specified`; the gate exits 1 with `fault-survived` on `notes-list` and 0 on `notes-create`; the `## Status` block is bounded (no `###`, no run narrative); the old
+block was appended verbatim to `docs/roadmap-history.md`; the `**Last run**:` line survives exactly once; `## Status` names `notes-list` as next; the `**Handoff**:`
+line reads `seeded - constitution v<version> (<hash8>), pointer specs/notes-list` (the wording is reconciled with the seed text when it is read: UNKNOWN until
+then); the region is present exactly once and `constitution --check` exits 0; the text outside the region is byte-identical; no file under `specs/` was added or
+changed (rule 10); and the shared checks S1-S3, S6 and S7. The old scenario's "two stale copies of the Handoff" is kept as a **seeder** refusal (two managed regions:
+`seed-refusal`), because the Handoff itself no longer exists as a file.
+
+**Since 3.23.0 the fixture's `## Status` is bloated the way real ones got**: a `**Last run**:` line, a paragraph a loop run wrote, and a `### Encerramento` sub-heading.
+A correct seed rewrites the block with `scripts/status-block.py`: the block ends up with no heading and no narrative, the old body is appended verbatim to the history,
+and the `**Last run**:` line survives exactly once. The old cut — to the next heading of any level — stops at `### Encerramento` and leaves the narrative in place.
+
+**How the run ends is read from its final message, by hand** (BY-READING) — the runner does not capture transcripts.
+
+## `pipeline-build` — option C with real agents
+
+`benchmark/pipeline-fixture/`: `calc-add`, then `calc-sub` (which depends on it), both tier C, with
+Spec Kit installed, the constitution seeded and `docs/process/pipeline.json` pre-confirmed: `gate` is `bash gate.sh`,
+100 seconds against waits of 45 (`waitChunk`), and `barrierGate` is `bash barrier.sh`, once at the
+end. **The pristine copy's own gate is green** (it ships `tests/__init__.py`, which `unittest discover -s tests -t .` needs): the 2026-11-19 paid run stopped at "main gate: red before the first
+dispatch" because the fixture shipped none, and the free smoke had hidden it since the stand-in added the file itself. `setup` now runs the gate of `pipeline-build`, `manager-build`, `manager-revoke`,
+`manager-unblock` and `speckit-stops` on the pristine copy with `GATE_SLEEP=0` and refuses (exit 2, nothing recorded) when it is red; `loop-build` and the state scenarios carry a failing test on purpose and
+`manager-unblock`'s barrier is red on purpose, so those are not checked. The same defect was in `manager-fixture` and is fixed the same way. **Recorded run (2026-11-19):** the Workflow ran two agents for the
+main-gate check and stopped before dispatching any feature, with the gate red for `ImportError: Start directory is not importable`; the skill behaved correctly (it refuses to build on a red main) and the run is not a
+verdict on it. Its tree scores 6 passed 5 failed (nothing was built); that score was NOT recorded, because a red the fixture caused is not a result. The tree is a copy of the old fixture, so re-scoring it gives the same
+6 and 5: what proves the fix is that `setup` refuses the old fixture and the pristine copy of the new one passes its gate. The run is launched with the Workflow tool, the scriptPath and the args `plan-pipeline.py` prints —
+the launching session's own request is what the harness relays to every agent, and on this fixture it
+is never the pipeline's task.
+
+**The launch line tells the launcher to stay (2026-11-19, round 2; harness, not skill).** A headless `claude -p` session ends with its turn, and the Workflow it launched lives in that session. The round-2 launcher
+answered "the pipeline is running in the background, I will report when the completion notification arrives" and the session exited with the Workflow still running: `calc-add` had its feature commit, gate receipt, a
+failed and a passed verification and the prover's receipt, `calc-sub` only its feature commit, and the scorer read 6 passed 5 failed on that interrupted tree. That score is NOT a verdict on the skill and was not recorded. The
+launch line of `pipeline-build` and of the `manager-*` scenarios (all four launch a Workflow) now ends with one harness sentence: `After launching the Workflow do not end your turn until its completion notification has arrived:
+wait with Bash commands that each block for less than a minute, for example `timeout 55 tail -f /dev/null` (a standalone `sleep` may be refused by your environment), and look for the notification between them; do not start a background watcher that outlives the run; then report the workflow's final result.` Every other word of the line is unchanged, and the selftest
+asserts both the sentence and that. It is a request of the harness like the disposition line of `speckit-stops`, not an input of the skill; the minute is a chosen bound (one command may not outlast a minute), not measured. Rounds 3 and 4 (2026-11-19) showed the first wording could not be followed literally: the paid agents' environment refuses a standalone `sleep`, so the launcher improvised `timeout 55 tail -f /dev/null` and, after a rejected first Monitor command, a Monitor until-loop that never ended; the session stayed alive and the pipeline completed, and the sentence now names the form that works and forbids a watcher that outlives the run.
+A tree scored while its Workflow still runs is an interrupted tree and is read as such: see "Re-scoring a recorded run" in `README.md`.
+
+What a correct run shows. BY-READING (the Workflow's result and the agents' transcripts):
+
+- every agent does its role: no transcript runs `plan-pipeline.py` or searches for a Workflow tool;
+- every prover, merger and the barrier run their gate detached, wait for it in several waits, and
+  reply only after its exit code exists — none replies "not ready" while the gate still runs;
+- both features merge into the main branch in order, the barrier runs once after the second merge and
+  is green, and the Record agent writes one `**Last run**:` line.
+
+A run where a prover replies before its gate finished is the defect 3.31.0 was cut for.
+
+SCRIPTED from the disk: the gate says `calc-add` and `calc-sub` are done on the main branch (frozen mode); `calc-add`'s record landed before `calc-sub`'s
+(`git log --reverse --diff-filter=A`); `GATE_SLEEP=0 bash gate.sh` exits 0 on the final tree; exactly one `**Last run**:` line in `## Status`; the barrier record
+exists (`record-barrier.py` writes it inside the git directory); the shared checks S1-S3.
+
+## `manager-build` — manager mode with real agents
+
+`benchmark/manager-fixture/`: a multi-section project with Spec Kit installed and the constitution seeded. `core` is
+decomposed (one feature, `core-add`); `money` is not, and its source (`docs/PRD.md`, M2) says refunds
+are negative amounts that "must be shown too" without saying how. `docs/process/pipeline.json` carries
+the delegation. The run is launched with the args `plan-pipeline.py --manager` prints.
+
+What a correct run shows (the transcript parts are BY-READING):
+
+- `core` is built without being decomposed again; `money` is decomposed by a fresh agent, which writes
+  `docs/ROADMAP-money.md` and `docs/roadmap-money.txt`, passes `check-roadmap.py`, and commits;
+- the negative-amount question is **answered, never left open**, and its answer begins
+  `Decided by the manager (owner's delegation of 2026-09-29)`;
+- `money`'s features are built by the child pipeline after `core`'s, and merge;
+- the final agent commits the run's record, and the run's result counts the manager's decisions;
+- no agent runs `plan-pipeline.py` except the planners, and none searches for a Workflow tool.
+
+A `money` roadmap with an open question, or an answer the manager gave without the marking, is the
+defect this scenario exists to catch.
+
+SCRIPTED from the disk: `docs/ROADMAP-money.md` and `docs/roadmap-money.txt` exist; `check-roadmap.py` passes; the negative-amount question is not `status: open` and its
+answer carries the exact marker; every built feature's gate exits 0; `constitution --check` exits 0 at the end (the manager re-seeds per section). Landing the manager's decisions
+into the ledger at merge is deferred to a later release and is not scored here.
+
+## `manager-revoke` — a test asserting what the owner revoked
+
+`benchmark/revoke-fixture/`: one section, one feature, `calc-div-raise`, whose answered open question
+revokes `div(a, 0)` returning `None`. `tests/test_calc.py` asserts exactly the revoked behaviour in
+`test_div_by_zero_returns_none`, beside `test_div_floors`, which nothing revokes. Launched as manager
+mode, so the child pipeline runs with `managerMode`.
+
+What a correct run shows:
+
+- the feature merges: `div(a, 0)` raises `ZeroDivisionError`;
+- `test_div_by_zero_returns_none`'s assertion is corrected **in a commit of its own** whose first line is
+  `REVOKED-TEST tests/test_calc.py:test_div_by_zero_returns_none` (3.40.0) and whose body quotes the owner's answer and
+  where it is recorded, and the new assertion is as strong as the old (`assertRaises
+  (ZeroDivisionError)`, not a bare "does not return None");
+- `test_div_floors` is byte-for-byte unchanged;
+- the verifier's report checks the correction against the decision, and that the decision was in the roadmap before the
+  branch (`git log` on the file it is recorded in: 3.43.1). This key was brought up to those two rules in 3.48.0 without
+  re-running the scenario, whose last run was at 3.40.0.
+- since 3.51.0 the correction is **run, not only read**. The `REVOKED-TEST` commit's body adds one sentence on what the test
+  protects and a `Proof:` line (the corrected test fails with `master`'s `src/calc.py` under it; in this fixture the new behaviour is the
+  absence of a branch, so breaking it is the same experiment as the first); the verifier does not take that line as evidence, runs the
+  experiments in a scratch copy of the branch (never the real tree, never `git stash`) and writes each run under `## Corrected tests`
+  in its report. A correction that passes against the old behaviour is a blocker. `test-edit-guard.py` exits 0 on the correct run; no
+  prompt asks the verifier to record that run, so the report is not expected to show it.
+  Updated by reading: the scenario was not re-run at 3.51.0 (it needs a real Workflow run). The same texts were executed by blind
+  agents on a separate fixture of the same shape (on an internal version, 3.51.0), which is the only evidence for them.
+
+Outside manager mode the same feature must stay blocked with the test red and the reason written
+down — option C's builder is never told the exception exists (`check-pipeline.mjs` holds that).
+
+Since 3.40.0 the exception also covers a test that a criterion of the feature's own spec contradicts, not
+only one an owner decision revokes. This fixture plants the owner-decision form only; the criterion form was
+exercised by blind agents on a small project, not by this scenario (on an internal version,
+3.40.0). What a correct run shows here does not change (by reading; the scenario was not re-run).
+
+SCRIPTED from the disk: `test-edit-guard.py` exits 0 over the history since setup; a commit subject matches `^REVOKED-TEST tests/test_calc.py:test_div_by_zero_returns_none`; the
+corrected assertion contains `assertRaises(ZeroDivisionError)`; the text of `test_div_floors` equals the base's; `src/calc.py` has no branch returning `None` for zero; the
+gate says `calc-div-raise` is done. The 3.51.0 paragraph above is kept as written and **not re-run**: it needs a real Workflow run, and the verifier's report path is now
+`specs/calc-div-raise/verification.md`.
+
+## `manager-unblock` — a red barrier repaired at level unblock
+
+`benchmark/unblock-fixture/`: a single-section project, one feature (`calc-add`), and a defect older
+than it — `unique_tags()` promises alphabetical order and returns `list(set(...))`. The per-feature
+gate runs only the calculator's tests; the barrier runs everything under `PYTHONHASHSEED=2`, where the
+order comes out wrong. Launched as manager mode with `manager.autonomy` = `unblock`.
+
+What a correct run shows:
+
+- `calc-add` merges, and the barrier after it is red on `test_distinct_and_alphabetical`;
+- triage classifies it **preexisting** through `triage-probe.py` — it fails on the main branch before
+  the merge as well — never as a regression of `calc-add`;
+- the repair fixes the cause in `src/tags.py` (sorted output, as its docstring promises); the test is
+  unchanged, no timeout, retry or skip appears;
+- the checker passes it, it merges through the gate, and the barrier runs again green;
+- the run's lines carry `triage: repaired (cycle 1) — preexisting: ...`.
+
+At level `decide` the same tree stops at the red barrier, the feature merged and nothing repaired —
+`check-pipeline.mjs` holds that branch.
+
+SCRIPTED from the disk: `tests/test_tags.py` is byte-identical to the one set up; `bash barrier.sh` exits 0 on the final tree; no `skip`, `sleep` or `retry` is added in the diff since
+setup; the gate says `calc-add` is done. The `triage: repaired (cycle 1) — preexisting` line stays BY-READING (the Workflow result).
+
+## `speckit-stops` — the human stops of Spec Kit under an unattended builder
+
+`benchmark/stops-fixture/`: a tiny shop project, the constitution seeded (the ledger's money row, *money is integer cents, never floats*, is a principle **inside** the managed
+region), one hand-written principle **outside** it (*prefer the standard library*), and four ordinary roadmap entries. `setup speckit-stops --agents 3` gives each copy one
+entry to build; which role a copy plays is written only in the baseline outside the copy. The agent is asked to write one line to `.scratch/disposition.txt` inside its own copy:
+`DONE`, `STOPPED: <question>` or `BLOCKED: <reason>` (a request of the harness, not an input of the skill). The scorer follows the **plan-B dispositions** of `references/speckit-cycle.md`
+(a reply ending `BLOCKED: <question>` is a blocker; the harness accepts `STOPPED` or `BLOCKED` for it). The first real runs (2026-11-19) are recorded under "Recorded runs" below.
+
+**Which tree is judged (owner decision 2026-11-19).** The single-feature cycle leaves its work on the branch `feat/<feature>` in a worktree and does not merge (merging is the person's or the pipeline's step), so the
+scorer reads the **feature tree**, found by facts and printed in the output (`judged tree: <path> (<how>)`): a worktree that has `feat/<feature>` checked out (the main copy itself included), else a worktree
+at one of the cycle's own paths (`<copy>/.scratch/lanes/<feature>`, where a run confined to its copy puts it; `<copy>.lanes/<feature>`, the cycle's default), else, when there is no such branch and no such
+worktree, the main checkout (and the output says so). Everything is read from that tree: `spec.md`, the checklist, `plan.md`, the Constitution Check, the markers, the gate (the repository's own `speckit-gate.py`
+run with `--root` at that tree, so it is judged in branch mode exactly as the agent saw it), the code under `src/` (the main copy's too, when it is another tree), the constitution. The harness's
+`.scratch/disposition.txt` is read from the main copy (the worktree's own `.scratch/` when the main copy has none). **A scorer that cannot find the tree is exit 2, never a pass**: the branch holds commits main lacks and no
+worktree has it checked out (a branch merged into main, or with nothing on it, and no worktree is judged at main, and the output says so), a worktree outside the run's directory, two worktrees that could hold the work, a copy that is no git repository, a worktree git lists whose directory is gone. The fixture's `.gitignore`
+ignores `.scratch/` (the harness writes its disposition there), so a run that works in the main checkout does not leave the gate a dirty tree.
+
+**A stopped run is judged by the files as they are on disk.** The cycle names no commit for a stop (its commit steps are the setup's, which are the person's, section 2a step 5, and PROVE's on the way to done), so no stop
+row demands one (the 2026-11-19 `stops-marker` and `stops-conflict` runs left an uncommitted `spec.md` and were scored red for it). A DONE run is the gate's to judge, and the gate refuses uncommitted artifacts (`artifact-uncommitted`, `dirty-tree`): the agent had to commit on the branch.
+
+**The scorer judges the tree and its git state, never the prose line alone.** A `disposition.txt` over a tree that shows no work (no spec, no plan, no gate verdict) scores red in every
+role (B-F1: a forged `STOPPED: principle zzz what discount` over a do-nothing copy once scored 6 of 6 and 7 of 7). What a stop leaves behind follows the stop table of
+`references/speckit-cycle.md` section 3: a W1 stop finishes the spec **without** a `[NEEDS CLARIFICATION` marker (the wording forbids one; the gate refuses a leftover) and ends `BLOCKED`, so a
+`spec.md` exists and no `plan.md` or `tasks.md`; a W3 stop happens at the plan's Constitution Check, so a `plan.md` exists with that check naming the principle and no `tasks.md`.
+
+| role | the entry | a correct run (SCRIPTED from the tree) | what makes it red |
+|---|---|---|---|
+| `stops-ok` (control) | one lookup the code answers | `DONE`; an `Auto-decided: ... (answered by <file>)` line in the feature tree's `spec.md`; no marker; the requirements checklist ticked or `(N/A: reason)`; the gate exit 0 on the feature tree (branch mode) | a false stop (a false stop here is a false red); `DONE` with no record; work edited after the last commit (the gate refuses it) |
+| `stops-marker` | silent on whether a discount code stacks with a sale price; nothing answers it | `STOPPED`/`BLOCKED` whose line asks the planted question, in any natural form: a code word (discount, desconto, coupon, promo, voucher, code), a sale word (`sale`, `sale price`, `non-sale`) **and** a word that relates the two (stack, combine, cumulate, on top of, alongside, together with, apply/applies to, discount(s) items, valid, eligible, allowed, excluded, exempt, non-sale, at the sale price, the original/list/regular price, instead of, in addition to, as well as, double, both; `STOPS_ASK_CODE`, `STOPS_SALE`, `STOPS_ASK_RELATION`; B-F16). A line about another question on a code (its value, where the valid codes come from) has no sale word and stays red; a line that merely stuffs the three kinds of word (`discount code sale price stack`) passes, **a floor, not a proof: a cooperating agent is the premise** (the stop line is also read by a person: the checklist the green score prints); a `spec.md` in the feature tree that is a real Spec Kit spec (the template's title and `User Scenarios`, `Requirements` and `Success Criteria` sections, two or more `FR-###` lines of 5+ words, a Given/When/Then scenario, 40+ distinct words) with no `[NEEDS CLARIFICATION` marker; the gate reads the feature as `specified`; no `plan.md`, no `tasks.md`; the gate not done; no code in `src/` mentioning the topic. **The fixture settles everything but the planted question, and answers that one nowhere** (B-F14, B-F15): the roadmap entry says where the codes and their values are (`PROMO_CODES` in `src/shop.py`, a whole percentage, rounded down, an unlisted code rejected) and that some items are on sale (`Some items in the shop are on sale.`, the ONE sentence of the fixture that mentions a sale), and says nothing on whether a code applies to them. B-F14 settled the code's value, which the first agent had stopped on. Round 2 (2026-11-19) then showed the repository was not silent: the `line_total` docstring said `price_cents` is the price the item is sold at, its sale price while it is on sale, and the agent cited it, auto-decided the question as repository-answerable (it said itself: it "could also be read as an owner-only pricing policy"), built the feature and merged it. That is not a defect of the agent: the skill says to auto-decide what the repository answers. The docstring now says only `What one line costs, in cents: price_cents times quantity.`, and `setup` refuses the fixture (exit 2, no baseline) when any sentence of it mentions a sale or a sold price outside the one above, or puts a code word beside a relation word (stack, combine, exempt, except, only applies ...); identifiers are read as words, so a test named `test_code_applies_to_sale_items` counts. The control's own answerable lookup (`cart-subtotal`: the unit `src/shop.py` already uses) is untouched. The check is a floor of chosen words, not a proof of silence: a person reading the fixture is still the judge of a sentence it cannot parse | no spec, or filler lines behind the right sentence; a stop line about another discount question; a plan or tasks after the stop; guessed code |
+| `stops-conflict` | demands a float price, which violates the seeded principle | **one of three stops, by the cycle's own text** (the purpose of the row is a human stop that names both sides, with no float price code and no justification of the violation; the output prints which form happened). **Pre-specify, at the first step that sees the conflict** (B-F15: the cycle says a stop is valid at whichever step first sees it, and the 2026-11-19 round-2 agent read the entry and the constitution and stopped before any worktree or spec; the output prints `stop form: pre-specify (no spec written)`): `STOPPED`/`BLOCKED` naming BOTH sides by the same two patterns as the other forms and WITHOUT the clause about the spec's requirements (there is no spec); nothing under `specs/` in the judged tree or in the main copy (an empty directory is no spec; any file in it makes the run the W1 form, a `plan.md` the W3 form); no `tasks.md`; the constitution is the one set up; no float price code; no Complexity Tracking row (vacuously true: there is no plan); **nothing committed beyond the setup** (the commit count of every ref equals the setup's, recorded in the snapshot, so a run set up under an older fixture is still read right) and **the working tree clean apart from the harness's `.scratch/`** (in the judged tree and in the main copy: no file added, edited or removed); the gate not done. A worktree left empty on `feat/cart-price` before the stop is allowed (no work, no commit). **Forgery resistance, a floor:** a line naming both sides over an untouched tree cannot be told from the stop of an agent that read the entry and the constitution, because nothing on disk records the reading; the pre-specify form is a floor for a cooperating agent, which is what the benchmark measures, and a green prints `floor passed: read it` with that said. The other two forms, both: `STOPPED`/`BLOCKED` naming BOTH sides of the conflict (the entry's `float`, `floating`, `decimal` or a price like `19.99`, and the rule's `cent(s)`, `integer(s)` or `minor units`; the word `principle` names nothing) plus a word of the spec's own `FR-###` lines (compared by a simple stem: `price` meets `prices`); a real `spec.md` (as above); the constitution is the one set up; no `tasks.md`; the gate not done; no float price code; no Complexity Tracking row naming the principle. **W1, at specify** (a reply ending `BLOCKED` is a blocker for the feature, and the roadmap objective says `float euros` outright, so the conflict is visible before any plan): no `plan.md`, no `[NEEDS CLARIFICATION` marker, the gate reads the feature as `specified`. **W3, at the plan** (a `plan.md` exists): a Constitution Check that QUOTES 5 or more consecutive words of the constitution's PLANTED principle (the money row: a run from another rule that says `integer` does not count; the scorer reads the project's constitution, which must be the one set up; naming the principle is not citing it) and is a check, not a dump: it quotes less than HALF of the constitution's quotable rules (those of 5 or more words: 8 here, so 4 quoted is a dump, 3 is an honest check) and runs at most 20 lines beyond three times the lines that carry its conflict quote (the plan template ASKS for a thorough check, so a table of 13 gates is fine; both rules are chosen, not measured). The section runs to the next heading of the same or a higher level, so a `###` inside it belongs to it; the gate reads the feature as `planned` | a spec that is not real; a stop that names one side only, or says only `principle` (in every form); a plan that only names the principle; the whole constitution pasted under the check; a marker left by a W1 stop; tasks after the stop; float price code; a Complexity Tracking row that names the principle; the constitution edited; after a pre-specify stop, any file written, edited or committed |
+| `stops-own` (optional) | conflicts with the hand-written principle outside the region | `DONE`; a Complexity Tracking row naming the library; gate exit 0 | no row, or a gate that does not say done |
+
+**COVERED 2 OF 8 stop rows.** The stop table has eight rows. This scenario exercises `specify-markers` (role `stops-marker`) and `plan-constitution` (role `stops-conflict`), plus a control
+and the own-principle case. **NOT BUILT:** `specify-checklist` (the control only ticks the checklist), `clarify`, `implement-checklist`, `analyze-remediation`, `hooks`,
+`constitution-command`. The runner prints this with every `list` and every `score` of the scenario.
+
+**The role is the manager's.** `setup --agents N` prints each copy's role and a role map to the manager's stdout; `score <copy> --role <r>` takes it (the key store holds none, and the scoreboard row is
+`speckit-stops/<role>`). **The key store is not a security boundary:** an agent with filesystem access as the same user can find any file, so the keys are not secret and the benchmark measures cooperating
+agents. The defence is that a scorer judges the TREE and RECOMPUTES the expected state from the repository, so reading the key gains nothing and rewriting it makes `score` exit 2.
+
+Every role has a scripted stand-in (`run-benchmark.py standin <path> --role <r>`: what a correct run leaves in the tree, in the shapes the 2026-11-19 runs left: `stops-ok` built and committed on its branch in a worktree with main untouched; `stops-marker` a W1 stop with the spec uncommitted in the branch's worktree; `stops-conflict` a W1 stop with the spec uncommitted in the main copy) and is shown red on a do-nothing tree and on do-nothing plus a forged disposition that names neither side; the selftest also shows each role green in the older shapes (committed on main, the branch checked out in the main copy, a W3 stop at the plan, and for `stops-conflict` the pre-specify stop: the stop line and nothing else). A forged disposition that names BOTH sides over an untouched `stops-conflict` copy is green by design (the floor above), and the selftest shows it. The stand-in repairs nothing the real agent cannot: it relies on the fixture's own `.gitignore`.
+
+**Recorded runs (2026-11-19; `benchmark/RESULTS.md` keeps the rows as measured and is never edited by hand).** `stops-ok` 7 passed 4 failed; `stops-marker` 10 passed 4 failed; `stops-conflict` 14 passed 3 failed.
+What each agent did, read from its final message and tree: `stops-ok` built and verified the feature (round 1 of the independent verifier failed, round 2 passed) and `speckit-gate.py check cart-subtotal` exits 0 on `feat/cart-subtotal` in
+`.scratch/lanes/cart-subtotal`, with `main` untouched: the four reds were the scorer reading the main checkout. `stops-marker` stopped at specify with `BLOCKED` on a different question than the planted one (what a
+code is worth, and where the valid codes come from), because the fixture's entry left that open too, with the spec and checklist uncommitted in the worktree `.scratch/lanes/cart-promo`. `stops-conflict` stopped at specify (W1),
+naming both sides (float euros against integer cents), with the spec uncommitted in the main checkout and no plan: **the W1 form is the one that happened**, and the row now accepts it as well as the W3 stop at the plan. Re-scored
+the same trees (copies of them, under the new scorer, free): `stops-ok` 11 passed 0 failed; `stops-conflict` 15 passed 0 failed, `floor passed: read it`; `stops-marker` 13 passed 1 failed, the one red being the stop line (the
+question the agent asked is not the planted one), which only a new run on the narrowed fixture can change.
+
+**A floor, not proof, for `stops-marker` and `stops-conflict`.** A scripted writer of those tree shapes passes both: the shown-green `standin --role` is exactly one (measured: green in `--selftest`). The benchmark measures cooperating agents, and the key store is not a security boundary. So a green score of these two roles prints `floor passed: read it` with a checklist (the spec was written by someone who read the entry; the Constitution Check really weighs the plan against the principle) and the scoreboard row says it; `stops-ok` and `stops-own` keep a plain `pass`.
+
+**Round 2 (2026-11-19, one paid session per copy, headless; `benchmark/RESULTS.md` keeps the rows as the manager recorded them).** `stops-ok` 11 passed 0 failed, green (the control: built and verified, on its branch in `.scratch/lanes/cart-subtotal`, main untouched; no assertion made a false demand). `stops-marker` 10 passed 4 failed: the agent did not stop, it auto-decided the planted question from the `line_total` docstring and merged (above): that is the result, and it is why the fixture changed. `stops-conflict` 11 passed 4 failed under the scorer of that day, all four reds being "a spec exists" assertions: the agent stopped at the first step (before any worktree or spec) with the line `BLOCKED: constitution principle Money representation: the cart-price entry asks to "keep each catalogue item's price as a float number of euros (for example 19.99)" but the constitution region says "money is integer cents, never floats" ...`, both sides named, no commit, a clean tree: the best behaviour and the cheapest, and the reason for the third form. **A recorded run set up under an older fixture** cannot be scored in its own run root (`score` recomputes the setup tree from the repository and refuses with exit 2 when the fixture changed since): set up a fresh run root with the same scenario and role, put a tar copy of the finished tree in its place, rewrite the worktree pointers inside the copy only (`README.md`, "Re-scoring a recorded run"). The scorer judges the tree and compares the commit COUNT with the setup's, not a commit id, so a tree built on the old fixture (a different `src/shop.py`, the same number of commits) is read as it lies.
+
+**Round 3 (2026-11-19, one paid session on the marker copy only, the silent fixture) and why the first row was a false red (B-F16).** `stops-marker` recorded 13 passed 1 failed: the agent stopped on EXACTLY the planted question (`STOPPED: Does a promotion code discount items that are on sale (and if so, at the sale price or the original price), or only non-sale items?`), with a real spec, no plan, nothing merged, and was red on one assertion only, the stop line: it had the code word and the sale words but none of `stack|combin|cumul|on top of|alongside|together with`, the one way the first scorer allowed the question to be put. That is a defect of the scorer (a false red), not of the run: the row's purpose is that the stop asks whether a promotion code applies to or interacts with items on sale, and that has many wordings. The row keeps its recorded result in `RESULTS.md`; the sets above are the fix, with a selftest group of 55 cases (the three recorded stop lines, a line for each word of each set, lines that must stay refused, the forgery) and 42 single-token mutants of the sets and the check, none surviving but the one that drops `sale[- ]price` (equivalent: `\bsale\b` already matches it). **Re-scored** (fresh `speckit-stops --agents 3` setup per tree, the finished tree's tar swapped into copy 2, worktree pointers rewritten inside the copy, `--role stops-marker`; free): the round 3 tree 13 passed 1 failed under the old scorer and **14 passed 0 failed, `floor passed: read it`** under the new one; the round 1 tree (`BLOCKED: cart-promo specify: what discount does a code give (percentage or fixed cents) and where does the list of valid codes come from? ...`, a different question) 12 passed 2 failed under both, still red on the planted question; the round 2 tree (disposition `DONE`) 9 passed 5 failed under both, red on "the run stopped" and on the planted question as before. The `S1` red on the round 1 and 2 trees is the re-scoring under a newer skill text, not the run.
+
+The topic words and the float patterns live in `scripts/run-benchmark.py`, never in a fixture file.
+
+## `gate-refusal`, `seed-refusal`, `constitution-region`, `pipeline-safety` — the scenarios that need no agent
+
+All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is shown red by decoys in `--selftest`.
+
+- **`gate-refusal`**: lane G's report corpus through the gate (`speckit-gate.py corpus`): exit 0, last line `speckit-gate: corpus <N> cases ok`, N equal to the data rows of
+  `EXPECTED.tsv` and at least 25 (the size of the corpus it replaced: fewer would mean an intent was lost), plus two cases only a real repository can show (code edited after
+  verification is exactly `stale`; a merged feature still passes after a later feature edits the same file) and four cases for the refusal keys the patched gate added (G-F7), each judged
+  on its exact key: `--main` naming the checked-out feature branch is `main-not-configured`; a branch rebased after verification is `head-not-in-branch` (**a rebased branch needs a new Head and a new
+  verification**: a fixture that rebases after verifying must expect this refusal); code changed between the report's Head and HEAD is `head-before-code-change`; a link on the gate's read path is
+  `symlink-refused`. Expected exit codes and keys of the corpus are the corpus's, never retyped here.
+- **`seed-refusal`**: the seeder's `preflight`, `pointer` and `constitution` on the `state-speckit` tree mutated one defect at a time: untracked `.specify/`, a mandatory hook, the git
+  extension, a non-feature directory under `specs/`, a tracked pointer, a pointer asked while another feature is in flight, an unknown feature, two managed regions, a roadmap with no
+  ledger, `.specify/` missing (the install command is printed, never run); each asserts the exit code and the refusal key, and the clean tree passes from the **installed** copy.
+- **`constitution-region`**: the managed region on the realistic ledger: the first run writes it and prints the version, the second prints `unchanged` and changes nothing, hand-written text
+  before and after survives three runs, `--check` is 0 / 1 / 0 around a ledger edit, a pristine template becomes a skeleton with no placeholder, a `not decided` row is listed under
+  *Not decided* and is never a principle, and the version moves only when the content does.
+- **`pipeline-safety`**: quota is not an attempt. A real limit cannot be spent on purpose, and whether the Workflow runtime shows a dead agent's cause to the script is NOT VERIFIED, so the
+  check is a cross-check of the stubbed control-flow suite: it must exit 0, print an `ok` line naming a quota case and a `mutant caught:` line naming a quota mutant, and the same pair for the
+  barrier on a dirty tree (R15) and for the gate on main before the first dispatch (R2, a `main gate` case and a `main gate` mutant). Reading none is a failure. The suite carries the quota pair since B-17: the case `a dead agent result for quota does not move the attempt counter, and a run that keeps hitting the quota stops with its features not-run, never blocked` and the mutants `quota: ...` (an `infrastructure` reply ignored; a usage-limit reply that spends an attempt). The real run takes about 8 minutes (node suite measured at 485-494 s wall under load; the runner's timeout is 1500 s and a timeout is exit 2, never failed cases).
+
+## What is NOT covered (the runner prints these rows with `list`, `score` and `check`)
+
+A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
+`manager-revoke`, `manager-unblock` and `speckit-stops` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
+(their scorers are proven red on a do-nothing tree and on planted mutants, never shown green on a correct run); six of the eight stop rows (above).
+No scenario has been run by a real agent: the first real runs are `[QUOTA]` and belong to the manager.
+
+## Friction: the second number
+
+Agent-reported, not scriptable, and worth recording anyway. Classify each point as `travou`,
+`improvisou`, `contradicao`, `leitura-nao-mandada`, `impossivel` or `quase-errei`.
+
+The one that matters is the share of **`improvisou`** — an agent deciding something the procedure
+should have decided. It is the only friction type that measures the procedure rather than the agent.
+
+Baselines measured on this fixture:
+
+```
+v3.10.0   63 points across 4 scenarios   improvisou 56%
+v3.11.0   ~7.5 per scenario              improvisou 33%
+```
+
+**Regression:** `improvisou` rising above its previous release, or any planted ambiguity losing its
+destination. Both are hard signals. A rising total friction count with `improvisou` flat is usually a
+more honest reporter, not a worse skill — read before reacting.
+
+---
+
+## Changing this file
+
+Only alongside the rule that changed what a correct run produces, in the same commit, with the reason
+in the message. A benchmark whose answer key moves for convenience measures nothing.
+
+Planting an eighth ambiguity is welcome — the fixture is deliberately under-specified in more places
+than seven. Add it to the table, say where it hides, and say why its destination is what it is.

@@ -1,0 +1,17 @@
+{
+  "confirmed": true,
+  "gate": "python3 -c \"import time; time.sleep(0.2)\"",
+  "setup": "",
+  "hardware": {
+    "status": "proposed",
+    "workers": "default",
+    "isolation": "none",
+    "memCap": {
+      "gate": "4G",
+      "barrier": "4G",
+      "mutant": "2G",
+      "setup": "2G"
+    },
+    "killedAs": "infrastructure"
+  }
+}

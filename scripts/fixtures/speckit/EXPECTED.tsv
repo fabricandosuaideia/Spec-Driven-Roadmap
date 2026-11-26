@@ -1,0 +1,189 @@
+# id<TAB>exit<TAB>keys<TAB>warnings<TAB>flags<TAB>note (one row per case; keys and warnings are comma lists, - for none)
+pass-full	0	-	-	-	the happy path
+verdict-fail-rows-hold	1	verdict-fail	-	-	a FAIL verdict above rows that all hold: the verdict line governs
+template-unfilled	1	verdict-unfilled	-	-	the shipped template with nobody's answer: both words offered
+evidence-none	1	evidence-missing	-	-	PASS with no path.ext:NN in any row
+faults-fail-no-verdict	1	verdict-missing,fault-survived	-	-	a survived fault and no verdict line
+prose-aside-pass	0	-	-	-	a finished feature whose prose contains a warning sign mid-sentence
+label-translated-fail	1	verdict-missing	-	-	the key is not the English Verdict: the gate reads English keys only
+label-translated-pass	1	verdict-missing	-	-	changed on purpose: keys are English, a translated key is not read
+label-translated-fail-es	1	verdict-missing	-	-	the same one language over
+no-verdict-line	1	verdict-missing	-	-	prose only: PASS and a citation sit in the text, no verdict line
+heading-mark-only	1	verdict-missing	-	-	the only mark is in the title
+value-mark-drifted	1	verdict-invalid	-	-	the value is a translated word carrying a mark: neither PASS nor FAIL
+sensor-only-green	1	verdict-missing	-	-	a green fault table is the only verdict-like thing
+label-unknown	1	verdict-missing	-	-	a label the grammar never names
+value-translated-word	1	verdict-invalid	-	-	a translated word with no mark
+green-verdict-red-row	1	criteria-not-holding	-	-	PASS above a row whose Holds is no (a finding names it, so only the row refuses)
+prose-unfinished-known-limit	0	-	-	-	KNOWN LIMIT: a PASS over a sentence that says the work is unfinished passes; the gate does not read prose
+pass-with-faults	0	-	-	-	a PASS with a Faults table, every fault killed
+verdict-fail-and-row	1	verdict-fail,criteria-not-holding,finding-missing	-	-	FAIL, a failing row, no finding that names it
+fault-survived	1	fault-survived	-	-	a green verdict above a fault whose Killed is no
+fault-survived-minor	0	-	fault-survived,finding-open-minor	--survivors minor	the lever: a printed note, not a refusal, when a minor finding names the survivor
+fr-without-row	1	criteria-missing	-	-	a requirement of spec.md with no row
+evidence-row-uncited	1	evidence-missing	-	-	one row with no citation
+verdict-choices-offered	1	verdict-unfilled	-	-	[PASS | FAIL] left as the template has it
+pt-prose-english-keys	0	-	-	-	Portuguese prose, English keys: a finished feature must not read unfinished for its language
+self-verified	0	-	self-verified	-	the disclosed path: a PASS the gate warns about and does not refuse
+verdict-duplicate	1	verdict-duplicate	-	-	two Verdict lines, even equal
+verdict-in-fence	1	verdict-missing	-	-	a template pasted inside a fence is not data
+fence-open	1	fence-open	-	-	a fence left open at the end hides the rest
+verifier-missing	1	verifier-missing	-	-	no Verifier line
+verifier-invalid	1	verifier-invalid	-	-	a Verifier that is neither word
+commits-missing	1	commits-missing	-	-	no Base line
+hash-malformed	1	hash-malformed	-	-	a Code hash that is not sha256: and 64 hex
+no-gate-line	1	gate-not-recorded	-	-	no Gate line
+gate-exit-nonzero	1	gate-not-recorded	-	-	the recorded gate exit is 1
+test-missing	1	test-missing	-	-	a row whose Test is a dash
+criteria-extra	0	-	criteria-extra	-	a row for an id spec.md does not have is a warning
+finding-missing	1	criteria-not-holding,finding-missing	-	-	a no row that no finding names
+finding-open-blocker	1	finding-open	-	-	a blocker finding that is still open
+finding-open-minor	0	-	finding-open-minor	-	an open minor is a warning
+closed-word-not-hex	1	closed-unknown	-	-	a Closed word that is not even hex
+no-report	1	no-report	-	-	verification.md is absent
+no-spec	1	no-spec	-	-	spec.md is absent
+no-plan	1	no-plan	-	-	plan.md is absent
+no-tasks	1	no-tasks	-	-	tasks.md is absent
+tasks-open	1	tasks-open	-	-	a PASS over an unchecked task
+tasks-empty	1	tasks-empty	-	-	a tasks.md with no task line
+tasks-no-tests	0	-	tasks-no-tests	-	no task writes a test; a task that only runs the suite does not count
+markers-spec	1	markers	-	-	a clarification marker in spec.md
+markers-plan	1	markers	-	-	a lower-case marker in plan.md (case-insensitive)
+checklist-open	1	checklist-open	-	-	an open item in checklists/requirements.md
+checklist-review-open	0	-	checklist-review-open	-	a reviewer-owned checklist with an open item only warns
+no-requirements	1	no-requirements	-	-	spec.md names no FR-### requirement
+receipt-agrees	0	-	-	-	a receipt that agrees with the report is not a refusal
+receipt-command	1	receipt-disagrees	-	-	the receipt's command is not the report's Gate command
+receipt-hash	1	receipt-disagrees	-	-	the receipt's codeHash is not the report's Code hash
+receipt-not-pass	1	receipt-disagrees	-	-	the receipt does not say pass
+faults-missing-required	1	faults-missing	-	--require-faults	--require-faults and no Faults table
+tasks-fenced-example	0	-	-	-	a fenced example `- [ ] T001` must NOT count as an open task
+verdict-in-comment	1	verdict-missing	-	-	a verdict inside an HTML comment is not a verdict
+verdict-in-blockquote	1	verdict-missing	-	-	a quoted verdict line is not a verdict
+holds-capitalised	1	criteria-not-holding	-	-	Holds is read exactly: Yes is not yes
+evidence-url	1	evidence-missing	-	-	a URL with a colon and digits is not a path.ext:NN citation
+crlf-report	0	-	-	-	a CRLF report reads as the same report
+bom-report	0	-	-	-	a report with a byte order mark reads as the same report
+comment-open-report	1	fence-open	-	-	an unclosed comment in the report would hide an open blocker finding
+comment-open-report-fault	1	fence-open	-	-	an unclosed comment before a Killed=no fault row
+comment-open-spec	1	fence-open	-	-	spec.md leaves a comment open
+comment-open-plan	1	fence-open,markers	-	-	plan.md leaves a comment open (a marker inside a comment still counts: markers are read outside fences only)
+comment-open-tasks	1	fence-open	-	-	tasks.md leaves a comment open: the open task after it is hidden
+comment-open-checklist	1	fence-open	-	-	checklists/requirements.md leaves a comment open
+fence-open-plan	1	fence-open	-	-	plan.md leaves a fence open
+fence-open-tasks	1	fence-open	-	-	tasks.md leaves a fence open
+comment-with-code-span-pass	0	-	-	-	a comment opener inside a code span is text, not a comment
+task-in-closed-comment	0	-	hidden-open-row	-	a multi-line comment holding an unchecked task is not a task (the gate warns that a comment hides one)
+tasks-box-star	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence: * [ ] T005 A task
+tasks-box-plus	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence: + [ ] T005 A task
+tasks-box-two-spaces	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence: - [  ] T005 A task
+tasks-box-no-id	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence: - [ ] write more tests
+tasks-box-short-id	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence: - [ ] T05 A task
+tasks-box-numbered	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence: 1. [ ] T005 A task
+tasks-box-no-space	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence: - [ ]T005 A task
+tasks-box-quoted	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence: > - [ ] T005 A task
+tasks-box-empty-brackets	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence: - [] T005 A task
+tasks-box-indented-star	1	tasks-open	-	-	an unchecked-looking box the task grammar does not read is not silence:     * [ ] T005 A task
+tasks-checked-forms-pass	0	-	-	-	[x] and [X] boxes pass
+checklist-box-star	1	checklist-open	-	-	an unchecked-looking checklist item in another list form: * [ ] CHK003 Open
+checklist-box-plus	1	checklist-open	-	-	an unchecked-looking checklist item in another list form: + [ ] CHK003 Open
+checklist-box-numbered	1	checklist-open	-	-	an unchecked-looking checklist item in another list form: 1. [ ] CHK003 Open
+checklist-box-two-spaces	1	checklist-open	-	-	an unchecked-looking checklist item in another list form: - [  ] CHK003 Open
+checklist-box-quoted	1	checklist-open	-	-	an unchecked-looking checklist item in another list form: > - [ ] CHK003 Open
+duplicate-criteria-section	1	section-duplicate	-	-	a second ## Criteria whose row says no
+duplicate-findings-table	1	section-duplicate	finding-open-minor	-	two tables in one Findings section, the second with an open blocker
+duplicate-faults-section	1	section-duplicate	-	-	two Faults sections, the second with a surviving fault
+report-other-feature	1	feature-mismatch	-	-	a report copied from another feature: its title names another one
+report-no-title	1	feature-mismatch	-	-	a report with no title naming the feature
+test-placeholder-none	1	test-missing	-	-	a Test cell that is only the placeholder 'none'
+test-placeholder-na	1	test-missing	-	-	a Test cell that is only the placeholder 'N/A'
+test-placeholder-tbd	1	test-missing	-	-	a Test cell that is only the placeholder 'TBD'
+test-placeholder-todo	1	test-missing	-	-	a Test cell that is only the placeholder 'todo'
+test-placeholder-emdash	1	test-missing	-	-	a Test cell that is only the placeholder '—'
+test-placeholder-manual	1	test-missing	-	-	a Test cell that is only the placeholder 'manual'
+test-placeholder-x	1	test-missing	-	-	a Test cell that is only the placeholder 'x'
+test-placeholder-question	1	test-missing	-	-	a Test cell that is only the placeholder '?'
+closed-hex-with-suffix	1	closed-unknown	-	-	a Closed value that starts like hex and goes on: not a commit name
+cell-escaped-pipe	0	-	finding-open-minor	-	an escaped pipe inside a cell stays in its cell
+gate-trailing-note	0	-	-	-	a note after the recorded exit code
+gate-huge-exit	1	gate-not-recorded	-	-	a 5000-digit exit is a refusal, never a traceback
+evidence-huge-line	1	evidence-missing	-	-	a 5000-digit line number is no citation, never a traceback
+markers-two-spaces	1	markers	-	-	[NEEDS  CLARIFICATION with two spaces is still a marker
+exploit-tasks-backtick	1	tasks-open	-	-	a fence marker inside an HTML comment is inert: the open task between two such comments is real (backtick)
+exploit-tasks-tilde	1	tasks-open	-	-	a fence marker inside an HTML comment is inert: the open task between two such comments is real (tilde)
+exploit-report-findings	1	finding-open	-	-	the same trick cannot hide an open blocker finding in the report
+exploit-spec-tilde	1	markers	-	-	the same trick cannot hide a clarification marker in spec.md
+exploit-plan-backtick	1	markers	-	-	the same trick cannot hide a clarification marker in plan.md
+exploit-requirements-tilde	1	checklist-open	-	-	the same trick cannot hide an open item in checklists/requirements.md
+exploit-review-checklist	0	-	checklist-review-open	-	the same trick cannot hide an open item in a reviewer-owned checklist
+exploit-tasks-crlf	1	tasks-open	-	-	the exploit with CRLF line ends
+comment-opener-inside-a-fence	1	tasks-open	-	-	a comment opener inside a fence is text: the task after the fence is real
+comment-reopened	1	tasks-open	-	-	comments do not nest and a fence marker in a later comment is inert
+tasks-box-x-space	1	tasks-open	-	-	[x ] is not [x]
+tasks-box-dash	1	tasks-open	-	-	[-] is not done
+tasks-box-tilde	1	tasks-open	-	-	[~] is not done
+tasks-box-no-space-after	1	tasks-open	-	-	[X] glued to the id is not the checked form
+tasks-box-fullwidth	1	tasks-open	-	-	a full-width bracket box is open
+tasks-box-li	1	tasks-open	-	-	an <li> with a box is a list item
+tasks-box-li-input	1	tasks-open	-	-	an unchecked checkbox is open
+tasks-bare-box-is-not-a-task	0	-	-	-	CHOSEN: a bare [ ] with no list marker renders as text, so it is not a task
+tasks-checked-input-is-done	0	-	-	-	a checked checkbox and the other list markers with [x] are done
+checklist-box-dash	1	checklist-open	-	-	[-] in a checklist is open
+hidden-open-row-checklist	0	-	hidden-open-row	-	a closed comment hiding an open item is a warning, not a refusal
+hidden-open-row-findings	0	-	hidden-open-row	-	a closed comment hiding a Findings row is a warning, not a refusal
+receipt-feature-other	1	receipt-disagrees	-	-	the receipt is for another feature
+receipt-schema-99	1	receipt-disagrees	-	-	the receipt's schema is not 1
+receipt-exit-7	1	receipt-disagrees	-	-	the receipt's exit is not 0
+receipt-extra-key	1	receipt-disagrees	-	-	a key the kernel's receipt does not have
+receipt-three-keys	1	receipt-disagrees	-	-	a receipt of only gate, command and codeHash (all public in the report) is a forgery
+receipt-duplicate-keys	1	receipt-disagrees	-	-	a key given twice
+fence-indent4-hides-nothing	1	tasks-open	-	-	a fence opener indented four spaces is indented code, not a fence: the open task after it counts
+fence-tab-hides-nothing	1	tasks-open	-	-	a tab before a fence marker is not a fence: the open task counts
+fence-nbsp-hides-nothing	1	tasks-open	-	-	a no-break space before a fence marker is not a fence
+fence-u3000-hides-nothing	1	tasks-open	-	-	an ideographic space before a fence marker is not a fence
+comment-start-indented-is-text	1	tasks-open	-	-	a comment start in indented code is text: no false fence-open, the open task counts
+tasks-no-box	1	tasks-open	-	-	a task id with no box at all is an open task, not silence: - T005 pending
+tasks-box-in-bold	1	tasks-open	-	-	a box inside emphasis is still an unchecked box: - **[ ] T005** A task
+tasks-box-after-id	1	tasks-open	-	-	a box after the id is an unchecked box: - T005 [ ] A task
+tasks-table-row	1	tasks-open	-	-	a table row that begins with a task id and carries an unchecked box is an open task
+tasks-lone-cr	1	tasks-open	-	-	a lone CR ends a line: the open task after it is real
+tasks-mention-in-prose	0	-	-	-	a task id mentioned in prose is not a task line
+tasks-box-in-code-span	0	-	-	-	a box inside a code span is text
+checklist-box-word	1	checklist-open	-	-	a box form that is neither done nor open-looking is open: - [no]
+checklist-box-symbol	1	checklist-open	-	-	a one-character box that is not a mark of the grammar is open: - [✗]
+checklist-lone-cr	1	checklist-open	-	-	a lone CR ends a line in a checklist: the open item after it is real
+checklist-box-after-id	1	checklist-open	-	-	a box after the id of a checklist item is an unchecked box
+symlink-spec	1	symlink-refused	-	-	a link among the files the gate reads is refused by name; nothing is read through it
+symlink-report	1	symlink-refused	-	-	the same for the report
+tasks-box-blank-colon	1	tasks-open	-	-	a BLANK box followed by a colon is a box, not a reference: - [ ]: T005 A task
+tasks-box-blank-paren	1	tasks-open	-	-	a BLANK box followed by a parenthesis is a box, not a link: - [ ](u) T005 A task
+tasks-box-blank-ref	1	tasks-open	-	-	a BLANK box followed by a bracket is a box, not a reference: - [ ][r] T005 A task
+tasks-id-underscored	1	tasks-open	-	-	an id wrapped in underscore emphasis starts a task: - __T005__ pending
+tasks-id-link	1	tasks-open	-	-	an id inside a link text starts a task: - [T005](u) pending
+tasks-id-link-mark	1	tasks-open	-	-	an id inside a link text and a mark box is not done: - [T005](u) [~] A task
+tasks-id-bold-box	1	tasks-open	-	-	a mark box wrapped in emphasis before the id is not done: - **[-] T005** skipped
+tasks-id-paren	1	tasks-open	-	-	an id in parentheses starts a task: - (T005)
+tasks-table-id-second-cell	1	tasks-open	-	-	a table row with the id in the second cell and an open box is an open task
+tasks-comment-opened-on-done-line	1	tasks-open	hidden-open-row	-	a task line that opens a comment its own line does not close is not done: the open task below it is hidden
+checklist-comment-opened-on-done-item	1	checklist-open	hidden-open-row	-	a checklist item that opens a comment its own line does not close is open: the open item below it is hidden
+fault-survived-minor-no-finding	1	fault-survived	-	--survivors minor	a survivor no finding names has no severity: the lever does not turn it into a note
+fault-survived-minor-unrelated-finding	1	fault-survived	finding-open-minor	--survivors minor	a minor finding about something else does not cover the survivor
+fault-survived-minor-a-major-names-it	1	fault-survived	-	--survivors minor	only a MINOR finding turns a survivor into a note: a major that names it is not the lever's
+fault-survived-minor-cited-location	0	-	fault-survived,finding-open-minor	--survivors minor	a minor finding may name the survivor by its first evidence location instead of quoting it
+verifier-word-then-suffix	1	verifier-invalid	-	-	`independent-not-really`: the word must be the whole value, not a prefix of it
+verifier-with-remark	0	-	-	-	the word, then a remark in parentheses, is the documented form
+gate-exit-leading-zero	1	gate-not-recorded	-	-	`exit 00` is not the exit 0 the verifier writes
+gate-note-but-failed	1	gate-not-recorded	-	-	a remark that is prose after the exit is not a note: the only text allowed after it is a parenthesis that opens with a digit
+gate-note-counts-a-failure	1	gate-not-recorded	-	-	exit 0 beside a counted failure contradicts itself
+gate-note-timing	0	-	-	-	a count and a time in the parenthesis is the documented note
+test-cell-manual-test	1	test-missing	-	-	a Test cell that opens with `manual` and goes on is the placeholder `manual`
+test-cell-todo-colon	1	test-missing	-	-	`TODO: write it` opens with the placeholder `todo`
+test-cell-path-named-manual	0	-	-	-	a path whose first directory is `manual` is a path, not a placeholder
+requirement-unreadable-bare-id	1	requirement-unreadable	criteria-extra	-	`- FR-002:` is not the `- **FR-002**` form: refused, never skipped (the FR-002 row would be an extra one)
+requirement-unreadable-colon-in-bold	1	requirement-unreadable	criteria-extra	-	the colon inside the bold is not the form either
+requirement-unreadable-numbered	1	requirement-unreadable	criteria-extra	-	a numbered item is a list item the gate does not read as a requirement
+requirement-unreadable-short-id	1	requirement-unreadable	criteria-extra	-	an id of two digits is not an id of the form
+requirement-not-a-list-item	0	-	-	-	a heading and a paragraph that mention an id (they do not begin with one) are not refused
+requirement-unreadable-heading	1	requirement-unreadable	criteria-extra	-	a heading that begins with an FR id is a declaration the gate does not read: refused, never skipped
+requirement-unreadable-table-row	1	requirement-unreadable	criteria-extra	-	a table row that begins with an FR id is refused the same way
+requirement-unreadable-nb-hyphen	1	requirement-unreadable	criteria-extra	-	a non-breaking hyphen in the id is not the form: refused like the plain-hyphen shapes

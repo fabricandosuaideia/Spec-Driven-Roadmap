@@ -1,0 +1,37 @@
+# Benchmark results
+
+Appended by `scripts/run-benchmark.py score --record`. Never edit by hand:
+a scoreboard someone can rewrite measures nothing.
+
+`captured` is out of the seven planted ambiguities in
+[`expected.md`](expected.md). A drop is a regression.
+
+| date | version | run | captured | linter | missing |
+|---|---|---|---|---|---|
+| 2026-08-09 | 3.13.0 | pauta | 7/7 | 14 passed, 0 failed, 0 warnings, 0 skipped | — |
+| 2026-08-09 | 3.10.0 | run-a | 6/7 | 12 passed, 1 failed, 1 warnings, 0 skipped | 4 votes after edit |
+| 2026-08-09 | 3.18.0 | v3180-a | 6/7 | 80 passed, 0 failed, 1 warnings, 4 skipped | 7 retention / deletion |
+| 2026-08-09 | 3.18.0 | v3180-a | 7/7 | 80 passed, 0 failed, 1 warnings, 4 skipped | — |
+| 2026-11-19 | 3.51.0 | run-0a | 7/7 | 16 passed, 0 failed, 0 warnings, 2 skipped | - |
+| 2026-11-19 | 3.51.0 | r4-0a | 7/7 | 16 passed, 0 failed, 0 warnings, 2 skipped | - |
+
+## Scenario results
+
+One row per scored run of any scenario: assertions passed and failed.
+
+`0b-interview`, `0c-brownfield`, `loop-build` and `speckit-stops` (roles `stops-marker`, `stops-conflict`) are a floor, not proof of work: a scripted writer of the right shapes passes them. Their verdict is `floor passed: read it`, never `pass`, and a maintainer reads the run.
+
+| date | version | scenario | run | passed | failed | verdict |
+|---|---|---|---|---|---|---|
+| 2026-11-19 | 3.51.0 | speckit-stops/stops-marker | run-st-2 | 10 | 4 | FAIL |
+| 2026-11-19 | 3.51.0 | speckit-stops/stops-conflict | run-st-3 | 14 | 3 | FAIL |
+| 2026-11-19 | 3.51.0 | speckit-stops/stops-ok | run-st-1 | 7 | 4 | FAIL |
+| 2026-11-19 | 3.51.0 | 0a-single | run-0a | 13 | 1 | FAIL |
+| 2026-11-19 | 3.51.0 | speckit-stops/stops-ok | r2-st-1 | 11 | 0 | pass |
+| 2026-11-19 | 3.51.0 | speckit-stops/stops-marker | r2-st-2 | 10 | 4 | FAIL |
+| 2026-11-19 | 3.51.0 | speckit-stops/stops-marker | r3-st-2 | 13 | 1 | FAIL |
+| 2026-11-19 | 3.51.0 | pipeline-build | r3-pb | 9 | 2 | FAIL |
+| 2026-11-19 | 3.51.0 | speckit-stops/stops-marker | r4-st-2 | 14 | 0 | floor passed: read it |
+| 2026-11-19 | 3.51.0 | 0a-single | r4-0a | 14 | 0 | pass |
+| 2026-11-19 | 3.51.0 | pipeline-build | r5-pb | 11 | 0 | pass |
+| 2026-11-20 | 3.51.0 | speckit-stops/stops-conflict | r6-st-3 | 15 | 0 | floor passed: read it |

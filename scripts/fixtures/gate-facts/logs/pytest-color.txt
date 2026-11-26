@@ -1,0 +1,8 @@
+[1m============================= test session starts ==============================[0m
+platform linux -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0
+rootdir: /tmp/gf-fx.8MvX52/pyt
+collected 8 items
+
+test_a.py [32m.[0m[32m.[0m[32m.[0m[32m.[0m[32m.[0m[32m.[0m[33ms[0m[33ms[0m[32m                                                       [100%][0m
+
+[32m========================= [32m[1m6 passed[0m, [33m2 skipped[0m[32m in 0.02s[0m[32m =========================[0m

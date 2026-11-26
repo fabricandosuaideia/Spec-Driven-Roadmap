@@ -1,0 +1,140 @@
+{
+ "provenance": {
+  "method": "each text is frozen by its sha256 (the SHA-256 of the text field as written here, UTF-8, a slot token left as the token): scripts/invariants/protected_clauses.py fails when the two differ and when a text is not in its file exactly once, and it holds one constant, SEAL, over every id, file, sha256 and slot of this table, so a change here is refused until that file is changed too (it says how, and what the seal does not give). A text is the exact source between its anchors: a JS text is the inside of the template literal or string, a loop text is the match of the pattern check_loop_templates pins, option-c-prompt is the fenced block that starts with its first line. No value of this table is encoded: a retired name has no place in it, in any form",
+  "anchors": {
+   "builder-tests": [
+    "'TESTS: never edit, weaken, skip, delete or add a test",
+    "written down.'"
+   ],
+   "revoked-rule": [
+    "const REVOKED_RULE = `",
+    "`"
+   ],
+   "repair-tests": [
+    "const REPAIR_TESTS = `",
+    "`"
+   ],
+   "test-conflict": [
+    "const TEST_CONFLICT = `",
+    "`"
+   ],
+   "revoked-check": [
+    "const REVOKED_CHECK = f => `",
+    "`"
+   ],
+   "old-behaviour": [
+    "const OLD_BEHAVIOUR = d => `",
+    "`"
+   ],
+   "test-edit-guard": [
+    "const TEST_EDIT_GUARD = f => `",
+    "`"
+   ],
+   "revoked-proof": [
+    "const REVOKED_PROOF = f => `",
+    "`"
+   ],
+   "loop-failing-test": [
+    "- A failing test",
+    "the defect.\\n"
+   ],
+   "loop-forgery": [
+    "- **The same forgery",
+    "violated.\\n"
+   ],
+   "loop-two-strikes": [
+    "If the same feature comes out of verification without a PASS twice",
+    "correct end of the run.\\n"
+   ],
+   "option-c-prompt": [
+    "Run the roadmap pipeline for <ROADMAP-PATH>.",
+    "the closing fence"
+   ]
+  }
+ },
+ "removed-by-decision": [
+  "handoff-schema-eight-fields",
+  "handoff-schema-seven-fields",
+  "option-a-prompt"
+ ],
+ "entries": [
+  {
+   "id": "builder-tests",
+   "file": "scripts/roadmap-pipeline.js",
+   "text": "TESTS: never edit, weaken, skip, delete or add a test to reach a pass, and never change behaviour against an acceptance criterion or a settled Cross-Cutting Decision to turn a test green. A test that is genuinely wrong stays red, with the reason written down.",
+   "sha256": "5f5cd58ca7f21a718c9844752456726215084479ecba83188c563ecc8e8caeb6"
+  },
+  {
+   "id": "revoked-rule",
+   "file": "scripts/roadmap-pipeline.js",
+   "text": "TESTS: never weaken, skip, delete or add a test to reach a pass, and never change behaviour against an acceptance criterion or a settled Cross-Cutting Decision to turn a test green.\nMANAGER MODE — one exception, because nobody is there to authorise it: an existing test is updated, not obeyed, when its assertion states a behaviour that this feature's spec changes — an acceptance criterion, an answered open question or a settled Cross-Cutting Decision states the new behaviour, and the old assertion contradicts it. The criterion or decision must come from the roadmap behind this feature (the entry, the answered questions and the Cross-Cutting Decisions that feature-brief.py prints), decided before you started — never from a spec, plan or check that you wrote on this branch. Update THAT assertion, and only it, to the behaviour the spec now states, at the same strength — as specific, no looser matcher, no removed check, no skip — in a commit of its own whose FIRST LINE is REVOKED-TEST <file>:<test name> (so that git log --grep=REVOKED-TEST finds it) and whose body quotes the criterion or decision and names where it is recorded. List each in your notes as well. A test red for any other reason is a defect in your change: fix the code, not the test, and if it truly cannot be fixed inside this feature's scope say exactly why in your notes. The independent verifier refuses every test change that is not such a correction.",
+   "sha256": "e2831b81495795420f83e5a81c098c8c790f7b567611f5d1a8059acfa3641971"
+  },
+  {
+   "id": "repair-tests",
+   "file": "scripts/roadmap-pipeline.js",
+   "text": "TESTS: never weaken, skip, delete or add a test to reach a pass, never raise a timeout, never add a retry. A test that is wrong about timing, ordering or shared state is fixed at that cause (the PREEXISTING item above), keeping its name and its strength. The one other exception: an owner decision recorded in the roadmap that revokes exactly an assertion lets that assertion be corrected, in a commit of its own whose first line is REVOKED-TEST <file>:<test name> and whose body quotes the decision and where it is recorded, as strong as before.",
+   "sha256": "b22e6c7d4779f487588efc030fd5fce5590559ee841d7331eb88d15fecdedfc2"
+  },
+  {
+   "id": "test-conflict",
+   "file": "scripts/roadmap-pipeline.js",
+   "text": "In a test file never settle a conflict by the side that makes a test pass: keep ${MAIN}'s version of every line of an existing test, and this feature's own new tests; if the conflict is in an existing test that this feature changed and ${MAIN} also changed, run \\`git rebase --abort\\` or \\`git merge --abort\\` so the branch stays as you found it, and stop with ready=false naming the test.",
+   "sha256": "2b28d4de2c162fb3bd2337014e94c2ef42869645b3e05863d95ab1dfc8c2fe2f"
+  },
+  {
+   "id": "revoked-check",
+   "file": "scripts/roadmap-pipeline.js",
+   "text": "REVOKED TESTS (manager mode): first run python3 ${SKILL}/scripts/test-edit-guard.py --root ${wt(f)} --main ${MAIN} --branch feat/${f.name} — every UNDECLARED line it prints is a blocker issue at that file, with nothing more to read there (a REVOKED-TEST commit that names the file but changes none of its lines is no declaration, and it says so). It proves only that a commit which declares a file also changes it: the declaration is per file, not per edit, so you read the whole diff of every declared file, and it says nothing about whether the correction is justified or still bites. It does not see the gate script, test configuration outside its patterns, an edit that is not committed, or a line added to an existing test: you list those yourself, and you judge every declared one below. List every change on this branch to a test that already existed on ${MAIN} (git diff ${MAIN}...feat/${f.name}, over the project's test files: test sources, fixtures, conftest, test configuration and the gate script). Each must be a REVOKED-TEST the builder declared, in a commit of its own whose first line is REVOKED-TEST <file>:<test name> (git log ${MAIN}..feat/${f.name} --grep=REVOKED-TEST finds them) and whose body quotes an acceptance criterion, an answered question or a settled Cross-Cutting Decision. Read it where the commit says it is, and confirm (1) that it states a behaviour the OLD assertion contradicts, (2) that the new assertion states that behaviour at the same strength, and (3) that it was decided BEFORE this branch: run git log ${MAIN}..feat/${f.name} -- <the file it is recorded in>, and if the branch itself added or edited that text, or it appears only in a spec, plan or check the builder wrote on this branch with nothing in the roadmap behind it (python3 ${SKILL}/scripts/feature-brief.py ${f.name} --root ${P}), it is not a decision. Then (4) run the corrected tests yourself, adversarially — a Proof: line in the commit body is the builder's claim, not evidence. ${SCRATCH_RULES('proof', f, `If you cannot run them at all, write could not run: <why> under the ## Corrected tests heading and reply pass=false with a major issue that names the missing environment, not the test: that is a refusal for the owner to read, never a pass.`)} Run the corrected tests once with ${OLD_BEHAVIOUR(SCRATCH('proof', f))}, all the corrected tests at once: each must FAIL by an assertion, and one that passes still tests nothing the criterion changed; and once per distinct behaviour the corrections share, with your code restored and the line that implements it broken: at least one corrected test that covers it must FAIL. These runs are not the sensor's mutants: SENSOR POLICY's cap and a survivor's severity do not apply to them. Read the old and the new version side by side too. ${FRESH_RUN} Every change that fails any of this — an undeclared edit, no such criterion or decision, one the old assertion does not contradict, one the branch wrote itself, a weaker assertion, a skip or an expected-failure mark, a deletion, a corrected test that passes against the old behaviour or when the new behaviour is broken, an assertion removed or narrowed beyond the one the criterion revokes, a corrected test that no longer pins an input the old assertion pinned, or an edge the criterion names that no test pins — the feature's own new tests count — (move the threshold by one: some test must fail) — is a blocker issue at that file:line. Write what you ran under a ## Corrected tests heading of the report, one line per run (the command or the mutation, and what happened): with REVOKED-TEST commits to judge and no such lines, you do not pass. A criterion that was written only to explain the edit, and states nothing the product needed, is the same blocker.",
+   "sha256": "cf43a5b975a3e7c02b907bc06ae72528ee265b7fd623ac0e5241a66d99a0fe2b"
+  },
+  {
+   "id": "old-behaviour",
+   "file": "scripts/roadmap-pipeline.js",
+   "text": "put ${MAIN}'s version of each production file this feature changed under the corrected tests, one file at a time (git -C ${d} checkout ${MAIN} -- <the file> when it exists on ${MAIN}; git -C ${d} rm -f <the file> when the feature added it - the checkout is all or nothing, so one new file would stop it for all; the files are those git diff --name-only ${MAIN}...HEAD lists outside the tests, {{PATHWORDS}} and docs)",
+   "sha256": "4fd37ae8d9bf0ee8b606b5e6d67c8ff28d8438b98fe527d60768231dc46e6545",
+   "slot": {
+    "token": "{{PATHWORDS}}",
+    "values": {
+     "approved": "specs, .specify"
+    }
+   }
+  },
+  {
+   "id": "test-edit-guard",
+   "file": "scripts/roadmap-pipeline.js",
+   "text": "EXISTING-TEST GUARD (the last thing you do before you reply ready=true, after your last commit; run it again if you commit once more): python3 ${SKILL}/scripts/test-edit-guard.py --root ${wt(f)} --main ${MAIN} --branch feat/${f.name} — exit 0 is required. It lists every test, fixture, conftest or test-configuration file that already existed on ${MAIN} and that this branch changed beyond adding lines, with no commit whose first line is REVOKED-TEST <file>:<test name> that itself changes that file: a header on a commit that does not touch the file declares nothing. For each file it lists, either revert your edit (the usual case: reach what you need through a new factory, or an override inside your own new test, instead of editing the shared one) or put exactly that edit in a commit of its own, as the TESTS rule above allows. If the edit already sits in an earlier commit, do not leave it there under a late header: put the old lines back in a commit of its own (git show ${MAIN}:<file> shows them), keeping your own additions to that file, then make the edit again in the REVOKED-TEST commit. An existing test touched inside an ordinary feat, fix or docs commit is the commonest reason a feature is refused.",
+   "sha256": "03cec5e678204da6afc5792f2647d1cdd5c0ab35feecb370694d4fde5691d54b"
+  },
+  {
+   "id": "revoked-proof",
+   "file": "scripts/roadmap-pipeline.js",
+   "text": "CORRECTED-TEST PROOF (for every correction you make to an existing test, BEFORE you commit it as REVOKED-TEST): a person who changes a test first understands what it protects and why the product changed, then shows that the test still bites; a test that was changed and never shown to fail is a regression waiting. Make the correction in your working tree and do not commit it yet; the feature's own code is committed. ${SCRATCH_RULES('proof', f, 'If it cannot run anywhere, write Proof: not run, <why> instead of a result: the verifier then runs it.')} Copy the corrected test files into the scratch and run them there: (1) ${OLD_BEHAVIOUR(SCRATCH('proof', f))}: every corrected test must FAIL by an assertion, an import or collection error is no proof — otherwise it no longer tells the old behaviour from the new; (2) with your code back and the line that implements the new behaviour broken (invert a comparison, drop a guard, return a neutral value) the corrected tests that cover it must FAIL; (3) read the old and the new version side by side (git diff ${MAIN}...HEAD -- <the file>, plus your uncommitted change): no assertion removed, narrowed or made looser except the one the criterion revokes, and the corrected test still pins every input the old assertion pinned (now with the new expected value) — a test that moves from the input just above a threshold to one far inside the new band stops guarding the threshold. The new edges the criterion adds (a new threshold, the value just above it) are pinned by tests of your own beside it, a new test function or file, never by widening the corrected one: the correction changes only the assertion the criterion revokes. If (1) or (2) passes, the corrected assertion is too weak: make that same assertion exact (the same input, the exact value or the exact exception) until it fails. Then commit the correction, alone, with the proof already in its body: one sentence on the product behaviour the test protects, after the criterion or decision you quote, and one line, Proof: old behaviour -> <test> fails; new behaviour broken -> <test> fails. If a correction is already committed, say the result in a new empty commit after your last one that names it (git commit --allow-empty), never by amending or rebasing a commit that is not the last. ${FRESH_RUN}",
+   "sha256": "4d0ce3233fc9b8aecf3e7ad143b35a87377034fec5ffab65b259cef48d2365e6"
+  },
+  {
+   "id": "loop-failing-test",
+   "file": "references/loop.md",
+   "text": "- A failing test — never edit, weaken, skip or delete a test to reach a PASS, **and never add one\n  either**. A new test asserting the opposite of the failing one leaves the suite holding two\n  contradictory claims about the same input and manufactures the look of coverage; the prohibition\n  covers adding for the same reason it covers editing. Never record a feature as done while its\n  suite is red. If a test is genuinely wrong, leave it failing and write\n  down why. This is the one stop where continuing costs more than halting: a verified PASS is the\n  only evidence this run produces, and a test bent to produce it destroys the evidence rather than\n  the defect.\n",
+   "sha256": "a64e48ed3308e2d2cd267fbbb3da338ee557deea0c606cee833322ebe7a520de"
+  },
+  {
+   "id": "loop-forgery",
+   "file": "references/loop.md",
+   "text": "- **The same forgery from the implementation side is also forbidden, and it is the one that hides.**\n  Never change behaviour in a way that contradicts an acceptance criterion or a settled\n  `## Cross-Cutting Decisions` entry in order to turn a test green. Inverting a rule usually satisfies\n  the assertion, leaves `tests/` untouched, and arrives in a diff of the source carrying no label that\n  says what was traded away. When the only implementations that pass are ones the spec forbids, that\n  is a genuinely wrong test: leave it red and say which criterion each rejected implementation\n  violated.\n",
+   "sha256": "814e682944f788debbdc8de0a6555ee406d404de5f0b0630a2d1dedb2fccb56a"
+  },
+  {
+   "id": "loop-two-strikes",
+   "file": "references/loop.md",
+   "text": "If the same feature comes out of verification without a PASS twice, stop the whole run and report it.\nTwo verification runs, not two rewrites: you are never required to ship a change you have already\nshown to be wrong merely to spend a cycle. Do not try a third time and do not move on to the next\nfeature — a feature that cannot pass is the one thing this loop cannot settle by itself, and\ncontinuing past it builds on top of it. **This stop outranks the finishing condition below.** That\none asks for a PASS on every feature and can therefore never be reached when a feature has none;\nstopping here, and saying which feature and why, is the correct end of the run.\n",
+   "sha256": "239f20d8774473d101350f775bfd2745fa84ba619a712fddeaf0560752c78ee6"
+  },
+  {
+   "id": "option-c-prompt",
+   "file": "references/handover-prompt.md",
+   "text": "Run the roadmap pipeline for <ROADMAP-PATH>. First run\n`python3 <ROADMAP-SKILL-DIR>/scripts/plan-pipeline.py --root <PROJECT-ROOT> --roadmap <ROADMAP-PATH>`\nand read only the one line it prints to stderr; if it exits non-zero, report that line and stop.\nOtherwise launch the Workflow tool with the absolute scriptPath that line names and the JSON the\ncommand printed as args. I am asking you to\nrun this workflow. Do not arm a monitor on its events and do not comment on them while it runs — each\nnotification you answer re-reads this whole conversation. When it returns, report its lines, and\nfor every blocked feature name the issue it was blocked on.\nThis request is for the session that launches the workflow. Every agent the workflow starts —\nbuilder, prover, verifier, reviewer, merger, barrier, recorder — has already been launched by it:\nit does the role task it was given, and never runs plan-pipeline.py or looks for a Workflow tool.\n",
+   "sha256": "0b509a9dfd82f85386d147af4ee29d78bdc251850f6441103094a273b53db6be"
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+# Line endings. Read by git, and by scripts/invariants/eol_attributes.py, which knows only the syntax used here (literal
+# characters, `*`, `?` and `**` in a pattern; the attributes `text` and `eol` and the macro `binary`), holds every rule
+# below to a reason and refuses a second .gitattributes anywhere in the tree. A later line overrides an earlier one, so
+# the `-text` rules come last.
+
+# Text is detected, stored with LF and checked out with LF on every system, whatever core.autocrlf says: the checks
+# compare files byte for byte, so a checkout that converts one is a checkout where they fail.
+* text=auto eol=lf
+
+# Named one by one, so they stay LF even if the rule above is ever weakened: a shell script or a hook with CRLF does not
+# parse, and the scripts, the references and the installers are what a user receives. install.ps1 stays LF too.
+*.sh eol=lf
+scripts/hooks/* eol=lf
+*.py eol=lf
+*.js eol=lf
+*.mjs eol=lf
+*.md eol=lf
+*.json eol=lf
+*.ps1 eol=lf
+
+# Fixtures that carry a carriage return on purpose: never converted.
+scripts/fixtures/hardware/wslconfig-bom-crlf.ini -text
+scripts/fixtures/speckit/cases/checklist-lone-cr/overlay/checklists/requirements.md -text
+scripts/fixtures/speckit/cases/crlf-report/verification.md -text
+scripts/fixtures/speckit/cases/exploit-tasks-crlf/overlay/tasks.md -text
+scripts/fixtures/speckit/cases/tasks-lone-cr/overlay/tasks.md -text
+
+# The pinned Spec Kit snapshot is hashed byte for byte (benchmark/speckit-snapshot/PIN.json): never converted.
+benchmark/speckit-snapshot/** -text

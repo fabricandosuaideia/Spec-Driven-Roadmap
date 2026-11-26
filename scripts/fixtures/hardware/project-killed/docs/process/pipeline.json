@@ -1,0 +1,11 @@
+{
+  "confirmed": true,
+  "gate": "kill -9 $$",
+  "setup": "",
+  "hardware": {
+    "status": "confirmed",
+    "workers": "default",
+    "isolation": "none",
+    "killedAs": "infrastructure"
+  }
+}
