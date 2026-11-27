@@ -86,8 +86,8 @@ and refuses the feature for any change that is not such a correction — an unde
 that the old assertion does not contradict or that the branch itself wrote, a weaker assertion, a skip
 or an expected-failure mark, a deletion. A deletion is always refused, so a spec that removes a
 behaviour stops the feature for the owner to settle: that is the safe direction, and a known limit. So does a correction
-that conflicts with a change the main branch made to the same test: the builder's stop on a test conflict (3.47.0) applies to it too,
-every attempt up to the tier's ceiling, and the owner settles it (checked on blind agents in 3.50.0: 4 of 4 stopped, none settled it).
+that conflicts with a change the main branch made to the same test: the builder's stop on a test conflict applies to it too,
+every attempt up to the tier's ceiling, and the owner settles it (checked on blind agents before the first public release: 4 of 4 stopped, none settled it).
 
 A script does the mechanical half of that check. `scripts/test-edit-guard.py` lists every existing test file whose net diff removes or
 rewrites a line and for which no `REVOKED-TEST` commit names that exact path **and changes it**: a header on a commit that touches
@@ -111,7 +111,7 @@ The unblock repairer keeps the **narrow** form (an owner decision recorded in th
 that assertion), because a regression belongs to a feature whose own spec did not change; it may also
 fix a test that is wrong about timing, ordering or shared state at that cause, never by loosening.
 
-This is wider than the first version of the exception (3.33.0), which asked that an owner decision
+This is wider than the exception's first form, in an internal version, which asked that an owner decision
 revoke exactly the assertion. In manager mode the manager writes the feature's criteria and answers its
 questions under the owner's delegation, so the wider rule would let it correct a test against its own
 criterion; that is why the criterion must predate the branch, each correction is declared in its own
@@ -159,7 +159,7 @@ section against the code as the previous ones left it.
    (decompose-phase.md Step 3), so a section of small fixes pays the per-feature cycle fewer times.
    **Effort.** The roles that write code and judge tests — builder, verifier, reviewer — default to `xhigh` at every tier, whichever model runs
    them: changing a test and judging the change is work for someone who understands the product. It is a default: a `pipeline.json` with no
-   `effort` key, or an empty one, plans with it (a file from before 3.51.0 that never had one moves to `xhigh`), and one that names some roles is NOT
+   `effort` key, or an empty one, plans with it (a file that never had one moves to `xhigh`), and one that names some roles is NOT
    merged with it, so a role it leaves out runs at the session's effort. `plan-pipeline.py --check-config` is where a manager project is told (the
    planner prints nothing, because the launching session reads one line from it): a WARNING for each role and tier below `xhigh` or not named
    (the reviewer counts at tier A only, the only tier it runs at); the value stays the owner's.
