@@ -4,7 +4,12 @@
 scripts/bump-version.sh `release_gate` once ran every --selftest but never the kernel's full replay, the pipeline's planted defects or
 the protected clauses, while CLAUDE.md called check-kernel.py a "Release gate". This reads the function's code (comments removed): each of
 the commands (the kernel's replay, plants.py, the protected clauses, the isolation cases and the scrub's own selftest) is a line that ends `|| ok=1`, the kernel's is `python3 -B -I`, a missing checker or python3 is `return 1` (a
-release is never audited by nothing), and the warning for a missing node says the release is NOT fully audited.
+release is never audited by nothing), and the warnings for a missing node and a missing PowerShell each say the release is NOT fully audited.
+
+Every key of scripts/fixtures/pipeline/required-cases.json is owed by the gate: it must be a whole argument of a gate line
+`python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" <key> [<key> ...] || ok=1`, written in that anchored form (so no line that
+reads a captured output with `--output-file` counts), and a key added to the table later fails this check until the gate runs it (a key
+nothing runs is a checker with no caller). A table that cannot be read, or holds no key, fails it too.
 """
 
 import json
@@ -13,6 +18,11 @@ import re
 
 COPY = ("scripts",)
 
+REQUIRE = 'python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py"'   # how a gate line starts a keyed suite
+# The argument lists of the keyed gate lines added when every suite with a key went through require_cases.py: one STEPS row each, and three plants
+# each (dropped, behind an echo, ending `|| true`). `installers installers-powershell` and `installers` are the two branches of the PowerShell test.
+KEYED = ("conversion-guards", "hook-guards", "plan-pipeline", "status-block", "write-agents", "check-roadmap", "config-guard", "record-barrier",
+         "check-pipeline", "installers installers-powershell", "installers")
 STEPS = (("check-kernel.py", r"python3 -B -I \"\$REPO_ROOT/scripts/check-kernel\.py\""),
          ("plants.py", r"python3 -B \"\$REPO_ROOT/scripts/fixtures/pipeline/plants\.py\""),
          ("protected_clauses.py", r"python3 -B \"\$REPO_ROOT/scripts/invariants/protected_clauses\.py\" .*--final"),
@@ -20,9 +30,10 @@ STEPS = (("check-kernel.py", r"python3 -B -I \"\$REPO_ROOT/scripts/check-kernel\
          ("require_cases.py git-isolation-root", r"^\s*python3 -B \"\$REPO_ROOT/scripts/fixtures/pipeline/require_cases\.py\" git-isolation-root \|\| ok=1$"),
          ("scrub.py --selftest", r"^\s*python3 -B \"\$REPO_ROOT/scripts/invariants/scrub\.py\" --selftest \|\| ok=1$"),
          ("check-release-entry.py", r"^\s*python3 -B \"\$REPO_ROOT/scripts/check-release-entry\.py\" --root \"\$REPO_ROOT\" \|\| ok=1$"),
-         ("require_cases.py release-entry", r"^\s*python3 -B \"\$REPO_ROOT/scripts/fixtures/pipeline/require_cases\.py\" release-entry \|\| ok=1$"))
-# The keys of scripts/fixtures/pipeline/required-cases.json the gate must run by name (a key nothing runs is a checker with no caller).
-GATE_KEYS = ("git-isolation", "git-isolation-root", "release-entry")
+         ("require_cases.py release-entry", r"^\s*python3 -B \"\$REPO_ROOT/scripts/fixtures/pipeline/require_cases\.py\" release-entry \|\| ok=1$")) + tuple(
+    ("require_cases.py " + args, r"^\s*" + re.escape(REQUIRE) + " " + re.escape(args) + r" \|\| ok=1$") for args in KEYED)
+# A keyed gate line in its anchored form: the keys are words that never start with `-`, so a flag (`--output-file`, `--rc`) is not a key.
+KEYED_LINE = r"^\s*" + re.escape(REQUIRE) + r" ((?:[A-Za-z0-9][\w.-]*)(?: [A-Za-z0-9][\w.-]*)*) \|\| ok=1$"
 
 
 def gate_code(root):
@@ -49,19 +60,29 @@ def run(ctx):
                   "no line `%s ... || ok=1` in release_gate" % pat)
     try:
         with open(os.path.join(ctx.root, "scripts", "fixtures", "pipeline", "required-cases.json"), encoding="utf-8") as fh:
-            keys = json.load(fh)
-    except (OSError, ValueError):
-        keys = {}
-    ctx.check("every key the release gate runs by name is in required-cases.json (%s)" % ", ".join(GATE_KEYS), all(k in keys for k in GATE_KEYS),
-              "required-cases.json does not hold %s" % ", ".join(k for k in GATE_KEYS if k not in keys))
+            table = json.load(fh)
+        keys = sorted(table) if isinstance(table, dict) else []
+        why = "" if keys else "required-cases.json holds no key"
+    except (OSError, ValueError) as exc:
+        keys, why = [], "required-cases.json cannot be read: %s" % exc
+    ran = set()
+    for l in lines:
+        m = re.search(KEYED_LINE, l)
+        if m:
+            ran.update(m.group(1).split())
+    missing = [k for k in keys if k not in ran]
+    ctx.check("every key of required-cases.json is a whole argument of a release gate line `require_cases.py\" <keys> || ok=1`", bool(keys) and not missing,
+              why or "no gate line runs: %s" % ", ".join(missing))
     for what, anchor in (("the checker is missing", r"is missing"), ("python3 is missing", r"python3 not found")):
         i = next((n for n, l in enumerate(lines) if re.search(anchor, l)), None)
         ok = i is not None and any(l.strip() == "return 1" for l in lines[i:i + 2])
         ctx.check("the release gate refuses (return 1) when %s" % what, ok, "the refusal for '%s' does not return 1" % what)
     ctx.check("the release gate exports SDR_RELEASE=1 (the cases that need root are failures in a release)", any(l.strip() == "export SDR_RELEASE=1" or l.strip().startswith("export SDR_RELEASE=1 ") for l in lines),
               "release_gate does not export SDR_RELEASE=1")
-    ctx.check("the release gate says a missing node leaves the release NOT fully audited", "NOT fully audited" in code,
-              "the node warning does not say the release is not fully audited")
+    ctx.check("the release gate says a missing node leaves the release NOT fully audited", any("node not found" in l and "NOT fully audited" in l for l in lines),
+              "the line that says `node not found` does not say the release is NOT fully audited")
+    ctx.check("the release gate says a missing PowerShell leaves the release NOT fully audited", any("PowerShell not found" in l and "NOT fully audited" in l for l in lines),
+              "the line that says `PowerShell not found` does not say the release is NOT fully audited")
 
 
 def _drop(pattern):
@@ -85,8 +106,38 @@ def _sub(old, new):
     return go
 
 
+def _add_key(w):
+    p = os.path.join(w, "scripts", "fixtures", "pipeline", "required-cases.json")
+    with open(p, encoding="utf-8") as fh:
+        table = json.load(fh)
+    table["zz-key-no-gate-line-runs"] = dict(next(iter(table.values())))
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(table, fh)
+
+
+def _empty_table(w):
+    with open(os.path.join(w, "scripts", "fixtures", "pipeline", "required-cases.json"), "w", encoding="utf-8") as fh:
+        fh.write("{}\n")
+
+
+def _keyed_plants():
+    out = []
+    for args in KEYED:
+        line = REQUIRE + " " + args + " || ok=1"
+        only = "runs require_cases.py %s and fails" % args
+        out += [("require_cases.py %s removed from release_gate" % args, _drop(re.escape(line) + "$"), True, only),
+                ("require_cases.py %s behind an echo" % args, _sub(line, "echo " + line), True, only),
+                ("require_cases.py %s no longer fails the release" % args, _sub(line, line[:-len("|| ok=1")] + "|| true"), True, only)]
+    return out
+
+
 def plants(ctx):
-    return [
+    return _keyed_plants() + [
+        ("hook-guards with extra flags that read a captured output", _sub('require_cases.py" hook-guards || ok=1', 'require_cases.py" hook-guards --output-file x --rc 0 || ok=1'), True, "every key of required-cases.json"),
+        ("a key added to required-cases.json that no gate line runs", _add_key, True, "every key of required-cases.json"),
+        ("required-cases.json emptied: no key, so nothing is owed (a failure, never a pass)", _empty_table, True, "every key of required-cases.json"),
+        ("the PowerShell warning forgets to say the release is not audited", _sub("PowerShell not found — the install.ps1 cases did not run: this release is NOT fully audited", "PowerShell not found — the install.ps1 cases did not run: this release is audited"), True, "missing PowerShell"),
+        ("the node warning loses the words while the PowerShell one keeps them", _sub("node not found — the pipeline control-flow check did not run: this release is NOT fully audited", "node not found — the pipeline control-flow check did not run: this release is audited"), True, "missing node"),
         ("the kernel's full replay removed from release_gate", _drop(r"^\s*python3 -B -I .*check-kernel\.py"), True, "check-kernel.py"),
         ("the kernel's replay not isolated (-I dropped)", _sub('python3 -B -I "$REPO_ROOT/scripts/check-kernel.py"', 'python3 -B "$REPO_ROOT/scripts/check-kernel.py"'), True, "check-kernel.py"),
         ("the kernel's replay no longer fails the release", _sub('check-kernel.py" || ok=1', 'check-kernel.py" || true'), True, "check-kernel.py"),
