@@ -96,7 +96,8 @@
    "manager: a project path with a space and a quote is one shell word in every prompt, and the planner's project is still compared as written",
    "the handover text says the merger merges and never rebases, as the merger's own prompt does",
    "P-F27 the returned main-gate line carries the rule a launching session must follow, red or not run",
-   "P-F27 a green main gate says nothing of the owner"
+   "P-F27 a green main gate says nothing of the owner",
+   "identity mutant (no edit) is reported as not caught"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"

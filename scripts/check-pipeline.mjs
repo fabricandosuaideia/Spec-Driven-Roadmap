@@ -8,11 +8,39 @@
 // the outcome; a scenario that cannot fail is not a test, so the first one is run against a
 // deliberately broken copy too (see `mutants` at the bottom).
 //
-//   node scripts/check-pipeline.mjs            exit 0 all held, 1 a scenario failed
+//   node scripts/check-pipeline.mjs            exit 0 all held, 1 a scenario failed, 2 a refused argument
+//     --mutant-jobs N      N >= 2: the mutants are split over N child processes, which only NOMINATE a killing scenario; after every
+//                          child has exited the parent confirms each nomination with the serial rule. 1 (the default) is the serial path.
+//     --record-kills FILE  writes {"mutants": {name: killing scenario or null}, "managerMutants": {...}}, keys in table order, in both modes
 import fs from 'node:fs'
 import path from 'node:path'
 import url from 'node:url'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+
+// The arguments, read before anything runs. `--mutant-slice K/N` is the child's own (hidden): it nominates for every K-th item of N.
+const OPT = (() => {
+  const a = process.argv.slice(2), o = { jobs: 1, record: null, slice: null }
+  const refuse = why => {
+    console.error('check-pipeline: ' + why)
+    console.error('usage: node scripts/check-pipeline.mjs [--mutant-jobs N] [--record-kills FILE]   (N an integer, at least 1; 1 is the serial path)')
+    process.exit(2)
+  }
+  for (let i = 0; i < a.length; i++) {
+    const v = a[i + 1]
+    if (a[i] === '--mutant-jobs') {
+      if (v === undefined || !/^[0-9]+$/.test(v) || Number(v) < 1) refuse('--mutant-jobs takes an integer of at least 1, not ' + JSON.stringify(v === undefined ? '' : v))
+      o.jobs = Number(v); i++
+    } else if (a[i] === '--record-kills') {
+      if (!v) refuse('--record-kills takes a file')
+      o.record = v; i++
+    } else if (a[i] === '--mutant-slice') {
+      const m = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(v || '')
+      if (!m || Number(m[1]) > Number(m[2])) refuse('--mutant-slice takes K/N with 1 <= K <= N')
+      o.slice = { k: Number(m[1]), n: Number(m[2]) }; i++
+    } else refuse('unknown argument ' + JSON.stringify(a[i]))
+  }
+  return o
+})()
 
 const HERE = path.dirname(url.fileURLToPath(import.meta.url))
 const SOURCE = fs.readFileSync(path.join(HERE, 'roadmap-pipeline.js'), 'utf8')
@@ -2212,25 +2240,6 @@ Object.assign(managerMutants, {
   'R4 the planner project is compared with the quoted path': ['if (o.project !== RAW_P)', 'if (o.project !== P)'],
 })
 
-let failed = 0
-for (const [name, test] of Object.entries(managerScenarios)) {
-  let held
-  try { held = await test(MANAGER) } catch (e) { held = false }
-  console.log((held ? '  ok   ' : '  FAIL ') + name)
-  if (!held) failed++
-}
-for (const [name, [from, to]] of Object.entries(managerMutants)) {
-  if (!MANAGER.includes(from)) { console.log('  FAIL manager mutant anchor missing: ' + name); failed++; continue }
-  const broken = MANAGER.replace(from, to)
-  let caught = false
-  for (const test of Object.values(managerScenarios)) {
-    let held
-    try { held = await test(broken) } catch (e) { held = false }
-    if (!held) { caught = true; break }
-  }
-  console.log((caught ? '  ok   ' : '  FAIL ') + 'manager mutant caught: ' + name)
-  if (!caught) failed++
-}
 const NOTE27 = 'The owner decides: report this and stop; do not repair the gate, edit docs/process/pipeline.json or relaunch.'
 Object.assign(scenarios, {
   'P-F27 the returned main-gate line carries the rule a launching session must follow, red or not run': async src => {
@@ -2264,27 +2273,172 @@ if (VOCAB.state === 'present') {
 } else if (VOCAB.state === 'absent') {
   notRun.push(RETIRED_SCENARIO, 'mutant caught: ' + RETIRED_MUTANT)
 }
-for (const [name, test] of Object.entries(scenarios)) {
-  let held
-  try { held = await test(SOURCE) } catch (e) { held = false }
-  console.log((held ? '  ok   ' : '  FAIL ') + name)
-  if (!held) failed++
-}
-for (const [name, [from, to]] of Object.entries(mutants)) {
-  if (!SOURCE.includes(from)) { console.log('  FAIL mutant anchor missing: ' + name); failed++; continue }
-  const broken = SOURCE.replace(from, to)
+// ---- the run. Three modes: serial (no flag, or --mutant-jobs 1: today's loops), parallel (--mutant-jobs N >= 2: N child processes
+// only NOMINATE, the parent confirms every nomination serially after every child has exited) and child (--mutant-slice K/N, hidden).
+// One work list, in table order: the manager mutants, the pipeline mutants, then the identity mutant (from === to, so its copy IS the source:
+// it must never be caught, and it has no `mutant caught:` line and no --record-kills entry).
+const IDENTITY = 'identity mutant (no edit) is reported as not caught'
+const IDENTITY_FROM = Object.values(mutants)[0][0]
+const ITEMS = [
+  ...Object.entries(managerMutants).map(([name, [from, to]]) => ({ kind: 'manager', name, from, to })),
+  ...Object.entries(mutants).map(([name, [from, to]]) => ({ kind: 'pipeline', name, from, to })),
+  { kind: 'identity', name: IDENTITY, from: IDENTITY_FROM, to: IDENTITY_FROM },
+]
+const srcOf = it => it.kind === 'manager' ? MANAGER : SOURCE
+const tableOf = it => it.kind === 'manager' ? managerScenarios : scenarios
+const anchored = it => it.kind === 'identity' || srcOf(it).includes(it.from)
+const brokenOf = it => srcOf(it).replace(it.from, it.to)
+// today's serial rule: the index of the killing scenario (the first false in table order, a throw counting as false), or -1 when none is.
+// Manager scenarios run one at a time and stop at the first false; pipeline scenarios run side by side, as they always have.
+async function serialKill(it) {
+  const tests = Object.values(tableOf(it)), broken = brokenOf(it)
+  if (it.kind === 'manager') {
+    for (let i = 0; i < tests.length; i++) {
+      let held
+      try { held = await tests[i](broken) } catch (e) { held = false }
+      if (!held) return i
+    }
+    return -1
+  }
   // every scenario builds its own state and waits only on timers, so they run side by side: a mutant is caught
   // when ANY scenario fails on it, and the order in which they finish does not matter
-  const held = await Promise.all(Object.values(scenarios).map(test => Promise.resolve().then(() => test(broken)).catch(() => false)))
-  const caught = held.some(h => !h)
-  console.log((caught ? '  ok   ' : '  FAIL ') + 'mutant caught: ' + name)
-  if (!caught) failed++
+  const held = await Promise.all(tests.map(test => Promise.resolve().then(() => test(broken)).catch(() => false)))
+  return held.findIndex(h => !h)
 }
-if (VOCAB.state === 'broken') { console.log('  FAIL the local list of retired names could not be judged: ' + VOCAB.why); failed++ }
-for (const name of notRun) console.log('  ' + NOT_RUN + ': ' + name)
-if (notRun.length) {
-  console.log(NOT_RUN + ': ' + notRun.length + ' cases')
-  if (process.env.SDR_RELEASE === '1') { console.log('  FAIL refused: a release is never cut by a scanner that did not run'); failed++ }
+// the parent's confirmation of a nomination (M4): the scenarios from the first up to and including the nominee, one at a time, unloaded,
+// a throw counting as false; the first false kills. If none is false, today's full serial rule decides.
+async function confirm(it, nominee) {
+  const tests = Object.values(tableOf(it)), broken = brokenOf(it)
+  for (let i = 0; i <= nominee && i < tests.length; i++) {
+    let held
+    try { held = await tests[i](broken) } catch (e) { held = false }
+    if (!held) return i
+  }
+  return serialKill(it)
 }
-console.log(`\n${failed} failed`)
-process.exit(failed ? 1 : 0)
+const CEILING_MS = 300000   // a scenario on a mutant, in a child: 2.5 x the 120 s spawnSync bound above
+const CEILING = 'ceiling'
+const within = p => {
+  let t
+  return Promise.race([p, new Promise(r => { t = setTimeout(() => r(CEILING), CEILING_MS) })]).finally(() => clearTimeout(t))
+}
+// a child's nomination: the first scenario in table order that returned false, threw or passed its ceiling; -1 when none did
+async function nominate(it) {
+  const tests = Object.values(tableOf(it)), broken = brokenOf(it)
+  const one = test => within(Promise.resolve().then(() => test(broken))).catch(() => false)
+  const bad = h => !h || h === CEILING
+  if (it.kind === 'manager') {
+    for (let i = 0; i < tests.length; i++) if (bad(await one(tests[i]))) return i
+    return -1
+  }
+  return (await Promise.all(tests.map(one))).findIndex(bad)
+}
+const inSlice = (i, k, n) => i % n === k - 1
+
+if (OPT.slice) {
+  // a child: its slice only, nothing decided, one line of nominations; exit 0 whenever the whole slice ran
+  const { k, n } = OPT.slice
+  try {
+    const got = {}
+    for (let i = 0; i < ITEMS.length; i++) {
+      if (!inSlice(i, k, n) || !anchored(ITEMS[i])) continue
+      const j = await nominate(ITEMS[i])
+      got[i] = [ITEMS[i].name, j < 0 ? null : j]
+    }
+    process.stdout.write(`mutant-slice ${k}/${n}: ` + JSON.stringify(got) + '\n', () => process.exit(0))
+  } catch (e) {
+    console.error('mutant slice ' + k + '/' + n + ': ' + ((e && e.stack) || e))
+    process.exit(1)
+  }
+} else {
+  let failed = 0
+  const kills = { mutants: {}, managerMutants: {} }
+  for (const [name, test] of Object.entries(managerScenarios)) {
+    let held
+    try { held = await test(MANAGER) } catch (e) { held = false }
+    console.log((held ? '  ok   ' : '  FAIL ') + name)
+    if (!held) failed++
+  }
+  const runScenarios = async say => {
+    for (const [name, test] of Object.entries(scenarios)) {
+      let held
+      try { held = await test(SOURCE) } catch (e) { held = false }
+      say((held ? '  ok   ' : '  FAIL ') + name)
+      if (!held) failed++
+    }
+  }
+  const JOBS = OPT.jobs
+  let verdict   // (item, its index) -> the killing scenario's index, -1 when none, null when no child reported the item
+  let scenarioLines = null
+  if (JOBS < 2) {
+    verdict = it => serialKill(it)
+  } else {
+    // the scenarios on the clean source run first, in the parent, as today; their lines print in their usual place below
+    scenarioLines = []
+    await runScenarios(l => scenarioLines.push(l))
+    const SELF = url.fileURLToPath(import.meta.url)
+    const work = ITEMS.map((it, i) => i).filter(i => anchored(ITEMS[i]))
+    const slices = Array.from({ length: JOBS }, (_, x) => x + 1).filter(k => work.some(i => inSlice(i, k, JOBS)))
+    const runChild = k => new Promise(resolve => {
+      const ch = spawn(process.execPath, [...process.execArgv, SELF, '--mutant-slice', `${k}/${JOBS}`], { stdio: ['ignore', 'pipe', 'pipe'], env: process.env })
+      let out = '', err = ''
+      ch.stdout.on('data', d => { out += d })
+      ch.stderr.on('data', d => { err += d })
+      ch.on('error', e => { err += String(e && e.message) })
+      ch.on('close', code => resolve({ k, code, out, err }))
+    })
+    const nominated = new Map()   // item index -> nominee index, or -1: the child ran it and nothing failed
+    for (const { k, code, out, err } of await Promise.all(slices.map(runChild))) {
+      const tag = `mutant-slice ${k}/${JOBS}: `
+      const ln = out.split('\n').find(l => l.startsWith(tag))
+      let got = null
+      try { got = code === 0 && ln ? JSON.parse(ln.slice(tag.length)) : null } catch (e) { got = null }
+      if (!got || typeof got !== 'object') {
+        console.error(`mutant slice ${k}/${JOBS} exited ${code} and nominates nothing: ${err.trim().split('\n').pop() || 'no output'}`)
+        continue
+      }
+      for (const [i, v] of Object.entries(got)) {
+        const it = ITEMS[Number(i)]
+        // an item outside this slice, or one whose name differs (the child built other tables): no nomination
+        if (!it || !inSlice(Number(i), k, JOBS) || !Array.isArray(v) || v[0] !== it.name) continue
+        nominated.set(Number(i), Number.isInteger(v[1]) ? v[1] : -1)
+      }
+    }
+    // after EVERY child has exited: each nomination is confirmed with the serial rule; a mutant no child nominated is not caught
+    verdict = async (it, i) => {
+      if (!nominated.has(i)) return it.kind === 'identity' ? null : -1
+      const j = nominated.get(i)
+      return j < 0 ? -1 : confirm(it, j)
+    }
+  }
+  const judge = async (it, i) => {
+    if (it.kind === 'identity') {
+      const k = await verdict(it, i)
+      console.log((k === -1 ? '  ok   ' : '  FAIL ') + IDENTITY)
+      if (k !== -1) failed++
+      return
+    }
+    const label = it.kind === 'manager' ? 'manager mutant' : 'mutant'
+    const record = it.kind === 'manager' ? kills.managerMutants : kills.mutants
+    if (!anchored(it)) { record[it.name] = null; console.log(`  FAIL ${label} anchor missing: ` + it.name); failed++; return }
+    const k = await verdict(it, i)
+    record[it.name] = k < 0 ? null : Object.keys(tableOf(it))[k]
+    console.log((k >= 0 ? '  ok   ' : '  FAIL ') + label + ' caught: ' + it.name)
+    if (k < 0) failed++
+  }
+  for (let i = 0; i < ITEMS.length; i++) if (ITEMS[i].kind === 'manager') await judge(ITEMS[i], i)
+  if (scenarioLines) for (const l of scenarioLines) console.log(l)
+  else await runScenarios(l => console.log(l))
+  for (let i = 0; i < ITEMS.length; i++) if (ITEMS[i].kind !== 'manager') await judge(ITEMS[i], i)
+  if (VOCAB.state === 'broken') { console.log('  FAIL the local list of retired names could not be judged: ' + VOCAB.why); failed++ }
+  for (const name of notRun) console.log('  ' + NOT_RUN + ': ' + name)
+  if (notRun.length) {
+    console.log(NOT_RUN + ': ' + notRun.length + ' cases')
+    if (process.env.SDR_RELEASE === '1') { console.log('  FAIL refused: a release is never cut by a scanner that did not run'); failed++ }
+  }
+  if (OPT.record) {
+    try { fs.writeFileSync(OPT.record, JSON.stringify(kills, null, 2) + '\n') } catch (e) { console.log('  FAIL --record-kills could not write ' + OPT.record + ': ' + e.message); failed++ }
+  }
+  console.log(`\n${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
