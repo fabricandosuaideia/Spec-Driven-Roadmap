@@ -407,6 +407,13 @@ const scenarios = {
     return !r.calls.some(c => c.role === 'repair') && line(r.out, 'b').includes('held') &&
       (r.out || []).some(l => /triage: stopped \(cycle 1\) — a failure did not reproduce/.test(l))
   },
+  'an intermittent failure stops the run as one the probe cannot reproduce does': async src => {
+    const r = await run(src, { managerMode: true, autonomy: 'unblock', barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b')] },
+      pass({ barrier: () => ({ ok: false, exitCode: 1, failures: ['t'] }),
+             triage: () => ({ items: [{ test: 't', command: 'c', kind: 'intermittent', evidence: '{}' }] }) }))
+    return !r.calls.some(c => c.role === 'repair') && line(r.out, 'b').includes('held') &&
+      (r.out || []).some(l => /triage: stopped \(cycle 1\) — a failure is intermittent/.test(l))
+  },
   'a repair the checker refuses never merges': async src => {
     const r = await run(src, { managerMode: true, autonomy: 'unblock', barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b')] },
       pass({ barrier: () => ({ ok: false, exitCode: 1, failures: ['t'] }),
@@ -556,6 +563,7 @@ const mutants = {
   'checker told nothing about a command that finds no test': ['No tests found', 'Something else'],
   'triage allowed a line selector': ['never a file:line', 'any selector'],
   'a not-reproduced failure repaired anyway': ["if (items.some(i => i.kind === 'not-reproduced')) return stop(", "if (false) return stop("],
+  'an intermittent failure repaired anyway': ["if (items.some(i => i.kind === 'intermittent')) return stop(", "if (false) return stop("],
 }
 
 // ---- 3.43.1: clause by clause. A phrase of a prompt that no scenario reads can be deleted and nothing notices

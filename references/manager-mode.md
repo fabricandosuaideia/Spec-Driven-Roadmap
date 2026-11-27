@@ -26,14 +26,16 @@ without them (`manager.autonomy` in `pipeline.json`):
   - **A red barrier is triaged, not just reported.** For each failing test `scripts/triage-probe.py`
     runs it on the main branch as it was before the merges being judged and as it is now: *regression*
     (it names the merged feature that broke it, by bisection — or none, when it broke after every merge), *preexisting* (it failed before them
-    too — broken or flaky), or *not reproduced*. That classification is the script's, never an
+    too — broken or flaky), *intermittent* (it failed on some runs of the main branch as it is now and on none before: no commit is
+    named, because a bisect cannot be trusted on a test that does not fail every run), or *not reproduced*. That classification is the script's, never an
     agent's view. A fresh repairer fixes each at the root — a regression in the feature's code, never
     in its test; a preexisting failure at its cause, never by raising a timeout, loosening an assertion,
     skipping or retrying — and proves it ten runs in a row; an independent checker refuses any
     repair that loosens anything; the repair merges through the gate (and the project's `postMerge` command, if it has one: a
    repair that merged without it would meet the barrier with the environment behind the code, so a failure there stops the
    repair before the barrier) and the barrier runs again. At
-    most two cycles; anything not reproduced stops the run, as level 1 would. A failing test is
+    most two cycles; anything not reproduced or intermittent stops the run, as level 1 would: a second run explains a failure, it
+    never turns it into a pass. A failing test is
     always named, never located by `file:line` — a repair that adds a line above it moves it, and the
     command would then find no test (the probe refuses such a command).
   - **A feature the gate cannot decide is classified, not held.** A fresh agent reads its report and

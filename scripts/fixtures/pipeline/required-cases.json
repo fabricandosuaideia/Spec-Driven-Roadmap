@@ -98,7 +98,8 @@
    "P-F27 the returned main-gate line carries the rule a launching session must follow, red or not run",
    "P-F27 a green main gate says nothing of the owner",
    "identity mutant (no edit) is reported as not caught",
-   "a model chosen as session reaches no agent as a model id"
+   "a model chosen as session reaches no agent as a model id",
+   "an intermittent failure stops the run as one the probe cannot reproduce does"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"

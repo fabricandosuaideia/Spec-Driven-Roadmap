@@ -10,14 +10,18 @@ was a comparison between two trees, and a comparison is a script's job.
 It checks out BASE (the main branch before the merges being judged) and HEAD into temporary git
 worktrees and runs the one test command RUNS times in each:
 
-  regression      fails on HEAD, passes every run on BASE — the merges broke it. With --merged, the
+  regression      fails on HEAD every run, passes every run on BASE — the merges broke it. With --merged, the
                   main branch's state after each merge is tested and the first that fails names the
                   feature; its commits are bisected (RUNS runs per probe) when they are one line of
                   states, and otherwise that state is named with a note. A break after every merged
                   state names no feature. Without --merged, BASE..HEAD is bisected the same way. A test
                   the merges added is absent on BASE: that counts as passing there.
   preexisting     fails on BASE too — it was broken, or flaky, before these merges.
+  intermittent    fails on HEAD in some runs and passes every run on BASE — no feature or commit is
+                  named; a person looks.
   not-reproduced  passes every run on both — nothing here explains the red; a person looks.
+
+`runs == 1` cannot produce `intermittent`: it needs at least two runs.
 
     python3 triage-probe.py --root <project> --base <commit> --test "<command>" [--head HEAD]
         [--runs 3] [--setup "<command>"] [--merged <feature>:<before>:<after> ...]
@@ -159,6 +163,11 @@ def classify(root, base, head, test, runs, setup="", merged=()):
             out["absentOnBase"] = True  # the test came with these merges
         if on_base:
             out["kind"] = "preexisting"
+        elif 0 < on_head < runs:
+            # #15: a test that does not fail every run on HEAD cannot be bisected with a RUNS-run probe per state: a failing
+            # state can pass all its runs and the wrong commit is named. No commit, no feature: the pipeline stops on it.
+            out["kind"] = "intermittent"
+            out["note"] = "failed %d of %d runs on HEAD and 0 of %d on BASE: a bisect cannot be trusted on it" % (on_head, runs, runs)
         elif on_head:
             out["kind"] = "regression"
 
@@ -261,6 +270,20 @@ def selftest():
                and r["failedOnHead"] == 2 and r["failedOnBase"] == 0)
         expect("bisection names the first failing commit", r.get("commit") == b1)
         expect("and the merged feature that owns it", r.get("feature") == "feature-b")
+        expect("a test that fails every run of HEAD is still a regression",
+               r["kind"] == "regression" and r["failedOnHead"] == r["runs"])
+        # #15: a test that fails on its first call only. Its counter lives outside the repository, so both trees share it:
+        # HEAD runs first and fails once in three, BASE passes every run.
+        flaky = tempfile.mkdtemp(prefix="triage-probe-selftest-flaky-")
+        try:
+            once = ("python3 -c \"import os,sys; p=os.path.join(%r,'calls'); first=not os.path.exists(p); "
+                    "open(p,'a').close(); sys.exit(1 if first else 0)\"" % flaky)
+            r = classify(repo, c0, "HEAD", once, 3, merged=merged)
+            expect("a test that fails on some runs of HEAD and none of BASE is intermittent, and names no commit",
+                   r["kind"] == "intermittent" and r["failedOnHead"] == 1 and r["failedOnBase"] == 0
+                   and "commit" not in r and "feature" not in r)
+        finally:
+            shutil.rmtree(flaky, ignore_errors=True)
         # 3.48.0, the review of 3.47.0's repository: feature b's branch forked at c0, broke add() in b1, then took the
         # main branch (feature a, merged meanwhile) by a merge before it fast-forwarded. The old bisect blamed feature a.
         repo2 = tempfile.mkdtemp(prefix="triage-probe-selftest-merge-")
