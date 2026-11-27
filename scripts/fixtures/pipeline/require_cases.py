@@ -1,7 +1,7 @@
 # Layer: maintainer
 """The case gate: a counted `0 failed` is not a pass unless the cases this lane added are among the lines that were counted.
 
-    require_cases.py <key> [--output-file F --rc N]
+    require_cases.py <key> [<key> ...] [--output-file F --rc N]
     require_cases.py --selftest
 
 For each key, required-cases.json holds the command, the regex the LAST non-empty line of its output must match, the prefix of a
@@ -10,6 +10,13 @@ line and every required `<prefix><name>` line. The last line printed is
 `require_cases: <key>: <present> of <total> required cases present, <failed> failed`; exit 0 only when present equals total and
 failed is 0; exit 2 for an unknown key or a JSON that cannot be read. `--output-file F --rc N` read a captured output instead of
 running the command (the planted-defect runner uses them).
+
+Several keys that share one command (`require_cases.py installers installers-powershell`) run it ONCE, within the largest budget among
+them, and judge each key on that one output: one summary line per key, in the order given, so the last line is the last key's. Every
+key named is judged; keys whose commands differ are refused (exit 2) and nothing runs. Before the summaries, every `  FAIL ` / `  ✗ `
+line of the output judged is printed again (at most MAX_ECHO, then one line `... and N more FAIL lines`), so a red suite names its
+failures without a second run; the summary line stays the last line, unchanged. No key of the table may run this script itself (a
+judge that judges itself proves nothing; a selftest case holds the table to it).
 
 A case that needs a retired name cannot run on a machine without the local list of them (scripts/invariants/_vocab.py). Such a case is
 named a second time, under the key's `needsVocabulary`. Without the list, and only then, a required case with no ok line counts as NOT RUN
@@ -41,6 +48,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 TABLE = os.path.join(HERE, "required-cases.json")
 TIMEOUT_S = 900
+MAX_ECHO = 40   # the FAIL lines of a judged output printed again before the summary, at most
 
 
 def load(path=TABLE):
@@ -55,6 +63,40 @@ def budget(spec):
     """Seconds a key's command may run: its own `timeout` when the table gives one (an integer, never below the default), else TIMEOUT_S."""
     t = spec.get("timeout", TIMEOUT_S)
     return t if isinstance(t, int) and not isinstance(t, bool) and t >= TIMEOUT_S else TIMEOUT_S
+
+
+def shared_spec(table, keys):
+    """(the spec of the one run that serves every key, None) or (None, why the keys are refused): known keys, one command among them; the
+    budget is the largest of theirs."""
+    unknown = [k for k in keys if k not in table]
+    if unknown:
+        return None, "unknown key %s (known: %s)" % (", ".join(repr(k) for k in unknown), ", ".join(sorted(table)))
+    commands = {json.dumps(table[k]["command"]) for k in keys}
+    if len(commands) != 1:
+        return None, "keys with different commands are refused (one run judges every key it is given): %s" % ", ".join(
+            "%s: %s" % (k, " ".join(table[k]["command"])) for k in keys)
+    return {"command": table[keys[0]]["command"], "timeout": max(budget(table[k]) for k in keys)}, None
+
+
+def fail_echo(output):
+    """The `  FAIL ` / `  ✗ ` lines of a judged output, at most MAX_ECHO of them, then one line that counts the rest."""
+    fails = [ln for ln in output.split("\n") if ln.startswith("  FAIL ") or ln.startswith("  ✗ ")]
+    return fails[:MAX_ECHO] + (["... and %d more FAIL lines" % (len(fails) - MAX_ECHO)] if len(fails) > MAX_ECHO else [])
+
+
+def summary(key, present, total, failed, skipped):
+    """The last line printed for one key (plants.py and the chain read it: its words do not change)."""
+    return "require_cases: %s: %d of %d required cases present, %d failed%s" % (key, present, total, failed, ", %d not run (no local vocabulary)" % skipped if skipped else "")
+
+
+def verdict(table, keys, output, rc, state="present", release=False):
+    """(the lines to print, exit code) for one judged output and the keys it serves: the FAIL echo, then per key its problems and its summary."""
+    out, code = fail_echo(output), 0
+    for key in keys:
+        present, total, failed, problems, skipped = judge(key, table[key], output, rc, state, release)
+        out += problems + [summary(key, present, total, failed, skipped)]
+        code = code if present + skipped == total and failed == 0 else 1
+    return out, code
 
 
 def execute(spec):
@@ -125,22 +167,26 @@ def main(argv):
         i = args.index("--rc")
         rc_given = args[i + 1] if i + 1 < len(args) else None
         del args[i:i + 2]
-    if len(args) != 1:
-        print("usage: require_cases.py <key> [--output-file F --rc N] | --selftest", file=sys.stderr)
+    if not args or any(a.startswith("-") for a in args):
+        print("usage: require_cases.py <key> [<key> ...] [--output-file F --rc N] | --selftest", file=sys.stderr)
         return 2
-    key = args[0]
+    keys = args
     try:
         table = load()
     except (OSError, ValueError) as exc:
         print("require_cases: cannot read %s: %s" % (TABLE, exc), file=sys.stderr)
         return 2
-    if key not in table:
-        print("require_cases: unknown key %r (known: %s)" % (key, ", ".join(sorted(table))), file=sys.stderr)
+    try:
+        spec, why = shared_spec(table, keys)
+    except (KeyError, TypeError) as exc:
+        spec, why = None, "the table cannot be read for these keys: %s: %s" % (type(exc).__name__, exc)
+    if spec is None:
+        print("require_cases: %s" % why, file=sys.stderr)
         return 2
-    spec = table[key]
-    if stray_needs(spec):
-        print("require_cases: %s: `needsVocabulary` names what `cases` does not: %s" % (key, "; ".join(stray_needs(spec))), file=sys.stderr)
-        return 2
+    for key in keys:
+        if stray_needs(table[key]):
+            print("require_cases: %s: `needsVocabulary` names what `cases` does not: %s" % (key, "; ".join(stray_needs(table[key]))), file=sys.stderr)
+            return 2
     try:
         L = loader()
         if (L.NOT_RUN, L.RELEASE_SENTENCE) != (NOT_RUN, RELEASE_SENTENCE):
@@ -165,11 +211,10 @@ def main(argv):
         except (OSError, subprocess.TimeoutExpired) as exc:
             print("require_cases: the command could not run: %s" % exc, file=sys.stderr)
             return 2
-    present, total, failed, problems, skipped = judge(key, spec, output, rc, state, L.release())
-    for pr in problems:
-        print(pr)
-    print("require_cases: %s: %d of %d required cases present, %d failed%s" % (key, present, total, failed, ", %d not run (no local vocabulary)" % skipped if skipped else ""))
-    return 0 if present + skipped == total and failed == 0 else 1
+    lines, code = verdict(table, keys, output, rc, state, L.release())
+    for ln in lines:
+        print(ln)
+    return code
 
 
 def selftest():
@@ -221,8 +266,30 @@ def selftest():
         expect("and one with no budget of its own is stopped at the default", outlived)
     finally:
         TIMEOUT_S = kept
+    # several keys, one run: the table is an argument here, so no case depends on what the real table holds
+    two = {"k1": dict(spec), "k2": dict(spec, cases=["b case"], timeout=1800), "other": dict(spec, command=["false"])}
+    shared, why = shared_spec(two, ["k1", "k2"])
+    lines, code = verdict(two, ["k1", "k2"], good, 0)
+    expect("several keys with one command run it once and judge each",
+           why is None and shared == {"command": ["true"], "timeout": 1800} and code == 0
+           and lines == [summary("k1", 2, 2, 0, 0), summary("k2", 1, 1, 0, 0)]
+           and verdict(two, ["k1", "k2"], "  ok   a case\n\n0 failed\n", 0)[1] == 1)
+    refused, why = shared_spec(two, ["k1", "other"])
+    expect("keys with different commands are refused", refused is None and "different commands" in (why or "")
+           and shared_spec(two, ["k1", "k3"])[0] is None and "unknown key" in shared_spec(two, ["k1", "k3"])[1])
+    red = good.replace("  ok   b case", "  FAIL b case")
+    lines, code = verdict(two, ["k1"], red, 0)
+    expect("a FAIL line of the output is printed before the summary",
+           code == 1 and "  FAIL b case" in lines and lines.index("  FAIL b case") < len(lines) - 1
+           and verdict(two, ["k1"], "".join("  FAIL f%d\n" % i for i in range(MAX_ECHO + 3)) + good, 0)[0][MAX_ECHO:MAX_ECHO + 1] == ["... and 3 more FAIL lines"])
+    expect("with FAIL lines echoed the summary is still the last line, unchanged",
+           lines[-1] == summary("k1", *[judge("k1", spec, red, 0)[i] for i in (0, 1, 2, 4)])
+           == "require_cases: k1: 1 of 2 required cases present, 1 failed"
+           and verdict(two, ["k1"], good, 0)[0][-1] == "require_cases: k1: 2 of 2 required cases present, 0 failed")
     try:
         table = load()
+        expect("no required-cases key runs require_cases.py", bool(table) and not [k for k, v in table.items()
+               if any("require_cases" in str(part) for part in v["command"])])
         expect("the PowerShell key, which runs the whole installer suite again, has its own larger budget", budget(table["installers-powershell"]) >= 1800)
         expect("the table has the seven keys", set(table) >= {"check-pipeline", "plan-pipeline", "status-block", "write-agents", "check-roadmap", "conversion-guards", "installers"})
     except (OSError, ValueError):

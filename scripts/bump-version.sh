@@ -32,7 +32,8 @@
 # The new version must be bare `MAJOR.MINOR.PATCH` (no leading `v`, no pre-release suffix)
 # and must be strictly greater than the current one.
 #
-# Dependencies: bash, sed, grep; `python3` (required by the release gate); `node` (optional: without it the gate skips the node suite and says so). No `jq` — the manifests are edited as text, one located
+# Dependencies: bash, sed, grep; `python3` (required by the release gate); `node` (optional: without it the gate skips the node suite and says so); `pwsh` or `powershell` (optional: without it the installer suite's
+# install.ps1 cases are not judged, and the gate says so). No `jq` — the manifests are edited as text, one located
 # line at a time, which is also what keeps `marketplace.json`'s *other* `version` key (the
 # `metadata.version` of the marketplace itself, unrelated to the plugin) from being hit.
 #
@@ -289,6 +290,10 @@ release_gate() {
     local ok=0
     python3 "$checker" --root "$REPO_ROOT" || ok=1
 
+    # Every suite that has a key in scripts/fixtures/pipeline/required-cases.json runs through require_cases.py by that key: a suite that
+    # prints `0 failed` after silently losing a case is a pass only when the case names it must print are among its lines. No line of this
+    # gate passes --output-file (the gate judges a run it made, never a captured output); check-consistency.py requires every key on a line.
+
     # The conversion's refusals, which nobody exercises by hand: the happy path
     # runs every time the script is used, and a guard that stopped working would
     # go unnoticed until the day it was needed. Skipped when the guards' state fixture
@@ -299,8 +304,12 @@ release_gate() {
     local guards="$REPO_ROOT/scripts/check-conversion-guards.py"
     if [[ -f "$guards" && ( -f "$REPO_ROOT/scripts/fixtures/conversion/state/docs/ROADMAP.md" || -f "$REPO_ROOT/benchmark/fixture/state/docs/ROADMAP.md" ) ]]; then
         printf '\n%s\n' "Running the conversion guards..."
-        python3 "$guards" || ok=1
+        python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" conversion-guards || ok=1
     fi
+
+    # When the pre-commit hook runs the conversion guards, and the release gate's own guards condition above (hook_guards.py reads it).
+    printf '\n%s\n' "Running the hook's guard cases (hook_guards.py)..."
+    python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" hook-guards || ok=1
 
     # Every script that carries a --selftest has it run by the release gate, and the list is read from disk:
     # a typed list is a fact with one reader that nobody updates, and ten names typed here once went on
@@ -318,6 +327,15 @@ release_gate() {
         python3 "$scr" --selftest || ok=1
     done
     # selftest-loop:end
+    # The scripts above whose self-test has required cases, again by key: the loop proves each exits 0, these that the named cases ran.
+    # The loop names no script and stays read from disk; these lines are the keys' (each self-test runs twice, the price of the loop staying generic).
+    printf '\n%s\n' "Running the required cases of the self-tests that have a key..."
+    python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" plan-pipeline || ok=1
+    python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" status-block || ok=1
+    python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" write-agents || ok=1
+    python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" check-roadmap || ok=1
+    python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" config-guard || ok=1
+    python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" record-barrier || ok=1
 
     # The full replays, which no --selftest above is: the kernel's own cases and mutants (check-kernel.py without --quick), the
     # pipeline's planted defects (plants.py) and the protected clauses against what 3.51.0 shipped (--final). A release that went out
@@ -343,23 +361,29 @@ release_gate() {
     python3 -B "$REPO_ROOT/scripts/check-release-entry.py" --root "$REPO_ROOT" || ok=1
     python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" release-entry || ok=1
 
-    # The installers, against release archives built from this tree: the one place where a project's local change to its
-    # copy of the skill is replaced for good. PowerShell is run when it exists and reported as skipped when it does not.
-    if [[ -f "$REPO_ROOT/scripts/check-installers.py" ]]; then
-        printf '\n%s\n' "Running the installer check..."
-        python3 "$REPO_ROOT/scripts/check-installers.py" || ok=1
-    else
-        printf '\n! %s\n' "scripts/check-installers.py is missing - the installers were not exercised." >&2
-        ok=1
-    fi
-
     # The pipeline's control flow, against stubbed agents: free to run, and the only way
     # to prove who runs after whom before a run spends the owner's quota for hours.
     if command -v node >/dev/null 2>&1; then
         printf '\n%s\n' "Running the pipeline control-flow check..."
-        node "$REPO_ROOT/scripts/check-pipeline.mjs" || ok=1
+        python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" check-pipeline || ok=1
     else
         printf '\n! %s\n' "node not found — the pipeline control-flow check did not run: this release is NOT fully audited (node is optional, so this is a warning, not a refusal)." >&2
+    fi
+
+    # The installers, against release archives built from this tree: the one place where a project's local change to its
+    # copy of the skill is replaced for good. The suite runs once; where PowerShell exists both keys are judged on that run, and where it
+    # does not, the install.ps1 cases did not run and the release is NOT fully audited (said, never skipped in silence).
+    if [[ -f "$REPO_ROOT/scripts/check-installers.py" ]]; then
+        printf '\n%s\n' "Running the installer check..."
+        if command -v pwsh >/dev/null 2>&1 || command -v powershell >/dev/null 2>&1; then
+            python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" installers installers-powershell || ok=1
+        else
+            python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" installers || ok=1
+            printf '\n! %s\n' "PowerShell not found — the install.ps1 cases did not run: this release is NOT fully audited (PowerShell is optional, so this is a warning, not a refusal)." >&2
+        fi
+    else
+        printf '\n! %s\n' "scripts/check-installers.py is missing - the installers were not exercised." >&2
+        ok=1
     fi
 
     if [[ $ok -eq 0 ]]; then
