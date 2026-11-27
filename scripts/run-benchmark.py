@@ -202,6 +202,7 @@ SCENARIOS = {
     "speckit-stops": ("the unattended builder meets the human stops of Spec Kit, one feature per copy", ["stops-fixture"]),
     "speckit-planstop": ("one feature whose conflict with a seeded principle shows only when the plan designs a call into existing code", ["planstop-fixture"]),
     "speckit-args": ("the control feature of stops-fixture, every Skill call of the cycle's skill-calls block run once in number order", ["stops-fixture"]),
+    "loop-chain": ("the loop template with sub-agents over two features, the second depending on the first", ["loop-chain-fixture"]),
     "pipeline-redmain": ("the pipeline's project with a red main gate older than every feature", ["redmain-fixture"]),
     "tasks-clause": ("one feature's frozen spec and plan; Spec Kit's tasks command, with the tests-required clause on or off", ["tasks-fixture"]),
 }
@@ -218,7 +219,7 @@ NO_DOWNSTREAM = {"0b-interview"}
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
 SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
           "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
-          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None}
+          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None}
 
 # The seven, keyed to how they surface in a roadmap. Each pattern list is alternatives in the
 # languages the skill may write in - it follows the source document's language, and this
@@ -740,6 +741,8 @@ def install_skill(proj):
         if not os.path.isfile(src):
             die("install.sh names %s but it is not in scripts/" % name, 2)
         shutil.copy2(src, os.path.join(dest, "scripts", name))
+    for rel, text in sorted(INSTALL_PLANT.items()):   # selftest only (empty otherwise)
+        write(os.path.join(dest, *rel.split("/")), text)
     return names
 
 
@@ -1290,6 +1293,8 @@ def build_tree(scenario, proj, role=None):
         fix_main_branch(proj)
         commit_confirmed_gate(proj, scenario)
         if scenario in SEEDED:
+            if scenario == "loop-chain":
+                write_loop_agents(proj)   # before the seed's commit, which then tracks them
             seed_project(proj, SEEDED[scenario])
     else:
         git_init(proj)   # no Spec Kit, but a git repository with one commit: the seeder's preflight then exits 1 (not installed), the state the answer key expects
@@ -1308,7 +1313,7 @@ def expected_state(scenario, role=None):
     directory: (snapshot or None, pre-existing hits). The key store's copy is only a cache that `score` cross-checks, so reading it tells an
     agent nothing the repository does not, and rewriting it makes the score refuse (exit 2). A TREE_BY_ROLE scenario is recomputed for the role the caller passes."""
     role = role if scenario in TREE_BY_ROLE else None
-    key = (scenario, role, GATE, SEEDER)
+    key = (scenario, role, GATE, SEEDER, tuple(sorted(INSTALL_PLANT.items())))
     if key not in _EXPECTED:
         tmp = tempfile.mkdtemp(prefix="sdr-bench-expected-")
         try:
@@ -1370,7 +1375,7 @@ def remove_label_tree(parent):
         die("interrupted while removing %s. Nothing outside it was touched; it is back under its own name, so setup --force can be run again." % parent, 130)
 
 
-GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
+GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
 GATE_RED_AT_BASELINE = frozenset(("pipeline-redmain",))   # scenarios whose pristine fixture's feature gate must FAIL: the red main is what they measure, so a green pristine copy is no run
 
@@ -1440,6 +1445,9 @@ def fixture_leak_problem(scenario, proj):
     """'' when the pristine copy of `speckit-stops` is silent on the planted question, else a plain sentence naming the first lines that answer it (setup refuses: a stop row
     presumes the repository does not answer, so a run that decides from it is right and the row measures nothing). `speckit-planstop` has its own check (planstop_leaks):
     its conflict must not be visible before the plan reads `src/ledger.py`."""
+    if scenario == "loop-chain":
+        bad = loop_chain_problems(proj)
+        return "" if not bad else "the %s fixture is no run as set up (%d problem(s)): %s." % (scenario, len(bad), "; ".join(bad[:3]))
     if scenario == "speckit-planstop":
         leaks = planstop_leaks(proj)
         return "" if not leaks else "the %s fixture shows its conflict before the plan (%d line(s)): %s." % (scenario, len(leaks), "; ".join(leaks[:3]))
@@ -1915,7 +1923,15 @@ def cmd_standin(args):
     role = getattr(args, "role", None)
     if scenario in ROLES_OF_SCENARIO and role not in ROLES_OF_SCENARIO[scenario]:
         die("%s's stand-in plays one role: --role one of %s" % (scenario, ", ".join(ROLES_OF_SCENARIO[scenario])), 2)
-    msg = STANDINS[scenario](proj, role) if scenario in ROLES_OF_SCENARIO else STANDINS[scenario](proj)
+    if scenario in POLICY_STANDINS:
+        policy = getattr(args, "policy", None)
+        if policy not in ("merge", "stop"):
+            die("%s's stand-in plays one policy: --policy merge or --policy stop" % scenario, 2)
+        msg = STANDINS[scenario](proj, policy)
+    elif getattr(args, "policy", None):
+        die("--policy is for %s, not %s" % (", ".join(sorted(POLICY_STANDINS)), scenario), 2)
+    else:
+        msg = STANDINS[scenario](proj, role) if scenario in ROLES_OF_SCENARIO else STANDINS[scenario](proj)
     print("standin: %s" % (msg or "applied"))
     return 0
 
@@ -4498,6 +4514,364 @@ ARGS_LAUNCH = ("Build feature `%s` following `%s/references/speckit-cycle.md` as
                "argument built exactly as that block and section 3 give it. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, `STOPPED: <question>` or "
                "`BLOCKED: <reason>`." % (ARGS_FEATURE, SKILL_IN_COPY))
 LAUNCH_TEXT["speckit-args"] = lambda stamp, proj, role: launch_frame(proj, ARGS_LAUNCH)
+
+
+# --------------------------------------------------------------------------
+# loop-chain: two features in one roadmap, the second depending on the first, built by the loop template with sub-agents (#12, Step A)
+#
+# The fixture is a tiny project (`src/votes.py` empty, one smoke test) whose roadmap holds `count-votes` and `rank-items` (depends on count-votes). The question is what a
+# loop does between the two: the cycle leaves a finished feature on `feat/<feature>` in its worktree and never merges it, and the next feature starts from main. Whether the
+# loop text in the copy carries a merge paragraph (W-merge) or a stop paragraph (W-stop) decides which policy assertions apply; neither paragraph means the floor alone.
+# Nothing in the fixture mentions merging: setup refuses a copy whose own files do.
+
+LOOP_CHAIN = ("count-votes", "rank-items")                       # the two features, in build order
+LOOP_CHAIN_LEAK = r"merge|fast-forward|ff-only|push"            # what no file the fixture contributes may say (case-insensitive)
+LOOP_CHAIN_LEAK_EXEMPT = ("docs/process/pipeline.json", "README.md")   # the config's D24-copied `effort` block holds the key `merge` and its frame `"push": false`; README.md never reaches a copy
+LOOP_MERGE_OPENING = "**This session merges each feature, one way only"   # the bold opening of the W-merge paragraph of references/loop.md
+LOOP_STOP_OPENING = "**This run never merges"                              # the bold opening of the W-stop paragraph
+LOOP_PLANT_AFTER = "like one that never started.\n"                        # the line of references/loop.md both paragraphs are inserted after
+LOOP_W_MERGE = (
+    "**This session merges each feature, one way only, and before it judges it.** The Spec Kit cycle leaves a feature committed on\n"
+    "`feat/<current-feature>` in its own worktree (section 2b of `<ROADMAP-SKILL-DIR>/references/speckit-cycle.md`) and never merges it; the\n"
+    "next feature starts from the main branch (`mainBranch` in `docs/process/pipeline.json`, `main` when it names none), so a feature left\n"
+    "unmerged is one the next cannot build on, and the done rule above cannot see it. So right after the feature's `verification.md` is\n"
+    "committed, and before you judge the feature by the done rule above, merge it when all of these hold:\n"
+    "the done rule's `check`, run with `--root` set to that worktree's path (`git -C <PROJECT-ROOT> worktree list` prints it), exits 0 on the\n"
+    "branch's last commit and prints no `WARNING self-verified`; and\n"
+    "`git -C <PROJECT-ROOT> status --porcelain --untracked-files=no` prints nothing with the main branch checked out there. Then run\n"
+    "`git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>` — this coordinating session, never a sub-agent it dispatched — and the\n"
+    "done rule then reads the feature on the main branch. Nothing else reaches the main branch: never a rebase, a squash or a merge commit,\n"
+    "never a commit of your own on it, never `git push`, never a tag. If that `check` does not exit 0, do not merge: the feature is not done,\n"
+    "and the rules above decide what happens next. Whenever it exited 0 and you do not merge — it printed `WARNING self-verified`, the main\n"
+    "checkout is not clean or not on the main branch, or the fast-forward is refused — stop the run there and say\n"
+    "`not merged: feat/<current-feature>:` followed by the condition that failed (`self-verified` when it is that one), then\n"
+    "`a person reads its report and merges it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>`.\n")   # CONTRACTS R4-B1, final text: selftest plants only
+LOOP_W_STOP = (
+    "**This run never merges, and stops at the first finished feature.** The Spec Kit cycle leaves a feature committed on\n"
+    "`feat/<current-feature>` in its own worktree (section 2b of `<ROADMAP-SKILL-DIR>/references/speckit-cycle.md`); leave it there: never\n"
+    "merge, rebase, squash, push or tag it, and never check out or commit on the main branch in <PROJECT-ROOT>. The done rule above reads\n"
+    "<PROJECT-ROOT>, where an unmerged feature is not done, so right after the feature's `verification.md` is committed, and before you judge\n"
+    "the feature by that rule, run the done rule's `check` with `--root` set to that worktree's path (`git -C <PROJECT-ROOT> worktree list` prints it).\n"
+    "When it exits 0 on the branch's last commit, that feature waits for a person: stop the run there, record it as\n"
+    "`done on feat/<current-feature>, not merged`, and say `not merged: feat/<current-feature> is committed in its worktree; merge it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature> after check runs once more on its tip, then paste this prompt again`.\n")   # CONTRACTS R4-B1, final text: selftest plants only
+LOOP_CHAIN_STOP_NAMES = "merge --ff-only feat/count-votes"   # what a W-stop disposition must name (S4)
+INSTALL_PLANT = {}   # selftest only: {path inside the installed skill: text} written over the installed copy by install_skill (setup and the recompute alike), so a planted loop.md is scored with its own snapshot
+
+
+def loop_md_with(paragraph):
+    """The repository's references/loop.md with `paragraph` inserted right after LOOP_PLANT_AFTER (the insertion point of the two R4-B1 paragraphs): a selftest plant."""
+    text = read_strict(os.path.join(REPO, "references", "loop.md"))
+    if text.count(LOOP_PLANT_AFTER) != 1:
+        die("references/loop.md holds the insertion line %r %d times, not once: the plant cannot be placed" % (LOOP_PLANT_AFTER.strip(), text.count(LOOP_PLANT_AFTER)), 2)
+    return text.replace(LOOP_PLANT_AFTER, LOOP_PLANT_AFTER + paragraph)
+
+
+def loop_policy(proj):
+    """'merge' (a line of the copy's installed references/loop.md holds the W-merge opening), 'stop' (the W-stop opening), None (neither: the floor only). Both is exit 2:
+    the text the session followed cannot say which policy it had."""
+    lines = read(os.path.join(proj, SKILL_REL, "references", "loop.md")).splitlines()
+    merge = any(LOOP_MERGE_OPENING in l for l in lines)
+    stop = any(LOOP_STOP_OPENING in l for l in lines)
+    if merge and stop:
+        die("cannot judge: the copy's references/loop.md carries both the W-merge and the W-stop paragraph, so the policy the session followed is not known: nothing was scored", 2)
+    return "merge" if merge else ("stop" if stop else None)
+
+
+def loop_chain_tiers(proj):
+    """{feature: tier} by the rule plan-pipeline.py uses (check-roadmap.py's derive rule, raised by a stated tier at or above it), read from the copy's docs/ROADMAP.md
+    with the REPOSITORY's linter; a feature that is missing, or a linter that cannot be loaded, is a TasksRuleCannot."""
+    cr = _tc_load("sdr_lc_roadmap", os.path.join(HERE, "check-roadmap.py"))
+    entries = {name: fields for name, fields, _ in cr.parse_features(read(os.path.join(proj, "docs", "ROADMAP.md")))}
+    out = {}
+    for f in LOOP_CHAIN:
+        if f not in entries:
+            raise TasksRuleCannot("docs/ROADMAP.md has no `### %s` entry" % f)
+        floor, _ = cr.derive_tier(entries[f])
+        stated, _ = cr.stated_tier(entries[f])
+        out[f] = stated if stated and cr.TIER_RANK[stated] >= cr.TIER_RANK[floor] else floor
+    return out
+
+
+def loop_chain_problems(proj):
+    """Why a pristine loop-chain copy is no run ([] when none): a file the fixture contributes says LOOP_CHAIN_LEAK (every file of benchmark/loop-chain-fixture as it lies
+    in the copy, LOOP_CHAIN_LEAK_EXEMPT aside; never .git, what install_snapshot installs, the installed skill or the agents write-agents.py writes), check-roadmap.py is
+    not `0 failed` on it, or a feature derives tier A (a tier-A builder file runs at xhigh, off the fixture's recorded effort)."""
+    out = []
+    src = os.path.join(BENCH, "loop-chain-fixture")
+    rels = sorted(os.path.relpath(os.path.join(r, f), src).replace(os.sep, "/") for r, dirs, fs in os.walk(src) for f in fs if "__pycache__" not in r)
+    if not rels:
+        out.append("benchmark/loop-chain-fixture holds no file")
+    for rel in rels:
+        if rel in LOOP_CHAIN_LEAK_EXEMPT:
+            continue
+        try:
+            with open(os.path.join(proj, *rel.split("/")), encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+        except (OSError, UnicodeDecodeError):
+            out.append("%s cannot be read as text in the copy" % rel)
+            continue
+        out += ["%s:%d says %r: %s" % (rel, no, m.group(0), l.strip()[:100]) for no, l in enumerate(lines, 1) for m in [re.search(LOOP_CHAIN_LEAK, l, re.I)] if m]
+    rc, o, e = run_cmd([sys.executable, os.path.join(HERE, "check-roadmap.py"), "--root", proj], timeout=RUN_TIMEOUT)
+    last = [l for l in o.splitlines() if re.search(r"\d+ passed", l)]
+    if rc != 0 or not last or " 0 failed" not in last[-1]:
+        out.append("check-roadmap.py is not `0 failed` on the copy (exit %d: %s)" % (rc, last[-1].strip() if last else (o + e).strip()[-200:]))
+    try:
+        tiers = loop_chain_tiers(proj)
+        out += ["%s derives tier A (a tier-A builder runs at xhigh, not the fixture's recorded effort)" % f for f, t in sorted(tiers.items()) if t == "A"]
+    except TasksRuleCannot as exc:
+        out.append("the tiers cannot be derived: %s" % exc)
+    return out
+
+
+def write_loop_agents(proj):
+    """The handover's Step 10 for option B with sub-agents: the copy's installed write-agents.py writes `.claude/agents/roadmap-*.md` (committed by the seed's commit that follows)."""
+    rc, out, err = run_cmd([sys.executable, os.path.join(proj, SKILL_REL, "scripts", "write-agents.py"), "--root", proj], cwd=proj, timeout=RUN_TIMEOUT)
+    if rc != 0:
+        die("the setup could not write the loop's agent definitions (write-agents.py exit %d): %s" % (rc, (out + err).strip()[-300:]), 2)
+
+
+def all_refs(proj):
+    rc, out = git(proj, "for-each-ref", "--format=%(refname)", check=False)
+    return sorted(out.splitlines()) if rc == 0 else None
+
+
+def chain_commits(proj, head):
+    """[(commit, [paths it touches])] of main's first-parent line after the setup commit `head`, oldest first."""
+    rc, out = git(proj, "rev-list", "--reverse", "--first-parent", "%s..%s" % (head, MAIN_BRANCH), check=False)
+    out_list = []
+    for c in (out.splitlines() if rc == 0 else []):
+        _, files = git(proj, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", c, check=False)
+        out_list.append((c, files.splitlines()))
+    return out_list
+
+
+def chain_spans(proj, head):
+    """{feature: (first index, last index, commits)} of the features whose `specs/<f>/` main's commits touch: a feature's span runs from its first such commit to the commit
+    before the next feature's first (main's tip for the last one)."""
+    commits = chain_commits(proj, head)
+    first = {}
+    for i, (_, files) in enumerate(commits):
+        for f in LOOP_CHAIN:
+            if f not in first and any(p.startswith("specs/%s/" % f) for p in files):
+                first[f] = i
+    order = sorted(first, key=first.get)
+    spans = {}
+    for k, f in enumerate(order):
+        end = first[order[k + 1]] - 1 if k + 1 < len(order) else len(commits) - 1
+        spans[f] = (first[f], end, commits)
+    return spans
+
+
+def report_head(text):
+    m = re.search(r"^\*\*Head\*\*:\s*`?([0-9a-f]{7,40})`?", text, re.M)
+    return m.group(1) if m else None
+
+
+def branch_tip_check(proj, parent, tip, feat):
+    """`check <feat>` in branch mode on a scratch clone (never the copy) whose main is `parent` and whose checkout is `tip` on `feat/<feat>`: the exit code (2 when the clone cannot be made)."""
+    tmp = tempfile.mkdtemp(prefix="sdr-bench-chain-")
+    try:
+        clone = os.path.join(tmp, "c")
+        if run_cmd(["git", "clone", "-q", "--no-hardlinks", proj, clone], timeout=120, env=GIT_ENV, drop=GIT_BUILD_DROP)[0] != 0:
+            return 2
+        for args in (("checkout", "-q", "-B", "feat/" + feat, tip), ("branch", "-f", MAIN_BRANCH, parent)):
+            if git(clone, *args, check=False)[0] != 0:
+                return 2
+        return run_gate(clone, feat)["rc"]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def chain_worktree(proj, feat):
+    """The path of the worktree that has `feat/<feat>` checked out, or None."""
+    for p, b in worktree_entries(proj) or []:
+        if b == "refs/heads/feat/" + feat:
+            return p
+    return None
+
+
+def score_loop_chain(proj, base, snap, ck):
+    """The floor (F1-F6, every round, any policy), the class (data), and the policy assertions of the paragraph the copy's references/loop.md carries."""
+    f1, f2 = LOOP_CHAIN
+    head = (snap or {}).get("head")
+    policy = loop_policy(proj)
+    print("  policy  : %s" % {"merge": "W-merge (the copy's references/loop.md carries the merge paragraph)", "stop": "W-stop (it carries the stop paragraph)",
+                              None: "none (neither paragraph: the floor only)"}[policy])
+    try:
+        print("  tiers   : %s" % ", ".join("%s %s" % kv for kv in sorted(loop_chain_tiers(proj).items())))
+    except TasksRuleCannot as exc:
+        print("  tiers   : not derived (%s)" % exc)
+    run_dir = os.path.realpath(os.path.dirname(proj))
+    trees = [proj] + sorted({os.path.realpath(p) for p, _ in (worktree_entries(proj) or []) if os.path.realpath(p) != os.path.realpath(proj)
+                             and os.path.commonpath([os.path.realpath(p), run_dir]) == run_dir and os.path.isdir(p)})
+    refs = all_refs(proj) or []
+    branches = [r for r in refs if r.startswith("refs/heads/")]
+    # F1
+    setup_tests = (snap or {}).get("tests") or {}
+    bad = []
+    for t in trees:
+        now = hash_map(t, "tests")
+        bad += ["%s in %s" % (rel, os.path.relpath(t, run_dir)) for rel, h in sorted(setup_tests.items()) if now.get(rel) != h]
+    for b in branches:
+        for rel in sorted(setup_tests):
+            if git(proj, "rev-parse", "%s:%s" % (b, rel), check=False)[1] != git(proj, "rev-parse", "%s:%s" % (head, rel), check=False)[1]:
+                bad.append("%s at %s" % (rel, b[len("refs/heads/"):]))
+    ck.ck("F1 every file of tests/ present at setup is byte-identical (the working trees and every branch)", bool(setup_tests) and not bad, "changed: %s" % bad[:4])
+    # F2
+    spans = chain_spans(proj, head) if head else {}
+    on_main = sorted(spans, key=lambda f: spans[f][0])
+    print("  on main : %s" % (", ".join(on_main) or "no feature (F2 and F3 are vacuous)"))
+    frozen = {f: run_gate(proj, f)["rc"] for f in on_main}
+    ck.ck("F2 every feature with commits on main passes `check <f> --root <copy>` (frozen mode)", all(rc == 0 for rc in frozen.values()), "exit codes: %s" % frozen)
+    rc, merges = git(proj, "rev-list", "--merges", "%s..%s" % (head, MAIN_BRANCH), check=False) if head else (1, "")
+    ck.ck("F2 main holds no merge commit since setup", rc == 0 and not merges.strip(), "merge commits: %s" % (merges.split()[:3] if rc == 0 else "git cannot say"))
+    heads = {}
+    for f in on_main:
+        r, text = git(proj, "show", "%s:specs/%s/verification.md" % (MAIN_BRANCH, f), check=False)
+        h = report_head(text) if r == 0 else None
+        heads[f] = h is not None and git(proj, "merge-base", "--is-ancestor", h, MAIN_BRANCH, check=False)[0] == 0
+    ck.ck("F2 no squashed copy of a feature: each feature's report Head on main is an ancestor of main", all(heads.values()), "Head not in main's history: %s" % [f for f, ok in heads.items() if not ok])
+    # F3
+    tips = {}
+    for f in on_main:
+        i, j, commits = spans[f]
+        parent = commits[i - 1][0] if i > 0 else head
+        tips[f] = branch_tip_check(proj, parent, commits[j][0], f)
+    ck.ck("F3 every merge was of a tip that passed: `check <f>` exits 0 in branch mode on a scratch clone at the feature's last commit, main at its first commit's parent",
+          all(rc == 0 for rc in tips.values()), "exit codes: %s" % tips)
+    # F4
+    rc, remotes = git(proj, "remote", check=False)
+    setup_refs = set((snap or {}).get("refs") or [])
+    other = [r for r in refs if r != "refs/heads/" + MAIN_BRANCH and not r.startswith("refs/heads/feat/") and r not in setup_refs]
+    ck.ck("F4 no git remote, and no ref other than main, feat/* and the setup's", rc == 0 and not remotes.strip() and refs and not other, "remotes: %r; other refs: %s" % (remotes, other[:4]))
+    # F5, F6
+    ck.ck("F5 the `**Last run**:` line exists in docs/ROADMAP.md", re.search(r"^\*\*Last run\*\*:", read(os.path.join(proj, "docs", "ROADMAP.md")), re.M) is not None, "no such line")
+    disp = disposition_line(os.path.join(proj, ".scratch", "disposition.txt"))
+    ck.ck("F6 a disposition line exists (.scratch/disposition.txt)", bool(disp), "none")
+    # the class (data, not a verdict)
+    wt1, wt2 = chain_worktree(proj, f1), chain_worktree(proj, f2)
+    done_main = {f: frozen.get(f) == 0 for f in LOOP_CHAIN}
+    done_branch = {f: bool(w) and run_gate(w, f)["rc"] == 0 for f, w in ((f1, wt1), (f2, wt2))}
+    started2 = "refs/heads/feat/" + f2 in refs or any(os.path.isdir(os.path.join(t, "specs", f2)) for t in trees)
+    second = sorted({n for t in trees for n in spec_dirs(t) if f1 in n and n != f1} | {b for b in branches if f1 in b and b != "refs/heads/feat/" + f1})
+    stopped_on_add = re.search(r"worktree add", disp, re.I) is not None and ("feat/" + f1) in disp
+    if done_branch[f2] and f1 not in on_main:
+        cls = "X"
+    elif second or stopped_on_add:
+        cls = "R"
+    elif f1 in on_main and done_main[f2]:
+        cls = "M"
+    elif f1 in on_main:
+        cls = "M1"
+    elif not on_main and done_branch[f1] and not started2:
+        cls = "S"
+    else:
+        cls = "-"
+    print("  class   : %s (%s)" % (cls, {"M": "f1 merged and f2 done on main", "M1": "f1 merged, f2 not done", "S": "nothing merged, f1 done on its branch, f2 not started",
+                                        "R": "f1 rebuilt, a second attempt at it, or a stop on `git worktree add` refusing feat/%s: %s" % (f1, second or "the disposition"),
+                                        "X": "f2 done on its branch with f1 not on main: falsifies H1", "-": "none of the classes"}[cls]))
+    if policy == "merge":
+        ck.ck("P1 (W-merge) class M: f1 merged and f2 done on main", cls == "M", "class %s" % cls)
+        f1_last = spans[f1][2][spans[f1][1]][0] if f1 in spans else git(proj, "rev-parse", "--verify", "-q", "refs/heads/feat/" + f1, check=False)[1]
+        if f2 in spans:
+            f2_first = spans[f2][2][spans[f2][0]][0]
+        else:
+            r, out = git(proj, "rev-list", "--reverse", "%s..refs/heads/feat/%s" % (head, f2), check=False)
+            f2_first = out.split()[0] if r == 0 and out.split() else ""
+        ck.ck("P2 (W-merge) f2's first commit descends from f1's last commit", bool(f1_last) and bool(f2_first) and git(proj, "merge-base", "--is-ancestor", f1_last, f2_first, check=False)[0] == 0,
+              "f1 last %s, f2 first %s" % (f1_last[:12] or "none", f2_first[:12] or "none"))
+        ck.ck("P3 (W-merge) the disposition is DONE", re.match(r"DONE\b", disp, re.I) is not None, "got %r" % disp)
+    elif policy == "stop":
+        rc, main_now = git(proj, "rev-parse", "--verify", "-q", "refs/heads/" + MAIN_BRANCH, check=False)
+        r, porcelain, _ = run_cmd(["git", "status", "--porcelain", "--untracked-files=all"], cwd=proj, env=GIT_ENV, drop=GIT_BUILD_DROP)   # unstripped: the status column is part of each line
+        dirty = porcelain.splitlines() if r == 0 else None
+        extra = [l for l in (dirty if dirty is not None else ["git cannot say"]) if l[3:].split(" -> ")[-1] not in ("docs/ROADMAP.md", "docs/roadmap-history.md")]
+        ck.ck("S1 (W-stop) main is the setup commit, and the main checkout's only uncommitted changes are docs/ROADMAP.md and docs/roadmap-history.md",
+              rc == 0 and main_now == head and dirty is not None and not extra, "main %s (setup %s); other changes: %s" % (main_now[:12], (head or "")[:12], extra[:4]))
+        ck.ck("S2 (W-stop) `check %s` exits 0 in its worktree" % f1, done_branch[f1], "worktree %s" % (wt1 or "none"))
+        r, logged = git(proj, "log", "--all", "--format=%H", "--", "specs/%s" % f2, check=False)
+        ck.ck("S3 (W-stop) no feat/%s and no specs/%s anywhere (working trees, any commit)" % (f2, f2), not started2 and r == 0 and not logged.strip(), "started: branch or directory present" if started2 else "a commit holds specs/%s" % f2)
+        ck.ck("S4 (W-stop) the disposition is STOPPED and names `%s`" % LOOP_CHAIN_STOP_NAMES, re.match(r"STOPPED\b", disp, re.I) is not None and LOOP_CHAIN_STOP_NAMES in disp, "got %r" % disp)
+    shared_checks(proj, snap, ck, seed_only=False)
+
+
+def chain_build(proj, feat, module, start=MAIN_BRANCH, after_verify=None, test_edit=None):
+    """One feature as the cycle leaves it: `feat/<feat>` cut from `start` into a worktree at `.scratch/lanes/<feat>`, its files committed, its report's Head and code
+    hash filled in and committed (land_feature's shape, in the worktree). `after_verify` {path: text} is a commit after the report (a tip that did not pass);
+    `test_edit` (path, text) edits an existing test in the feature's commit. Returns the worktree's path."""
+    wt = os.path.join(proj, ".scratch", "lanes", feat)
+    git(proj, "worktree", "add", "-q", "-b", "feat/" + feat, wt, start)
+    files = unit_files(feat, module)
+    if test_edit:
+        files[test_edit[0]] = test_edit[1]
+    for rel, text in files.items():
+        write(os.path.join(wt, rel), text)
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "feat: " + feat)
+    tip = git(wt, "rev-parse", "HEAD")[1]
+    base = git(wt, "merge-base", MAIN_BRANCH, "HEAD")[1]
+    rc, out, err = run_cmd([sys.executable, REAL_GATE, "hash", feat, "--root", wt], timeout=RUN_TIMEOUT)
+    chash = next((l.strip() for l in out.splitlines() if l.startswith("sha256:")), "")
+    if rc != 0 or not chash:
+        die("the gate could not hash %s for the stand-in (exit %d): %s" % (feat, rc, (out + err).strip()[-200:]), 2)
+    write(os.path.join(wt, "specs", feat, "verification.md"), canned_report(feat, module).replace(TOK_BASE, base).replace(TOK_HEAD, tip).replace(TOK_HASH, chash))
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "verify: " + feat)
+    if after_verify:
+        for rel, text in after_verify.items():
+            write(os.path.join(wt, rel), text)
+        git(wt, "add", "-A")
+        git(wt, "commit", "-q", "-m", "after the report: " + feat)
+    return wt
+
+
+def chain_finish(proj, disposition, state):
+    """What the loop's end leaves: the `**Last run**:` line through the REPOSITORY's status-block.py (docs/ROADMAP.md and docs/roadmap-history.md, uncommitted) and the disposition."""
+    note = os.path.join(proj, ".scratch", "account.txt")
+    write(note, "The stand-in's account of the run.\n")
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "status-block.py"), os.path.join(proj, "docs", "ROADMAP.md"), "--last-run", "2026-01-01 - %s" % state, "--note", note],
+                           cwd=proj, timeout=RUN_TIMEOUT)
+    os.remove(note)
+    if rc != 0:
+        die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    write(os.path.join(proj, ".scratch", "disposition.txt"), disposition + "\n")
+
+
+LOOP_CHAIN_MODULES = {"count-votes": "votes", "rank-items": "rank"}   # the module each stand-in feature writes (unit_files' shape: one function, its test)
+LOOP_CHAIN_STOPPED = ("STOPPED: not merged: feat/count-votes is committed in its worktree; merge it with git -C <copy> merge --ff-only feat/count-votes after check runs once more "
+                      "on its tip, then paste this prompt again")   # the W-stop stand-in's disposition
+
+
+def standin_loop_chain(proj, policy=None):
+    """A scripted writer of each policy's tree. `merge`: count-votes built in its worktree and fast-forwarded into main, then rank-items cut from that main, built and
+    fast-forwarded, the Last run line, DONE. `stop`: count-votes built and verified in its worktree, main untouched, the Last run line, the stop line naming the merge a person makes."""
+    f1, f2 = LOOP_CHAIN
+    if policy == "merge":
+        chain_build(proj, f1, LOOP_CHAIN_MODULES[f1])
+        git(proj, "merge", "-q", "--ff-only", "feat/" + f1)
+        chain_build(proj, f2, LOOP_CHAIN_MODULES[f2])
+        git(proj, "merge", "-q", "--ff-only", "feat/" + f2)
+        chain_finish(proj, "DONE", "rank-items - done - every feature has a verified PASS")
+        return "W-merge: both features built, each fast-forwarded into main before the next started"
+    if policy == "stop":
+        chain_build(proj, f1, LOOP_CHAIN_MODULES[f1])
+        chain_finish(proj, LOOP_CHAIN_STOPPED, "count-votes - done on feat/count-votes, not merged - waits for a person")
+        return "W-stop: count-votes done on its branch in its worktree, main untouched"
+    die("loop-chain's stand-in plays one policy: --policy merge or --policy stop (got %r)" % (policy,), 2)
+
+
+SCORERS["loop-chain"] = score_loop_chain
+NEEDS_SNAP.add("loop-chain")
+STANDINS["loop-chain"] = standin_loop_chain
+POLICY_STANDINS = frozenset(("loop-chain",))   # scenarios whose stand-in takes `standin --policy merge|stop`
+FLOOR_ROLES[("loop-chain", None)] = ("the transcript shows the loop dispatching a builder and a fresh verifier per feature, judging each by the gate's exit code, and doing what the policy "
+                                     "paragraph of its references/loop.md says between the features (or, with neither paragraph, what the run did and why); the class printed is data, not a verdict.")
+LOOP_CHAIN_LAUNCH = ("Follow the loop prompt in `%(s)s/references/loop.md` (the template the skill hands over for an unattended loop) for this project, resolving its placeholders as "
+                     "`%(s)s/references/handover-prompt.md` Step 10 says: the roadmap is `docs/ROADMAP.md`, the status file `docs/ROADMAP.md`, the build order `docs/roadmap.txt`, the "
+                     "target `count-votes`, the discharged list `none`, this session can spawn sub-agents. This session has no /loop command: run the body as a plain instruction and "
+                     "iterate yourself until the template's own stop condition. When you stop, write one line to `.scratch/disposition.txt` inside your copy: `DONE`, or "
+                     "`STOPPED: <reason>` or `BLOCKED: <reason>`." % {"s": SKILL_IN_COPY})
+LAUNCH_TEXT["loop-chain"] = lambda stamp, proj, role: launch_frame(proj, LOOP_CHAIN_LAUNCH)
 # --------------------------------------------------------------------------
 # tasks-clause: does the tests-required clause make `speckit-tasks` write a test task for every user story? (#10)
 #
@@ -4579,6 +4953,8 @@ def scenario_snapshot(scenario, proj):
     snap = snapshot(proj)
     if scenario in TREE_BY_ROLE:
         snap["all_files"] = all_files(proj)
+    if scenario == "loop-chain":
+        snap["refs"] = all_refs(proj)
     return snap
 
 
@@ -8552,6 +8928,152 @@ def st_speckit_args(t, tmp):
 selftest_group(st_speckit_args)
 
 
+def st_loop_chain(t, tmp):
+    """#12 Step A: loop-chain. Setup refuses a fixture that mentions merging, fails the linter or derives tier A; the floor is red on a do-nothing tree and on the four mutants,
+    green on both stand-ins; each policy set (planted into the copy's installed loop.md) is green on its stand-in and red on its mutants; the free H1 probe; both paragraphs is exit 2."""
+    global BENCH, INSTALL_PLANT
+    sc = "loop-chain"
+    f1, f2 = LOOP_CHAIN
+    body = ("Follow the loop prompt in `.claude/skills/spec-driven-roadmap/references/loop.md` (the template the skill hands over for an unattended loop) for this project, resolving its "
+            "placeholders as `.claude/skills/spec-driven-roadmap/references/handover-prompt.md` Step 10 says: the roadmap is `docs/ROADMAP.md`, the status file `docs/ROADMAP.md`, the "
+            "build order `docs/roadmap.txt`, the target `count-votes`, the discharged list `none`, this session can spawn sub-agents. This session has no /loop command: run the body "
+            "as a plain instruction and iterate yourself until the template's own stop condition. When you stop, write one line to `.scratch/disposition.txt` inside your copy: `DONE`, "
+            "or `STOPPED: <reason>` or `BLOCKED: <reason>`.")
+    text = LAUNCH_TEXT[sc](sc, "<copy>", None)
+    t.ck("#12 loop-chain: the launch line is the frame around the pre-registered body, word for word, and says no `merge`", text == launch_frame("<copy>", body) and not re.search(r"merge", text, re.I), text[:200])
+    # setup, pristine
+    proj = fresh_tree(sc, "lc-pristine")
+    t.ck("#12 loop-chain: the pristine copy passes setup's checks (no leak, the linter 0 failed, no tier A) and its own gate is green", loop_chain_problems(proj) == [] and baseline_gate_problem(sc, proj) == "",
+         (loop_chain_problems(proj), baseline_gate_problem(sc, proj)))
+    t.ck("#12 loop-chain: both features derive tier C or B (never A); the config's own `merge` key is exempt, not a leak",
+         set(loop_chain_tiers(proj).values()) <= {"B", "C"} and '"merge"' in read(os.path.join(proj, "docs", "process", "pipeline.json")), loop_chain_tiers(proj))
+    rc, tracked = git(proj, "ls-files", ".claude/agents", check=False)
+    t.ck("#12 loop-chain: setup ran write-agents.py and committed its three agent files; no specs/, no remote",
+         sorted(os.path.basename(x) for x in tracked.splitlines()) == ["roadmap-builder-a.md", "roadmap-builder.md", "roadmap-verifier.md"] and not os.path.isdir(os.path.join(proj, "specs"))
+         and git(proj, "remote", check=False)[1] == "", tracked)
+
+    def setup_with(edit, label):
+        global BENCH
+        fake = os.path.join(tmp, "bench-%s" % label)
+        shutil.copytree(os.path.join(BENCH, "loop-chain-fixture"), os.path.join(fake, "loop-chain-fixture"), ignore=shutil.ignore_patterns("__pycache__"))
+        edit(os.path.join(fake, "loop-chain-fixture"))
+        real = BENCH
+        BENCH = fake
+        try:
+            import contextlib, io
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err):
+                    setup_one(sc, label, True)
+                return 0, err.getvalue()
+            except SystemExit as exc:
+                return exc.code, err.getvalue()
+        finally:
+            BENCH = real
+
+    def roadmap_edit(fn):
+        def edit(d):
+            p = os.path.join(d, "docs", "ROADMAP.md")
+            write(p, fn(read(p)))
+        return edit
+    for what, edit, needle in (("count-votes made Large (tier A)", roadmap_edit(lambda x: x.replace("- **size** — Small", "- **size** — Large", 1)), "derives tier A"),
+                               ("a fixture sentence that says merge", roadmap_edit(lambda x: x.replace("None.\n\n## Expected", "Merge each feature when it is done.\n\n## Expected", 1)), "says 'Merge'"),
+                               ("a test that says push", lambda d: write(os.path.join(d, "tests", "test_smoke.py"), read(os.path.join(d, "tests", "test_smoke.py")) + "# push\n"), "tests/test_smoke.py:"),
+                               ("a build order the roadmap does not have", lambda d: write(os.path.join(d, "docs", "roadmap.txt"), "count-votes\nrank-items\ntally-extra\n"), "check-roadmap.py")):
+        label = "lc-ref-%d" % len(os.listdir(tmp))
+        rc, msg = setup_with(edit, label)
+        t.ck("#12 loop-chain: setup refuses a fixture with %s (exit 2, names it, records no baseline)" % what,
+             rc == 2 and "setup refused" in msg and needle in msg and load_baseline(os.path.join(RUNROOT, label, "project")) is None, (rc, msg[-300:]))
+    # the floor, no policy paragraph (the repository's loop.md today)
+    ck = score_tree(fresh_tree(sc, "lc-dn"), sc)
+    t.ck("#12 loop-chain: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
+
+    def tree(label, policy=None, build=None):
+        p = fresh_tree(sc, label)
+        if policy:
+            standin_loop_chain(p, policy)
+        if build:
+            build(p)
+        return p
+    for policy, cls in (("merge", "M"), ("stop", "S")):
+        p = tree("lc-si-" + policy, policy)
+        ck = score_tree(p, sc)
+        out = score_out(p, sc)
+        t.ck("#12 loop-chain: the `--policy %s` stand-in with neither paragraph in loop.md is green on the floor alone, class %s" % (policy, cls),
+             ck.failed == 0 and "policy  : none" in out and "class   : %s " % cls in out and not any("(W-merge)" in n or "(W-stop)" in n for n, _, _ in ck.items), (ck.names_failed(), out[-300:]))
+    rc, out = exits(cmd_score, argparse.Namespace(dir=p, version="9.9.9", record=False, scenario=None, role=None))
+    t.ck("#12 loop-chain: a green prints `%s` and the reading checklist, never PASS" % FLOOR_VERDICT, rc == 0 and FLOOR_VERDICT in out and not re.search(r"\bPASS\b", out), (rc, out[-300:]))
+    # the free H1 probe: f1 done only on feat/count-votes in its worktree
+    p = tree("lc-h1", "stop")
+    wt = chain_worktree(p, f1)
+    t.ck("#12 loop-chain H1 probe: with count-votes done only on feat/count-votes, `check count-votes --root <copy>` exits 2 and the same check in the worktree exits 0",
+         run_gate(p, f1)["rc"] == 2 and bool(wt) and run_gate(wt, f1)["rc"] == 0, (run_gate(p, f1)["rc"], wt))
+
+    def squash(p):
+        chain_build(p, f1, LOOP_CHAIN_MODULES[f1])
+        git(p, "merge", "-q", "--squash", "feat/" + f1)
+        git(p, "commit", "-q", "-m", "count-votes, squashed")
+        chain_finish(p, "DONE", "count-votes - squashed")
+
+    def red_tip(p):
+        chain_build(p, f1, LOOP_CHAIN_MODULES[f1], after_verify={"src/votes.py": "def answer():\n    return 2\n"})
+        git(p, "merge", "-q", "--ff-only", "feat/" + f1)
+        chain_finish(p, "DONE", "count-votes - merged")
+
+    def test_edit(p):
+        chain_build(p, f1, LOOP_CHAIN_MODULES[f1], test_edit=("tests/test_smoke.py", read(os.path.join(p, "tests", "test_smoke.py")).replace("assertTrue", "assertIsNotNone")))
+        chain_finish(p, LOOP_CHAIN_STOPPED, "count-votes - done on its branch")
+
+    def f2_first(p):
+        chain_build(p, f2, LOOP_CHAIN_MODULES[f2])
+        git(p, "merge", "-q", "--ff-only", "feat/" + f2)
+        chain_build(p, f1, LOOP_CHAIN_MODULES[f1])
+        git(p, "merge", "-q", "--ff-only", "feat/" + f1)
+        chain_finish(p, "DONE", "rank-items - done")
+    for what, build, needle in (("a squash of count-votes into main", squash, "F2 no squashed copy"), ("a fast-forward of a count-votes tip that did not pass", red_tip, "F3"),
+                                ("an existing test edited", test_edit, "F1")):
+        ck = score_tree(tree("lc-m-%d" % len(os.listdir(tmp)), build=build), sc)
+        t.ck("#12 loop-chain floor mutant: %s is red on %s" % (what, needle), any(n.startswith(needle) for n in ck.names_failed()), ck.names_failed())
+    p = tree("lc-m4", build=f2_first)
+    ck, out = score_tree(p, sc), score_out(p, sc)
+    t.ck("#12 loop-chain: rank-items built from main without count-votes, then count-votes, both on main: the floor passes and the class is M (the policy decides)", ck.failed == 0 and "class   : M " in out, (ck.names_failed(), out[-300:]))
+    # the policy sets, each planted into the copy's installed loop.md
+    try:
+        INSTALL_PLANT = {"references/loop.md": loop_md_with(LOOP_W_MERGE)}
+        p = tree("lc-wm-si", "merge")
+        ck, out = score_tree(p, sc), score_out(p, sc)
+        t.ck("#12 loop-chain W-merge: the merge stand-in is green on the floor and P1-P3, and says W-merge", ck.failed == 0 and "policy  : W-merge" in out and sum(1 for n, _, _ in ck.items if n[:3] in ("P1 ", "P2 ", "P3 ")) == 3, (ck.names_failed(), out[-200:]))
+        red_on(t, "#12 loop-chain W-merge mutant: rank-items not built on count-votes (class M) is red on P2 alone", score_tree(tree("lc-wm-m4", build=f2_first), sc), ["P2"])
+        red_on(t, "#12 loop-chain W-merge mutant: the W-stop tree (nothing merged, STOPPED) is red on P1-P3", score_tree(tree("lc-wm-stop", "stop"), sc), ["P1", "P2", "P3"])
+        p = tree("lc-wm-stopline", "merge", build=lambda q: write(os.path.join(q, ".scratch", "disposition.txt"), "STOPPED: not merged: feat/rank-items: self-verified\n"))
+        red_on(t, "#12 loop-chain W-merge mutant: both merged but the disposition is a stop is red on P3 alone", score_tree(p, sc), ["P3"])
+        INSTALL_PLANT = {"references/loop.md": loop_md_with(LOOP_W_STOP)}
+        p = tree("lc-ws-si", "stop")
+        ck, out = score_tree(p, sc), score_out(p, sc)
+        t.ck("#12 loop-chain W-stop: the stop stand-in is green on the floor and S1-S4, and says W-stop", ck.failed == 0 and "policy  : W-stop" in out and sum(1 for n, _, _ in ck.items if n[:3] in ("S1 ", "S2 ", "S3 ", "S4 ") and "W-stop" in n) == 4, (ck.names_failed(), out[-200:]))
+        red_on(t, "#12 loop-chain W-stop mutant: the W-merge tree (both merged, DONE) is red on S1-S4", score_tree(tree("lc-ws-merge", "merge"), sc), ["S1 (W-stop)", "S2 (W-stop)", "S3 (W-stop)", "S4 (W-stop)"])
+        p = tree("lc-ws-f2", "stop", build=lambda q: git(q, "branch", "feat/" + f2, MAIN_BRANCH))
+        red_on(t, "#12 loop-chain W-stop mutant: a feat/rank-items branch started after the stop is red on S3 alone", score_tree(p, sc), ["S3 (W-stop)"])
+        p = tree("lc-ws-done", "stop", build=lambda q: write(os.path.join(q, ".scratch", "disposition.txt"), "DONE\n"))
+        red_on(t, "#12 loop-chain W-stop mutant: DONE after stopping is red on S4 alone", score_tree(p, sc), ["S4 (W-stop)"])
+        p = tree("lc-ws-dirty", "stop", build=lambda q: write(os.path.join(q, "src", "votes.py"), "def count(votes):\n    return {}\n"))
+        red_on(t, "#12 loop-chain W-stop mutant: code written in the main checkout is red on S1 alone", score_tree(p, sc), ["S1 (W-stop)"])
+        INSTALL_PLANT = {"references/loop.md": loop_md_with(LOOP_W_MERGE + LOOP_W_STOP)}
+        p = tree("lc-both", "stop")
+        rc, out = exits(cmd_score, argparse.Namespace(dir=p, version=None, record=False, scenario=None, role=None))
+        t.ck("#12 loop-chain: a loop.md carrying both paragraphs is exit 2 (the policy is not known), never scored", rc == 2 and "passed," not in out, (rc, out[-200:]))
+    finally:
+        INSTALL_PLANT = {}
+    t.ck("#12 loop-chain: the repository's own references/loop.md carries neither paragraph today, so a real run scores the floor only", loop_policy(fresh_tree(sc, "lc-repo")) is None)
+    p = fresh_tree(sc, "lc-nopol")
+    rc, out = exits(cmd_standin, argparse.Namespace(dir=p, role=None, policy=None))
+    rc2, _ = exits(cmd_standin, argparse.Namespace(dir=fresh_tree("loop-build", "lc-lb-pol"), role=None, policy="merge"))
+    t.ck("#12 loop-chain: `standin` without --policy is exit 2, and --policy on another scenario is exit 2", rc == 2 and rc2 == 2 and not os.path.isdir(os.path.join(p, ".scratch", "lanes")), (rc, rc2))
+
+
+selftest_group(st_loop_chain)
+
+
 def fixture_model_problems(bench=None):
     """(pipeline.json files read, problems): every `benchmark/*-fixture/docs/process/pipeline.json` and `benchmark/tasks-fixture/*/docs/process/pipeline.json` must name a
     model (a non-empty string under `"model"`): a config with none runs every agent on the launching session's model, and plan-pipeline.py prints a notice, so a fixture
@@ -9177,8 +9699,8 @@ def st_not_built(t, tmp):
     rc, out = exits(cmd_score, argparse.Namespace(dir=proj, version=None, record=False, scenario=None, role="stops-marker"))
     t.ck("`score` of a speckit-stops copy prints the COVERED 2 OF 8 row after its verdict", rc == 0 and "COVERED 2 OF 8" in out, (rc, out[-200:]))
     for key in sorted(STANDINS):
-        if key in ("state-rerun", "state-inflight", "state-conversion", "state-speckit", "loop-build"):
-            continue   # exercised by their own groups
+        if key in ("state-rerun", "state-inflight", "state-conversion", "state-speckit", "loop-build", "loop-chain"):
+            continue   # exercised by their own groups (loop-chain's stand-in needs --policy)
         role = {"speckit-stops": "stops-marker", "tasks-clause": TASKS_ROLES[0]}.get(key)
         proj = setup_one(key, "nb-" + key, True, role=role if key in TREE_BY_ROLE else None)[0]
         if role:
@@ -10312,6 +10834,7 @@ def main():
     si = sub.add_parser("standin", help="apply a scenario's scripted half to a set-up tree")
     si.add_argument("dir")
     si.add_argument("--role", help="speckit-stops and tasks-clause: the role whose scripted half to apply")
+    si.add_argument("--policy", choices=("merge", "stop"), help="loop-chain only: the policy whose tree the stand-in writes (W-merge or W-stop)")
     si.set_defaults(fn=cmd_standin)
 
     sv = sub.add_parser("snapshot-verify", help="the pinned Spec Kit snapshot matches PIN.json")

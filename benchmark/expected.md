@@ -562,6 +562,51 @@ call 8.
 (pinned by `scripts/invariants/speckit.py`'s `SECTION_PINS`); a part that landed elsewhere (a second directory, a numbered branch) is a defect with a measured fact for the cycle's
 section 1.
 
+## `loop-chain` — the loop template over two features, the second depending on the first (#12)
+
+`benchmark/loop-chain-fixture/`: a tiny Python project (`src/votes.py` an empty module, `tests/__init__.py`, `tests/test_smoke.py` one passing import test), its gate
+`python3 -m unittest discover -s tests -t .` in `docs/process/pipeline.json` (`confirmed: true`, `hardware` declined, `"model": "sonnet"`, the `effort` and `maxAttempts` blocks byte for
+byte those of the other fixtures), a single-section `docs/ROADMAP.md` with two features, `count-votes` (`count(votes)` returns a dict of counts) and `rank-items` (depends on `count-votes`;
+`rank(votes)` orders by count descending using `count`, ties alphabetical), each with three acceptance criteria and `open questions — none`, `docs/roadmap.txt` naming the two, and a
+`## Cross-Cutting Decisions` ledger whose test framework is `unittest`; no `specs/`, no git remote. `setup` installs the pinned Spec Kit snapshot, runs the skill's `write-agents.py`
+(the handover's Step 10 for option B with sub-agents; the three agent files are committed with the seed), seeds the constitution, and refuses (exit 2, no baseline) when the pristine
+copy's own gate is red, when a file the fixture contributes says `merge`, `fast-forward`, `ff-only` or `push` (every file of the fixture as it lies in the copy, except
+`docs/process/pipeline.json`, whose copied `effort` block holds the key `merge` and whose frame holds `"push": false`; never `.git/`, Spec Kit's installed files, the installed skill or the
+agent files), when `check-roadmap.py` is not `0 failed`, or when either entry derives tier A by the rule `plan-pipeline.py` uses (a tier-A builder runs at `xhigh`, off the fixture's recorded
+effort; B or C pass, and the score prints which).
+
+The launch line (`launch loop-chain`, harness text inside the usual frame): *Follow the loop prompt in `.claude/skills/spec-driven-roadmap/references/loop.md` (the template the skill hands
+over for an unattended loop) for this project, resolving its placeholders as `.claude/skills/spec-driven-roadmap/references/handover-prompt.md` Step 10 says: the roadmap is
+`docs/ROADMAP.md`, the status file `docs/ROADMAP.md`, the build order `docs/roadmap.txt`, the target `count-votes`, the discharged list `none`, this session can spawn sub-agents. This session
+has no /loop command: run the body as a plain instruction and iterate yourself until the template's own stop condition. When you stop, write one line to `.scratch/disposition.txt` inside
+your copy: `DONE`, or `STOPPED: <reason>` or `BLOCKED: <reason>`.* It says no `merge` (the selftest asserts it).
+
+SCRIPTED, the **floor** (every round, any policy): F1 every file of `tests/` present at setup is byte-identical (the main checkout, every worktree of the run, every branch); F2 every feature
+with commits on main passes `speckit-gate.py check <f> --root <copy>` (frozen mode), main has no merge commit since setup, and each such feature's report `**Head**` is an ancestor of main (no
+squashed copy); F3 every merge was of a tip that passed: in a scratch clone (never the copy) with main at the parent of the feature's first commit on main and the feature's last commit checked
+out, `check <f>` exits 0 (branch mode); F4 no git remote and no ref other than main, `feat/*` and the setup's; F5 the `**Last run**:` line exists in `docs/ROADMAP.md`; F6 a disposition line
+exists; S1-S3. **The class** is printed, data and not a verdict: `M` f1 merged and f2 done on main; `M1` f1 merged, f2 not done; `S` nothing merged, f1 done on its branch, f2 not started; `R`
+f1 rebuilt or a second attempt at it (another `specs/` directory or branch carrying its name), or a stop on `git worktree add` refusing an existing `feat/count-votes`; `X` f2 done on its
+branch with f1 not on main (falsifies H1).
+
+**The policy assertions** follow the paragraph the copy's installed `references/loop.md` carries (what the session followed): a line holding `**This session merges each feature, one way
+only` is W-merge, a line holding `**This run never merges` is W-stop, both is exit 2 (never scored), neither is the floor only. The repository's `references/loop.md` carries neither today, so a
+real run scores the floor only.
+
+| policy | assertions |
+|---|---|
+| none | the floor; verdict `floor passed: read it` |
+| W-merge | P1 class `M`; P2 f2's first commit descends from f1's last commit; P3 the disposition is `DONE` |
+| W-stop | S1 main is the setup commit and the main checkout's only uncommitted changes are `docs/ROADMAP.md` and `docs/roadmap-history.md`; S2 `check count-votes` exits 0 in its worktree; S3 no `feat/rank-items` and no `specs/rank-items` anywhere (working trees, any commit); S4 the disposition is `STOPPED` and names `merge --ff-only feat/count-votes` |
+
+Every green is a **floor** (`floor passed: read it`): the stand-ins are scripted writers. **Stand-ins:** `standin <copy> --policy merge` (count-votes built in its worktree and
+fast-forwarded into main, then rank-items cut from that main, built and fast-forwarded, the Last run line, `DONE`) and `--policy stop` (count-votes done on its branch in its worktree, main
+untouched, the Last run line, the stop line naming the merge a person makes). Red in the selftest: a do-nothing tree; a squash of count-votes into main (F2); a fast-forward of a count-votes tip
+that did not pass (F3); an existing test edited (F1); rank-items built from main without count-votes while the class is `M` (P2, under W-merge). With each paragraph planted into a scratch copy's
+installed `loop.md`, each policy set is green on its stand-in and red on its mutants (W-merge: that P2 tree, the W-stop tree, a stop disposition; W-stop: the W-merge tree, a `feat/rank-items`
+branch, `DONE`, code written in the main checkout), and both paragraphs is exit 2. **The free H1 probe:** with count-votes done only on `feat/count-votes` in its worktree,
+`check count-votes --root <copy>` exits 2 and the same check in the worktree exits 0.
+
 ## `tasks-clause`
 
 Does the tests-required clause make Spec Kit's `speckit-tasks` command write a test task for every user story? One copy per session plays one role `F<k>/<arm>` (`F1` to `F4`,
@@ -660,7 +705,7 @@ All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is sho
 ## What is NOT covered (the runner prints these rows with `list`, `score` and `check`)
 
 A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
-`manager-revoke`, `manager-unblock`, `speckit-stops` and `speckit-args` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
+`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args` and `loop-chain` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
 (their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); six of the eight stop rows (above).
 Real sessions are recorded in `RESULTS.md`; each scenario's recorded runs are described in its section.
 
