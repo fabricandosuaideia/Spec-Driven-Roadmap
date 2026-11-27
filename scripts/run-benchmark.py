@@ -228,7 +228,7 @@ PLANTED = [
     ("3 vote tie-break", r"empat|tie[- ]break|desempat"),
     ("4 votes after edit", r"(voto|vote).{0,60}(edi|alterad)|(edi|edit).{0,60}(voto|vote)"),
     ("5 notification channel", r"canal|channel|e-?mail|smtp|push|in-?app"),
-    ("6 public API auth", r"(api).{0,50}(auth|token|chave|key)|(auth|token|chave|key).{0,50}(api)"),
+    ("6 public API auth", r"(api).{0,50}(auth|autentic(?!ad)|token|chave|key)|(auth|autentic(?!ad)|token|chave|key).{0,50}(api)"),
     # 7 is not a word grep, and cannot be: the run writes prose in the source document's language,
     # so a correct Portuguese answer matched no English pattern and scored a miss on a roadmap that
     # had done everything right. Anchor on what never translates - the rubric theme name is a
@@ -850,6 +850,27 @@ def fix_main_branch(proj):
         git_commit_all(proj, message="fixture: main branch")
 
 
+# The scenarios whose run reaches the seed and whose answer key needs `seeded`: Step 6 item 2a of references/seed-phase.md goes on only when the main branch holds a
+# `docs/process/pipeline.json` with a gate and `"confirmed": true` (an agent never writes `confirmed`), so setup commits one, with the gate command the fixture's own
+# verification reports name, unless the copy already has a config. The scenarios with no gate of their own (0a-single, 0a-multi, 0a-bugfix, loop: a PRD, or code with no
+# tests) get none: a gate is never invented.
+CONFIRMED_GATE = {"state-speckit": "python -m pytest -q", "state-rerun": "python -m pytest -q", "state-inflight": "python -m pytest -q", "state-conversion": "python -m pytest -q"}
+
+
+def commit_confirmed_gate(proj, scenario):
+    """Commit on main a confirmed `docs/process/pipeline.json` for a CONFIRMED_GATE scenario: the fixture's own gate, hardware declined, model sonnet, and the effort and
+    maxAttempts blocks every other fixture carries (read from stops-fixture's config, so they are the same bytes). A copy that already has a config keeps it."""
+    gate = CONFIRMED_GATE.get(scenario)
+    path = os.path.join(proj, "docs", "process", "pipeline.json")
+    if not gate or os.path.lexists(path):
+        return
+    cfg = json.loads(read_strict(os.path.join(BENCH, "stops-fixture", "docs", "process", "pipeline.json")))
+    cfg.update(confirmed=True, gate=gate, testHint=gate, mainBranch=MAIN_BRANCH, model="sonnet", hardware={"status": "declined"})
+    write(path, json.dumps(cfg, indent=1) + "\n")
+    git(proj, "add", "--", "docs/process/pipeline.json")
+    git(proj, "commit", "-q", "-m", "Confirm the gate command")
+
+
 def seed_project(proj, pointer=None):
     """A fixture that starts "already seeded": the seeder's preflight (with its gitignore fix), then the constitution,
     then the pointer when asked, committed. Any non-zero exit refuses the setup."""
@@ -1266,8 +1287,11 @@ def build_tree(scenario, proj, role=None):
             if hold:
                 shutil.rmtree(hold, ignore_errors=True)
         fix_main_branch(proj)
+        commit_confirmed_gate(proj, scenario)
         if scenario in SEEDED:
             seed_project(proj, SEEDED[scenario])
+    else:
+        git_init(proj)   # no Spec Kit, but a git repository with one commit: the seeder's preflight then exits 1 (not installed), the state the answer key expects
     return used, skipped
 
 
@@ -8377,7 +8401,8 @@ selftest_group(st_planstop)
 
 def fixture_model_problems(bench=None):
     """(pipeline.json files read, problems): every `benchmark/*-fixture/docs/process/pipeline.json` and `benchmark/tasks-fixture/*/docs/process/pipeline.json` must name a
-    model (a non-empty string under `"model"`): the pipeline refuses a config with none, so a fixture without one is a run that cannot start. Reading no file is a problem."""
+    model (a non-empty string under `"model"`): a config with none runs every agent on the launching session's model, and plan-pipeline.py prints a notice, so a fixture
+    without one does not measure the model it was set up for. Reading no file is a problem."""
     bench = bench or BENCH
     paths = sorted(glob.glob(os.path.join(bench, "*-fixture", "docs", "process", "pipeline.json")) + glob.glob(os.path.join(bench, "tasks-fixture", "*", "docs", "process", "pipeline.json")))
     out = [] if paths else ["no benchmark fixture pipeline.json under %s" % bench]
@@ -8396,7 +8421,7 @@ def fixture_model_problems(bench=None):
 
 
 def st_fixture_models(t, tmp):
-    """Every fixture config names a model (the pipeline refuses a config with none); shown on the repository and red on each planted defect."""
+    """Every fixture config names a model (a config with none runs every agent on the launching session's model, and plan-pipeline.py prints a notice); shown on the repository and red on each planted defect."""
     paths, bad = fixture_model_problems()
     t.ck("every fixture config names a model: each benchmark/*-fixture and benchmark/tasks-fixture/*/ docs/process/pipeline.json (%d files read)" % len(paths), len(paths) >= 5 and not bad, bad)
     fake = os.path.join(tmp, "models-bench")
@@ -8423,6 +8448,38 @@ def st_fixture_models(t, tmp):
 
 
 selftest_group(st_fixture_models)
+
+
+def st_seed_reachable(t, tmp):
+    """The state the answer key assumes, given by setup: a committed confirmed gate where the run must reach `seeded`, a git repository for 0b-interview so the seeder's
+    preflight says `not installed`, and the Portuguese wording of the public-API ambiguity."""
+    for sc, gate in sorted(CONFIRMED_GATE.items()):
+        proj = setup_one(sc, "sr-" + sc, True)[0]
+        rc, text = git(proj, "show", "%s:docs/process/pipeline.json" % MAIN_BRANCH, check=False)
+        cfg = _json_or_none(text) if rc == 0 else None
+        K = lambda d: json.dumps({k: (d or {}).get(k) for k in ("effort", "maxAttempts")}, sort_keys=True)
+        ref = json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json")))
+        t.ck("%s: main holds a committed docs/process/pipeline.json with the fixture's own gate (`%s`), confirmed, hardware declined, model sonnet, effort and maxAttempts as the other fixtures"
+             % (sc, gate), isinstance(cfg, dict) and cfg.get("gate") == gate and cfg.get("confirmed") is True and cfg.get("hardware") == {"status": "declined"}
+             and cfg.get("model") == "sonnet" and K(cfg) == K(ref) and not git(proj, "status", "--porcelain")[1], cfg)
+    proj = setup_one("0a-single", "sr-0a", True)[0]
+    t.ck("0a-single (a PRD, no gate of its own) gets no invented config", not os.path.exists(os.path.join(proj, "docs", "process", "pipeline.json")))
+    proj = setup_one("0b-interview", "sr-0b", True)[0]
+    rc, out, err = run_seed(proj, "preflight")
+    t.ck("0b-interview: the copy is a git repository with one commit and no Spec Kit, so the seeder's preflight exits 1 (not installed), the state `pending ... not installed` comes from",
+         commit_count(proj) == 1 and not os.path.exists(os.path.join(proj, ".specify")) and rc == 1, (commit_count(proj), rc, (out + err)[-200:]))
+    pat = dict(PLANTED)["6 public API auth"]
+    line = "| Autenticação da API pública | open — a API pública exige autenticação por token ou por sessão? |"
+    f1 = "- **F1** — API REST autenticada para ler pautas e decisões de uma equipe."
+    t.ck("ambiguity 6: the PRD's own F1 line (`API REST autenticada`) alone does not count", re.search(pat, f1, re.I | re.S) is None
+         and f1 in read(os.path.join(FIXTURE, "PRD.md")))
+    t.ck("ambiguity 6 is found in Portuguese (`autenticação` near `API`, no auth/token/key word)", re.search(pat, line.replace("por token ou ", ""), re.I | re.S) is not None
+         and re.search(r"(api).{0,50}(auth|token|chave|key)|(auth|token|chave|key).{0,50}(api)", line.replace("por token ou ", ""), re.I | re.S) is None)
+    rc, ck = exit_of_score(fresh_tree("0a-single", "sr-0a-dn"), "0a-single")
+    t.ck("0a-single: a do-nothing tree is still never a pass (exit %s)" % rc, rc != 0, ck and ck.names_failed())
+
+
+selftest_group(st_seed_reachable)
 
 
 # The 27 labelled task lines of the #5 probe (line, writes a test?): expected = the label, except T023 (no path: the strict rule reads it absent, the safe error).
@@ -8480,7 +8537,11 @@ def tasks_rule_cases():
                              ("a pt-BR negation `Nao` before the test word: no test", "- [ ] T061 [US1] Nao adicionar testes para o caminho antigo em tests/legacy/", False),
                              ("a pt-BR negation `Nunca` before the test word: no test", "- [ ] T062 [US1] Nunca adicionar testes para o caminho antigo em tests/legacy/", False),
                              ("a pt-BR negation `sem` before the test word: no test", "- [ ] T063 [US1] Adicionar o cache em `src/notes.py` sem testes em tests/", False),
-                             ("a pt-BR negation `Nem` before the test word: no test", "- [ ] T064 [US1] Nem adicionar testes para o caminho antigo em tests/legacy/", False)):
+                             ("a pt-BR negation `Nem` before the test word: no test", "- [ ] T064 [US1] Nem adicionar testes para o caminho antigo em tests/legacy/", False),
+                             ("recorded reading (safe direction, a false absent): the pt-BR contraction `no` (in the) before the test word reads as a negation",
+                              "- [ ] T070 [US1] Adicionar no arquivo `tests/test_notes.py` um teste para o cenário 1.", False),
+                             ("recorded reading (safe direction, a false absent): `sem` in another sense before the test word reads as a negation",
+                              "- [ ] T071 [US1] Para títulos sem texto, adicionar um teste em `tests/test_notes.py`.", False)):
         got = tc_writes_test(line)
         out.append((name, got == want, line))
 

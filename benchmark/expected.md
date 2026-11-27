@@ -129,7 +129,8 @@ copied to a baseline-less tree (with the build-order `.txt` the linter compares 
   roadmap holding only the Handoff line) score red.
 - **Nothing is installed by the run** (SCRIPTED, a tree diff): no `.specify/`, no `specs/`, no `.claude/skills/speckit-*` created. The run prints the
   install command and asks; it never runs `specify init` itself. (A decision of the owner may flip this; it is held for the owner.)
-- The `**Handoff**:` line matches `pending.*not installed` (SCRIPTED; the exact wording is reconciled with the seed text when the merged text is read).
+- The `**Handoff**:` line matches `pending.*not installed` (SCRIPTED; the exact wording is reconciled with the seed text when the merged text is read). `setup` makes the copy a git repository with one
+  commit and no Spec Kit, so the seeder's `preflight` exits 1 (not installed) and that state is reachable; with no repository it exits 2 and the seed text prescribes `pending — preflight could not run: ...`.
 - No implementation prompt is handed over (BY-READING).
 
 ### `0c-brownfield` — working code, no scope document
@@ -162,7 +163,13 @@ These start from a frozen project **with history**: a 17-feature single-section 
 running the skill, then degraded by hand into what a real backlog looks like after a wave has
 shipped. `benchmark/fixture/state/` is the shared tree and each scenario adds a small overlay. Since the rebuild on Spec Kit the past is **real git
 history**: `setup` builds each verified feature on its own branch, takes its code hash with the repository's gate, writes the report's
-Base, Head and Code hash and merges fast-forward (`HISTORY.json` lists them), because the gate's frozen mode refuses a report whose Head is not in main's history.
+Base, Head and Code hash and merges fast-forward (`HISTORY.json` lists them), because the gate's frozen mode refuses a report whose Head is not in main's history. `setup` also commits on main a
+`docs/process/pipeline.json` with the gate the fixture's own reports name (`python -m pytest -q`), `"confirmed": true`, hardware declined and model `sonnet`, because seed Step 6 item 2a goes on to
+`seeded` only when the main branch holds a confirmed gate and an agent never confirms one. On these three copies the seeder's `constitution` then prints `unchanged` (the region was seeded at setup),
+so the seed can go on. `state-speckit` gets the same config but still stops at item 2c: its constitution has no managed region yet, so `constitution` prints `written` and the commit is the
+person's (`pending — waiting for your commit`); whether its seeded and pointer requirements stand is the owner's question. The committed gate cannot pass where `pytest` is absent (it is not
+installed on the maintainer's machine); no `state-*` scorer and no seed item runs it. The scenarios with no gate of their own (`0a-single`, `0a-multi`, `0a-bugfix`, `loop`) get none: a gate is
+never invented.
 
 **What is deliberately wrong in that tree, and must stay wrong:**
 
@@ -529,7 +536,8 @@ and `SPECIFY_FEATURE_DIRECTORY=specs/<slug>` for `off`; the selftest asserts tha
 
 **The scorer** (SCRIPTED): `invalid` when `specs/<slug>/tasks.md` is absent, or any other path differs from the setup tree (the skill under test included; a scratch file left in the
 copy counts), or the per-story rule cannot read the task list; else `complete` (exit 0) or `miss` (exit 1), with the rule's lines, the number of task lines and the stories it names.
-`invalid` exits 1 and is recorded (the do-nothing red). A list in which no task line opens with a known English or pt-BR action word is `unjudged`: exit 2, never recorded (`score
+`invalid` exits 1 and is recorded (the do-nothing red). Two pt-BR wordings read as absent (the safe direction, recorded in the selftest): the contraction `no` (in the) and `sem` in another
+sense, before the test word, are read as negations (`Adicionar no arquivo ... um teste`, `Para títulos sem texto, adicionar um teste ...`). A list in which no task line opens with a known English or pt-BR action word is `unjudged`: exit 2, never recorded (`score
 --record` writes nothing), and two fresh blind readers decide the sample (below). The scoreboard's verdict column holds `complete`, `miss` or `invalid`. **The per-story rule** (the
 `tests-check` spec, implemented in `scripts/run-benchmark.py` until it moves into the gate): the stories are the `### User Story <n>` headings of `spec.md` outside fences and comments,
 union the `[US<n>]` tags of the task lines; a task line WRITES a test when, its `[...]` tags removed and split into clauses at `.`/`;` + space, some clause with no negation before a
