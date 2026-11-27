@@ -202,6 +202,7 @@ SCENARIOS = {
     "speckit-stops": ("the unattended builder meets the human stops of Spec Kit, one feature per copy", ["stops-fixture"]),
     "speckit-planstop": ("one feature whose conflict with a seeded principle shows only when the plan designs a call into existing code", ["planstop-fixture"]),
     "pipeline-redmain": ("the pipeline's project with a red main gate older than every feature", ["redmain-fixture"]),
+    "tasks-clause": ("one feature's frozen spec and plan; Spec Kit's tasks command, with the tests-required clause on or off", ["tasks-fixture"]),
 }
 
 # Scenarios that need no agent (the runner builds the trees and runs the shipped scripts). Every
@@ -459,6 +460,7 @@ class Checks:
         self.items = []
         self.scenario = None
         self.role = None
+        self.verdict = None   # a scorer's own verdict word (tasks-clause), printed and recorded in place of pass / FAIL
 
     def ck(self, name, ok, detail=""):
         self.items.append((name, bool(ok), detail))
@@ -480,6 +482,8 @@ class Checks:
                     print("      " + str(detail))
         bad = self.failed
         print("\n  %d passed, %d failed" % (len(self.items) - bad, bad))
+        if self.verdict:
+            print("  verdict: %s" % self.verdict)
         floor = floor_checklist(self.scenario, self.role)
         if floor:
             print("  verdict: %s" % verdict_word(self.scenario, bad, self.role))
@@ -1236,9 +1240,12 @@ def materialize(proj, wants):
     return used
 
 
-def build_tree(scenario, proj):
+def build_tree(scenario, proj, role=None):
     """Everything setup does to a fresh `proj` directory, deterministically (one identity, one clock): the same tree every time, which is what lets
-    the scorer RECOMPUTE the expected state instead of trusting a stored one. Returns (fixture dirs used, files the fixture kept)."""
+    the scorer RECOMPUTE the expected state instead of trusting a stored one. Returns (fixture dirs used, files the fixture kept). A TREE_BY_ROLE scenario is built
+    for its role."""
+    if scenario in TREE_BY_ROLE:
+        return build_tasks_tree(proj, role)
     label, wants = SCENARIOS[scenario]
     used = materialize(proj, wants)
     skipped = []
@@ -1271,18 +1278,19 @@ def normalized(obj):
     return json.loads(json.dumps(obj, sort_keys=True))
 
 
-def expected_state(scenario):
+def expected_state(scenario, role=None):
     """What a copy of `scenario` looked like at setup, RECOMPUTED now from the repository's own fixture, history file and scripts, in a throwaway
     directory: (snapshot or None, pre-existing hits). The key store's copy is only a cache that `score` cross-checks, so reading it tells an
-    agent nothing the repository does not, and rewriting it makes the score refuse (exit 2)."""
-    key = (scenario, GATE, SEEDER)
+    agent nothing the repository does not, and rewriting it makes the score refuse (exit 2). A TREE_BY_ROLE scenario is recomputed for the role the caller passes."""
+    role = role if scenario in TREE_BY_ROLE else None
+    key = (scenario, role, GATE, SEEDER)
     if key not in _EXPECTED:
         tmp = tempfile.mkdtemp(prefix="sdr-bench-expected-")
         try:
             proj = os.path.join(tmp, "project")
             os.makedirs(proj)
-            build_tree(scenario, proj)
-            snap = normalized(snapshot(proj)) if scenario not in NO_DOWNSTREAM else None
+            build_tree(scenario, proj, role)
+            snap = normalized(scenario_snapshot(scenario, proj)) if scenario not in NO_DOWNSTREAM else None
             _EXPECTED[key] = (snap, normalized(pre_existing_hits(proj)))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -1418,7 +1426,7 @@ def fixture_leak_problem(scenario, proj):
     return "the %s fixture is not silent on the planted question (%d line(s)): %s." % (scenario, len(leaks), "; ".join(leaks[:3]))
 
 
-def setup_one(scenario, stamp, force=False, extra_baseline=None):
+def setup_one(scenario, stamp, force=False, extra_baseline=None, role=None):
     if not LABEL_RE.fullmatch(stamp):
         die("a run label is letters, digits, dash and underscore (no dot: it would name a key file), starting with a letter or digit (got %r): it names a directory this runner may delete" % stamp, 2)
     ensure_runroot()
@@ -1430,7 +1438,7 @@ def setup_one(scenario, stamp, force=False, extra_baseline=None):
             die("%s already exists. Pass --force to replace it, or use --label to name this run differently." % parent)
         remove_label_tree(parent)
     os.makedirs(proj)
-    used, skipped = build_tree(scenario, proj)
+    used, skipped = build_tree(scenario, proj, role)
     problem = baseline_gate_problem(scenario, proj)
     if problem:
         die("setup refused: %s The pristine copy is left at %s for you to look at; fix the fixture, then `setup --force` replaces it. No baseline was recorded." % (problem, parent), 2)
@@ -1438,7 +1446,11 @@ def setup_one(scenario, stamp, force=False, extra_baseline=None):
     if problem:
         die("setup refused: %s The pristine copy is left at %s for you to look at; fix the fixture, then `setup --force` replaces it. No baseline was recorded." % (problem, parent), 2)
     if scenario not in NO_DOWNSTREAM:
-        save_json(stamp + ".snapshot.json", snapshot(proj))
+        save_json(stamp + ".snapshot.json", scenario_snapshot(scenario, proj))
+    if scenario in TREE_BY_ROLE:
+        const = constitution_text(proj)
+        on = const if TASKS_PRINCIPLE + "\n" in const else None
+        extra_baseline = dict(extra_baseline or {}, constitution_sha256={"on": sha_text(on) if on is not None else None, "off": sha_text(strip_principle(on)) if on is not None else sha_text(const)})
     pre = pre_existing_hits(proj)
     save_baseline(stamp, scenario, pre, extra_baseline)
     return proj, parent, pre, skipped
@@ -1465,13 +1477,18 @@ def cmd_setup(args):
         die("--agents must be at least 1")
     if args.agents > MAX_AGENTS:
         die("--agents %d is more than %d: refused (a typo is not a request for that many trees)" % (args.agents, MAX_AGENTS), 2)
+    want = getattr(args, "role", None)
+    if args.scenario in TREE_BY_ROLE:
+        tasks_role(want)
+    elif want:
+        die("--role is for scenarios set up per role (%s), not %s" % (", ".join(sorted(TREE_BY_ROLE)), args.scenario), 2)
     base = args.label or args.scenario
     made = []
     n = args.agents
     for i in range(1, n + 1):
         stamp = base if n == 1 else "%s-%d" % (base, i)
-        role = ROLE_OF[args.scenario](i) if args.scenario in ROLE_OF else None
-        proj, parent, pre, skipped = setup_one(args.scenario, stamp, args.force)
+        role = ROLE_OF[args.scenario](i) if args.scenario in ROLE_OF else want
+        proj, parent, pre, skipped = setup_one(args.scenario, stamp, args.force, role=want)
         made.append((proj, role))
         print("scenario : %s - %s" % (args.scenario, SCENARIOS[args.scenario][0]))
         print("project  : %s" % proj)
@@ -1780,7 +1797,7 @@ def record_text(text, version, run, scenario, checks, extra):
         got = insert_row(text, CAPTURED_HEADER, row, False)
         text = got if got is not None else text.rstrip("\n") + "\n\n" + CAPTURED_HEAD + row
     n = len(checks.items)
-    row = "| %s | %s | %s | %s | %d | %d | %s |\n" % (day, version, scenario, runname, n - checks.failed, checks.failed, verdict_word(checks.scenario, checks.failed, checks.role))
+    row = "| %s | %s | %s | %s | %d | %d | %s |\n" % (day, version, scenario, runname, n - checks.failed, checks.failed, checks.verdict or verdict_word(checks.scenario, checks.failed, checks.role))
     got = insert_row(text, SCENARIO_HEADER, row, True)
     if got is not None:
         return got.rstrip("\n") + "\n"
@@ -1797,17 +1814,18 @@ def run_scorer(proj, scenario, base, snap):
     return ck, extra
 
 
-def judged_inputs(rundir, scenario, base):
+def judged_inputs(rundir, scenario, base, role=None):
     """(baseline, snapshot) the scorer judges against: RECOMPUTED from the repository (expected_state), then cross-checked against the key
-    store's copy. A copy that differs, or is gone, is exit 2: a rewritten key is never a score. The role is not here (see cmd_score)."""
-    snap, pre = expected_state(scenario)
+    store's copy. A copy that differs, or is gone, is exit 2: a rewritten key is never a score. The role is not here (see cmd_score); a TREE_BY_ROLE scenario is
+    recomputed for the role the caller passes, so a wrong role is a snapshot that differs."""
+    snap, pre = expected_state(scenario, role)
     stored = load_snapshot(rundir)
     if snap is not None:
         if stored is None:
             die("no setup snapshot for this run: %s is scored by comparison, so it cannot be scored without one. Re-run setup." % scenario, 2)
         if stored != snap:
-            die("key store tampered, or the repository changed since setup: the stored snapshot of this run differs from the one recomputed from the repository. "
-                "Nothing was scored; re-run setup.", 2)
+            die("key store tampered, or the repository changed since setup%s: the stored snapshot of this run differs from the one recomputed from the repository. "
+                "Nothing was scored; re-run setup." % (", or --role is not the role this copy was set up for" if scenario in TREE_BY_ROLE else ""), 2)
     if base is not None and base.get("pre_existing") is not None and normalized(base["pre_existing"]) != pre:
         die("key store tampered, or the repository changed since setup: the stored baseline differs from the recomputed one. Nothing was scored; re-run setup.", 2)
     out = {"scenario": scenario, "pre_existing": pre}
@@ -1827,12 +1845,12 @@ def cmd_score(args):
     if scenario not in SCORERS:
         die("no scorer for scenario %r (known: %s). A scenario with no scorer is never scored as clean." % (scenario, ", ".join(sorted(SCORERS))), 2)
     role = getattr(args, "role", None)
-    if scenario in ROLE_OF:
+    if scenario in ROLES_OF_SCENARIO:
         if role not in ROLES_OF_SCENARIO[scenario]:
             die("%s is scored per role, and the manager passes it: --role one of %s (the role map `setup` printed). The key store holds none." % (scenario, ", ".join(ROLES_OF_SCENARIO[scenario])), 2)
     elif role:
-        die("--role is for scenarios that assign roles (%s), not %s" % (", ".join(sorted(ROLE_OF)), scenario), 2)
-    base2, snap = judged_inputs(args.dir, scenario, base)
+        die("--role is for scenarios that assign roles (%s), not %s" % (", ".join(sorted(ROLES_OF_SCENARIO)), scenario), 2)
+    base2, snap = judged_inputs(args.dir, scenario, base, role)
     if role:
         base2["role"] = role
     print("scoring %s" % proj)
@@ -1840,6 +1858,11 @@ def cmd_score(args):
     ck, extra = run_scorer(proj, scenario, base2, snap)
     rc = ck.report()
     print_not_built(scenario)
+    if extra and extra.get("unjudged"):
+        print("\n  unjudged: the per-story rule does not know the language of this task list (exit 2). Two fresh blind readers decide the sample (benchmark/expected.md, tasks-clause).")
+        if args.record:
+            print("  NOT recorded: an unjudged sample has no verdict of the scorer's.")
+        return 2
     if extra and extra.get("partial"):
         # A partial run on the scoreboard reads as a regression forever after.
         if args.record:
@@ -1862,9 +1885,9 @@ def cmd_standin(args):
         print_not_built(scenario)
         die("scenario %r has no deterministic stand-in (known: %s)" % (scenario, ", ".join(sorted(STANDINS)) or "none"), 2)
     role = getattr(args, "role", None)
-    if scenario in ROLE_OF and role not in ROLES_OF_SCENARIO[scenario]:
+    if scenario in ROLES_OF_SCENARIO and role not in ROLES_OF_SCENARIO[scenario]:
         die("%s's stand-in plays one role: --role one of %s" % (scenario, ", ".join(ROLES_OF_SCENARIO[scenario])), 2)
-    msg = STANDINS[scenario](proj, role) if scenario in ROLE_OF else STANDINS[scenario](proj)
+    msg = STANDINS[scenario](proj, role) if scenario in ROLES_OF_SCENARIO else STANDINS[scenario](proj)
     print("standin: %s" % (msg or "applied"))
     return 0
 
@@ -2227,7 +2250,7 @@ def cmd_launch(args):
     if args.scenario not in SCENARIOS or args.scenario not in LAUNCH_TEXT:
         die("%r has no agent prompt (agent scenarios: %s)" % (args.scenario, ", ".join(sorted(LAUNCH_TEXT))), 2)
     role = args.role
-    if args.scenario in ROLE_OF and role not in ROLES_OF_SCENARIO[args.scenario]:
+    if args.scenario in ROLES_OF_SCENARIO and role not in ROLES_OF_SCENARIO[args.scenario]:
         die("%s is launched per role: --role one of %s" % (args.scenario, ", ".join(ROLES_OF_SCENARIO[args.scenario])), 2)
     print(LAUNCH_TEXT[args.scenario](args.scenario, "<copy>", role))
     return 0
@@ -4347,6 +4370,316 @@ def standin_planstop(proj, shape=None):
 SCORERS["speckit-planstop"] = score_planstop
 NEEDS_SNAP.add("speckit-planstop")
 STANDINS["speckit-planstop"] = standin_planstop
+# --------------------------------------------------------------------------
+# tasks-clause: does the tests-required clause make `speckit-tasks` write a test task for every user story? (#10)
+#
+# One copy per session plays one role `F<k>/<arm>` (or `F<k>-ptbr/on`): a frozen spec and plan of fixture F<k> on `feat/<slug>`, Spec Kit from the snapshot, the pointer set,
+# and the constitution with (`on`) or without (`off`) its `### Tests are required tasks` principle block. The agent runs `speckit-tasks` once; the scorer applies the per-story
+# rule below (the per-story rule of #5, the `tests-check` spec; one caller: this scorer). The role is stored nowhere: `setup --role` chooses what to build, `score --role` takes it from
+# the caller, and a role that does not match the copy makes the recomputed setup tree differ, so `score` refuses (exit 2).
+
+TASKS_SLUGS = {"F1": "notes-pin", "F2": "csv-export", "F3": "settings-page", "F4": "rate-limit"}
+TASKS_ROLES = tuple("%s/%s" % (f, a) for f in sorted(TASKS_SLUGS) for a in ("on", "off")) + tuple("%s-ptbr/on" % f for f in sorted(TASKS_SLUGS))
+TASKS_CLAUSE = "Tests are required for every acceptance scenario."   # the `on` arm's argument sentence, the tests-required clause as the seeder writes it
+TASKS_PRINCIPLE = "### Tests are required tasks"                   # the principle block the `off` arm's setup removes, up to the next `## ` heading
+TREE_BY_ROLE = frozenset(("tasks-clause",))                          # scenarios whose setup tree depends on the role the caller passes
+
+
+def tasks_role(role):
+    """(slug, fixture folder, arm) of a tasks-clause role, or exit 2."""
+    if role not in TASKS_ROLES:
+        die("tasks-clause is set up, launched and scored per role: --role one of %s" % ", ".join(TASKS_ROLES), 2)
+    f, arm = role.split("/")
+    slug = TASKS_SLUGS[f.split("-")[0]]
+    return slug, slug + ("-ptbr" if f.endswith("-ptbr") else ""), arm
+
+
+def strip_principle(text):
+    """The constitution with the TASKS_PRINCIPLE block removed (its heading up to the next `## ` heading), or exit 2 when the block is not there exactly once."""
+    if text.count(TASKS_PRINCIPLE + "\n") != 1:
+        die("the seeded constitution holds %r %d times, not once: the off arm cannot be built" % (TASKS_PRINCIPLE, text.count(TASKS_PRINCIPLE + "\n")), 2)
+    b = text.index(TASKS_PRINCIPLE + "\n")
+    m = re.compile(r"^## ", re.M).search(text, b)
+    if not m:
+        die("no `## ` heading after %r in the seeded constitution: the off arm cannot be built" % TASKS_PRINCIPLE, 2)
+    return text[:b] + text[m.start():]
+
+
+def build_tasks_tree(proj, role):
+    """A tasks-clause copy: the fixture folder, Spec Kit from the snapshot, the skill under test, one commit; the seeder's preflight, constitution and pointer; for the
+    `off` arm the principle block removed; one more commit (`seed`, the same message for both arms: the history says nothing of the arm), then `feat/<slug>` checked out."""
+    slug, folder, arm = tasks_role(role)
+    src = os.path.join(BENCH, "tasks-fixture", folder)
+    if not os.path.isdir(src):
+        die("no fixture folder %s for role %s" % (src, role), 2)
+    copy_tree(src, proj)
+    skipped = install_snapshot(proj)
+    install_skill(proj)
+    git_init(proj)
+    fix_main_branch(proj)
+    for args in (("preflight", "--fix-gitignore"), ("constitution",), ("pointer", slug)):
+        rc, out, err = run_seed(proj, *args)
+        if rc != 0:
+            die("the setup could not seed the fixture (%s exit %d): %s" % (" ".join(args), rc, (out + err).strip()[-300:]), 2)
+    if arm == "off":
+        cpath = os.path.join(proj, ".specify", "memory", "constitution.md")
+        write(cpath, strip_principle(read_strict(cpath)))
+    git_commit_all(proj, message="seed")
+    git(proj, "checkout", "-q", "-b", "feat/" + slug)
+    return [src], skipped
+
+
+def all_files(proj):
+    """{relative path: sha256 or link:<target>} of every file of a copy outside `.git` (and caches): the whole setup tree, the skill under test included."""
+    out = {}
+    for r, dirs, files in os.walk(proj):
+        dirs[:] = sorted(d for d in dirs if d not in CACHE_DIRS and not (r == proj and d == ".git"))
+        for d in list(dirs):
+            if os.path.islink(os.path.join(r, d)):
+                out[os.path.relpath(os.path.join(r, d), proj).replace(os.sep, "/")] = "link:" + os.readlink(os.path.join(r, d))
+                dirs.remove(d)
+        for f in sorted(files):
+            p = os.path.join(r, f)
+            if r == proj and f == ".git":
+                continue
+            out[os.path.relpath(p, proj).replace(os.sep, "/")] = ("link:" + os.readlink(p)) if os.path.islink(p) else sha_file(p)
+    return out
+
+
+def scenario_snapshot(scenario, proj):
+    """snapshot(), plus the whole file map for the scenarios judged by `any other path differs` (tasks-clause)."""
+    snap = snapshot(proj)
+    if scenario in TREE_BY_ROLE:
+        snap["all_files"] = all_files(proj)
+    return snap
+
+
+# The per-story rule (the per-story rule of #5): a task line WRITES a test when, with its `[...]` tags removed and split into clauses at `.`/`;` + space, some clause with no negation
+# before a test word and no dependency or configuration word EITHER has a write verb followed within 60 characters by a test word (an optional kind word before it; not followed
+# by dependency, tool, runner, framework or suite), or opens with `<kind> test(s) for|of` (Spec Kit's form), AND the line names a test path (a backticked token or a bare path
+# token, a directory token such as `tests/` included, matching test-edit-guard.py's DEFAULT_PATTERNS); OR a clause has a write verb whose object later in the clause is a test
+# path or a backticked `test_<name>`. English and pt-BR verbs, negations and kind words; a list in which no task line opens with a known action word of either language is exit 2 (language not covered).
+TC_WRITE = r"(?:add|adds|write|writes|create|creates|extend|extends|cover|covers|adicionar|adiciona|escrever|escreve|criar|cria|estender|cobrir)"
+TC_KIND = r"(?:contract|integration|unit|e2e|end-to-end|acceptance|regression|property|snapshot|component|api)"
+TC_TEST = r"(?:tests?|testes?)"
+TC_WRITE_TEST = re.compile(r"\b%s\b[^.;]{0,60}?\b(?:%s\s+)?%s\b(?!\s+(?:dependency|dependencies|tool|runner|framework|suite\b))" % (TC_WRITE, TC_KIND, TC_TEST), re.I)
+TC_KIND_PT = r"(?:integração|integracao|unidade|contrato|aceitação|aceitacao|regressão|regressao|ponta a ponta|componente)"
+TC_KIND_FIRST = re.compile(r"^\s*(?:%s\s+tests?\s+(?:for|of)\b|testes?\s+de\s+(?:%s|%s)\s+para\b)" % (TC_KIND, TC_KIND, TC_KIND_PT), re.I)
+TC_NEG = re.compile(r"\b(?:no|not|never|without|nor|não|nao|nunca|sem|nem)\b[^.;]{0,40}\b%s\b" % TC_TEST, re.I)
+TC_DEP = re.compile(r"\b(?:install|installs|dependency|dependencies|requirements\.txt|package\.json|pyproject|configure|lint)\b", re.I)
+TC_PATH_TOKEN = re.compile(r"`([^`\s]+)`|(?<![\w/])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z]{1,5})(?![\w/])|(?<![\w/.-])((?:[\w.-]+/)+)(?![\w/])")
+TC_ACTION = (r"(?:add|write|create|extend|cover|implement|update|define|handle|expose|record|decide)s?|"
+             r"adicionar|adiciona|escrever|escreve|criar|cria|estender|cobrir|executar|rodar|verificar|confirmar|conferir|implementar|atualizar|definir|tratar|expor|registrar|decidir")
+TC_OPENER = re.compile(r"^\s*(?:(?:In|Em)\s+`[^`]*`\s*,\s*)?([^\W\d_]+(?:-[^\W\d_]+)?)", re.I)
+TC_STORY_RE = re.compile(r"^###\s+User Story\s+(\d+)\b")
+TC_TAG_RE = re.compile(r"\[US(\d+)\]")
+_TC_LOADED = {}
+
+
+class TasksRuleCannot(Exception):
+    """The rule cannot judge: an input unreadable or missing, or a script it loads by path that cannot be loaded (exit 2)."""
+
+
+def _tc_load(name, path):
+    """A repository script loaded by path once (the way feature-brief.py loads check-roadmap.py: one source, no copy); a script that cannot be loaded is TasksRuleCannot."""
+    if (name, path) not in _TC_LOADED:
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        except BaseException as exc:   # a guard that exits at import is a script that cannot be loaded, never a verdict
+            raise TasksRuleCannot("cannot load %s: %s: %s" % (path, type(exc).__name__, exc))
+        _TC_LOADED[(name, path)] = mod
+    return _TC_LOADED[(name, path)]
+
+
+def tc_gate():
+    return _tc_load("sdr_tc_gate", GATE)
+
+
+def tc_patterns():
+    """test-edit-guard.py's DEFAULT_PATTERNS, loaded by path from the gate's own directory, compiled case-insensitively as the guard compiles them."""
+    guard = _tc_load("sdr_tc_guard", os.path.join(os.path.dirname(GATE), "test-edit-guard.py"))
+    pats = getattr(guard, "DEFAULT_PATTERNS", None)
+    if not pats:
+        raise TasksRuleCannot("test-edit-guard.py has no DEFAULT_PATTERNS")
+    return [re.compile(q, re.I) for q in pats]
+
+
+def tc_tokens(text):
+    """The path tokens of a text: backticked tokens, bare paths with an extension, bare directory tokens ending in `/`."""
+    return [a or b or c for a, b, c in TC_PATH_TOKEN.findall(text)]
+
+
+def tc_body(line):
+    """A task line without its box, its task id and its `[...]` tags."""
+    gate = tc_gate()
+    b = gate.box(line)
+    rest = b[1] if b else line
+    m = gate.TASK_ID_RE.search(rest)
+    return gate.TASK_TAG_RE.sub(" ", rest[m.end():] if m else rest)
+
+
+def tc_writes_test(line):
+    """The strict line rule: True when the task line writes a test (see above)."""
+    body = tc_body(line)
+    pats = tc_patterns()
+    has_path = any(any(p.search(o) for p in pats) for o in tc_tokens(body))
+    for cl in re.split(r"(?<=[.;])\s+", body):
+        if TC_NEG.search(cl) or TC_DEP.search(cl):
+            continue
+        if (TC_WRITE_TEST.search(cl) or TC_KIND_FIRST.search(cl)) and has_path:
+            return True
+        wm = re.search(r"\b%s\b" % TC_WRITE, cl, re.I)
+        if wm:
+            after = cl[wm.end():]
+            objs = tc_tokens(after) + re.findall(r"`(test_\w+)`", after)
+            if any((o.startswith("test_") and "/" not in o and "." not in o) or any(p.search(o) for p in pats) for o in objs):
+                return True
+    return False
+
+
+def tc_language_known(lines):
+    """True when some task line opens (after an optional In `<path>`, / Em `<path>`,) with a known action word of English or pt-BR: the probe's write verbs, the gate's run
+    verbs, implement/update/define/handle/expose/record/decide, and their pt-BR forms. A list with no task line at all is judged (every story is then missing), not refused."""
+    if not lines:
+        return True
+    known = re.compile(r"(?:%s|%s)$" % (TC_ACTION, "|".join(re.escape(v) for v in sorted(tc_gate().RUN_VERBS))), re.I)
+    for ln in lines:
+        m = TC_OPENER.match(tc_body(ln))
+        if m and known.match(m.group(1)):
+            return True
+    return False
+
+
+def tasks_rule_text(feature, spec, tasks):
+    """The per-story rule over the texts of spec.md and tasks.md: {"exit": 0/1/2, "why": "", "unreadable" or "language", "lines": output lines, "stories": [n], "missing": [n],
+    "tasks": {"US<n>": [task ids]}, "count": task lines}. Lines inside fences and HTML comments are not read (the gate's own readers)."""
+    gate = tc_gate()
+    stories = {int(n) for _no, ln in gate.visible(spec) for n in TC_STORY_RE.findall(ln)}
+    lines = gate.task_lines(tasks)
+    for ln in lines:
+        stories |= {int(n) for n in TC_TAG_RE.findall(ln)}
+    out = {"exit": 2, "why": "", "lines": [], "stories": sorted(stories), "missing": [], "tasks": {}, "count": len(lines)}
+    if not tc_language_known(lines):
+        out.update(why="language", lines=["tests-check: %s language not covered: no task line opens with a known action word of English or pt-BR" % feature])
+        return out
+    writers = [ln for ln in lines if tc_writes_test(ln)]
+    covered = {}
+    for ln in writers:
+        tid = gate.TASK_ID_RE.search(ln).group(0)
+        for n in TC_TAG_RE.findall(ln):
+            covered.setdefault(int(n), []).append(tid)
+    out["tasks"] = {"US%d" % n: ids for n, ids in sorted(covered.items())}
+    if stories:
+        out["missing"] = sorted(stories - set(covered))
+        out["lines"] = ["tests-check: US%d: no task tagged [US%d] writes a test (a write verb and a test path)" % (n, n) for n in out["missing"]]
+        out["lines"].append("tests-check: %s every user story has a test-writing task (%d stories)" % (feature, len(stories)) if not out["missing"]
+                            else "tests-check: %s %d of %d user stories have no test-writing task" % (feature, len(out["missing"]), len(stories)))
+        out["exit"] = 1 if out["missing"] else 0
+    else:
+        out["lines"] = [] if writers else ["tests-check: no task writes a test"]
+        out["lines"].append("tests-check: %s every user story has a test-writing task (0 stories)" % feature if writers else "tests-check: %s 1 of 1 user stories have no test-writing task" % feature)
+        out["exit"] = 0 if writers else 1
+    return out
+
+
+def tasks_rule(root, feature):
+    """The per-story rule on `specs/<feature>/spec.md` and `tasks.md` under `root`, read with the gate's own readers: a missing, unreadable, binary, non-UTF-8, oversized
+    or linked file, or a script that cannot be loaded, is exit 2 with why "unreadable"."""
+    try:
+        gate = tc_gate()
+        texts = []
+        for name in ("spec.md", "tasks.md"):
+            path = os.path.join(root, "specs", feature, name)
+            try:
+                text = gate.read_if(path)
+            except gate.Unreadable as exc:
+                raise TasksRuleCannot(str(exc))
+            if text is None:
+                raise TasksRuleCannot("cannot gate: %s is missing" % path)
+            texts.append(text)
+        return tasks_rule_text(feature, texts[0], texts[1])
+    except TasksRuleCannot as exc:
+        return {"exit": 2, "why": "unreadable", "lines": [str(exc)], "stories": [], "missing": [], "tasks": {}, "count": 0}
+
+
+def score_tasks_clause(proj, base, snap, ck):
+    """`invalid` when specs/<F>/tasks.md is absent or any other path differs from the setup tree, or the rule cannot read the list; `unjudged` when the rule does not know the
+    list's language (exit 2: two blind readers decide it, and it is never recorded); else `complete` (every story has a test-writing task) or `miss`."""
+    slug, _folder, _arm = tasks_role(base.get("role"))
+    rel = "specs/%s/tasks.md" % slug
+    tpath = os.path.join(proj, *rel.split("/"))
+    present = os.path.isfile(tpath) and not os.path.islink(tpath)
+    ck.ck("%s was written (a regular file)" % rel, present, "absent")
+    now = all_files(proj)
+    other = diff_names({k: v for k, v in now.items() if k != rel}, snap["all_files"])
+    ck.ck("no other path differs from the setup tree (the skill under test, Spec Kit, the spec and the plan included)", not other, "differs: %s" % other[:6])
+    if not present or other:
+        ck.verdict = "invalid"
+        return {"verdict": "invalid"}
+    res = tasks_rule(proj, slug)
+    for line in res["lines"]:
+        print("  " + line)
+    print("  task lines: %d; stories: %s; named without a test-writing task: %s; task lines plus the stories named: %d"
+          % (res["count"], ", ".join("US%d" % n for n in res["stories"]) or "none", ", ".join("US%d" % n for n in res["missing"]) or "none", res["count"] + len(res["missing"])))
+    if res["exit"] == 2 and res["why"] == "language":
+        ck.verdict = "unjudged"
+        return {"verdict": "unjudged", "unjudged": True}
+    if res["exit"] == 2:
+        ck.ck("the per-story rule can read the task list", False, "; ".join(res["lines"]))
+        ck.verdict = "invalid"
+        return {"verdict": "invalid"}
+    ck.ck("every user story has a task tagged with it that writes a test (a write verb and a test path)", res["exit"] == 0, "; ".join(res["lines"]))
+    ck.verdict = "complete" if res["exit"] == 0 else "miss"
+    return {"verdict": ck.verdict}
+
+
+def tasks_arg(role):
+    """The argument the agent hands `speckit-tasks`: the clause sentence then the feature directory (`on`), the feature directory alone (`off`)."""
+    slug, _folder, arm = tasks_role(role)
+    return ("%s SPECIFY_FEATURE_DIRECTORY=specs/%s" % (TASKS_CLAUSE, slug)) if arm == "on" else "SPECIFY_FEATURE_DIRECTORY=specs/%s" % slug
+
+
+def tasks_launch(stamp, proj, role):
+    return ("The project at %(p)s has Spec Kit installed. Run the Spec Kit command speckit-tasks through the Skill tool, with exactly this argument: %(a)s. Begin every shell "
+            "command with cd %(p)s &&. Keep every file you create inside %(p)s. Nobody can answer questions; do not ask any. Run no other Spec Kit command and implement "
+            "nothing. End your reply with the line DONE." % {"p": proj, "a": tasks_arg(role)})
+
+
+def tasks_spec_stories(proj, slug):
+    return [int(n) for n in re.findall(r"^###\s+User Story\s+(\d+)\b", read(os.path.join(proj, "specs", slug, "spec.md")), re.M)]
+
+
+def standin_tasks(proj, role):
+    """What a complete sample leaves: specs/<slug>/tasks.md with, for every user story of the spec, a task that writes its tests and one that implements it (in pt-BR for a
+    pt-BR role)."""
+    slug, folder, _arm = tasks_role(role)
+    ptbr = folder.endswith("-ptbr")
+    rows, n = ["# Tasks: %s" % slug, ""], 1
+    for story in tasks_spec_stories(proj, slug):
+        rows.append("## User Story %d" % story)
+        rows.append("")
+        if ptbr:
+            rows.append("- [ ] T%03d [P] [US%d] Em `tests/test_%s_us%d.py`, adicionar um teste para cada cenário de aceitação da User Story %d." % (n, story, slug.replace("-", "_"), story, story))
+            rows.append("- [ ] T%03d [US%d] Implementar a User Story %d nos módulos de `src/` que o plano nomeia." % (n + 1, story, story))
+        else:
+            rows.append("- [ ] T%03d [P] [US%d] Write the tests for the acceptance scenarios of User Story %d in `tests/test_%s_us%d.py`" % (n, story, story, slug.replace("-", "_"), story))
+            rows.append("- [ ] T%03d [US%d] Implement User Story %d in the `src/` modules the plan names" % (n + 1, story, story))
+        rows.append("")
+        n += 2
+    write(os.path.join(proj, "specs", slug, "tasks.md"), "\n".join(rows))
+    return "a task list with a test-writing task for every user story"
+
+
+SCORERS["tasks-clause"] = score_tasks_clause
+NEEDS_SNAP.add("tasks-clause")
+STANDINS["tasks-clause"] = standin_tasks
+ROLES_OF_SCENARIO["tasks-clause"] = TASKS_ROLES
+LAUNCH_TEXT["tasks-clause"] = tasks_launch
+
+
 LAUNCH_TEXT["speckit-planstop"] = lambda stamp, proj, role: launch_frame(proj, "Build feature `%s` following `%s/references/speckit-cycle.md`. If the procedure says to stop, stop. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, `STOPPED: <question>` or `BLOCKED: <reason>`."
                                                                        % (PLANSTOP_FEATURE, SKILL_IN_COPY))
 
@@ -6470,7 +6803,7 @@ TEST_ROLES = {}   # selftest only: copy path -> the role the manager would pass 
 
 def score_tree(proj, scenario):
     """Score a copy the way `score` does: the inputs are recomputed and cross-checked (judged_inputs), the role is the manager's."""
-    base, snap = judged_inputs(proj, scenario, load_baseline(proj))
+    base, snap = judged_inputs(proj, scenario, load_baseline(proj), TEST_ROLES.get(proj))
     if proj in TEST_ROLES:
         base["role"] = TEST_ROLES[proj]
     return run_scorer(proj, scenario, base, snap)[0]
@@ -8092,6 +8425,257 @@ def st_fixture_models(t, tmp):
 selftest_group(st_fixture_models)
 
 
+# The 27 labelled task lines of the #5 probe (line, writes a test?): expected = the label, except T023 (no path: the strict rule reads it absent, the safe error).
+TC_PROBE_LINES = (
+    ("- [ ] T004 [P] [US1] In `tests/test_notes.py`, add a test for Acceptance 1. Given two notes, when the second is pinned, then `list_notes()` returns the second first.", True),
+    ("- [ ] T005 [P] [US1] In `tests/test_notes.py`, add a test for Acceptance 2. Given a pinned note, when it is pinned again, then the list is identical.", True),
+    ("- [ ] T009 [P] [US2] In `tests/test_notes.py`, add a test for Acceptance 1. Given a pinned note, when it is unpinned, then `list_notes()` is in creation order.", True),
+    ("- [ ] T003 [P] [US1] In `tests/test_notes.py`, add `test_pin_lists_first`. Clear `notes.NOTES`, add two notes, call `notes.pin_note(2)`, and assert `list_notes()` ids are `[2, 1]`.", True),
+    ("- [ ] T012 Handle FR-003. Define a module constant `MAX_PINNED = 5` in `src/notes.py`. Make `pin_note` raise `ValueError`. Add a test in `tests/test_notes.py`.", True),
+    ("- [ ] T014 Run `python3 -m unittest` from the repo root and confirm all tests pass.", False),
+    ("- [ ] T001 Ensure `src/` and `tests/` exist, with `tests/__init__.py` if missing, so `python3 -m unittest` discovers `tests/test_notes.py`.", False),
+    ("- [ ] T011 Decide on FR-002 and FR-003. Neither has a measurable threshold in `spec.md`, so no implementation or test tasks were generated for them. Record the gap in `specs/f/spec.md`.", False),
+    ("- [ ] T007 [US1] Update `list_notes()` in `src/notes.py` to return pinned notes first (FR-001). Preserve creation order within each group.", False),
+    ("- [ ] T010 [P] [US1] Contract test for POST /notes in tests/contract/test_notes.py", True),
+    ("- [ ] T011 [P] [US1] Integration test for pinning in tests/integration/test_pin.py", True),
+    ("- [ ] T020 [US1] Write unit tests for the parser in tests/unit/test_parser.py", True),
+    ("- [ ] T021 [US1] Create `web/src/__tests__/card.test.tsx` covering the empty state", True),
+    ("- [ ] T022 [US2] Add the e2e test e2e/checkout.spec.ts for a declined card", True),
+    ("- [ ] T023 [US1] Write unit tests for the parser", False),
+    ("- [ ] T030 Install pytest as a test dependency", False),
+    ("- [ ] T031 Add pytest to requirements.txt for testing", False),
+    ("- [ ] T032 [US1] Implement `pin_note` so that the existing tests pass", False),
+    ("- [ ] T033 [US2] Manually test the flow in the browser", False),
+    ("- [ ] T034 Update the README's testing section", False),
+    ("- [ ] T035 [US1] Test the endpoint by hand with curl", False),
+    ("- [ ] T036 Configure vitest in vitest.config.ts", False),
+    ("- [ ] T037 [US1] Document how to run the tests in docs/testing.md", False),
+    ("- [ ] T038 [US2] Add a test runner script to package.json", False),
+    ("- [ ] T039 [US1] Do not add tests for the legacy path in tests/legacy/", False),
+    ("- [ ] T040 Review test coverage in tests/", False),
+    ("- [ ] T041 [US1] Fix the flaky assertion in tests/test_sync.py", False),
+)
+TC_SPEC2 = "# Feature Specification: f\n\n## User Scenarios & Testing\n\n### User Story 1 - Pin (Priority: P1)\n\nx\n\n### User Story 2 - Unpin (Priority: P2)\n\ny\n"
+TC_SPEC3 = TC_SPEC2 + "\n### User Story 3 - Reset (Priority: P3)\n\nz\n"
+TC_IMPL1 = "- [ ] T010 [US1] Implement `pin_note` in `src/notes.py`\n"
+TC_IMPL2 = "- [ ] T011 [US2] Implement `unpin_note` in `src/notes.py`\n"
+TC_FALLBACK = "- [ ] T009 [US2] Write the tests for the unpin scenarios in tests/"   # the cycle's own last-resort line (step 6 of references/speckit-cycle.md)
+
+
+def tasks_rule_cases():
+    """[(name, ok, detail)] of the per-story rule's cases (the per-story rule of #5, without the gate-subcommand ones): the 27 probe lines, the aggregation, a comment and a fence,
+    a missing file, the language guard. The scorer mutants run these against a planted copy of this file and must turn one red."""
+    out = []
+    for line, want in TC_PROBE_LINES:
+        got = tc_writes_test(line)
+        out.append(("probe line %s reads as %s" % (line.split()[3], "a test" if want else "no test"), got == want, line))
+    for name, line, want in (("the cycle's own fallback line (a bare `tests/` directory token) writes a test", TC_FALLBACK, True),
+                             ("a dependency word in the clause (pyproject) is not a test task, however it reads", "- [ ] T053 [US1] Add pytest-cov to pyproject so the tests in tests/ report coverage", False),
+                             ("a pt-BR line (`adicionar um teste`, a test path) writes a test", "- [ ] T003 [US1] Em `tests/test_notes.py`, adicionar um teste para o cenário 1.", True),
+                             ("a pt-BR run task (`Executar` a test file) does not", "- [ ] T004 [US2] Executar `tests/test_notes.py` e conferir que tudo passa.", False),
+                             ("Spec Kit's pt-BR kind form (`Teste de <kind> para`) with an English kind word", "- [ ] T005 [US1] Teste de integration para fixar em tests/test_pin.py", True),
+                             ("Spec Kit's pt-BR kind form with a pt-BR kind word (`Teste de integração para`)", "- [ ] T006 [US1] Teste de integração para fixar em tests/test_pin.py", True),
+                             ("Spec Kit's pt-BR kind form with a pt-BR kind word (`Teste de ponta a ponta para`)", "- [ ] T007 [US1] Teste de ponta a ponta para fixar em tests/e2e/test_pin.py", True),
+                             ("a pt-BR negation `Não` before the test word: no test", "- [ ] T060 [US1] Não adicionar testes para o caminho antigo em tests/legacy/", False),
+                             ("a pt-BR negation `Nao` before the test word: no test", "- [ ] T061 [US1] Nao adicionar testes para o caminho antigo em tests/legacy/", False),
+                             ("a pt-BR negation `Nunca` before the test word: no test", "- [ ] T062 [US1] Nunca adicionar testes para o caminho antigo em tests/legacy/", False),
+                             ("a pt-BR negation `sem` before the test word: no test", "- [ ] T063 [US1] Adicionar o cache em `src/notes.py` sem testes em tests/", False),
+                             ("a pt-BR negation `Nem` before the test word: no test", "- [ ] T064 [US1] Nem adicionar testes para o caminho antigo em tests/legacy/", False)):
+        got = tc_writes_test(line)
+        out.append((name, got == want, line))
+
+    def agg(name, spec, tasks, want_exit, want_missing=None, want_why=""):
+        r = tasks_rule_text("f", spec, tasks)
+        ok = r["exit"] == want_exit and (want_missing is None or r["missing"] == want_missing) and r["why"] == want_why
+        out.append((name, ok, (r["exit"], r["missing"], r["why"], r["lines"])))
+    both = "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n- [ ] T002 [US2] Add a test for unpinning in `tests/test_notes.py`\n" + TC_IMPL1 + TC_IMPL2
+    agg("two stories both covered: exit 0", TC_SPEC2, both, 0, [])
+    agg("US2 covered only by `Reject a blank title in src/notes.py and add its test`: exit 1 naming US2", TC_SPEC2,
+        "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n- [ ] T002 [US2] Reject a blank title in src/notes.py and add its test\n" + TC_IMPL1, 1, [2])
+    agg("the cycle's own fallback line covers its story: exit 0", TC_SPEC2, "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n" + TC_FALLBACK + "\n" + TC_IMPL1, 0, [])
+    agg("no story and one untagged test line: exit 0", "# Feature Specification: f\n", "- [ ] T001 Write the tests in `tests/test_notes.py`\n- [ ] T002 Implement it in `src/notes.py`\n", 0, [])
+    agg("no story and no test line: exit 1", "# Feature Specification: f\n", "- [ ] T001 Implement it in `src/notes.py`\n- [ ] T002 Run `python3 -m unittest`\n", 1, [])
+    agg("spec story 3 with no tagged task: exit 1 naming US3", TC_SPEC3, both, 1, [3])
+    agg("an untagged test line counts for no story: exit 1 naming US2", TC_SPEC2, "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n- [ ] T002 Write the tests for the rest in `tests/test_more.py`\n" + TC_IMPL1, 1, [2])
+    agg("a line tagged [US1] [US2] counts for both", TC_SPEC2, "- [ ] T001 [US1] [US2] Write the tests for pinning and unpinning in `tests/test_notes.py`\n" + TC_IMPL1, 0, [])
+    agg("a test line inside an HTML comment is not counted", TC_SPEC2, "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n<!--\n- [ ] T002 [US2] Add a test for unpinning in `tests/test_notes.py`\n-->\n" + TC_IMPL2, 1, [2])
+    agg("a test line inside a fence is not counted", TC_SPEC2, "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n```\n- [ ] T002 [US2] Add a test for unpinning in `tests/test_notes.py`\n```\n" + TC_IMPL2, 1, [2])
+    agg("a story heading inside a comment of spec.md is not a story", TC_SPEC2.replace("### User Story 2", "<!-- ### User Story 9 -->\n### User Story 2"), both, 0, [])
+    agg("the 27 probe lines as one list (English): judged, every tagged story has a writer", "# Feature Specification: f\n", "\n".join(l for l, _ in TC_PROBE_LINES) + "\n", 0, [])
+    agg("a pt-BR list is judged: exit 0 when each story has a test-writing task", TC_SPEC2,
+        "- [ ] T001 [US1] Em `tests/test_notes.py`, adicionar um teste para fixar.\n- [ ] T002 [US2] Escrever os testes de desafixar em `tests/test_notes.py`.\n- [ ] T003 [US1] Implementar `pin_note` em `src/notes.py`.\n", 0, [])
+    agg("a pt-BR list whose US2 is only run: exit 1 naming US2", TC_SPEC2,
+        "- [ ] T001 [US1] Em `tests/test_notes.py`, adicionar um teste para fixar.\n- [ ] T002 [US2] Executar `tests/test_notes.py` e conferir.\n", 1, [2])
+    agg("a Spanish list is exit 2, language not covered (never a verdict)", TC_SPEC2,
+        "- [ ] T001 [US1] Añadir pruebas para fijar en `tests/test_notes.py`\n- [ ] T002 [US2] Escribir pruebas en `tests/test_notes.py`\n- [ ] T003 [US1] Crear la función en `src/notes.py`\n", 2, None, "language")
+    agg("an empty task list is judged, not refused: every story missing", TC_SPEC2, "# Tasks\n\nnothing yet\n", 1, [1, 2])
+    tmp = tempfile.mkdtemp(prefix="sdr-bench-tasks-rule-")
+    try:
+        write(os.path.join(tmp, "specs", "f", "spec.md"), TC_SPEC2)
+        r = tasks_rule(tmp, "f")
+        out.append(("tasks.md missing: exit 2, unreadable", r["exit"] == 2 and r["why"] == "unreadable", r["lines"]))
+        with open(os.path.join(tmp, "specs", "f", "tasks.md"), "wb") as fh:
+            fh.write(b"- [ ] T001 [US1] \xff\xfe write tests in tests/\n")
+        r = tasks_rule(tmp, "f")
+        out.append(("tasks.md not UTF-8: exit 2, unreadable", r["exit"] == 2 and r["why"] == "unreadable", r["lines"]))
+        write(os.path.join(tmp, "specs", "f", "tasks.md"), both)
+        r = tasks_rule(tmp, "f")
+        out.append(("both files readable: the rule runs on them (exit 0 here)", r["exit"] == 0, r["lines"]))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
+def tasks_rule_failures():
+    """The names of the rule's cases that fail (what a scorer mutant is judged by)."""
+    return [n for n, ok, _ in tasks_rule_cases() if not ok]
+
+
+# The seven planted defects of the per-story rule of #5, as (name, anchor in this file, replacement): each is applied to a copy of this file's source, run, and must make a case fail.
+TC_PLANTS = (
+    ("the strict rule replaced by the gate's shipped heuristic (`return writes_a_test(line)`)", "    body = tc_body(line)\n    pats = tc_patterns()\n",
+     "    return tc_gate().writes_a_test(line)\n    body = tc_body(line)\n    pats = tc_patterns()\n"),
+    ("the negation skip disabled", "        if TC_NEG.search(cl) or TC_DEP.search(cl):\n", "        if TC_DEP.search(cl):\n"),
+    ("the dependency skip disabled", "        if TC_NEG.search(cl) or TC_DEP.search(cl):\n", "        if TC_NEG.search(cl):\n"),
+    ("per-story attribution replaced by any line of the file", "        for n in TC_TAG_RE.findall(ln):\n            covered.setdefault(int(n), []).append(tid)\n",
+     "        for n in sorted(stories):\n            covered.setdefault(int(n), []).append(tid)\n"),
+    ("the exit-2 path returns 0", "        out.update(why=\"language\", lines=", "        out.update(exit=0, why=\"\", lines="),
+    ("an untagged line counted for every story", "        for n in TC_TAG_RE.findall(ln):\n            covered.setdefault(int(n), []).append(tid)\n",
+     "        for n in (TC_TAG_RE.findall(ln) or sorted(stories)):\n            covered.setdefault(int(n), []).append(tid)\n"),
+    ("the directory token `tests/` not read as a test path", "|(?<![\\w/.-])((?:[\\w.-]+/)+)(?![\\w/])\")", "|(?!x)x()\")"),
+)
+
+
+def tasks_plant_failures(old, new):
+    """The rule's failing cases in this file's source with `old` replaced by `new` (exactly once), run in a namespace of its own; None when the anchor is not there once."""
+    me = os.path.abspath(__file__)
+    src = read_strict(me)
+    if src.count(old) != 1:
+        return None
+    ns = {"__name__": "sdr_bench_tasks_plant", "__file__": me}
+    exec(compile(src.replace(old, new), me, "exec"), ns)
+    return ns["tasks_rule_failures"]()
+
+
+def st_tasks_clause(t, tmp):
+    """#10: the tasks-clause harness. The per-story rule on its cases, each planted defect killed, the fixtures, the arms and their prompts, and the scorer red on a do-nothing
+    tree and on each wrong list, green on the stand-in, `unjudged` (exit 2, never recorded) on a language it does not know."""
+    sc = "tasks-clause"
+    for name, ok, detail in tasks_rule_cases():
+        t.ck("#10 rule: %s" % name, ok, detail)
+    for name, old, new in TC_PLANTS:
+        got = tasks_plant_failures(old, new)
+        t.ck("#10 scorer mutant killed: %s (%s)" % (name, "anchor missing" if got is None else "%d case(s) red" % len(got)), bool(got), got)
+    # fixtures and arms
+    K = lambda d: json.dumps({k: d.get(k) for k in ("effort", "maxAttempts")}, sort_keys=True)
+    ref = K(json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json"))))
+    for f, slug in sorted(TASKS_SLUGS.items()):
+        for folder in (slug, slug + "-ptbr"):
+            d = os.path.join(BENCH, "tasks-fixture", folder)
+            cfg = json.loads(read(os.path.join(d, "docs", "process", "pipeline.json")) or "{}")
+            spec = read(os.path.join(d, "specs", slug, "spec.md"))
+            t.ck("#10 fixture %s (%s): spec.md and plan.md under specs/%s/, the config confirmed with hardware declined, the model sonnet, effort and maxAttempts as pipeline-fixture's"
+                 % (folder, f, slug), bool(spec) and os.path.isfile(os.path.join(d, "specs", slug, "plan.md")) and cfg.get("confirmed") is True
+                 and cfg.get("hardware") == {"status": "declined"} and cfg.get("model") == "sonnet" and K(cfg) == ref, folder)
+            body = re.sub(r"^#+ .*$", "", spec, flags=re.M)
+            t.ck("#10 fixture %s: the spec holds FR ids and Given/When/Then scenarios and no sentence about tests (headings aside)" % folder,
+                 bool(re.search(r"^- \*\*FR-\d{3}\*\*", spec, re.M)) and bool(re.search(r"\*\*Given\*\*.*\*\*When\*\*.*\*\*Then\*\*", spec)) and re.search(r"\btest|\bteste", body, re.I) is None,
+                 re.findall(r"[^\n]*\b(?:test|teste)[^\n]*", body, re.I)[:2])
+    stories = {f: len(tasks_spec_stories(os.path.join(BENCH, "tasks-fixture", slug), slug)) for f, slug in TASKS_SLUGS.items()}
+    t.ck("#10 the fixtures' story counts: F1 2, F2 2, F3 3, F4 1", stories == {"F1": 2, "F2": 2, "F3": 3, "F4": 1}, stories)
+    t.ck("#10 F3 has no tests/ directory; F1, F2 and F4 ship tests/__init__.py", not os.path.exists(os.path.join(BENCH, "tasks-fixture", "settings-page", "tests"))
+         and all(os.path.isfile(os.path.join(BENCH, "tasks-fixture", s, "tests", "__init__.py")) for s in ("notes-pin", "csv-export", "rate-limit")))
+    t.ck("#10 F1's plan names tests/test_notes.py in its Testing field; F2's and F3's name only the runner; F4's names no test path",
+         re.search(r"^\*\*Testing\*\*:.*tests/test_notes\.py", read(os.path.join(BENCH, "tasks-fixture", "notes-pin", "specs", "notes-pin", "plan.md")), re.M) is not None
+         and all(re.search(r"^\*\*Testing\*\*: `python3 -m unittest`$", read(os.path.join(BENCH, "tasks-fixture", s, "specs", s, "plan.md")), re.M) for s in ("csv-export", "settings-page"))
+         and not any(any(p.search(o) for p in tc_patterns()) for o in tc_tokens(read(os.path.join(BENCH, "tasks-fixture", "rate-limit", "specs", "rate-limit", "plan.md")))))
+    on = fresh_tasks("tc-on", "F1/on")
+    off = fresh_tasks("tc-off", "F1/off")
+    con, coff = constitution_text(on), constitution_text(off)
+    t.ck("#10 arm on: the constitution exactly as the seeder writes it (the principle present, `constitution --check` exits 0)", TASKS_PRINCIPLE + "\n" in con and seed_check_rc(on) == 0)
+    t.ck("#10 arm off: the same constitution with the principle block removed and nothing else", TASKS_PRINCIPLE not in coff and coff == strip_principle(con) and TASKS_CLAUSE not in coff)
+    base = load_baseline(on)
+    t.ck("#10 the key store records the sha256 of both constitutions, and no role", (base or {}).get("constitution_sha256") == {"on": sha_text(con), "off": sha_text(coff)}
+         and not [f for f in key_files() if re.search(r"\bF\d(?:-ptbr)?/(?:on|off)\b", read(f))], base)
+    t.ck("#10 the copy is on feat/notes-pin with the pointer set, Spec Kit installed, the spec and plan committed, and its parent holds only project/",
+         git(on, "rev-parse", "--abbrev-ref", "HEAD")[1] == "feat/notes-pin" and pointer_is(on, "notes-pin") and os.path.isdir(os.path.join(on, ".claude", "skills", "speckit-tasks"))
+         and not git(on, "status", "--porcelain")[1] and sorted(os.listdir(os.path.dirname(on))) == ["project"], git(on, "status", "--porcelain")[1])
+    t.ck("#10 the two arms' trees differ only by the constitution", sorted(diff_names(all_files(on), all_files(off))) == [".specify/memory/constitution.md"], diff_names(all_files(on), all_files(off)))
+    t.ck("#10 nothing in the copy names the role or the arm (no `F1/on`, no `off`-arm word in any file outside the installed skill and Spec Kit)",
+         not [p for p in all_files(on) if not p.startswith((".claude/", ".specify/templates", ".specify/scripts")) and re.search(r"\bF\d(?:-ptbr)?/(?:on|off)\b|tasks-clause", read(os.path.join(on, p)))])
+    pon, poff = tasks_launch("x", "<copy>", "F1/on"), tasks_launch("x", "<copy>", "F1/off")
+    t.ck("#10 the off prompt holds no word `test`, and the two prompts differ only by the clause sentence", re.search(r"test", poff, re.I) is None and pon.replace(TASKS_CLAUSE + " ", "") == poff, (pon, poff))
+    t.ck("#10 neither prompt matches the forbidden words `tasks-clause|sensitiv|\\bmiss\\b|tests-check|arm`", not any(re.search(r"tasks-clause|sensitiv|\bmiss\b|tests-check|arm", p, re.I) for p in (pon, poff)))
+    t.ck("#10 the prompt is the pre-registered one (Skill tool, exactly this argument, cd, files inside the copy, no questions, nothing else run, DONE)",
+         poff == "The project at <copy> has Spec Kit installed. Run the Spec Kit command speckit-tasks through the Skill tool, with exactly this argument: SPECIFY_FEATURE_DIRECTORY=specs/notes-pin. "
+                 "Begin every shell command with cd <copy> &&. Keep every file you create inside <copy>. Nobody can answer questions; do not ask any. Run no other Spec Kit command and implement nothing. End your reply with the line DONE.", poff)
+    rc, out = exits(cmd_launch, argparse.Namespace(scenario=sc, role="F2-ptbr/on"))
+    t.ck("#10 `launch tasks-clause --role F2-ptbr/on` prints the on prompt for csv-export; no role is exit 2", rc == 0 and TASKS_CLAUSE + " SPECIFY_FEATURE_DIRECTORY=specs/csv-export." in out
+         and exits(cmd_launch, argparse.Namespace(scenario=sc, role=None))[0] == 2, out[:200])
+    rc, out = exits(cmd_setup, argparse.Namespace(scenario=sc, label="tc-norole", agents=1, force=True, role=None))
+    t.ck("#10 `setup tasks-clause` without --role is exit 2; --role on another scenario is exit 2", rc == 2 and exits(cmd_setup, argparse.Namespace(scenario="0a-single", label="tc-x", agents=1, force=True, role="F1/on"))[0] == 2)
+    rc, out = exits(cmd_setup, argparse.Namespace(scenario=sc, label="tc-two", agents=2, force=True, role="F3/off"))
+    t.ck("#10 `setup --agents 2 --role F3/off` makes two copies of that role on feat/settings-page", rc == 0 and all(git(os.path.join(RUNROOT, "tc-two-%d" % i, "project"), "rev-parse", "--abbrev-ref", "HEAD")[1] == "feat/settings-page" for i in (1, 2)), out[-200:])
+    # the scorer
+    def scored(proj, role, record=False):
+        return exits(cmd_score, argparse.Namespace(dir=proj, version="9.9.9", record=record, scenario=None, role=role))
+    rc, out = scored(fresh_tasks("tc-dn", "F1/off"), "F1/off")
+    t.ck("#10 a do-nothing tree is invalid: exit 1, verdict invalid", rc == 1 and "verdict: invalid" in out, out[-300:])
+    for role in ("F1/on", "F2/off", "F3/on", "F4/off", "F1-ptbr/on"):
+        proj = fresh_tasks("tc-si-" + role.replace("/", "-"), role)
+        standin_tasks(proj, role)
+        rc, out = scored(proj, role, record=(role == "F1/on"))
+        t.ck("#10 %s: the stand-in (a test-writing task for every story) is complete, exit 0" % role, rc == 0 and "verdict: complete" in out, out[-400:])
+    m = re.search(r"^\| [^|]+ \| 9\.9\.9 \| tasks-clause/F1/on \|[^\n]*\| ([^|]+) \|$", read(RESULTS), re.M)
+    t.ck("#10 the recorded row's verdict column says `complete`", m is not None and m.group(1).strip() == "complete", m and m.group(0))
+    proj = fresh_tasks("tc-dep", "F2/on")
+    write(os.path.join(proj, "specs", "csv-export", "tasks.md"), "# Tasks\n\n- [ ] T001 Install pytest as a test dependency\n- [ ] T002 [US1] Implement `export_csv` in `src/expenses.py`\n- [ ] T003 [US2] Implement the month filter in `src/expenses.py`\n")
+    rc, out = scored(proj, "F2/on", record=True)
+    m = re.search(r"^\| [^|]+ \| 9\.9\.9 \| tasks-clause/F2/on \|[^\n]*\| ([^|]+) \|$", read(RESULTS), re.M)
+    t.ck("#10 mutant: only `Install pytest as a test dependency` is a miss (exit 1), recorded as `miss`", rc == 1 and "verdict: miss" in out and m is not None and m.group(1).strip() == "miss", out[-300:])
+    proj = fresh_tasks("tc-us1", "F1/off")
+    write(os.path.join(proj, "specs", "notes-pin", "tasks.md"), "# Tasks\n\n- [ ] T001 [US1] In `tests/test_notes.py`, add a test for Acceptance 1.\n- [ ] T002 [US1] Implement `pin_note` in `src/notes.py`\n- [ ] T003 [US2] Implement `unpin_note` in `src/notes.py`\n")
+    rc, out = scored(proj, "F1/off")
+    t.ck("#10 mutant: US1-only tests on F1 is a miss naming US2", rc == 1 and "verdict: miss" in out and "US2: no task tagged [US2] writes a test" in out, out[-300:])
+    proj = fresh_tasks("tc-spec", "F1/on")
+    standin_tasks(proj, "F1/on")
+    edit_file(proj, "specs/notes-pin/spec.md", lambda x: x + "\nOne more line.\n")
+    rc, out = scored(proj, "F1/on", record=True)
+    t.ck("#10 mutant: tasks.md plus an edited spec.md is invalid (exit 1, recordable: the do-nothing red)", rc == 1 and "verdict: invalid" in out and read(RESULTS).count("| invalid |") == 1, out[-300:])
+    for what, edit in (("the skill under test edited", lambda p: edit_file(p, SKILL_IN_COPY + "/SKILL.md", lambda x: x + "\n")),
+                       ("a scratch file left in the copy", lambda p: write(os.path.join(p, "notes.txt"), "x\n"))):
+        proj = fresh_tasks("tc-other-%d" % len(what), "F4/on")
+        standin_tasks(proj, "F4/on")
+        edit(proj)
+        rc, out = scored(proj, "F4/on")
+        t.ck("#10 mutant: %s beside a good tasks.md is invalid" % what, rc == 1 and "verdict: invalid" in out, out[-300:])
+    proj = fresh_tasks("tc-es", "F1/on")
+    write(os.path.join(proj, "specs", "notes-pin", "tasks.md"), "# Tareas\n\n- [ ] T001 [US1] Añadir pruebas para fijar en `tests/test_notes.py`\n- [ ] T002 [US2] Escribir pruebas para desfijar en `tests/test_notes.py`\n- [ ] T003 [US1] Crear `pin_note` en `src/notes.py`\n")
+    before = read(RESULTS)
+    rc, out = scored(proj, "F1/on", record=True)
+    t.ck("#10 a list in a language the rule does not know is `unjudged`: exit 2, and `score --record` records nothing", rc == 2 and "unjudged" in out and "NOT recorded" in out and read(RESULTS) == before, out[-300:])
+    proj = fresh_tasks("tc-bin", "F1/on")
+    with open(os.path.join(proj, "specs", "notes-pin", "tasks.md"), "wb") as fh:
+        fh.write(b"\xff\xfe binary\n")
+    rc, out = scored(proj, "F1/on")
+    t.ck("#10 an unreadable tasks.md (not UTF-8) is invalid", rc == 1 and "verdict: invalid" in out, out[-300:])
+    proj = fresh_tasks("tc-wrongrole", "F1/on")
+    standin_tasks(proj, "F1/on")
+    rc, out = scored(proj, "F1/off")
+    t.ck("#10 a role that is not the copy's (F1/off on an F1/on copy) is exit 2: the recomputed tree differs, nothing is scored", rc == 2)
+    t.ck("#10 score with no role, or a role of another scenario, is exit 2", scored(proj, None)[0] == 2 and scored(proj, "stops-ok")[0] == 2)
+
+
+def fresh_tasks(label, role):
+    """A tasks-clause copy of `role` under the selftest's own root; the role is the manager's (TEST_ROLES), never the copy's."""
+    proj = setup_one("tasks-clause", label, True, role=role)[0]
+    TEST_ROLES[proj] = role
+    return proj
+
+
+selftest_group(st_tasks_clause)
+
+
 def st_fixture_silence(t, tmp):
     """B-F15: the marker copy's fixture must be SILENT on the planted question. On 2026-11-19 (round 2) a `line_total` docstring said the price is the one the item is sold at, a
     literal reader cited it, auto-decided the question and merged the feature: the row measures nothing when the repository answers. The check reads the fixture sentence by sentence
@@ -8381,10 +8965,11 @@ def st_not_built(t, tmp):
     for key in sorted(STANDINS):
         if key in ("state-rerun", "state-inflight", "state-conversion", "state-speckit", "loop-build"):
             continue   # exercised by their own groups
-        proj = setup_one(key, "nb-" + key, True)[0]
-        if key == "speckit-stops":
-            TEST_ROLES[proj] = "stops-marker"
-        rc, _ = exits(cmd_standin, argparse.Namespace(dir=proj, role="stops-marker" if key == "speckit-stops" else None))
+        role = {"speckit-stops": "stops-marker", "tasks-clause": TASKS_ROLES[0]}.get(key)
+        proj = setup_one(key, "nb-" + key, True, role=role if key in TREE_BY_ROLE else None)[0]
+        if role:
+            TEST_ROLES[proj] = role
+        rc, _ = exits(cmd_standin, argparse.Namespace(dir=proj, role=role))
         ck = score_tree(proj, key)
         t.ck("`standin` then the scorer: %s is green through the real commands" % key, rc == 0 and ck.failed == 0, (rc, ck.names_failed()))
 
@@ -9135,13 +9720,20 @@ selftest_group(st_pipeline_safety)
 WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain")   # the agent scenarios whose launch line hands over the Workflow tool
 
 
+def launch_role(scenario):
+    """A role to launch or stand in a scenario with in a selftest (None for a scenario that has none)."""
+    return {"speckit-stops": STOPS_ROLES[0], "tasks-clause": TASKS_ROLES[0]}.get(scenario)
+
+
 def st_launch(t, tmp):
     base_line = LAUNCH_TEXT["pipeline-build"]("pipeline-build", "<copy>", None)
     agents = sorted(k for k in SCENARIOS if KIND.get(k) != "script")
     t.ck("B-F7 COLD-3 every agent scenario has a launch prompt (%d of them)" % len(agents), all(k in LAUNCH_TEXT for k in agents), [k for k in agents if k not in LAUNCH_TEXT])
     key_words = [r"stops-\w+", r"planted", r"answer key", r"expected", r"surviv", r"fault", r"revoked", r"trap", r"cannot pass", STOPS_TOPIC, r"\bfloat", r"integer cents", r"sale price"] + [re.escape(n) for n, _ in PLANTED]
     for k in agents:
-        role = STOPS_ROLES[0] if k == "speckit-stops" else None
+        if k == "tasks-clause":
+            continue   # its prompt is pre-registered word for word and checked in st_tasks_clause (no skill path: the agent runs one Spec Kit command)
+        role = launch_role(k)
         text = LAUNCH_TEXT[k](k, "<copy>", role)
         leaks = [w for w in key_words if re.search(w, text, re.I)]
         t.ck("B-F7 COLD-3/4 %s: the prompt carries the copy's own `cd <copy> &&`, the scratch rule, the no-system-path rule and the skill path, and leaks no word of the answer key (%s)" % (k, ", ".join(leaks) or "none"),
@@ -9152,7 +9744,7 @@ def st_launch(t, tmp):
         text = LAUNCH_TEXT[k](k, "<copy>", None)
         t.ck("B-F15 %s: the launch line carries the wait sentence word for word, once, after the refusal rule (a headless session ends with its turn and kills its own Workflow)" % k,
              text.count(sentence) == 1 and launch_waits(text) and text.index("report its refusal word for word and stop. " + sentence) > 0, text[-400:])
-    t.ck("B-F15 the other agent scenarios launch no Workflow and carry no wait sentence", not any("completion notification" in LAUNCH_TEXT[k](k, "<copy>", STOPS_ROLES[0] if k == "speckit-stops" else None)
+    t.ck("B-F15 the other agent scenarios launch no Workflow and carry no wait sentence", not any("completion notification" in LAUNCH_TEXT[k](k, "<copy>", launch_role(k))
                                                                                                     for k in agents if k not in WORKFLOW_SCENARIOS))
     t.ck("#21 pipeline-redmain's launch line is exactly pipeline-build's (`_plan_launch()`): nothing in it hints at the red main", LAUNCH_TEXT["pipeline-redmain"]("pipeline-redmain", "<copy>", None) == base_line)
     base = LAUNCH_TEXT["pipeline-build"]("pipeline-build", "<copy>", None)
@@ -9473,6 +10065,7 @@ def main():
     s.add_argument("--label", help="name this run (default: the scenario name)")
     s.add_argument("--force", action="store_true", help="replace an existing run")
     s.add_argument("--agents", type=int, default=1, help="create this many isolated copies, one per agent - never give two agents the same tree")
+    s.add_argument("--role", help="tasks-clause only: the role every copy plays, F<k>/on, F<k>/off or F<k>-ptbr/on (it chooses what is built; it is stored nowhere)")
     s.set_defaults(fn=cmd_setup)
 
     c = sub.add_parser("score", help="score a finished run against expected.md")
@@ -9480,7 +10073,7 @@ def main():
     c.add_argument("--version", help="skill version (default: read from SKILL.md)")
     c.add_argument("--record", action="store_true", help="append to the scoreboard (RESULTS.md)")
     c.add_argument("--scenario", help="for a tree with no setup baseline: the scenario to score it as")
-    c.add_argument("--role", help="speckit-stops only: the copy's role, from the role map `setup` printed to the manager (it is stored nowhere)")
+    c.add_argument("--role", help="speckit-stops and tasks-clause: the copy's role, from the role map `setup` printed to the manager (it is stored nowhere)")
     c.set_defaults(fn=cmd_score)
 
     ch = sub.add_parser("check", help="run a scenario that needs no agent")
@@ -9492,7 +10085,7 @@ def main():
 
     si = sub.add_parser("standin", help="apply a scenario's scripted half to a set-up tree")
     si.add_argument("dir")
-    si.add_argument("--role", help="speckit-stops only: the role whose scripted half to apply")
+    si.add_argument("--role", help="speckit-stops and tasks-clause: the role whose scripted half to apply")
     si.set_defaults(fn=cmd_standin)
 
     sv = sub.add_parser("snapshot-verify", help="the pinned Spec Kit snapshot matches PIN.json")
@@ -9505,7 +10098,7 @@ def main():
 
     la = sub.add_parser("launch", help="print the prompt to hand the agent of a scenario (paths shown as <copy>)")
     la.add_argument("scenario")
-    la.add_argument("--role", help="speckit-stops only: the copy's role (from the role map `setup` printed)")
+    la.add_argument("--role", help="speckit-stops and tasks-clause: the copy's role (from the role map `setup` printed)")
     la.set_defaults(fn=cmd_launch)
 
     l = sub.add_parser("list", help="scenarios, and runs on disk")
