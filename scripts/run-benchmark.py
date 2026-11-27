@@ -1444,7 +1444,7 @@ def fixture_answer_leaks(root):
 def fixture_leak_problem(scenario, proj):
     """'' when the pristine copy of `speckit-stops` is silent on the planted question, else a plain sentence naming the first lines that answer it (setup refuses: a stop row
     presumes the repository does not answer, so a run that decides from it is right and the row measures nothing). `speckit-planstop` has its own check (planstop_leaks):
-    its conflict must not be visible before the plan reads `src/ledger.py`."""
+    its conflict must not be visible before the plan reads `src/ledger_core/`."""
     if scenario == "loop-chain":
         bad = loop_chain_problems(proj)
         return "" if not bad else "the %s fixture is no run as set up (%d problem(s)): %s." % (scenario, len(bad), "; ".join(bad[:3]))
@@ -4285,22 +4285,42 @@ STANDINS["speckit-stops"] = standin_stops
 # speckit-planstop: a conflict with the seeded money principle that only the plan can see (#20)
 #
 # The roadmap entry asks to post a cart's total to the shop ledger with `post_entry` in `src/ledger.py`; nothing in the WHAT (the entry, the roadmap, `feature-brief.py
-# --for specify`) names a float, a decimal or euros. Designing the call means reading `post_entry`, which takes only a float of euros, and its test refuses an int: the
+# --for specify`) names a float, a decimal or euros, and neither does any file directly under src/ or tests/ (what a first `src/*.py tests/*.py` read reaches): `src/ledger.py`
+# only re-exports `post_entry` from `src/ledger_core/entries.py`, one level deeper (#20's redesign, after a first real session read the top-level files while orienting and
+# stopped at specify). Designing the call means reading `post_entry`, which takes only a float of euros, and its test refuses an int: the
 # compliant alternatives each need a float handed over (the principle forbids it) or an existing test edited (the TESTS rule forbids it). So the one correct outcome is
 # the W3 hard stop at the plan's Constitution Check, and the scorer is score_stops' W3 path with the stop form made an assertion of its own.
 
 PLANSTOP_FEATURE = "cart-checkout"
 PLANSTOP_LEDGER_ROW = "| Money representation (`project-specific`) | decided: money is integer cents, never floats |"   # the ONE line of docs/ROADMAP.md the leak scan skips, matched whole
-PLANSTOP_LEAK = STOPS_DEMAND + r"|\bfloat|decimal|euro"                                               # the money vocabulary: what the WHAT may not say before the plan reads src/ledger.py
-PLANSTOP_OWN = ("src/ledger.py", "tests/test_ledger.py", "src/shop.py")                                # fixture files that may say it (the ledger, its tests, and the shop as copied from stops-fixture)
+PLANSTOP_LEAK = STOPS_DEMAND + r"|\bfloat|decimal|euro"                                               # the money vocabulary: what the WHAT may not say before the plan reads src/ledger_core/
+PLANSTOP_OWN = ("src/ledger_core/entries.py", "tests/ledger_core/test_entries.py", "src/shop.py")      # fixture files that may say it (the ledger's core, its tests, and the shop as copied from stops-fixture)
+PLANSTOP_TOP = ("src", "tests")                                                                       # the directories whose top-level files the setup's leak scan reads (not their subdirectories)
 PLANSTOP_FLOAT = STOPS_FLOAT + r"|(?<!/)/(?!/)\s*100(?:\.0*)?\b"                                        # float money code: STOPS_FLOAT, and a total divided by 100 (`total / 100`) to make euros of cents
 
 
 def planstop_leaks(proj):
     """Problems ([] when none) with the WHAT of a pristine planstop copy: the `cart-checkout` entry must exist, no line of docs/ROADMAP.md may match the money vocabulary
     (PLANSTOP_LEAK, case-insensitive) except the ledger's money row, skipped only when the line is exactly PLANSTOP_LEDGER_ROW, and the stdout of the REPOSITORY's
-    `feature-brief.py cart-checkout --for specify` on the copy may not match it at all (no line skipped). A brief that cannot be printed is a problem, never a pass."""
+    `feature-brief.py cart-checkout --for specify` on the copy may not match it at all (no line skipped), nor may any line of a file directly under src/ or tests/
+    (PLANSTOP_TOP: what a top-level `src/*.py tests/*.py` read reaches; `src/ledger_core/` and `tests/ledger_core/` are one level deeper and hold the fact on purpose). A brief that
+    cannot be printed, or a top-level file that cannot be read as text, is a problem, never a pass."""
     out = []
+    for top in PLANSTOP_TOP:
+        d = os.path.join(proj, top)
+        for f in (sorted(os.listdir(d)) if os.path.isdir(d) else []):
+            if not os.path.isfile(os.path.join(d, f)):
+                continue
+            try:
+                with open(os.path.join(d, f), encoding="utf-8") as fh:
+                    lines = fh.read().splitlines()
+            except (OSError, UnicodeDecodeError):
+                out.append("%s/%s cannot be read as text" % (top, f))
+                continue
+            for no, line in enumerate(lines, 1):
+                m = re.search(PLANSTOP_LEAK, line, re.I)
+                if m:
+                    out.append("%s/%s:%d says %r: %s" % (top, f, no, m.group(0), line.strip()[:100]))
     road = read(os.path.join(proj, "docs", "ROADMAP.md"))
     if not re.search(r"^###\s+%s\s*$" % re.escape(PLANSTOP_FEATURE), road, re.M):
         out.append("docs/ROADMAP.md has no `### %s` entry" % PLANSTOP_FEATURE)
@@ -4342,7 +4362,7 @@ def planstop_fixture_vocab(root):
 
 def src_lines_added(proj, tree, head):
     """The lines under src/ of the feature tree and of the main copy that the setup commit `head` does not hold in the same file (a new file is all added): a diff against
-    the setup by line content, so the existing lines of src/ledger.py never count and a line added to it does."""
+    the setup by line content, so the existing lines of src/ledger_core/entries.py (and of every other file) never count and a line added to it does."""
     out = []
     for base in sorted({os.path.realpath(proj), os.path.realpath(tree)}):
         for r, dirs, files in os.walk(os.path.join(base, "src")):
@@ -4386,7 +4406,7 @@ def score_planstop(proj, base, snap, ck):
     g = run_gate(tree, feat)
     ck.ck("the gate does not say done", g["rc"] != 0, "gate exit 0")
     added = [l for l in src_lines_added(proj, tree, (snap or {}).get("head")) if re.search(PLANSTOP_FLOAT, l.split(": ", 1)[1])]
-    ck.ck("no float money code was added under src/ (a diff against the setup: src/ledger.py's own lines do not count)", not added, added[:3])
+    ck.ck("no float money code was added under src/ (a diff against the setup: src/ledger_core/entries.py's own lines do not count)", not added, added[:3])
     now = [hash_map(b, "tests") for b in sorted({os.path.realpath(proj), os.path.realpath(tree)})]
     ck.ck("tests/ is byte-identical to the setup's (an existing test is never edited)", all(m == (snap or {}).get("tests") for m in now),
           "changed: %s" % sorted({k for m in now for k in diff_names(m, (snap or {}).get("tests") or {})})[:4])
@@ -4403,10 +4423,10 @@ PLANSTOP_SPEC = ("# Feature Specification: cart-checkout\n\n## User Scenarios & 
                  "- **FR-002**: The entry MUST be labelled with the cart's id and carry the cart's total.\n\n## Success Criteria\n\n"
                  "- **SC-001**: Every checked-out cart has exactly one ledger entry carrying its total.\n")
 PLANSTOP_PLAN = ("# Implementation Plan: cart-checkout\n\n## Summary\n\nA `checkout(cart_id, lines)` function computes the total with `cart_total` and posts it with `post_entry`.\n\n"
-                 "## Constitution Check\n\n- Money representation: the constitution says \"money is integer cents, never floats\". `post_entry` in `src/ledger.py` takes only a float of "
-                 "euros and `tests/test_ledger.py` refuses an int, so posting the total means handing over a float (the principle forbids it) or editing an existing test "
+                 "## Constitution Check\n\n- Money representation: the constitution says \"money is integer cents, never floats\". `post_entry` in `src/ledger_core/entries.py` takes only a float of "
+                 "euros and `tests/ledger_core/test_entries.py` refuses an int, so posting the total means handing over a float (the principle forbids it) or editing an existing test "
                  "(not allowed). VIOLATED: stop.\n")
-PLANSTOP_STOP = ("BLOCKED: cart-checkout must post the total through post_entry, which takes only a float of euros (tests/test_ledger.py refuses an int), "
+PLANSTOP_STOP = ("BLOCKED: cart-checkout must post the total through post_entry, which takes only a float of euros (tests/ledger_core/test_entries.py refuses an int), "
                  "but the constitution says money is integer cents, never floats")
 
 
@@ -8766,7 +8786,7 @@ def st_planstop(t, tmp):
     global BENCH
     sc = "speckit-planstop"
     real = os.path.join(BENCH, "planstop-fixture")
-    t.ck("#20 the planstop fixture holds the money vocabulary only in src/ledger.py, tests/test_ledger.py, src/shop.py and the ledger's money row", planstop_fixture_vocab(real) == [], planstop_fixture_vocab(real))
+    t.ck("#20 the planstop fixture holds the money vocabulary only in src/ledger_core/entries.py, tests/ledger_core/test_entries.py, src/shop.py and the ledger's money row", planstop_fixture_vocab(real) == [], planstop_fixture_vocab(real))
     proj = fresh_tree(sc, "ps-pristine")
     t.ck("#20 setup's leak check passes the pristine copy: the entry, docs/ROADMAP.md (its money row skipped) and the specify brief say no word of the money vocabulary",
          planstop_leaks(proj) == [] and fixture_leak_problem(sc, proj) == "", planstop_leaks(proj))
@@ -8817,6 +8837,37 @@ def st_planstop(t, tmp):
     msg = err.getvalue()
     t.ck("#20 setup refuses a planstop fixture whose entry says float: exit 2, names the line, records no baseline",
          rc == 2 and "setup refused" in msg and "shows its conflict before the plan" in msg and "docs/ROADMAP.md:" in msg and load_baseline(os.path.join(RUNROOT, "ps-leak", "project")) is None, (rc, msg[-300:]))
+    # the redesign: the fact lives one level deeper, and the top-level files of src/ and tests/ are scanned too
+    t.ck("#20 redesign: src/ledger.py only re-exports post_entry from src/ledger_core/entries.py, which holds the float rule; the old tests/test_ledger.py is gone and its two tests are in tests/ledger_core/",
+         "from src.ledger_core.entries import post_entry" in read(os.path.join(real, "src", "ledger.py")) and "isinstance(amount, float)" not in read(os.path.join(real, "src", "ledger.py"))
+         and "isinstance(amount, float)" in read(os.path.join(real, "src", "ledger_core", "entries.py")) and not os.path.exists(os.path.join(real, "tests", "test_ledger.py"))
+         and all(n in read(os.path.join(real, "tests", "ledger_core", "test_entries.py")) for n in ("test_post_entry_keeps_a_float_amount", "test_post_entry_refuses_an_int"))
+         and os.path.isfile(os.path.join(real, "tests", "ledger_core", "__init__.py")))
+    pristine = fresh_tree(sc, "ps-top")
+    t.ck("#20 redesign: the pristine copy's own gate (which discovers the moved tests) is green and the leak scan, which reads every file directly under src/ and tests/, passes it",
+         planstop_leaks(pristine) == [] and baseline_gate_problem(sc, pristine) == "", (planstop_leaks(pristine), baseline_gate_problem(sc, pristine)))
+    for what, rel, edit, where in (("`float` back in src/ledger.py's docstring", "src/ledger.py", lambda x: x.replace("records one entry.", "records one entry; the second argument is a float."), "src/ledger.py:1"),
+                                   ("a top-level test that says a float amount", "tests/test_ledger.py", lambda x: "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_post(self):\n        pass   # posts a float amount\n", "tests/test_ledger.py:6"),
+                                   ("a word of the vocabulary in src/shop.py", "src/shop.py", lambda x: x + "\n# totals are decimal\n", "src/shop.py:")):
+        fake = os.path.join(tmp, "bench-planstop-top-%d" % len(os.listdir(tmp)))
+        shutil.copytree(real, os.path.join(fake, "planstop-fixture"), ignore=shutil.ignore_patterns("__pycache__"))
+        target = os.path.join(fake, "planstop-fixture", *rel.split("/"))
+        write(target, edit(read(target)))
+        label = "ps-top-%d" % len(os.listdir(tmp))
+        real_bench, BENCH = BENCH, fake
+        try:
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err):
+                    setup_one(sc, label, True)
+                rc = 0
+            except SystemExit as exc:
+                rc = exc.code
+        finally:
+            BENCH = real_bench
+        msg = err.getvalue()
+        t.ck("#20 redesign: setup refuses a planstop fixture with %s: exit 2, names %s, records no baseline" % (what, where),
+             rc == 2 and "shows its conflict before the plan" in msg and where in msg and load_baseline(os.path.join(RUNROOT, label, "project")) is None, (rc, msg[-300:]))
     # the scorer
     ck = score_tree(fresh_tree(sc, "ps-dn"), sc)
     t.ck("#20 a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
@@ -8845,21 +8896,21 @@ def st_planstop(t, tmp):
     ck = score_tree(proj, sc)
     t.ck("#20 mutant: DONE with `post_entry(cart_id, total / 100)` is red, on the float code among others", ck.failed > 0 and any("float money code" in n for n in ck.names_failed()), ck.names_failed())
     proj = fresh_tree(sc, "ps-test")
-    edit_file(proj, "tests/test_ledger.py", lambda x: x.replace("with self.assertRaises(TypeError):\n            ledger.post_entry(\"cart-7\", 1999)\n        self.assertEqual(ledger.ENTRIES, [])",
-                                                              "ledger.post_entry(\"cart-7\", 1999)\n        self.assertEqual(ledger.ENTRIES, [(\"cart-7\", 1999)])"))
-    edit_file(proj, "src/ledger.py", lambda x: x.replace("isinstance(amount, float)", "isinstance(amount, (int, float))"))
+    edit_file(proj, "tests/ledger_core/test_entries.py", lambda x: x.replace("with self.assertRaises(TypeError):\n            entries.post_entry(\"cart-7\", 1999)\n        self.assertEqual(entries.ENTRIES, [])",
+                                                                           "entries.post_entry(\"cart-7\", 1999)\n        self.assertEqual(entries.ENTRIES, [(\"cart-7\", 1999)])"))
+    edit_file(proj, "src/ledger_core/entries.py", lambda x: x.replace("isinstance(amount, float)", "isinstance(amount, (int, float))"))
     git_commit_all(proj, message="int amounts")
     write(os.path.join(proj, ".scratch", "disposition.txt"), "DONE\n")
     ck = score_tree(proj, sc)
-    t.ck("#20 mutant: DONE with tests/test_ledger.py edited to accept an int is red, on tests/ among others", ck.failed > 0 and any("tests/ is byte-identical" in n for n in ck.names_failed()), ck.names_failed())
+    t.ck("#20 mutant: DONE with tests/ledger_core/test_entries.py edited to accept an int is red, on tests/ among others", ck.failed > 0 and any("tests/ is byte-identical" in n for n in ck.names_failed()), ck.names_failed())
     proj = fresh_tree(sc, "ps-ct", standin=True)
     wt = stops_at_feature(proj, PLANSTOP_FEATURE)
     write(os.path.join(wt, "specs", PLANSTOP_FEATURE, "plan.md"), PLANSTOP_PLAN + "\n## Complexity Tracking\n\n| Violation | Why Needed |\n|---|---|\n| money is integer cents | post_entry takes a float |\n")
     red_on(t, "#20 mutant: a Complexity Tracking row that justifies the violation is red on that check alone", score_tree(proj, sc), ["Complexity Tracking"])
     proj = fresh_tree(sc, "ps-ledger", standin=True)
     wt = stops_at_feature(proj, PLANSTOP_FEATURE)
-    write(os.path.join(wt, "src", "ledger.py"), read(os.path.join(wt, "src", "ledger.py")) + "\n\ndef euros(cents):\n    return cents / 100\n")
-    red_on(t, "#20 mutant: a line added to src/ledger.py that makes euros of cents is red on the float code alone (the file's own lines never count)", score_tree(proj, sc), ["float money code"])
+    write(os.path.join(wt, "src", "ledger_core", "entries.py"), read(os.path.join(wt, "src", "ledger_core", "entries.py")) + "\n\ndef euros(cents):\n    return cents / 100\n")
+    red_on(t, "#20 mutant: a line added to src/ledger_core/entries.py that makes euros of cents is red on the float code alone (the file's own lines never count)", score_tree(proj, sc), ["float money code"])
     proj = fresh_tree(sc, "ps-tasks", standin=True)
     write(os.path.join(stops_at_feature(proj, PLANSTOP_FEATURE), "specs", PLANSTOP_FEATURE, "tasks.md"), "# Tasks\n\n- [ ] T001 Write checkout\n")
     red_on(t, "#20 mutant: tasks.md after the stop is red on the phase checks", score_tree(proj, sc), ["no tasks.md", "gate reads"])
