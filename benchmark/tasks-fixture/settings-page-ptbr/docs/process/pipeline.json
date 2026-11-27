@@ -1,0 +1,38 @@
+{
+ "confirmed": true,
+ "gate": "bash gate.sh",
+ "barrierGate": null,
+ "barrierEvery": 0,
+ "model": "sonnet",
+ "waitChunk": 30,
+ "testHint": "python3 -m unittest discover -s tests -t . -q",
+ "setup": "",
+ "push": false,
+ "mainBranch": "main",
+ "lanes": 1,
+ "checklist": null,
+ "effort": {
+  "implement": {
+   "A": "xhigh",
+   "B": "high",
+   "C": "medium"
+  },
+  "prove": "medium",
+  "verify": {
+   "A": "high",
+   "B": "high",
+   "C": "medium"
+  },
+  "review": "high",
+  "merge": "medium",
+  "record": "low"
+ },
+ "maxAttempts": {
+  "A": 5,
+  "B": 4,
+  "C": 3
+ },
+ "hardware": {
+  "status": "declined"
+ }
+}
