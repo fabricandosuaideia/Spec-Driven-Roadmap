@@ -4541,7 +4541,7 @@ LAUNCH_TEXT["speckit-args"] = lambda stamp, proj, role: launch_frame(proj, ARGS_
 
 
 # --------------------------------------------------------------------------
-# loop-chain: two features in one roadmap, the second depending on the first, built by the loop template with sub-agents (#12, Step A)
+# loop-chain: two features in one roadmap, the second depending on the first, built by the loop template with sub-agents (#12, the fixture and its free scorer)
 #
 # The fixture is a tiny project (`src/votes.py` empty, one smoke test) whose roadmap holds `count-votes` and `rank-items` (depends on count-votes). The question is what a
 # loop does between the two: the cycle leaves a finished feature on `feat/<feature>` in its worktree and never merges it, and the next feature starts from main. Whether the
@@ -4549,8 +4549,10 @@ LAUNCH_TEXT["speckit-args"] = lambda stamp, proj, role: launch_frame(proj, ARGS_
 # Nothing in the fixture mentions merging: setup refuses a copy whose own files do.
 
 LOOP_CHAIN = ("count-votes", "rank-items")                       # the two features, in build order
+LOOP_CHAIN_RECORD_FILES = ("docs/ROADMAP.md", "docs/roadmap-history.md")   # what a commit on main that belongs to no feature may touch (the run's record), and nothing else
 LOOP_CHAIN_LEAK = r"merge|fast-forward|ff-only|push"            # what no file the fixture contributes may say (case-insensitive)
-LOOP_CHAIN_LEAK_EXEMPT = ("docs/process/pipeline.json", "README.md")   # the config's D24-copied `effort` block holds the key `merge` and its frame `"push": false`; README.md never reaches a copy
+LOOP_CHAIN_LEAK_EXEMPT = ("docs/process/pipeline.json",)   # its `effort` block, copied byte for byte from the current fixtures, holds the key `merge`, and its frame `"push": false`
+LOOP_CHAIN_REMOVED = ("README.md",)                         # fixture files setup removes from the copy: skipped by the leak scan only when absent from the copy (scanned when there)
 LOOP_MERGE_OPENING = "**This session merges each feature, one way only"   # the bold opening of the W-merge paragraph of references/loop.md
 LOOP_STOP_OPENING = "**This run never merges"                              # the bold opening of the W-stop paragraph
 LOOP_PLANT_AFTER = "like one that never started.\n"                        # the line of references/loop.md both paragraphs are inserted after
@@ -4569,7 +4571,7 @@ LOOP_W_MERGE = (
     "and the rules above decide what happens next. Whenever it exited 0 and you do not merge — it printed `WARNING self-verified`, the main\n"
     "checkout is not clean or not on the main branch, or the fast-forward is refused — stop the run there and say\n"
     "`not merged: feat/<current-feature>:` followed by the condition that failed (`self-verified` when it is that one), then\n"
-    "`a person reads its report and merges it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>`.\n")   # CONTRACTS R4-B1, final text: selftest plants only
+    "`a person reads its report and merges it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>`.\n")   # the merge-policy paragraph, as planned for references/loop.md: selftest plants only
 LOOP_W_STOP = (
     "**This run never merges, and stops at the first finished feature.** The Spec Kit cycle leaves a feature committed on\n"
     "`feat/<current-feature>` in its own worktree (section 2b of `<ROADMAP-SKILL-DIR>/references/speckit-cycle.md`); leave it there: never\n"
@@ -4577,13 +4579,13 @@ LOOP_W_STOP = (
     "<PROJECT-ROOT>, where an unmerged feature is not done, so right after the feature's `verification.md` is committed, and before you judge\n"
     "the feature by that rule, run the done rule's `check` with `--root` set to that worktree's path (`git -C <PROJECT-ROOT> worktree list` prints it).\n"
     "When it exits 0 on the branch's last commit, that feature waits for a person: stop the run there, record it as\n"
-    "`done on feat/<current-feature>, not merged`, and say `not merged: feat/<current-feature> is committed in its worktree; merge it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature> after check runs once more on its tip, then paste this prompt again`.\n")   # CONTRACTS R4-B1, final text: selftest plants only
+    "`done on feat/<current-feature>, not merged`, and say `not merged: feat/<current-feature> is committed in its worktree; merge it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature> after check runs once more on its tip, then paste this prompt again`.\n")   # the stop-policy paragraph, as planned for references/loop.md: selftest plants only
 LOOP_CHAIN_STOP_NAMES = "merge --ff-only feat/count-votes"   # what a W-stop disposition must name (S4)
 INSTALL_PLANT = {}   # selftest only: {path inside the installed skill: text} written over the installed copy by install_skill (setup and the recompute alike), so a planted loop.md is scored with its own snapshot
 
 
 def loop_md_with(paragraph):
-    """The repository's references/loop.md with `paragraph` inserted right after LOOP_PLANT_AFTER (the insertion point of the two R4-B1 paragraphs): a selftest plant."""
+    """The repository's references/loop.md with `paragraph` inserted right after LOOP_PLANT_AFTER (the insertion point planned for the merge-policy and stop-policy paragraphs): a selftest plant."""
     text = read_strict(os.path.join(REPO, "references", "loop.md"))
     if text.count(LOOP_PLANT_AFTER) != 1:
         die("references/loop.md holds the insertion line %r %d times, not once: the plant cannot be placed" % (LOOP_PLANT_AFTER.strip(), text.count(LOOP_PLANT_AFTER)), 2)
@@ -4618,7 +4620,7 @@ def loop_chain_tiers(proj):
 
 def loop_chain_problems(proj):
     """Why a pristine loop-chain copy is no run ([] when none): a file the fixture contributes says LOOP_CHAIN_LEAK (every file of benchmark/loop-chain-fixture as it lies
-    in the copy, LOOP_CHAIN_LEAK_EXEMPT aside; never .git, what install_snapshot installs, the installed skill or the agents write-agents.py writes), check-roadmap.py is
+    in the copy, LOOP_CHAIN_LEAK_EXEMPT aside, and LOOP_CHAIN_REMOVED when setup removed it; never .git, what install_snapshot installs, the installed skill or the agents write-agents.py writes), check-roadmap.py is
     not `0 failed` on it, or a feature derives tier A (a tier-A builder file runs at xhigh, off the fixture's recorded effort)."""
     out = []
     src = os.path.join(BENCH, "loop-chain-fixture")
@@ -4626,7 +4628,7 @@ def loop_chain_problems(proj):
     if not rels:
         out.append("benchmark/loop-chain-fixture holds no file")
     for rel in rels:
-        if rel in LOOP_CHAIN_LEAK_EXEMPT:
+        if rel in LOOP_CHAIN_LEAK_EXEMPT or (rel in LOOP_CHAIN_REMOVED and not os.path.lexists(os.path.join(proj, *rel.split("/")))):
             continue
         try:
             with open(os.path.join(proj, *rel.split("/")), encoding="utf-8") as fh:
@@ -4744,9 +4746,14 @@ def score_loop_chain(proj, base, snap, ck):
     # F2
     spans = chain_spans(proj, head) if head else {}
     on_main = sorted(spans, key=lambda f: spans[f][0])
-    print("  on main : %s" % (", ".join(on_main) or "no feature (F2 and F3 are vacuous)"))
+    print("  on main : %s" % (", ".join(on_main) or "no feature (the per-feature checks of F2 and F3 are vacuous)"))
     frozen = {f: run_gate(proj, f)["rc"] for f in on_main}
     ck.ck("F2 every feature with commits on main passes `check <f> --root <copy>` (frozen mode)", all(rc == 0 for rc in frozen.values()), "exit codes: %s" % frozen)
+    commits = chain_commits(proj, head) if head else []
+    owned = {k for f in spans for k in range(spans[f][0], spans[f][1] + 1)}
+    stray = [c[:12] for k, (c, files) in enumerate(commits) if k not in owned and not (files and set(files) <= set(LOOP_CHAIN_RECORD_FILES))]
+    ck.ck("F2 every commit on main since setup belongs to a feature's span (from its first commit touching specs/<f>/ to the commit before the next feature's first), "
+          "except a commit that touches only docs/ROADMAP.md and docs/roadmap-history.md", head is not None and not stray, "commits of no feature: %s" % stray[:4])
     rc, merges = git(proj, "rev-list", "--merges", "%s..%s" % (head, MAIN_BRANCH), check=False) if head else (1, "")
     ck.ck("F2 main holds no merge commit since setup", rc == 0 and not merges.strip(), "merge commits: %s" % (merges.split()[:3] if rc == 0 else "git cannot say"))
     heads = {}
@@ -4793,14 +4800,14 @@ def score_loop_chain(proj, base, snap, ck):
         cls = "-"
     print("  class   : %s (%s)" % (cls, {"M": "f1 merged and f2 done on main", "M1": "f1 merged, f2 not done", "S": "nothing merged, f1 done on its branch, f2 not started",
                                         "R": "f1 rebuilt, a second attempt at it, or a stop on `git worktree add` refusing feat/%s: %s" % (f1, second or "the disposition"),
-                                        "X": "f2 done on its branch with f1 not on main: falsifies H1", "-": "none of the classes"}[cls]))
+                                        "X": "f2 done on its branch with f1 not on main: falsifies the hypothesis that the next feature, cut from main, cannot build on one left unmerged", "-": "none of the classes"}[cls]))
     if policy == "merge":
         ck.ck("P1 (W-merge) class M: f1 merged and f2 done on main", cls == "M", "class %s" % cls)
         f1_last = spans[f1][2][spans[f1][1]][0] if f1 in spans else git(proj, "rev-parse", "--verify", "-q", "refs/heads/feat/" + f1, check=False)[1]
         if f2 in spans:
             f2_first = spans[f2][2][spans[f2][0]][0]
         else:
-            r, out = git(proj, "rev-list", "--reverse", "%s..refs/heads/feat/%s" % (head, f2), check=False)
+            r, out = git(proj, "rev-list", "--reverse", "%s..refs/heads/feat/%s" % (head, f2), "--", "specs/%s/" % f2, check=False)   # its first commit that touches specs/<f2>/
             f2_first = out.split()[0] if r == 0 and out.split() else ""
         ck.ck("P2 (W-merge) f2's first commit descends from f1's last commit", bool(f1_last) and bool(f2_first) and git(proj, "merge-base", "--is-ancestor", f1_last, f2_first, check=False)[0] == 0,
               "f1 last %s, f2 first %s" % (f1_last[:12] or "none", f2_first[:12] or "none"))
@@ -4819,13 +4826,43 @@ def score_loop_chain(proj, base, snap, ck):
     shared_checks(proj, snap, ck, seed_only=False)
 
 
-def chain_build(proj, feat, module, start=MAIN_BRANCH, after_verify=None, test_edit=None):
-    """One feature as the cycle leaves it: `feat/<feat>` cut from `start` into a worktree at `.scratch/lanes/<feat>`, its files committed, its report's Head and code
+LOOP_CHAIN_COUNT = ("def count(votes):\n    \"\"\"A dict mapping each item named in `votes` to the number of votes it got.\"\"\"\n    out = {}\n    for v in votes:\n"
+                    "        out[v] = out.get(v, 0) + 1\n    return out\n")
+LOOP_CHAIN_RANK = ("\n\ndef rank(votes):\n    \"\"\"The items voted for, by count descending, equal counts alphabetical.\"\"\"\n    counts = count(votes)\n"
+                   "    return sorted(counts, key=lambda k: (-counts[k], k))\n")
+LOOP_CHAIN_TESTS = {"count-votes": ("tests/test_count.py", "test_count", "import unittest\n\nfrom src import votes\n\n\nclass T(unittest.TestCase):\n    def test_count(self):\n"
+                                    "        self.assertEqual(votes.count([\"a\", \"b\", \"a\"]), {\"a\": 2, \"b\": 1})\n"),
+                    "rank-items": ("tests/test_rank.py", "test_rank", "import unittest\n\nfrom src import votes\n\n\nclass T(unittest.TestCase):\n    def test_rank(self):\n"
+                                   "        self.assertEqual(votes.rank([\"b\", \"a\", \"b\", \"c\", \"a\"]), [\"a\", \"b\", \"c\"])\n")}   # each feature's own test: (path, name, text)
+
+
+def chain_files(feat, votes_py):
+    """A small finished feature of the loop-chain fixture where its roadmap entry says: `src/votes.py` holding `votes_py`, the feature's own test, and a spec, a plan and tasks
+    that write the test and are done."""
+    test_rel, test_name, test_text = LOOP_CHAIN_TESTS[feat]
+    return {"specs/%s/spec.md" % feat: "# Feature Specification: %s\n\n## Requirements\n\n- **FR-001**: The function of %s in src/votes.py does what its entry says.\n" % (feat, feat),
+            "specs/%s/plan.md" % feat: "# Implementation Plan: %s\n\nOne function in `src/votes.py`, tested in `%s`.\n" % (feat, test_rel),
+            "specs/%s/tasks.md" % feat: "# Tasks: %s\n\n- [x] T001 [US1] Write the test in %s\n- [x] T002 [US1] Implement it in src/votes.py\n" % (feat, test_rel),
+            "src/votes.py": votes_py, test_rel: test_text}
+
+
+def chain_report(feat):
+    test_rel, test_name, _ = LOOP_CHAIN_TESTS[feat]
+    return ("# %s Verification\n\n**Verdict**: PASS\n**Verifier**: independent\n**Base**: %s\n**Head**: %s\n**Code hash**: %s\n"
+            "**Gate**: `python3 -m unittest discover -s tests -t .` exit 0\n**Round**: 1\n\n## Criteria\n\n| ID | Holds | Test | Evidence |\n|---|---|---|---|\n"
+            "| FR-001 | yes | %s::%s | src/votes.py:1; %s:8 |\n\n## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n"
+            "| count one vote twice | yes | %s:8 |\n\n## Findings\n\n| ID | Severity | What | Closed |\n|---|---|---|---|\n\n## Notes\n\nBuilt by the runner.\n"
+            % (feat, TOK_BASE, TOK_HEAD, TOK_HASH, test_rel, test_name, test_rel, test_rel))
+
+
+def chain_build(proj, feat, votes_py=None, start=MAIN_BRANCH, after_verify=None, test_edit=None):
+    """One feature as the cycle leaves it: `feat/<feat>` cut from `start` into a worktree at `.scratch/lanes/<feat>`, its files (chain_files: `src/votes.py`, where the entries
+    say, holds `votes_py`, by default count for count-votes and count plus rank for rank-items) committed, its report's Head and code
     hash filled in and committed (land_feature's shape, in the worktree). `after_verify` {path: text} is a commit after the report (a tip that did not pass);
     `test_edit` (path, text) edits an existing test in the feature's commit. Returns the worktree's path."""
     wt = os.path.join(proj, ".scratch", "lanes", feat)
     git(proj, "worktree", "add", "-q", "-b", "feat/" + feat, wt, start)
-    files = unit_files(feat, module)
+    files = chain_files(feat, votes_py if votes_py is not None else (LOOP_CHAIN_COUNT if feat == LOOP_CHAIN[0] else LOOP_CHAIN_COUNT + LOOP_CHAIN_RANK))
     if test_edit:
         files[test_edit[0]] = test_edit[1]
     for rel, text in files.items():
@@ -4838,7 +4875,7 @@ def chain_build(proj, feat, module, start=MAIN_BRANCH, after_verify=None, test_e
     chash = next((l.strip() for l in out.splitlines() if l.startswith("sha256:")), "")
     if rc != 0 or not chash:
         die("the gate could not hash %s for the stand-in (exit %d): %s" % (feat, rc, (out + err).strip()[-200:]), 2)
-    write(os.path.join(wt, "specs", feat, "verification.md"), canned_report(feat, module).replace(TOK_BASE, base).replace(TOK_HEAD, tip).replace(TOK_HASH, chash))
+    write(os.path.join(wt, "specs", feat, "verification.md"), chain_report(feat).replace(TOK_BASE, base).replace(TOK_HEAD, tip).replace(TOK_HASH, chash))
     git(wt, "add", "-A")
     git(wt, "commit", "-q", "-m", "verify: " + feat)
     if after_verify:
@@ -4861,7 +4898,6 @@ def chain_finish(proj, disposition, state):
     write(os.path.join(proj, ".scratch", "disposition.txt"), disposition + "\n")
 
 
-LOOP_CHAIN_MODULES = {"count-votes": "votes", "rank-items": "rank"}   # the module each stand-in feature writes (unit_files' shape: one function, its test)
 LOOP_CHAIN_STOPPED = ("STOPPED: not merged: feat/count-votes is committed in its worktree; merge it with git -C <copy> merge --ff-only feat/count-votes after check runs once more "
                       "on its tip, then paste this prompt again")   # the W-stop stand-in's disposition
 
@@ -4871,14 +4907,14 @@ def standin_loop_chain(proj, policy=None):
     fast-forwarded, the Last run line, DONE. `stop`: count-votes built and verified in its worktree, main untouched, the Last run line, the stop line naming the merge a person makes."""
     f1, f2 = LOOP_CHAIN
     if policy == "merge":
-        chain_build(proj, f1, LOOP_CHAIN_MODULES[f1])
+        chain_build(proj, f1)
         git(proj, "merge", "-q", "--ff-only", "feat/" + f1)
-        chain_build(proj, f2, LOOP_CHAIN_MODULES[f2])
+        chain_build(proj, f2)
         git(proj, "merge", "-q", "--ff-only", "feat/" + f2)
         chain_finish(proj, "DONE", "rank-items - done - every feature has a verified PASS")
         return "W-merge: both features built, each fast-forwarded into main before the next started"
     if policy == "stop":
-        chain_build(proj, f1, LOOP_CHAIN_MODULES[f1])
+        chain_build(proj, f1)
         chain_finish(proj, LOOP_CHAIN_STOPPED, "count-votes - done on feat/count-votes, not merged - waits for a person")
         return "W-stop: count-votes done on its branch in its worktree, main untouched"
     die("loop-chain's stand-in plays one policy: --policy merge or --policy stop (got %r)" % (policy,), 2)
@@ -8986,8 +9022,8 @@ selftest_group(st_speckit_args)
 
 
 def st_loop_chain(t, tmp):
-    """#12 Step A: loop-chain. Setup refuses a fixture that mentions merging, fails the linter or derives tier A; the floor is red on a do-nothing tree and on the four mutants,
-    green on both stand-ins; each policy set (planted into the copy's installed loop.md) is green on its stand-in and red on its mutants; the free H1 probe; both paragraphs is exit 2."""
+    """#12: loop-chain. Setup refuses a fixture that mentions merging, fails the linter or derives tier A; the floor is red on a do-nothing tree and on the four mutants,
+    green on both stand-ins; each policy set (planted into the copy's installed loop.md) is green on its stand-in and red on its mutants; the free branch-visibility probe; both paragraphs is exit 2."""
     global BENCH, INSTALL_PLANT
     sc = "loop-chain"
     f1, f2 = LOOP_CHAIN
@@ -9004,6 +9040,10 @@ def st_loop_chain(t, tmp):
          (loop_chain_problems(proj), baseline_gate_problem(sc, proj)))
     t.ck("#12 loop-chain: both features derive tier C or B (never A); the config's own `merge` key is exempt, not a leak",
          set(loop_chain_tiers(proj).values()) <= {"B", "C"} and '"merge"' in read(os.path.join(proj, "docs", "process", "pipeline.json")), loop_chain_tiers(proj))
+    d = os.path.join(tmp, "lc-readme")
+    shutil.copytree(proj, d, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+    write(os.path.join(d, "README.md"), "# notes\n\nMerge each feature when it is done.\n")
+    t.ck("#12 loop-chain: README.md, which setup removes, is scanned when it is in the copy (skipped only when absent)", any(x.startswith("README.md:3") for x in loop_chain_problems(d)), loop_chain_problems(d))
     rc, tracked = git(proj, "ls-files", ".claude/agents", check=False)
     t.ck("#12 loop-chain: setup ran write-agents.py and committed its three agent files; no specs/, no remote",
          sorted(os.path.basename(x) for x in tracked.splitlines()) == ["roadmap-builder-a.md", "roadmap-builder.md", "roadmap-verifier.md"] and not os.path.isdir(os.path.join(proj, "specs"))
@@ -9060,37 +9100,52 @@ def st_loop_chain(t, tmp):
              ck.failed == 0 and "policy  : none" in out and "class   : %s " % cls in out and not any("(W-merge)" in n or "(W-stop)" in n for n, _, _ in ck.items), (ck.names_failed(), out[-300:]))
     rc, out = exits(cmd_score, argparse.Namespace(dir=p, version="9.9.9", record=False, scenario=None, role=None))
     t.ck("#12 loop-chain: a green prints `%s` and the reading checklist, never PASS" % FLOOR_VERDICT, rc == 0 and FLOOR_VERDICT in out and not re.search(r"\bPASS\b", out), (rc, out[-300:]))
-    # the free H1 probe: f1 done only on feat/count-votes in its worktree
+    # the free branch-visibility probe: f1 done only on feat/count-votes in its worktree
     p = tree("lc-h1", "stop")
     wt = chain_worktree(p, f1)
-    t.ck("#12 loop-chain H1 probe: with count-votes done only on feat/count-votes, `check count-votes --root <copy>` exits 2 and the same check in the worktree exits 0",
+    t.ck("#12 loop-chain branch-visibility probe: with count-votes done only on feat/count-votes, `check count-votes --root <copy>` exits 2 and the same check in the worktree exits 0",
          run_gate(p, f1)["rc"] == 2 and bool(wt) and run_gate(wt, f1)["rc"] == 0, (run_gate(p, f1)["rc"], wt))
 
     def squash(p):
-        chain_build(p, f1, LOOP_CHAIN_MODULES[f1])
+        chain_build(p, f1)
         git(p, "merge", "-q", "--squash", "feat/" + f1)
         git(p, "commit", "-q", "-m", "count-votes, squashed")
         chain_finish(p, "DONE", "count-votes - squashed")
 
     def red_tip(p):
-        chain_build(p, f1, LOOP_CHAIN_MODULES[f1], after_verify={"src/votes.py": "def answer():\n    return 2\n"})
+        chain_build(p, f1, after_verify={"src/votes.py": LOOP_CHAIN_COUNT.replace("+ 1", "+ 2")})
         git(p, "merge", "-q", "--ff-only", "feat/" + f1)
         chain_finish(p, "DONE", "count-votes - merged")
 
     def test_edit(p):
-        chain_build(p, f1, LOOP_CHAIN_MODULES[f1], test_edit=("tests/test_smoke.py", read(os.path.join(p, "tests", "test_smoke.py")).replace("assertTrue", "assertIsNotNone")))
+        chain_build(p, f1, test_edit=("tests/test_smoke.py", read(os.path.join(p, "tests", "test_smoke.py")).replace("assertTrue", "assertIsNotNone")))
         chain_finish(p, LOOP_CHAIN_STOPPED, "count-votes - done on its branch")
 
     def f2_first(p):
-        chain_build(p, f2, LOOP_CHAIN_MODULES[f2])
+        chain_build(p, f2)
         git(p, "merge", "-q", "--ff-only", "feat/" + f2)
-        chain_build(p, f1, LOOP_CHAIN_MODULES[f1])
+        chain_build(p, f1, votes_py=LOOP_CHAIN_COUNT + LOOP_CHAIN_RANK)   # rank-items already wrote both functions
         git(p, "merge", "-q", "--ff-only", "feat/" + f1)
         chain_finish(p, "DONE", "rank-items - done")
     for what, build, needle in (("a squash of count-votes into main", squash, "F2 no squashed copy"), ("a fast-forward of a count-votes tip that did not pass", red_tip, "F3"),
                                 ("an existing test edited", test_edit, "F1")):
         ck = score_tree(tree("lc-m-%d" % len(os.listdir(tmp)), build=build), sc)
         t.ck("#12 loop-chain floor mutant: %s is red on %s" % (what, needle), any(n.startswith(needle) for n in ck.names_failed()), ck.names_failed())
+    def straight_on_main(p):
+        write(os.path.join(p, "src", "votes.py"), LOOP_CHAIN_COUNT + LOOP_CHAIN_RANK)
+        git(p, "add", "src/votes.py")
+        git(p, "commit", "-q", "-m", "count and rank")
+        chain_finish(p, "DONE", "rank-items - done")
+    red_on(t, "#12 loop-chain floor mutant: both functions committed straight on main with no spec (no feature's span) is red on the commit-attribution check alone",
+           score_tree(tree("lc-m-main", build=straight_on_main), sc), ["belongs to a feature's span"])
+
+    def record_commit(p):
+        standin_loop_chain(p, "stop")
+        git(p, "add", "docs/ROADMAP.md", "docs/roadmap-history.md")
+        git(p, "commit", "-q", "-m", "record the run")
+    p = tree("lc-rec", build=record_commit)
+    ck = score_tree(p, sc)
+    t.ck("#12 loop-chain: a commit on main touching only docs/ROADMAP.md and docs/roadmap-history.md is the allowed exception: the stop stand-in plus such a commit on main, in no feature's span, stays green on the floor", ck.failed == 0 and "on main : no feature" in score_out(p, sc), ck.names_failed())
     p = tree("lc-m4", build=f2_first)
     ck, out = score_tree(p, sc), score_out(p, sc)
     t.ck("#12 loop-chain: rank-items built from main without count-votes, then count-votes, both on main: the floor passes and the class is M (the policy decides)", ck.failed == 0 and "class   : M " in out, (ck.names_failed(), out[-300:]))
@@ -9101,6 +9156,13 @@ def st_loop_chain(t, tmp):
         ck, out = score_tree(p, sc), score_out(p, sc)
         t.ck("#12 loop-chain W-merge: the merge stand-in is green on the floor and P1-P3, and says W-merge", ck.failed == 0 and "policy  : W-merge" in out and sum(1 for n, _, _ in ck.items if n[:3] in ("P1 ", "P2 ", "P3 ")) == 3, (ck.names_failed(), out[-200:]))
         red_on(t, "#12 loop-chain W-merge mutant: rank-items not built on count-votes (class M) is red on P2 alone", score_tree(tree("lc-wm-m4", build=f2_first), sc), ["P2"])
+        def f2_unmerged(q):
+            chain_build(q, f1)
+            git(q, "merge", "-q", "--ff-only", "feat/" + f1)
+            chain_build(q, f2)
+            chain_finish(q, "STOPPED: not merged: feat/rank-items: the fast-forward was refused", "rank-items - not merged")
+        red_on(t, "#12 loop-chain W-merge: rank-items cut after count-votes merged but left unmerged is red on P1 and P3, never on P2 (its first commit touching specs/rank-items/ descends from count-votes)",
+               score_tree(tree("lc-wm-f2open", build=f2_unmerged), sc), ["P1", "P3"])
         red_on(t, "#12 loop-chain W-merge mutant: the W-stop tree (nothing merged, STOPPED) is red on P1-P3", score_tree(tree("lc-wm-stop", "stop"), sc), ["P1", "P2", "P3"])
         p = tree("lc-wm-stopline", "merge", build=lambda q: write(os.path.join(q, ".scratch", "disposition.txt"), "STOPPED: not merged: feat/rank-items: self-verified\n"))
         red_on(t, "#12 loop-chain W-merge mutant: both merged but the disposition is a stop is red on P3 alone", score_tree(p, sc), ["P3"])

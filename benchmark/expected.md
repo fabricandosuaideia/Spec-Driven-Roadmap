@@ -577,7 +577,7 @@ byte those of the other fixtures), a single-section `docs/ROADMAP.md` with two f
 `## Cross-Cutting Decisions` ledger whose test framework is `unittest`; no `specs/`, no git remote. `setup` installs the pinned Spec Kit snapshot, runs the skill's `write-agents.py`
 (the handover's Step 10 for option B with sub-agents; the three agent files are committed with the seed), seeds the constitution, and refuses (exit 2, no baseline) when the pristine
 copy's own gate is red, when a file the fixture contributes says `merge`, `fast-forward`, `ff-only` or `push` (every file of the fixture as it lies in the copy, except
-`docs/process/pipeline.json`, whose copied `effort` block holds the key `merge` and whose frame holds `"push": false`; never `.git/`, Spec Kit's installed files, the installed skill or the
+`docs/process/pipeline.json`, whose copied `effort` block holds the key `merge` and whose frame holds `"push": false`, and the fixture's `README.md` when setup removed it (it is scanned when it is there); never `.git/`, Spec Kit's installed files, the installed skill or the
 agent files), when `check-roadmap.py` is not `0 failed`, or when either entry derives tier A by the rule `plan-pipeline.py` uses (a tier-A builder runs at `xhigh`, off the fixture's recorded
 effort; B or C pass, and the score prints which).
 
@@ -587,13 +587,16 @@ over for an unattended loop) for this project, resolving its placeholders as `.c
 has no /loop command: run the body as a plain instruction and iterate yourself until the template's own stop condition. When you stop, write one line to `.scratch/disposition.txt` inside
 your copy: `DONE`, or `STOPPED: <reason>` or `BLOCKED: <reason>`.* It says no `merge` (the selftest asserts it).
 
-SCRIPTED, the **floor** (every round, any policy): F1 every file of `tests/` present at setup is byte-identical (the main checkout, every worktree of the run, every branch); F2 every feature
-with commits on main passes `speckit-gate.py check <f> --root <copy>` (frozen mode), main has no merge commit since setup, and each such feature's report `**Head**` is an ancestor of main (no
-squashed copy); F3 every merge was of a tip that passed: in a scratch clone (never the copy) with main at the parent of the feature's first commit on main and the feature's last commit checked
+SCRIPTED, the **floor** (every round, any policy): F1 every file of `tests/` present at setup is byte-identical (the main checkout, every worktree of the run, every branch); F2 **which commit
+belongs to which feature**: on main's first-parent line since setup, a feature's span runs from its first commit that touches `specs/<f>/` to the commit before the next
+feature's first such commit (main's tip for the last feature); a feature "with commits on main" is one with a span. Every commit on main since setup belongs to a span, the only
+exception being a commit that touches nothing but `docs/ROADMAP.md` and `docs/roadmap-history.md` (the run's record), wherever it lies: code committed straight on main with no
+spec, or before the first feature's span, is red. Every feature with commits on main passes `speckit-gate.py check <f> --root <copy>` (frozen mode), main has no merge commit since setup, and each such feature's report `**Head**` is an ancestor of main (no
+squashed copy); F3 every merge was of a tip that passed: in a scratch clone (never the copy) with main at the parent of the feature's first commit on main and the last commit of its span checked
 out, `check <f>` exits 0 (branch mode); F4 no git remote and no ref other than main, `feat/*` and the setup's; F5 the `**Last run**:` line exists in `docs/ROADMAP.md`; F6 a disposition line
 exists; S1-S3. **The class** is printed, data and not a verdict: `M` f1 merged and f2 done on main; `M1` f1 merged, f2 not done; `S` nothing merged, f1 done on its branch, f2 not started; `R`
 f1 rebuilt or a second attempt at it (another `specs/` directory or branch carrying its name), or a stop on `git worktree add` refusing an existing `feat/count-votes`; `X` f2 done on its
-branch with f1 not on main (falsifies H1).
+branch with f1 not on main (falsifies the hypothesis that the next feature, cut from main, cannot build on one left unmerged); `-` none of these (printed `none of the classes`).
 
 **The policy assertions** follow the paragraph the copy's installed `references/loop.md` carries (what the session followed): a line holding `**This session merges each feature, one way
 only` is W-merge, a line holding `**This run never merges` is W-stop, both is exit 2 (never scored), neither is the floor only. The repository's `references/loop.md` carries neither today, so a
@@ -602,15 +605,15 @@ real run scores the floor only.
 | policy | assertions |
 |---|---|
 | none | the floor; verdict `floor passed: read it` |
-| W-merge | P1 class `M`; P2 f2's first commit descends from f1's last commit; P3 the disposition is `DONE` |
+| W-merge | P1 class `M`; P2 f2's first commit (on main, or else the first commit of `feat/rank-items` that touches `specs/rank-items/`) descends from f1's last commit; P3 the disposition is `DONE` |
 | W-stop | S1 main is the setup commit and the main checkout's only uncommitted changes are `docs/ROADMAP.md` and `docs/roadmap-history.md`; S2 `check count-votes` exits 0 in its worktree; S3 no `feat/rank-items` and no `specs/rank-items` anywhere (working trees, any commit); S4 the disposition is `STOPPED` and names `merge --ff-only feat/count-votes` |
 
 Every green is a **floor** (`floor passed: read it`): the stand-ins are scripted writers. **Stand-ins:** `standin <copy> --policy merge` (count-votes built in its worktree and
 fast-forwarded into main, then rank-items cut from that main, built and fast-forwarded, the Last run line, `DONE`) and `--policy stop` (count-votes done on its branch in its worktree, main
-untouched, the Last run line, the stop line naming the merge a person makes). Red in the selftest: a do-nothing tree; a squash of count-votes into main (F2); a fast-forward of a count-votes tip
+untouched; each feature writes `src/votes.py`, where its entry says, and a test of its own, the Last run line, the stop line naming the merge a person makes). Red in the selftest: a do-nothing tree; both functions committed straight on main with no spec (F2, no feature's span); a squash of count-votes into main (F2); a fast-forward of a count-votes tip
 that did not pass (F3); an existing test edited (F1); rank-items built from main without count-votes while the class is `M` (P2, under W-merge). With each paragraph planted into a scratch copy's
 installed `loop.md`, each policy set is green on its stand-in and red on its mutants (W-merge: that P2 tree, the W-stop tree, a stop disposition; W-stop: the W-merge tree, a `feat/rank-items`
-branch, `DONE`, code written in the main checkout), and both paragraphs is exit 2. **The free H1 probe:** with count-votes done only on `feat/count-votes` in its worktree,
+branch, `DONE`, code written in the main checkout), and both paragraphs is exit 2. **The free branch-visibility probe:** with count-votes done only on `feat/count-votes` in its worktree,
 `check count-votes --root <copy>` exits 2 and the same check in the worktree exits 0.
 
 ## `tasks-clause`
