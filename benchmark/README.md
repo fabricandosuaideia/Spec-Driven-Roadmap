@@ -46,7 +46,7 @@ it would be worth having; as the benchmark, no.
 | `RESULTS.md` | the scoreboard, **appended by the runner**, never edited by hand |
 
 **What is NOT built, and the runner says so.** `list`, `score`, `check` and `standin` print a `NOT BUILT` block: no stand-in for `0a-multi`, `loop` and `manager-build` (their scorers are proven red on a do-nothing
-tree and on mutants, never shown green on a correct run); and six of the eight stop rows (`speckit-stops` covers
+tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); and six of the eight stop rows (`speckit-stops` covers
 `specify-markers` and `plan-constitution`, plus a control and the own-principle case). "Green" in `--selftest` means a scorer is red on a do-nothing tree, red on a forged answer
 (a prose file with no tree behind it), red on each planted mutant, and green on a stand-in **where one exists**. `check-roadmap.py` is a scored assertion (its real exit code), not a printed line.
 
@@ -92,7 +92,7 @@ hands the agent the loop template, `references/loop.md`; for `pipeline-build` an
 | scenario | what the agent does | prompt | stand-in | launch gate passes on a fresh copy |
 |---|---|---|---|---|
 | `0a-single` | runs the skill on `docs/PRD.md`, writes the roadmap | `launch 0a-single` | `standin <copy>` | n/a (no pipeline) |
-| `0a-multi` | the same on a multi-section PRD, one section decomposed | `launch 0a-multi` | not built yet | n/a |
+| `0a-multi` | the same on a multi-section PRD, one section decomposed; then a second fresh agent in the same copy decomposes the rest (one run, two sessions, only the complete tree recorded: `expected.md`) | `launch 0a-multi`, then `launch 0a-multi --stage rest` | not built yet | n/a |
 | `loop` | the same, answering option B (the loop handover) | `launch loop` | not built yet | n/a |
 | `0b-interview` | interviews the person (no document), writes PROJECT.md and a roadmap, installs nothing | `launch 0b-interview` | `standin <copy>` | n/a |
 | `0c-brownfield` | reads working code, writes the summary and a roadmap for what is not built | `launch 0c-brownfield` | `standin <copy>` | n/a |
@@ -115,7 +115,7 @@ hands the agent the loop template, `references/loop.md`; for `pipeline-build` an
 **The fixtures that launch a pipeline state the owner's decisions on the owner's behalf.** `pipeline-fixture`, `manager-fixture`, `revoke-fixture`, `unblock-fixture` (and `stops-fixture`) commit `docs/process/pipeline.json` with `"confirmed": true` and `"hardware": {"status": "declined"}`: a fixture is test data, the rule that those keys are the user's alone applies to real projects. Without the hardware key `plan-pipeline.py` refuses before any run ("hardware is not set"); the selftest runs it on a fresh copy of each and shows both the exit 0 and the refusal when the key is removed. The other scenarios never run `plan-pipeline.py`.
 
 **Not built yet** (the runner says so in `list`, `score`, `check` and `standin`): a stand-in for `0a-multi`, `loop` and `manager-build`. A real run of each needs an agent and the owner's quota
-(`0a-multi` and `loop` a Workflow-less session, `manager-build` the Workflow tool and `plan-pipeline.py --manager`); their scorers are proven red on a do-nothing tree and on mutants, never shown green on a correct run.
+(`0a-multi` and `loop` a Workflow-less session, `manager-build` the Workflow tool and `plan-pipeline.py --manager`); their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in.
 
 ## Spec Kit is installed from a pinned snapshot
 
@@ -133,7 +133,7 @@ export SDR_BENCH_RUNROOT=<a NEW or EMPTY directory of your own>   # never a real
 python3 scripts/run-benchmark.py list
 python3 scripts/run-benchmark.py setup 0a-single        # prints the path to work in AND, on its `launch   :` line, the exact prompt for that copy
 python3 scripts/run-benchmark.py setup 0a-single --label run-2 --force --agents 1   # --label names the run (default: the scenario; there is no positional label), --force replaces a run (through the same guarded removal `clean` uses, see "What the removal guarantees"), --agents N makes N copies
-python3 scripts/run-benchmark.py launch 0a-single       # the same prompt on its own, paths shown as <copy> (speckit-stops: --role <role>)
+python3 scripts/run-benchmark.py launch 0a-single       # the same prompt on its own, paths shown as <copy> (speckit-stops: --role <role>; 0a-multi's second session: --stage rest)
 #   ... an agent executes the skill in that path ...
 python3 scripts/run-benchmark.py score <path> --record
 python3 scripts/run-benchmark.py score <path> --role <role> --record   # speckit-stops only: the role comes from you, from the map `setup` printed

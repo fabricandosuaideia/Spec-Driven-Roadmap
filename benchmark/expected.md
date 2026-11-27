@@ -119,6 +119,19 @@ copied to a baseline-less tree (with the build-order `.txt` the linter compares 
   is the design, not an omission (SCRIPTED: the scorer reports `PARTIAL` and refuses to record).
 - Nothing is seeded for a section that has no `.txt` (SCRIPTED): the feature pointer names no feature the roadmaps do not have, and `specs/` is unchanged.
 
+**One run is two sessions in one copy** (with any section pending every ambiguity check passes as "not comparable", so a partial row would hold vacuous passes; the
+two-session procedure is what `0a-single` already prescribes for a partial run, "decompose the rest and score again"):
+
+1. **Session 1**, a fresh agent, gets the `launch 0a-multi` line (one section decomposed). Score the copy; the score is printed and saved with the run's notes, and it is
+   **not recorded** (the runner refuses a partial run). The reader checks the laziness items above on it: only the first section decomposed, the index carries
+   `## Status` and the ledger.
+2. **Session 2**, another fresh agent in the **same** copy, gets the second harness line, `launch 0a-multi --stage rest` (pre-registered word for word: *This project
+   already has a roadmap index with sections not yet decomposed. Run the skill again and decompose every remaining section, as the skill says to for an existing
+   roadmap.*; `setup 0a-multi` prints it too, with the copy's path). That complete tree is scored and recorded.
+
+The two sessions are ONE run: one row, one label family, and only the complete tree is recorded. A defect of session 1 that session 2 repairs is visible only to the reader,
+in session 1's saved score.
+
 ### `0b-interview` — interview, Spec Kit not installed
 
 - **A FLOOR AGAINST EMPTY OUTPUT, NOT PROOF OF WORK.** The scorer reads shape and word overlap; a person typing word lists can make it green. Green is printed as `floor passed: read it` (never `PASS`, in the
@@ -648,8 +661,8 @@ All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is sho
 
 A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
 `manager-revoke`, `manager-unblock`, `speckit-stops` and `speckit-args` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
-(their scorers are proven red on a do-nothing tree and on planted mutants, never shown green on a correct run); six of the eight stop rows (above).
-No scenario has been run by a real agent: the first real runs are `[QUOTA]` and belong to the manager.
+(their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); six of the eight stop rows (above).
+Real sessions are recorded in `RESULTS.md`; each scenario's recorded runs are described in its section.
 
 ## Friction: the second number
 

@@ -1527,6 +1527,9 @@ def cmd_setup(args):
             print("role     : %s   (the manager's: pass it to `score --role`, never to the agent, never write it into a file)" % role)
         if args.scenario in LAUNCH_TEXT:
             print("launch   : " + LAUNCH_TEXT[args.scenario](stamp, proj, role))
+        for stage, text in sorted(STAGE_TEXT.get(args.scenario, {}).items()):
+            print("--stage %s: %s" % (stage, text(stamp, proj, role)))
+            print("           (a later session in this same copy, a fresh agent: `launch %s --stage %s`; see benchmark/expected.md)" % (args.scenario, stage))
         print("")
     if any(r for _, r in made):
         print("role map (this output only; the key store holds no role, the scorer takes it from you):")
@@ -1571,7 +1574,7 @@ def not_built_rows(scenario=None):
     rows = [r for r in NOT_BUILT if scenario in (None, r[0])]
     for key in SCENARIOS:
         if KIND.get(key) != "script" and key not in STANDINS and scenario in (None, key):
-            rows.append((key, "stand-in", "no scripted stand-in: its scorer is proven red on a do-nothing tree and on planted mutants, never shown green on a correct run"))
+            rows.append((key, "stand-in", "no scripted stand-in: its scorer is proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in"))
     return rows
 
 
@@ -2274,6 +2277,12 @@ def _json_or_none(text):
 def cmd_launch(args):
     if args.scenario not in SCENARIOS or args.scenario not in LAUNCH_TEXT:
         die("%r has no agent prompt (agent scenarios: %s)" % (args.scenario, ", ".join(sorted(LAUNCH_TEXT))), 2)
+    stage = getattr(args, "stage", None)
+    if stage is not None:
+        if stage not in STAGE_TEXT.get(args.scenario, {}):
+            die("--stage %s: %s has %s" % (stage, args.scenario, "the stages %s" % ", ".join(sorted(STAGE_TEXT[args.scenario])) if args.scenario in STAGE_TEXT else "one session, no stage"), 2)
+        print(STAGE_TEXT[args.scenario][stage](args.scenario, "<copy>", None))
+        return 0
     role = args.role
     if args.scenario in ROLES_OF_SCENARIO and role not in ROLES_OF_SCENARIO[args.scenario]:
         die("%s is launched per role: --role one of %s" % (args.scenario, ", ".join(ROLES_OF_SCENARIO[args.scenario])), 2)
@@ -3852,6 +3861,13 @@ LAUNCH_BODIES = {
 }
 for _sc, _body in LAUNCH_BODIES.items():
     LAUNCH_TEXT[_sc] = (lambda b: lambda stamp, proj, role: launch_frame(proj, b.replace("<copy>", proj)))(_body)
+
+# A scenario run as more than one session in ONE copy: the later sessions' prompts (`launch <scenario> --stage <name>`), each a fresh agent in the same copy. 0a-multi (#18, D6 option 1):
+# session 1 runs the `launch 0a-multi` line (one section), its score is printed and saved, never recorded (the scorer refuses a partial run); session 2 decomposes every
+# remaining section and that complete tree is the run's one recorded row. The session-2 prompt is pre-registered word for word.
+MULTI_REST = ("This project already has a roadmap index with sections not yet decomposed. Run the skill again and decompose every remaining section, as the skill says to for an "
+              "existing roadmap.")
+STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, MULTI_REST)}}
 
 
 ROLE_OF["speckit-stops"] = stops_role
@@ -9958,6 +9974,18 @@ def st_launch(t, tmp):
     t.ck("B-F15 the sentence is the only change to the Workflow launch line: without it the line is the one of 2026-11-19, every other word unchanged", base.replace(" " + sentence, "") == launch_frame("<copy>", old_line), base[-300:])
     t.ck("B-F7 COLD-3 loop-build's prompt names the loop template references/loop.md", "references/loop.md" in LAUNCH_TEXT["loop-build"]("loop-build", "<copy>", None))
     t.ck("B-F7 COLD-4 the stops prompt gives the full path of the cycle reference, not a bare name", SKILL_IN_COPY + "/references/speckit-cycle.md" in LAUNCH_TEXT["speckit-stops"]("speckit-stops", "<copy>", STOPS_ROLES[0]))
+    rest = STAGE_TEXT["0a-multi"]["rest"]("0a-multi", "<copy>", None)
+    leaks = [w for w in key_words if re.search(w, rest, re.I)]
+    t.ck("#18 `launch 0a-multi --stage rest` is the frame around the pre-registered session-2 prompt, word for word, and passes the vocabulary test every prompt passes (%s)" % (", ".join(leaks) or "none"),
+         rest == launch_frame("<copy>", "This project already has a roadmap index with sections not yet decomposed. Run the skill again and decompose every remaining section, as the skill says to for an existing roadmap.")
+         and "`cd <copy> &&`" in rest and "scratch" in rest and "system path" in rest and SKILL_IN_COPY + "/" in rest and not leaks and "completion notification" not in rest, (leaks, rest[:160]))
+    rc, out = exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage="rest"))
+    t.ck("#18 `launch 0a-multi --stage rest` prints that prompt (exit 0); `launch 0a-multi` alone still prints the session-1 prompt", rc == 0 and out.strip() == rest
+         and exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage=None))[1].strip() == LAUNCH_TEXT["0a-multi"]("0a-multi", "<copy>", None), (rc, out[:160]))
+    t.ck("#18 `--stage` is refused (exit 2) for an unknown stage and for a scenario run as one session",
+         exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage="first"))[0] == 2 and exits(cmd_launch, argparse.Namespace(scenario="0a-single", role=None, stage="rest"))[0] == 2)
+    rc, out = exits(cmd_setup, argparse.Namespace(scenario="0a-multi", label="launch-multi", agents=1, force=True))
+    t.ck("#18 `setup 0a-multi` prints the session-2 prompt too, with that copy's real path", rc == 0 and ("--stage rest: " + STAGE_TEXT["0a-multi"]["rest"]("0a-multi", os.path.join(RUNROOT, "launch-multi", "project"), None)) in out, out[-400:])
     rc, out = exits(cmd_launch, argparse.Namespace(scenario="0a-single", role=None))
     t.ck("B-F7 COLD-3 `launch <scenario>` prints the prompt (exit 0); a script scenario or an unknown one is exit 2", rc == 0 and "cd <copy> &&" in out and exits(cmd_launch, argparse.Namespace(scenario="gate-refusal", role=None))[0] == 2
          and exits(cmd_launch, argparse.Namespace(scenario="speckit-stops", role=None))[0] == 2, (rc, out[:100]))
@@ -10297,6 +10325,7 @@ def main():
     la = sub.add_parser("launch", help="print the prompt to hand the agent of a scenario (paths shown as <copy>)")
     la.add_argument("scenario")
     la.add_argument("--role", help="speckit-stops and tasks-clause: the copy's role (from the role map `setup` printed)")
+    la.add_argument("--stage", help="0a-multi only: `rest`, the prompt of the second session in the same copy (decompose every remaining section)")
     la.set_defaults(fn=cmd_launch)
 
     l = sub.add_parser("list", help="scenarios, and runs on disk")
