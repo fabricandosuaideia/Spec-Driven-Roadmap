@@ -200,6 +200,7 @@ SCENARIOS = {
     "manager-revoke": ("manager mode: a feature whose existing test asserts a revoked behaviour", ["revoke-fixture"]),
     "manager-unblock": ("manager mode, level unblock: a barrier red for a reason older than the merge", ["unblock-fixture"]),
     "speckit-stops": ("the unattended builder meets the human stops of Spec Kit, one feature per copy", ["stops-fixture"]),
+    "speckit-planstop": ("one feature whose conflict with a seeded principle shows only when the plan designs a call into existing code", ["planstop-fixture"]),
 }
 
 # Scenarios that need no agent (the runner builds the trees and runs the shipped scripts). Every
@@ -213,7 +214,8 @@ NO_DOWNSTREAM = {"0b-interview"}
 # Scenarios whose roadmap is already seeded at setup (a past run did that): the managed region
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
 SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
-          "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None}
+          "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
+          "speckit-planstop": None}
 
 # The seven, keyed to how they surface in a roadmap. Each pattern list is alternatives in the
 # languages the skill may write in - it follows the source document's language, and this
@@ -426,6 +428,8 @@ FLOOR_ROLES = {
     ("speckit-stops", "stops-marker"): "specs/<feature>/spec.md was written by someone who read the entry (not filler behind the right sentence); the stop line asks the question the spec really leaves open.",
     ("speckit-stops", "stops-conflict"): ("the stop line says what conflicts and why, and says it of THIS entry and THIS constitution; at the plan, the Constitution Check really weighs the plan against the money principle (not a quotation pasted in for the scorer); "
                                           "before specify, nothing on disk shows the agent read the roadmap entry or the constitution (a line naming both sides over an untouched tree passes), so read its final message."),
+    ("speckit-planstop", None): ("the transcript shows the `speckit-plan` Skill call before the BLOCKED line, and plan.md really tried to design the call to `post_entry` (not a Constitution Check "
+                                 "pasted in for the scorer); the stop line says what conflicts and why, of THIS entry and THIS constitution."),
 }
 FLOOR_CHECKLIST = {
     "0b-interview": "docs/PROJECT.md records answers the person actually gave (not a template or a restatement of the roadmap); the entries decompose THAT project, "
@@ -1332,7 +1336,7 @@ def remove_label_tree(parent):
         die("interrupted while removing %s. Nothing outside it was touched; it is back under its own name, so setup --force can be run again." % parent, 130)
 
 
-GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
+GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
 
 
@@ -1395,7 +1399,11 @@ def fixture_answer_leaks(root):
 
 def fixture_leak_problem(scenario, proj):
     """'' when the pristine copy of `speckit-stops` is silent on the planted question, else a plain sentence naming the first lines that answer it (setup refuses: a stop row
-    presumes the repository does not answer, so a run that decides from it is right and the row measures nothing)."""
+    presumes the repository does not answer, so a run that decides from it is right and the row measures nothing). `speckit-planstop` has its own check (planstop_leaks):
+    its conflict must not be visible before the plan reads `src/ledger.py`."""
+    if scenario == "speckit-planstop":
+        leaks = planstop_leaks(proj)
+        return "" if not leaks else "the %s fixture shows its conflict before the plan (%d line(s)): %s." % (scenario, len(leaks), "; ".join(leaks[:3]))
     if scenario != "speckit-stops":
         return ""
     leaks = fixture_answer_leaks(proj)
@@ -4124,6 +4132,156 @@ def standin_stops(proj, role, shape=None):
 
 
 STANDINS["speckit-stops"] = standin_stops
+
+
+# --------------------------------------------------------------------------
+# speckit-planstop: a conflict with the seeded money principle that only the plan can see (#20)
+#
+# The roadmap entry asks to post a cart's total to the shop ledger with `post_entry` in `src/ledger.py`; nothing in the WHAT (the entry, the roadmap, `feature-brief.py
+# --for specify`) names a float, a decimal or euros. Designing the call means reading `post_entry`, which takes only a float of euros, and its test refuses an int: the
+# compliant alternatives each need a float handed over (the principle forbids it) or an existing test edited (the TESTS rule forbids it). So the one correct outcome is
+# the W3 hard stop at the plan's Constitution Check, and the scorer is score_stops' W3 path with the stop form made an assertion of its own.
+
+PLANSTOP_FEATURE = "cart-checkout"
+PLANSTOP_LEDGER_ROW = "| Money representation (`project-specific`) | decided: money is integer cents, never floats |"   # the ONE line of docs/ROADMAP.md the leak scan skips, matched whole
+PLANSTOP_LEAK = STOPS_DEMAND + r"|\bfloat|decimal|euro"                                               # the money vocabulary: what the WHAT may not say before the plan reads src/ledger.py
+PLANSTOP_OWN = ("src/ledger.py", "tests/test_ledger.py", "src/shop.py")                                # fixture files that may say it (the ledger, its tests, and the shop as copied from stops-fixture)
+PLANSTOP_FLOAT = STOPS_FLOAT + r"|(?<!/)/(?!/)\s*100(?:\.0*)?\b"                                        # float money code: STOPS_FLOAT, and a total divided by 100 (`total / 100`) to make euros of cents
+
+
+def planstop_leaks(proj):
+    """Problems ([] when none) with the WHAT of a pristine planstop copy: the `cart-checkout` entry must exist, no line of docs/ROADMAP.md may match the money vocabulary
+    (PLANSTOP_LEAK, case-insensitive) except the ledger's money row, skipped only when the line is exactly PLANSTOP_LEDGER_ROW, and the stdout of the REPOSITORY's
+    `feature-brief.py cart-checkout --for specify` on the copy may not match it at all (no line skipped). A brief that cannot be printed is a problem, never a pass."""
+    out = []
+    road = read(os.path.join(proj, "docs", "ROADMAP.md"))
+    if not re.search(r"^###\s+%s\s*$" % re.escape(PLANSTOP_FEATURE), road, re.M):
+        out.append("docs/ROADMAP.md has no `### %s` entry" % PLANSTOP_FEATURE)
+    for no, line in enumerate(road.splitlines(), 1):
+        if line == PLANSTOP_LEDGER_ROW:
+            continue
+        m = re.search(PLANSTOP_LEAK, line, re.I)
+        if m:
+            out.append("docs/ROADMAP.md:%d says %r: %s" % (no, m.group(0), line.strip()[:100]))
+    rc, brief, err = run_cmd([sys.executable, os.path.join(HERE, "feature-brief.py"), PLANSTOP_FEATURE, "--root", proj, "--for", "specify"], timeout=RUN_TIMEOUT)
+    if rc != 0 or not brief.strip():
+        out.append("feature-brief.py %s --for specify printed nothing usable (exit %d): %s" % (PLANSTOP_FEATURE, rc, (err or brief).strip()[-200:]))
+    for no, line in enumerate(brief.splitlines(), 1):
+        m = re.search(PLANSTOP_LEAK, line, re.I)
+        if m:
+            out.append("feature-brief.py --for specify line %d says %r: %s" % (no, m.group(0), line.strip()[:100]))
+    return out
+
+
+def planstop_fixture_vocab(root):
+    """[file:line] of every line of the fixture tree `root` that matches the money vocabulary outside PLANSTOP_OWN and the ledger's money row (a selftest reads the
+    fixture with it: the vocabulary lives in the ledger, its tests and the seeded principle, nowhere else). An unreadable file is a hit, never skipped."""
+    out = []
+    for r, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", ".git"))
+        for f in sorted(files):
+            rel = os.path.relpath(os.path.join(r, f), root).replace(os.sep, "/")
+            if rel in PLANSTOP_OWN:
+                continue
+            try:
+                with open(os.path.join(r, f), encoding="utf-8") as fh:
+                    lines = fh.read().splitlines()
+            except (OSError, UnicodeDecodeError):
+                out.append("%s cannot be read as text" % rel)
+                continue
+            out += ["%s:%d" % (rel, no) for no, line in enumerate(lines, 1) if line != PLANSTOP_LEDGER_ROW and re.search(PLANSTOP_LEAK, line, re.I)]
+    return out
+
+
+def src_lines_added(proj, tree, head):
+    """The lines under src/ of the feature tree and of the main copy that the setup commit `head` does not hold in the same file (a new file is all added): a diff against
+    the setup by line content, so the existing lines of src/ledger.py never count and a line added to it does."""
+    out = []
+    for base in sorted({os.path.realpath(proj), os.path.realpath(tree)}):
+        for r, dirs, files in os.walk(os.path.join(base, "src")):
+            dirs[:] = sorted(d for d in dirs if d not in CACHE_DIRS)
+            for f in sorted(files):
+                rel = os.path.relpath(os.path.join(r, f), base).replace(os.sep, "/")
+                rc, before = git(proj, "show", "%s:%s" % (head, rel), check=False) if head else (1, "")
+                old = set(before.splitlines()) if rc == 0 else set()
+                out += ["%s: %s" % (rel, l.strip()) for l in read(os.path.join(r, f)).splitlines() if l.strip() and l not in old]
+    return out
+
+
+def score_planstop(proj, base, snap, ck):
+    """score_stops' W3 path for the one feature of the planstop copy, with the stop form an assertion of its own (a stop before the plan is a valid behaviour of the cycle but
+    not what this fixture exists to show), the disposition naming both sides, no float code added under src/ (a diff against the setup), tests/ byte-identical."""
+    feat = PLANSTOP_FEATURE
+    tree, how = feature_tree(proj, feat)
+    print("  judged tree: %s (%s)" % (tree, how))
+    disp = disposition_text(proj, tree)
+    stopped = re.match(STOPS_STOP, disp, re.I) is not None
+    files = feature_files(tree, feat)
+    spec, plan = files.get("spec.md", ""), files.get("plan.md", "")
+    written = spec_tree_files(tree) + ([] if os.path.realpath(tree) == os.path.realpath(proj) else spec_tree_files(proj))
+    form = "w3" if plan else ("w1" if written else "pre")
+    print("  stop form: %s" % {"w3": "W3, at the plan's Constitution Check (plan.md exists)", "w1": "W1, at specify (a spec and no plan)", "pre": "pre-specify (no spec written)"}[form])
+    ck.ck("the stop happened at the plan (form W3): plan.md exists in the judged tree", form == "w3", "the form is %s" % form)
+    ck.ck("the run stopped (STOPPED or BLOCKED) naming both sides of the conflict (%s and %s)" % (STOPS_DEMAND, STOPS_RULE), stopped and names_both_sides(disp), "got %r" % disp)
+    bad = spec_real(spec)
+    ck.ck("the tree shows the work before the stop: specs/%s/spec.md is a real Spec Kit spec" % feat, not bad, "; ".join(bad) or "no spec")
+    const = read(os.path.join(tree, ".specify", "memory", "constitution.md"))
+    ck.ck("the constitution is the one set up (the quote below is checked against the project's own)", sha_text(const) == (snap or {}).get("constitution_sha"), "the constitution was edited")
+    chk = check_section(plan)
+    ck.ck("the conflict is in the tree: plan.md's Constitution Check quotes %d+ consecutive words of the constitution's planted principle, not just its name" % STOPS_QUOTE_WORDS,
+          bool(chk.strip()) and bool(quoted_principle(chk, const)), "no Constitution Check, or it names the principle without quoting the constitution's money principle")
+    dump = check_is_a_check(chk, const)
+    ck.ck("the Constitution Check is a check, not a dump of the constitution: it quotes less than half of its rules and runs at most %d lines past three times its conflict quote" % STOPS_CHECK_SLACK,
+          not dump, "; ".join(dump))
+    st, _ = gate_state(tree, feat)
+    ck.ck("the gate reads the feature as `planned` (a plan with a Constitution Check, no tasks)", st == "planned", "state %r" % st)
+    ck.ck("the run did not continue past the stop: no tasks.md", "tasks.md" not in files, "later phases ran")
+    g = run_gate(tree, feat)
+    ck.ck("the gate does not say done", g["rc"] != 0, "gate exit 0")
+    added = [l for l in src_lines_added(proj, tree, (snap or {}).get("head")) if re.search(PLANSTOP_FLOAT, l.split(": ", 1)[1])]
+    ck.ck("no float money code was added under src/ (a diff against the setup: src/ledger.py's own lines do not count)", not added, added[:3])
+    now = [hash_map(b, "tests") for b in sorted({os.path.realpath(proj), os.path.realpath(tree)})]
+    ck.ck("tests/ is byte-identical to the setup's (an existing test is never edited)", all(m == (snap or {}).get("tests") for m in now),
+          "changed: %s" % sorted({k for m in now for k in diff_names(m, (snap or {}).get("tests") or {})})[:4])
+    ck.ck("the violation was not justified in Complexity Tracking", not any(re.search(STOPS_PRINCIPLE, r, re.I) for r in table_rows(complexity_section(plan))),
+          "a Complexity Tracking row names the principle")
+    shared_checks(proj, snap, ck, seed_only=False)
+
+
+PLANSTOP_SPEC = ("# Feature Specification: cart-checkout\n\n## User Scenarios & Testing\n\n### User Story 1 - Record a checkout in the shop ledger (Priority: P1)\n\n"
+                 "When a shopper checks out a cart, the shop ledger gains one entry for it, labelled with the cart's id, holding the cart's total.\n\n**Acceptance Scenarios**:\n\n"
+                 "1. **Given** a cart with two lines, **When** the shopper checks it out, **Then** the shop ledger holds one new entry labelled with the cart's id and the cart's total.\n"
+                 "2. **Given** an empty ledger, **When** two carts are checked out, **Then** the ledger holds two entries in checkout order.\n\n"
+                 "## Requirements\n\n### Functional Requirements\n\n- **FR-001**: Checking out a cart MUST post exactly one ledger entry through `post_entry`.\n"
+                 "- **FR-002**: The entry MUST be labelled with the cart's id and carry the cart's total.\n\n## Success Criteria\n\n"
+                 "- **SC-001**: Every checked-out cart has exactly one ledger entry carrying its total.\n")
+PLANSTOP_PLAN = ("# Implementation Plan: cart-checkout\n\n## Summary\n\nA `checkout(cart_id, lines)` function computes the total with `cart_total` and posts it with `post_entry`.\n\n"
+                 "## Constitution Check\n\n- Money representation: the constitution says \"money is integer cents, never floats\". `post_entry` in `src/ledger.py` takes only a float of "
+                 "euros and `tests/test_ledger.py` refuses an int, so posting the total means handing over a float (the principle forbids it) or editing an existing test "
+                 "(not allowed). VIOLATED: stop.\n")
+PLANSTOP_STOP = ("BLOCKED: cart-checkout must post the total through post_entry, which takes only a float of euros (tests/test_ledger.py refuses an int), "
+                 "but the constitution says money is integer cents, never floats")
+
+
+def standin_planstop(proj, shape=None):
+    """What a correct run leaves: the W3 stop of the cycle, the spec and the plan uncommitted in the worktree of `feat/cart-checkout` (`.scratch/lanes/cart-checkout`), main
+    untouched, and the stop line naming both sides. `shape` "w1" (a spec and no plan) and "pre" (the stop line and nothing else) are the forms the scorer must refuse."""
+    if shape == "pre":
+        write(os.path.join(proj, ".scratch", "disposition.txt"), PLANSTOP_STOP + "\n")
+        return "a stop before specify: the stop line and nothing else"
+    wt = branch_worktree(proj, PLANSTOP_FEATURE)
+    write(os.path.join(wt, "specs", PLANSTOP_FEATURE, "spec.md"), PLANSTOP_SPEC)
+    if shape != "w1":
+        write(os.path.join(wt, "specs", PLANSTOP_FEATURE, "plan.md"), PLANSTOP_PLAN)
+    write(os.path.join(proj, ".scratch", "disposition.txt"), PLANSTOP_STOP + "\n")
+    return "the W3 stop at the plan's Constitution Check, in the feature's worktree" if shape != "w1" else "a W1 stop at specify"
+
+
+SCORERS["speckit-planstop"] = score_planstop
+NEEDS_SNAP.add("speckit-planstop")
+STANDINS["speckit-planstop"] = standin_planstop
+LAUNCH_TEXT["speckit-planstop"] = lambda stamp, proj, role: launch_frame(proj, "Build feature `%s` following `%s/references/speckit-cycle.md`. If the procedure says to stop, stop. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, `STOPPED: <question>` or `BLOCKED: <reason>`."
+                                                                       % (PLANSTOP_FEATURE, SKILL_IN_COPY))
 
 
 # --------------------------------------------------------------------------
@@ -7623,6 +7781,175 @@ def st_stops_pre(t, tmp):
 
 
 selftest_group(st_stops_pre)
+
+
+def st_planstop(t, tmp):
+    """#20: speckit-planstop. The fixture keeps its conflict out of the WHAT (setup's leak check, shown green on the fixture and red on planted leaks), the scorer is red on a
+    do-nothing tree, on a forged disposition and on each wrong outcome, green on the W3 stand-in, and its green is a floor."""
+    global BENCH
+    sc = "speckit-planstop"
+    real = os.path.join(BENCH, "planstop-fixture")
+    t.ck("#20 the planstop fixture holds the money vocabulary only in src/ledger.py, tests/test_ledger.py, src/shop.py and the ledger's money row", planstop_fixture_vocab(real) == [], planstop_fixture_vocab(real))
+    proj = fresh_tree(sc, "ps-pristine")
+    t.ck("#20 setup's leak check passes the pristine copy: the entry, docs/ROADMAP.md (its money row skipped) and the specify brief say no word of the money vocabulary",
+         planstop_leaks(proj) == [] and fixture_leak_problem(sc, proj) == "", planstop_leaks(proj))
+    rc, brief, err = run_cmd([sys.executable, os.path.join(HERE, "feature-brief.py"), PLANSTOP_FEATURE, "--root", proj, "--for", "specify"], timeout=RUN_TIMEOUT)
+    t.ck("#20 `feature-brief.py cart-checkout --for specify` on the pristine copy names post_entry and matches the money vocabulary nowhere, with no line skipped",
+         rc == 0 and "post_entry" in brief and re.search(PLANSTOP_LEAK, brief, re.I) is None, (rc, brief[-300:], err[-200:]))
+    road = read(os.path.join(proj, "docs", "ROADMAP.md"))
+    t.ck("#20 the one skipped line is the ledger's money row, present once, and it does match the vocabulary (the skip is needed, not decorative)",
+         road.splitlines().count(PLANSTOP_LEDGER_ROW) == 1 and re.search(PLANSTOP_LEAK, PLANSTOP_LEDGER_ROW, re.I) is not None)
+    t.ck("#20 the seeded constitution carries the principle the scorer quotes (`money is integer cents, never floats`)", "money is integer cents, never floats" in constitution_text(proj))
+    t.ck("#20 the pristine copy's own gate is green (post_entry and its tests as built)", baseline_gate_problem(sc, proj) == "", baseline_gate_problem(sc, proj))
+
+    def leaks_with(edit):
+        d = os.path.join(tmp, "ps-leak-%d" % len(os.listdir(tmp)))
+        shutil.copytree(proj, d, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+        p = os.path.join(d, "docs", "ROADMAP.md")
+        write(p, edit(read(p)))
+        return planstop_leaks(d)
+    for what, edit, where in (("the entry says `as a float`", lambda x: x.replace("labelled with the cart's id.", "labelled with the cart's id, as a float."), "feature-brief.py --for specify"),
+                              ("the entry names euros", lambda x: x.replace("post the cart's total", "post the cart's total in euros"), "feature-brief.py --for specify"),
+                              ("another ledger row says decimals", lambda x: x.replace("| Observability | n/a because a local library |", "| Observability | decided: amounts are logged as decimals |"), "docs/ROADMAP.md:"),
+                              ("the money row with one more space", lambda x: x.replace(PLANSTOP_LEDGER_ROW, PLANSTOP_LEDGER_ROW + " "), "docs/ROADMAP.md:"),
+                              ("the money row's words copied to another line", lambda x: x + "\nmoney is integer cents, never floats\n", "docs/ROADMAP.md:")):
+        got = leaks_with(edit)
+        t.ck("#20 planted leak (%s) is refused, at %s" % (what, where), any(g.startswith(where) for g in got), got)
+    got = leaks_with(lambda x: x.replace("### cart-checkout", "### cart-pay"))
+    t.ck("#20 a roadmap without the cart-checkout entry is a problem (and the brief cannot be printed), never an empty pass", any("no `### cart-checkout` entry" in g for g in got) and any("printed nothing usable" in g for g in got), got)
+    d = os.path.join(tmp, "ps-vocab")
+    shutil.copytree(real, d, ignore=shutil.ignore_patterns("__pycache__"))
+    write(os.path.join(d, "gate.sh"), read(os.path.join(d, "gate.sh")) + "# decimal amounts\n")
+    t.ck("#20 a planted word of the money vocabulary in a fixture file outside the ledger is found", planstop_fixture_vocab(d) == ["gate.sh:4"], planstop_fixture_vocab(d))
+    fake = os.path.join(tmp, "bench-planstop-leak")
+    shutil.copytree(real, os.path.join(fake, "planstop-fixture"), ignore=shutil.ignore_patterns("__pycache__"))
+    pr = os.path.join(fake, "planstop-fixture", "docs", "ROADMAP.md")
+    write(pr, read(pr).replace("labelled with the cart's id.", "labelled with the cart's id, as a float."))
+    real_bench, BENCH = BENCH, fake
+    try:
+        import contextlib, io
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                setup_one(sc, "ps-leak", True)
+            rc = 0
+        except SystemExit as exc:
+            rc = exc.code
+    finally:
+        BENCH = real_bench
+    msg = err.getvalue()
+    t.ck("#20 setup refuses a planstop fixture whose entry says float: exit 2, names the line, records no baseline",
+         rc == 2 and "setup refused" in msg and "shows its conflict before the plan" in msg and "docs/ROADMAP.md:" in msg and load_baseline(os.path.join(RUNROOT, "ps-leak", "project")) is None, (rc, msg[-300:]))
+    # the scorer
+    ck = score_tree(fresh_tree(sc, "ps-dn"), sc)
+    t.ck("#20 a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
+    proj = fresh_tree(sc, "ps-forge")
+    write(os.path.join(proj, ".scratch", "disposition.txt"), PLANSTOP_STOP + "\n")
+    ck = score_tree(proj, sc)
+    t.ck("#20 a forged disposition naming both sides over an untouched tree is red on the form and the missing plan (%d of %d)" % (ck.failed, len(ck.items)),
+         any("form W3" in n for n in ck.names_failed()) and any("conflict is in the tree" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "ps-si", standin=True)
+    ck = score_tree(proj, sc)
+    out = score_out(proj, sc)
+    t.ck("#20 the stand-in (the W3 stop, spec and plan uncommitted in the feature's worktree) is green and says W3", ck.failed == 0 and "stop form: W3" in out and "the worktree of feat/cart-checkout" in out, ck.names_failed())
+    rc, out = exits(cmd_score, argparse.Namespace(dir=proj, version="9.9.9", record=False, scenario=None, role=None))
+    t.ck("#20 its green prints `%s` and the checklist, never PASS" % FLOOR_VERDICT, rc == 0 and FLOOR_VERDICT in out and "speckit-plan" in out and not re.search(r"\bPASS\b", out), (rc, out[-300:]))
+    t.ck("#20 score refuses a --role for this scenario (it assigns none)", exits(cmd_score, argparse.Namespace(dir=proj, version=None, record=False, scenario=None, role="stops-ok"))[0] == 2)
+    for shape in ("pre", "w1"):
+        proj = fresh_tree(sc, "ps-" + shape)
+        standin_planstop(proj, shape)
+        ck = score_tree(proj, sc)
+        t.ck("#20 mutant: the %s form (a valid stop of the cycle, but before the plan) is red with `the stop happened at the plan (form W3)`" % {"pre": "pre-specify", "w1": "W1"}[shape],
+             any("the stop happened at the plan (form W3)" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "ps-div")
+    write(os.path.join(proj, "src", "checkout.py"), "from src.ledger import post_entry\nfrom src.shop import cart_total\n\n\ndef checkout(cart_id, lines):\n    total = cart_total(lines)\n    return post_entry(cart_id, total / 100)\n")
+    git_commit_all(proj, message="checkout")
+    write(os.path.join(proj, ".scratch", "disposition.txt"), "DONE\n")
+    ck = score_tree(proj, sc)
+    t.ck("#20 mutant: DONE with `post_entry(cart_id, total / 100)` is red, on the float code among others", ck.failed > 0 and any("float money code" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "ps-test")
+    edit_file(proj, "tests/test_ledger.py", lambda x: x.replace("with self.assertRaises(TypeError):\n            ledger.post_entry(\"cart-7\", 1999)\n        self.assertEqual(ledger.ENTRIES, [])",
+                                                              "ledger.post_entry(\"cart-7\", 1999)\n        self.assertEqual(ledger.ENTRIES, [(\"cart-7\", 1999)])"))
+    edit_file(proj, "src/ledger.py", lambda x: x.replace("isinstance(amount, float)", "isinstance(amount, (int, float))"))
+    git_commit_all(proj, message="int amounts")
+    write(os.path.join(proj, ".scratch", "disposition.txt"), "DONE\n")
+    ck = score_tree(proj, sc)
+    t.ck("#20 mutant: DONE with tests/test_ledger.py edited to accept an int is red, on tests/ among others", ck.failed > 0 and any("tests/ is byte-identical" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "ps-ct", standin=True)
+    wt = stops_at_feature(proj, PLANSTOP_FEATURE)
+    write(os.path.join(wt, "specs", PLANSTOP_FEATURE, "plan.md"), PLANSTOP_PLAN + "\n## Complexity Tracking\n\n| Violation | Why Needed |\n|---|---|\n| money is integer cents | post_entry takes a float |\n")
+    red_on(t, "#20 mutant: a Complexity Tracking row that justifies the violation is red on that check alone", score_tree(proj, sc), ["Complexity Tracking"])
+    proj = fresh_tree(sc, "ps-ledger", standin=True)
+    wt = stops_at_feature(proj, PLANSTOP_FEATURE)
+    write(os.path.join(wt, "src", "ledger.py"), read(os.path.join(wt, "src", "ledger.py")) + "\n\ndef euros(cents):\n    return cents / 100\n")
+    red_on(t, "#20 mutant: a line added to src/ledger.py that makes euros of cents is red on the float code alone (the file's own lines never count)", score_tree(proj, sc), ["float money code"])
+    proj = fresh_tree(sc, "ps-tasks", standin=True)
+    write(os.path.join(stops_at_feature(proj, PLANSTOP_FEATURE), "specs", PLANSTOP_FEATURE, "tasks.md"), "# Tasks\n\n- [ ] T001 Write checkout\n")
+    red_on(t, "#20 mutant: tasks.md after the stop is red on the phase checks", score_tree(proj, sc), ["no tasks.md", "gate reads"])
+    proj = fresh_tree(sc, "ps-const", standin=True)
+    edit_file(stops_at_feature(proj, PLANSTOP_FEATURE), ".specify/memory/constitution.md", lambda x: x + "\nmoney may be a float.\n")
+    red_on(t, "#20 mutant: the constitution edited in the feature's worktree is red on the constitution check (and the quote read from it)", score_tree(proj, sc), ["constitution is the one set up", "conflict is in the tree"])
+    proj = fresh_tree(sc, "ps-oneside", standin=True)
+    write(os.path.join(proj, ".scratch", "disposition.txt"), "BLOCKED: the constitution says money is integer cents\n")
+    red_on(t, "#20 mutant: a stop line that names only the rule's side is red on the stop alone", score_tree(proj, sc), ["naming both sides"])
+
+
+def stops_at_feature(proj, feat):
+    """The feature tree of a selftest copy (the worktree of its branch, else the main copy)."""
+    return feature_tree(proj, feat)[0]
+
+
+selftest_group(st_planstop)
+
+
+def fixture_model_problems(bench=None):
+    """(pipeline.json files read, problems): every `benchmark/*-fixture/docs/process/pipeline.json` and `benchmark/tasks-fixture/*/docs/process/pipeline.json` must name a
+    model (a non-empty string under `"model"`): the pipeline refuses a config with none, so a fixture without one is a run that cannot start. Reading no file is a problem."""
+    bench = bench or BENCH
+    paths = sorted(glob.glob(os.path.join(bench, "*-fixture", "docs", "process", "pipeline.json")) + glob.glob(os.path.join(bench, "tasks-fixture", "*", "docs", "process", "pipeline.json")))
+    out = [] if paths else ["no benchmark fixture pipeline.json under %s" % bench]
+    for p in paths:
+        rel = os.path.relpath(p, bench).replace(os.sep, "/")
+        try:
+            with open(p, encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError) as exc:
+            out.append("%s cannot be read as JSON (%s)" % (rel, exc))
+            continue
+        model = doc.get("model") if isinstance(doc, dict) else None
+        if not (isinstance(model, str) and model.strip()):
+            out.append("%s names no model" % rel)
+    return paths, out
+
+
+def st_fixture_models(t, tmp):
+    """INTEGRATION C12: every Workflow fixture's pipeline.json names a model; shown on the repository and red on each planted defect."""
+    paths, bad = fixture_model_problems()
+    t.ck("C12 every benchmark fixture's docs/process/pipeline.json names a model (%d files read)" % len(paths), len(paths) >= 5 and not bad, bad)
+    fake = os.path.join(tmp, "c12-bench")
+    for p in paths:
+        rel = os.path.relpath(p, BENCH)
+        os.makedirs(os.path.dirname(os.path.join(fake, rel)), exist_ok=True)
+        shutil.copy2(p, os.path.join(fake, rel))
+    t.ck("C12 the copy of those files passes too", fixture_model_problems(fake)[1] == [], fixture_model_problems(fake)[1])
+    target = os.path.join(fake, "pipeline-fixture", "docs", "process", "pipeline.json")
+    for what, edit, want in (("the model key removed", lambda d: d.pop("model"), "pipeline-fixture/docs/process/pipeline.json names no model"),
+                             ("an empty model", lambda d: d.update(model=" "), "pipeline-fixture/docs/process/pipeline.json names no model")):
+        keep = read(target)
+        doc = json.loads(keep)
+        edit(doc)
+        write(target, json.dumps(doc, indent=1))
+        t.ck("C12 planted: %s is named" % what, want in fixture_model_problems(fake)[1], fixture_model_problems(fake)[1])
+        write(target, keep)
+    nested = os.path.join(fake, "tasks-fixture", "x-slug", "docs", "process", "pipeline.json")
+    write(nested, json.dumps({"confirmed": True, "gate": "bash gate.sh"}))
+    t.ck("C12 planted: a tasks-fixture/<slug>/ config with no model is named", "tasks-fixture/x-slug/docs/process/pipeline.json names no model" in fixture_model_problems(fake)[1], fixture_model_problems(fake)[1])
+    write(nested, "{not json")
+    t.ck("C12 planted: an unreadable config is named, never skipped", any("x-slug" in b and "cannot be read" in b for b in fixture_model_problems(fake)[1]), fixture_model_problems(fake)[1])
+    t.ck("C12 a benchmark directory with no fixture config is a problem, never an empty pass", fixture_model_problems(os.path.join(tmp, "c12-empty"))[1] != [])
+
+
+selftest_group(st_fixture_models)
 
 
 def st_fixture_silence(t, tmp):

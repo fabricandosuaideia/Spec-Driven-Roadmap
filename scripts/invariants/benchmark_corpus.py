@@ -13,12 +13,12 @@ import ast
 import os
 import re
 
-COPY = ("scripts/run-benchmark.py", "scripts/fixtures/speckit/EXPECTED.tsv", "benchmark/stops-fixture", "benchmark/fixture")
+COPY = ("scripts/run-benchmark.py", "scripts/fixtures/speckit/EXPECTED.tsv", "benchmark/stops-fixture", "benchmark/fixture", "benchmark/planstop-fixture")
 
 RUNNER = os.path.join("scripts", "run-benchmark.py")
 KEYS_TSV = os.path.join("scripts", "fixtures", "speckit", "EXPECTED.tsv")
 STOPS = os.path.join("benchmark", "stops-fixture")
-FIXTURE_DIRS = (os.path.join("benchmark", "stops-fixture"), os.path.join("benchmark", "fixture"))
+FIXTURE_DIRS = (os.path.join("benchmark", "stops-fixture"), os.path.join("benchmark", "fixture"), os.path.join("benchmark", "planstop-fixture"))
 KEYS_IN_A_FIXTURE = 5   # a fixture file that names this many distinct refusal keys is an answer-key table
 TEXT = (".md", ".json", ".py", ".sh", ".txt", ".tsv", ".yml", ".yaml")
 
@@ -165,6 +165,11 @@ def _no_key_store(w):
         fh.write(text.replace("def key_store_for(", "def keys_somewhere("))
 
 
+def _role_in_planstop(w):
+    with open(os.path.join(w, "benchmark", "planstop-fixture", "docs", "roadmap.txt"), "a", encoding="utf-8") as fh:
+        fh.write("stops-conflict\n")
+
+
 def _unrelated(w):
     with open(os.path.join(w, "benchmark", "fixture", "unrelated.md"), "w", encoding="utf-8") as fh:
         fh.write("# a plain note\n")
@@ -174,6 +179,7 @@ def plants(ctx):
     return [
         ("a topic word in the fixture's source", _topic_in_src, True, "planted topic words"),
         ("a role name in a fixture file", _role_in_fixture, True, "answer-key table"),
+        ("a role name in the planstop fixture", _role_in_planstop, True, "answer-key table"),
         ("a refusal-key list in a fixture file", _keys_table, True, "answer-key table"),
         ("the corpus key list emptied", _empty_keys, True, "key list"),
         ("the runner without its tables", _no_tables, True, "stops tables"),
