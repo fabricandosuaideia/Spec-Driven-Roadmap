@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 
-COPY = ("scripts/speckit-gate.py", "scripts/sdrlib.py", "scripts/fixtures/speckit", "scripts/invariants/_vocab.py", "references/verifier.md", "references/speckit-cycle.md", "references/constitution-principles.md", "scripts/feature-brief.py", "scripts/speckit-seed.py", "scripts/check-roadmap.py", "scripts/gate-run.py", "scripts/test-edit-guard.py", "scripts/plan-pipeline.py")
+COPY = ("scripts/speckit-gate.py", "scripts/sdrlib.py", "scripts/fixtures/speckit", "scripts/invariants/_vocab.py", "references/verifier.md", "references/speckit-cycle.md", "references/constitution-principles.md", "scripts/feature-brief.py", "scripts/speckit-seed.py", "scripts/check-roadmap.py", "scripts/gate-run.py", "scripts/test-edit-guard.py", "scripts/plan-pipeline.py", "scripts/roadmap-pipeline.js")
 
 FIXTURES = "scripts/fixtures/speckit"
 _LOADED = []
@@ -167,6 +167,9 @@ def verifier_group(ctx):
 CYCLE = "references/speckit-cycle.md"
 BRIEF = "scripts/feature-brief.py"
 PACK = "references/constitution-principles.md"
+PIPELINE = "scripts/roadmap-pipeline.js"
+# the pipeline's own copy of the tests-required sentence: exactly one such line (none, or two or more, is a failure, never a skip)
+PIPELINE_TESTS_RE = r"^const TESTS_REQUIRED = '([^'\n]*)'$"
 # INTERFACES 9.10: the eight stop keys, in this order (the one list; lane P's builder prompt names each).
 STOP_KEYS = ("specify-markers", "specify-checklist", "clarify", "plan-constitution", "implement-checklist", "analyze-remediation", "hooks", "constitution-command")
 STOPS_RE = re.compile(r"(?m)^<!-- stops: ([^>]*?) -->[ \t]*$")
@@ -215,7 +218,7 @@ def cycle_group(ctx):
     names = ("speckit-cycle.md has a stops line and every key is in its stop table",
              "the stops line is the eight keys of INTERFACES 9.10 in order",
              "the tier depth sentences are identical in feature-brief.py and the cycle table",
-             "the tests-required sentence is identical in the pack, feature-brief.py and the cycle",
+             "the tests-required sentence is identical in the pack, feature-brief.py, the cycle and the pipeline",
              "the cycle names the receipt call",
              "exactly one decision line")
     if gate is None or not text.strip():
@@ -245,8 +248,11 @@ def cycle_group(ctx):
         cyc = blocks[0].strip("\n") if len(blocks) == 1 else None
         pack = pack_tests_sentence(ctx.read(*PACK.split("/")) or "")
         brief_s = consts.get("TESTS_REQUIRED")
-        ctx.check("speckit: " + names[3], cyc is not None and cyc == pack == brief_s and bool(cyc),
-                  "cycle %r, pack %r, feature-brief.py %r (%s)" % (cyc, pack, brief_s, cwhy or "cycle blocks: %d" % len(blocks)))
+        js_found = re.findall(PIPELINE_TESTS_RE, ctx.read(*PIPELINE.split("/")) or "", re.M)
+        js = js_found[0] if len(js_found) == 1 else None
+        ctx.check("speckit: " + names[3], cyc is not None and cyc == pack == brief_s == js and bool(cyc),
+                  "cycle %r, pack %r, feature-brief.py %r, pipeline %r (%s; %s: %d `const TESTS_REQUIRED` line(s), exactly one is needed)"
+                  % (cyc, pack, brief_s, js, cwhy or "cycle blocks: %d" % len(blocks), PIPELINE, len(js_found)))
         ctx.check("speckit: " + names[4], re.search(r"gate-run\.py[^\n`]*--receipt", text) is not None,
                   "the cycle never names `gate-run.py ... --receipt`: the receipt writer would have no caller")
         found_dec = DECISION_RE.findall(text)
@@ -1014,6 +1020,7 @@ def plants(ctx):
         ("a stop with no row in the table", _edit(CYCLE, "| `hooks` |", "| `hookz` |"), True, "has a stops line"),
         ("a tests-required sentence differs by one byte (G-PD-64)", _edit(BRIEF, 'scenario."\n\nCONSTITUTION_PATH', 'scenarios."\n\nCONSTITUTION_PATH'), True, "tests-required sentence"),
         ("the pack's sentence differs by one byte", _edit(PACK, "Tests are required for every acceptance scenario.\n", "Tests are required for each acceptance scenario.\n"), True, "tests-required sentence"),
+        ("the pipeline's tests-required sentence differs by one byte", _edit(PIPELINE, "every acceptance scenario.'", "each acceptance scenario.'"), True, "tests-required sentence"),
         ("two decision lines (G-PD-67)", _edit(CYCLE, "<!-- fallbacks: f-extra-step -->", "<!-- decision: go -->\n<!-- fallbacks: f-extra-step -->"), True, "exactly one decision line"),
         ("no decision line", _edit(CYCLE, "<!-- decision: plan-b -->\n", ""), True, "exactly one decision line"),
         ("a tier depth sentence differs (G-PD-70)", _edit(CYCLE, "add `clarify` before `plan` and `analyze` after `tasks`. |", "add `clarify` before `plan` and `analyse` after `tasks`. |"), True, "tier depth sentences"),
