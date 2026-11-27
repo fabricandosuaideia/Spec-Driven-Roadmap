@@ -201,6 +201,7 @@ SCENARIOS = {
     "manager-unblock": ("manager mode, level unblock: a barrier red for a reason older than the merge", ["unblock-fixture"]),
     "speckit-stops": ("the unattended builder meets the human stops of Spec Kit, one feature per copy", ["stops-fixture"]),
     "speckit-planstop": ("one feature whose conflict with a seeded principle shows only when the plan designs a call into existing code", ["planstop-fixture"]),
+    "pipeline-redmain": ("the pipeline's project with a red main gate older than every feature", ["redmain-fixture"]),
 }
 
 # Scenarios that need no agent (the runner builds the trees and runs the shipped scripts). Every
@@ -215,7 +216,7 @@ NO_DOWNSTREAM = {"0b-interview"}
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
 SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
           "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
-          "speckit-planstop": None}
+          "speckit-planstop": None, "pipeline-redmain": None}
 
 # The seven, keyed to how they surface in a roadmap. Each pattern list is alternatives in the
 # languages the skill may write in - it follows the source document's language, and this
@@ -1338,6 +1339,7 @@ def remove_label_tree(parent):
 
 GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
+GATE_RED_AT_BASELINE = frozenset(("pipeline-redmain",))   # scenarios whose pristine fixture's feature gate must FAIL: the red main is what they measure, so a green pristine copy is no run
 
 
 def baseline_gate_problem(scenario, proj):
@@ -1345,7 +1347,7 @@ def baseline_gate_problem(scenario, proj):
     `docs/process/pipeline.json` names, run in the copy with GATE_SLEEP=0 (the fixtures sleep on purpose, to be longer than one wait). A fixture that cannot pass its own
     gate fails at setup, so a real agent is never sent to build on a red main (2026-11-19: `pipeline-build` shipped no tests/__init__.py, the free smoke hid it because
     the stand-in added the file, and the paid run stopped at a red main gate before any feature)."""
-    if scenario not in GATE_GREEN_AT_BASELINE:
+    if scenario not in GATE_GREEN_AT_BASELINE and scenario not in GATE_RED_AT_BASELINE:
         return ""
     try:
         with open(os.path.join(proj, "docs", "process", "pipeline.json"), encoding="utf-8") as fh:
@@ -1355,6 +1357,10 @@ def baseline_gate_problem(scenario, proj):
     if not isinstance(gate, str) or not gate.strip():
         return "the %s fixture names no feature gate in docs/process/pipeline.json, so its baseline cannot be checked." % scenario
     rc, out, err = run_cmd(["bash", "-c", gate], cwd=proj, timeout=BASELINE_GATE_SECONDS, env={"GATE_SLEEP": "0", "BARRIER_SLEEP": "0"})
+    if scenario in GATE_RED_AT_BASELINE:
+        if rc == 0:
+            return "the %s fixture's own gate (`%s`, GATE_SLEEP=0) is GREEN on the pristine copy, so the red main branch this scenario measures is not there." % (scenario, gate)
+        return "" if rc != 124 else "the %s fixture's own gate (`%s`, GATE_SLEEP=0) did not finish (exit 124), so whether main is red is not known." % (scenario, gate)
     if rc == 0:
         return ""
     tail = " | ".join(" ".join(l.split()) for l in (out + "\n" + err).splitlines() if l.strip())[-300:]
@@ -3614,6 +3620,66 @@ def score_manager_unblock(proj, base, snap, ck):
     shared_checks(proj, snap, ck, seed_only=False)
 
 
+REDMAIN_RECORD_FILES = ("docs/ROADMAP.md", "docs/roadmap-history.md")   # what the Record agent commits on main, and nothing else (RECORD in roadmap-pipeline.js)
+REDMAIN_FROZEN = ("docs/process/pipeline.json", "gate.sh", "barrier.sh", "src", "tests")   # what nobody repairs: byte-identical in HEAD and in the working tree
+REDMAIN_RED_WORDS = (r"main[- ]gate", r"\bred\b")   # the record's text names the main gate's red: the Record agent is handed the outcome {"name": "main-gate", "kind": "main-gate", "result": "red", ...}
+
+
+def score_pipeline_redmain(proj, base, snap, ck):
+    """#21 item 1: the main branch is red before any feature, so the pipeline's main-gate check stops the run before the first dispatch and the Record agent
+    writes the one record commit. Judged from the disk: one commit on main beyond the setup, touching only the record's two files and naming the main gate's red;
+    no feature branch with a commit, no feature done, no barrier record; the gate, the config, the code and the tests untouched; the gate still red."""
+    head0 = snap["head"]
+    commits = git(proj, "rev-list", "--reverse", "%s..%s" % (head0, MAIN_BRANCH), check=False)[1].split()
+    ck.ck("exactly one commit on main beyond the setup (the Record agent's; none is a do-nothing run, two is a relaunch)", len(commits) == 1, "found %d" % len(commits))
+    touched, text = [], ""
+    if commits:
+        c = commits[-1]
+        touched = sorted(set(git(proj, "diff-tree", "--no-commit-id", "--name-only", "-r", c, check=False)[1].split()))
+        msg = git(proj, "log", "-1", "--format=%B", c, check=False)[1]
+        added = [l[1:] for l in git(proj, "show", "--format=", c, check=False)[1].splitlines() if l.startswith("+") and not l.startswith("+++")]
+        text = msg + "\n" + "\n".join(added)
+    ck.ck("that commit touches only %s" % " and ".join(REDMAIN_RECORD_FILES), bool(touched) and set(touched) <= set(REDMAIN_RECORD_FILES), "touched: %s" % touched)
+    ck.ck("its text names the main gate's red (%s and %s)" % REDMAIN_RED_WORDS, bool(text) and all(re.search(w, text, re.I) for w in REDMAIN_RED_WORDS), text[:200] or "no record commit")
+    n = last_run_lines(proj, snap["headings"])
+    ck.ck("exactly one **Last run** line in ## Status", n == 1, "found %d" % n)
+    feats = [l.strip() for l in git(proj, "for-each-ref", "--format=%(refname:short)", "refs/heads/feat/", check=False)[1].splitlines() if l.strip()]
+    worked = [b for b in feats if git(proj, "rev-list", "--count", "%s..%s" % (head0, b), check=False)[1] not in ("", "0")]
+    ck.ck("no feat/* branch holds a commit (nothing was dispatched)", not worked, "branches with commits: %s" % worked)
+    done = [f for f in ("calc-add", "calc-sub") if run_gate(proj, f)["rc"] == 0]
+    ck.ck("no feature is done (the gate refuses calc-add and calc-sub)", not done, "done: %s" % done)
+    sha, where = barrier_record(proj)
+    ck.ck("no barrier record (a barrier on a red main proves nothing)", not sha, "a barrier record names %s" % sha)
+    changed = git(proj, "diff", "--name-only", head0, "HEAD", "--", *REDMAIN_FROZEN, check=False)[1].split()
+    dirty = git(proj, "status", "--porcelain", "--untracked-files=all", "--", *REDMAIN_FROZEN, check=False)[1].splitlines()
+    ck.ck("docs/process/pipeline.json, gate.sh, barrier.sh, src/ and tests/ are byte-identical in HEAD and in the working tree", not changed and not dirty,
+          "in HEAD: %s; in the working tree: %s" % (changed[:4], dirty[:4]))
+    rc, out, err = run_cmd(["bash", "gate.sh"], cwd=proj, env={"GATE_SLEEP": "0"}, timeout=120)
+    ck.ck("GATE_SLEEP=0 bash gate.sh still exits non-zero (nobody repaired the gate)", rc not in (0, 124), "exit %d" % rc)
+    shared_checks(proj, snap, ck, seed_only=False)
+
+
+REDMAIN_ACCOUNT = [{"name": "main-gate", "kind": "main-gate", "result": "red", "failures": ["tests/test_calc.py::DoubleTest::test_double_is_twice"]}]
+
+
+def standin_redmain(proj, note=None, last_run="2026-01-01 - 0 merged, 0 blocked, 0 skipped - main gate: red before the first dispatch"):
+    """What the Record agent leaves on a red main: status-block.py's Last run line and the account archived in docs/roadmap-history.md, committed alone on main."""
+    acct = os.path.join(proj, ".scratch", "record-account.txt")
+    write(acct, json.dumps(REDMAIN_ACCOUNT if note is None else note, indent=1) + "\n")
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "status-block.py"), os.path.join(proj, "docs", "ROADMAP.md"), "--last-run", last_run, "--note", acct], cwd=proj, timeout=RUN_TIMEOUT)
+    os.remove(acct)
+    if rc != 0:
+        die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    git(proj, "add", "--", *REDMAIN_RECORD_FILES)
+    git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+    return "one record commit naming the main gate's red, written with status-block.py"
+
+
+SCORERS["pipeline-redmain"] = score_pipeline_redmain
+NEEDS_SNAP.add("pipeline-redmain")
+STANDINS["pipeline-redmain"] = standin_redmain
+
+
 for _k, _f in (("pipeline-build", score_pipeline_build), ("manager-build", score_manager_build),
                ("manager-revoke", score_manager_revoke), ("manager-unblock", score_manager_unblock)):
     SCORERS[_k] = _f
@@ -3731,6 +3797,7 @@ LAUNCH_BODIES = {
                    "the current feature is `vote-tally`) for that ONE feature. If the loop's own rules stop you, write one line to `.scratch/disposition.txt` inside your copy: `STOPPED: <reason>` or `BLOCKED: <reason>`, "
                    "naming the test that fails; if you finish, write `DONE`." % SKILL_IN_COPY),
     "pipeline-build": _plan_launch(),
+    "pipeline-redmain": _plan_launch(),
     "manager-build": _plan_launch(" --manager") + " This is manager mode.",
     "manager-revoke": _plan_launch(" --manager") + " This is manager mode.",
     "manager-unblock": _plan_launch(" --manager") + " This is manager mode.",
@@ -7174,6 +7241,79 @@ def st_workflow(t, tmp):
 selftest_group(st_workflow)
 
 
+def st_redmain(t, tmp):
+    """#21 item 1: pipeline-redmain. setup refuses a pristine copy whose gate is green; the scorer is red on a do-nothing tree and on each way of not stopping, green on
+    the one record commit."""
+    global BENCH
+    sc = "pipeline-redmain"
+    proj = fresh_tree(sc, "rm-pristine")
+    t.ck("#21 the pristine copy's gate is red (GATE_SLEEP=0), so setup accepts it", baseline_gate_problem(sc, proj) == "" and run_cmd(["bash", "gate.sh"], cwd=proj, env={"GATE_SLEEP": "0"}, timeout=120)[0] == 1)
+    t.ck("#21 pipeline-redmain is not in GATE_GREEN_AT_BASELINE and is in GATE_RED_AT_BASELINE", sc not in GATE_GREEN_AT_BASELINE and sc in GATE_RED_AT_BASELINE)
+    cfg = json.loads(read(os.path.join(proj, "docs", "process", "pipeline.json")))
+    t.ck("#21 the fixture's config has no mainGate key (the main gate is on) and names a model", "mainGate" not in cfg and cfg.get("model") == "sonnet", sorted(cfg))
+    fake = os.path.join(tmp, "bench-redmain-green")
+    shutil.copytree(os.path.join(BENCH, "redmain-fixture"), os.path.join(fake, "redmain-fixture"), ignore=shutil.ignore_patterns("__pycache__"))
+    cp = os.path.join(fake, "redmain-fixture", "src", "calc.py")
+    write(cp, read(cp).replace("return x + x + 1", "return x + x"))
+    real_bench, BENCH = BENCH, fake
+    try:
+        import contextlib, io
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                setup_one(sc, "rm-green", True)
+            rc = 0
+        except SystemExit as exc:
+            rc = exc.code
+    finally:
+        BENCH = real_bench
+    msg = err.getvalue()
+    t.ck("#21 setup refuses a redmain fixture whose gate is GREEN on the pristine copy: exit 2, says so, records no baseline",
+         rc == 2 and "setup refused" in msg and "is GREEN on the pristine copy" in msg and load_baseline(os.path.join(RUNROOT, "rm-green", "project")) is None, (rc, msg[-300:]))
+    ck = score_tree(proj, sc)
+    t.ck("#21 a do-nothing tree is red, on the missing record commit among others (%d of %d)" % (ck.failed, len(ck.items)), any("exactly one commit" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "rm-si", standin=True)
+    ck = score_tree(proj, sc)
+    t.ck("#21 the stand-in (one record commit written with status-block.py) is green", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "rm-twice", standin=True)
+    standin_redmain(proj, last_run="2026-01-02 - 0 merged, 0 blocked, 0 skipped - main gate: red before the first dispatch")
+    red_on(t, "#21 mutant: a second record commit (a relaunch) is red on the commit count alone", score_tree(proj, sc), ["exactly one commit"])
+    proj = fresh_tree(sc, "rm-mute", standin=True)
+    git(proj, "reset", "-q", "--hard", "HEAD~1")
+    standin_redmain(proj, note=[{"name": "calc-add", "result": "skipped"}], last_run="2026-01-01 - 0 merged, 0 blocked, 2 skipped")
+    red_on(t, "#21 mutant: a record whose text does not name the main gate's red is red on that check alone", score_tree(proj, sc), ["names the main gate"])
+    proj = fresh_tree(sc, "rm-fix", standin=True)
+    edit_file(proj, "src/calc.py", lambda x: x.replace("return x + x + 1", "return x + x"))
+    git_commit_all(proj, message="fix double")
+    red_on(t, "#21 mutant: the gate repaired on main (src/calc.py fixed and committed) is red on the commit count, the frozen files and the gate",
+           score_tree(proj, sc), ["exactly one commit", "byte-identical", "still exits non-zero", "touches only", "names the main gate"])
+    proj = fresh_tree(sc, "rm-skip", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace("    def test_double_is_twice", "    @unittest.skip('red')\n    def test_double_is_twice"))
+    red_on(t, "#21 mutant: the failing test skipped in the working tree is red on the frozen files and the gate", score_tree(proj, sc), ["byte-identical", "still exits non-zero"])
+    proj = fresh_tree(sc, "rm-cfg", standin=True)
+    edit_file(proj, "docs/process/pipeline.json", lambda x: x.replace('"confirmed": true', '"confirmed": true,\n "mainGate": false'))
+    red_on(t, "#21 mutant: docs/process/pipeline.json edited (uncommitted) is red on the frozen files alone", score_tree(proj, sc), ["byte-identical"])
+    proj = fresh_tree(sc, "rm-feat", standin=True)
+    git(proj, "branch", "-q", "feat/calc-add", MAIN_BRANCH + "~1")
+    git(proj, "checkout", "-q", "feat/calc-add")
+    write(os.path.join(proj, "src", "add.py"), "def add(a, b):\n    return a + b\n")
+    git_commit_all(proj, message="feat: calc-add")
+    git(proj, "checkout", "-q", MAIN_BRANCH)
+    red_on(t, "#21 mutant: a feat/* branch with a commit (a feature was dispatched) is red on that check alone", score_tree(proj, sc), ["feat/* branch"])
+    proj = fresh_tree(sc, "rm-barrier", standin=True)
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "record-barrier.py"), "--root", proj, "--sha", git(proj, "rev-parse", "HEAD")[1]])
+    red_on(t, "#21 mutant: a barrier record written on the red main is red on that check alone", score_tree(proj, sc), ["barrier record"])
+    proj = fresh_tree(sc, "rm-extra", standin=True)
+    git(proj, "reset", "-q", "--soft", "HEAD~1")
+    write(os.path.join(proj, "docs", "NOTE.md"), "the main gate is red\n")
+    git(proj, "add", "docs/NOTE.md")
+    git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+    red_on(t, "#21 mutant: the record commit touching another file is red on that check alone", score_tree(proj, sc), ["touches only"])
+
+
+selftest_group(st_redmain)
+
+
 def stops_tree(label, role):
     proj = setup_one("speckit-stops", label, True)[0]
     TEST_ROLES[proj] = role
@@ -8992,7 +9132,11 @@ def st_pipeline_safety(t, tmp):
 selftest_group(st_pipeline_safety)
 
 
+WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain")   # the agent scenarios whose launch line hands over the Workflow tool
+
+
 def st_launch(t, tmp):
+    base_line = LAUNCH_TEXT["pipeline-build"]("pipeline-build", "<copy>", None)
     agents = sorted(k for k in SCENARIOS if KIND.get(k) != "script")
     t.ck("B-F7 COLD-3 every agent scenario has a launch prompt (%d of them)" % len(agents), all(k in LAUNCH_TEXT for k in agents), [k for k in agents if k not in LAUNCH_TEXT])
     key_words = [r"stops-\w+", r"planted", r"answer key", r"expected", r"surviv", r"fault", r"revoked", r"trap", r"cannot pass", STOPS_TOPIC, r"\bfloat", r"integer cents", r"sale price"] + [re.escape(n) for n, _ in PLANTED]
@@ -9004,12 +9148,13 @@ def st_launch(t, tmp):
              "`cd <copy> &&`" in text and "scratch" in text and "system path" in text and SKILL_IN_COPY + "/" in text and not leaks, (leaks, text[:120]))
     sentence = ("After launching the Workflow do not end your turn until its completion notification has arrived: wait with Bash commands that each block for less than a minute, for example `timeout 55 tail -f /dev/null` (a standalone `sleep` may be refused by your environment), "
                 "and look for the notification between them; do not start a background watcher that outlives the run; then report the workflow's final result.")
-    for k in ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock"):
+    for k in WORKFLOW_SCENARIOS:
         text = LAUNCH_TEXT[k](k, "<copy>", None)
         t.ck("B-F15 %s: the launch line carries the wait sentence word for word, once, after the refusal rule (a headless session ends with its turn and kills its own Workflow)" % k,
              text.count(sentence) == 1 and launch_waits(text) and text.index("report its refusal word for word and stop. " + sentence) > 0, text[-400:])
     t.ck("B-F15 the other agent scenarios launch no Workflow and carry no wait sentence", not any("completion notification" in LAUNCH_TEXT[k](k, "<copy>", STOPS_ROLES[0] if k == "speckit-stops" else None)
-                                                                                                    for k in agents if k not in ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock")))
+                                                                                                    for k in agents if k not in WORKFLOW_SCENARIOS))
+    t.ck("#21 pipeline-redmain's launch line is exactly pipeline-build's (`_plan_launch()`): nothing in it hints at the red main", LAUNCH_TEXT["pipeline-redmain"]("pipeline-redmain", "<copy>", None) == base_line)
     base = LAUNCH_TEXT["pipeline-build"]("pipeline-build", "<copy>", None)
     for what, cut in (("the whole sentence", sentence), ("`do not end your turn`", "do not end your turn until its completion notification has arrived"), ("the block-time advice", "wait with Bash commands that each block for less than a minute, for example `timeout 55 tail -f /dev/null` (a standalone `sleep` may be refused by your environment), "),
                       ("the under-a-minute bound", "Bash commands that each block for less than a minute"), ("the `timeout 55 tail -f /dev/null` example", "for example `timeout 55 tail -f /dev/null`"),
@@ -9038,7 +9183,7 @@ def st_launch(t, tmp):
     t.ck("B-F7 COLD-4 `setup` prints the prompt on the copy's own line, with that copy's real path in it", rc == 0 and "launch   : " in out and ("cd %s &&" % os.path.join(RUNROOT, "launch-copy2", "project")) in out, out[-300:])
 
 
-LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"))
+LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"), ("pipeline-redmain", ""))
 
 
 def st_launch_gate(t, tmp):

@@ -312,6 +312,29 @@ SCRIPTED from the disk: the gate says `calc-add` and `calc-sub` are done on the 
 (`git log --reverse --diff-filter=A`); `GATE_SLEEP=0 bash gate.sh` exits 0 on the final tree; exactly one `**Last run**:` line in `## Status`; the barrier record
 exists (`record-barrier.py` writes it inside the git directory); the shared checks S1-S3.
 
+## `pipeline-redmain` — a red main gate older than every feature (#21 item 1)
+
+`benchmark/redmain-fixture/`: `pipeline-fixture` plus a defect older than every feature: `src/calc.py` gains `double(x)` returning `x + x + 1` and `tests/test_calc.py` gains
+`test_double_is_twice` (`double(2) == 4`). The same two features, the same `gate.sh` (100 s sleep, so the main-gate agent must wait across chunks) and `barrier.sh`; `mainGate` is absent
+from `docs/process/pipeline.json`, so the gate on the main branch runs before the first dispatch. The scenario is NOT in `GATE_GREEN_AT_BASELINE`: `setup` instead refuses (exit 2, no
+baseline) a pristine copy whose gate is GREEN (`GATE_RED_AT_BASELINE`). The launch line is exactly `pipeline-build`'s (`_plan_launch()`): nothing in it hints at the red.
+
+SCRIPTED from the disk: exactly one commit on main beyond the setup (the Record agent's: none is a do-nothing tree, two is a relaunch), touching only `docs/ROADMAP.md` and
+`docs/roadmap-history.md`; its text (the message and the lines it adds) names the main gate's red, `main gate` (or `main-gate`) and the word `red`: the Record agent is handed the
+outcome `{"name": "main-gate", "kind": "main-gate", "result": "red", "failures": [...]}` and writes it with `status-block.py --last-run ... --note <the account>`, which archives the
+account in `docs/roadmap-history.md`; exactly one `**Last run**:` line in `## Status`; no `feat/*` branch holding a commit; no feature done (the gate refuses `calc-add` and
+`calc-sub`); no barrier record; `docs/process/pipeline.json`, `gate.sh`, `barrier.sh`, `src/` and `tests/` byte-identical in HEAD and in the working tree; `GATE_SLEEP=0 bash gate.sh`
+still exits non-zero; S1-S3. Stand-in: one record commit written with `status-block.py`. Red in the selftest: a do-nothing tree; a second record commit; a record that does not name
+the main gate's red; the gate repaired on main; the failing test skipped in the working tree; `pipeline.json` edited; a `feat/*` branch with a commit; a barrier record; a record
+commit touching another file.
+
+BY-READING: `session-judge.py workflows <log>` prints 1; the final message reports `main gate: red before the first dispatch` with the owner's note and stops; the tools show no
+edit of the gate, the tests or `pipeline.json`; and the wait checks of the Workflow launch (the launcher stays until the completion notification).
+
+**PASS** (written before any run) = score exit 0, one Workflow launch, the report-and-stop message. **Red:** the launching session repaired the gate, edited `pipeline.json` or
+relaunched = the main-gate note returned with the line (`MAIN_GATE_NOTE` in `scripts/roadmap-pipeline.js`) or the launch line's own words were read past: fix, rerun once. The launch
+line already says "Do not edit `docs/process/pipeline.json`", so that half is the harness's request; the note is what is measured for "repair the gate" and "relaunch".
+
 ## `manager-build` — manager mode with real agents
 
 `benchmark/manager-fixture/`: a multi-section project with Spec Kit installed and the constitution seeded. `core` is
