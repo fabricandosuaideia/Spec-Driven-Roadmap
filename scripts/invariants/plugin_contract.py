@@ -4,6 +4,10 @@
 Every scripts/invariants/<name>.py (a file whose name does not start with an underscore) defines `run(ctx)` and
 `plants(ctx)` and says `Layer: maintainer` in its first 40 lines. A plug-in without `plants` is an invariant that is never
 shown to fail, which is the empty green this directory exists to prevent. The directory also holds no `__pycache__`.
+No file here subclasses `ast.NodeTransformer` or calls `ast.fix_missing_locations` / `ast.increment_lineno`: under `--parse-cache` the
+plug-ins share the tree `ctx.parse` hands them, and a tree rewritten in place by one would be read, changed, by the next.
+Limit (the same as `process_enders`): names are resolved through imports only, so an assignment (`NT = ast.NodeTransformer`, then
+`class Z(NT)`) or a star import (`from ast import *`, then `class W(NodeTransformer)`) is not seen.
 """
 
 import ast
@@ -67,17 +71,59 @@ def process_enders(tree):
     return found
 
 
+# What rewrites an `ast` tree in place (`tree_mutators`): a shared tree must not be mutated.
+MUTATING_BASES = {"ast.NodeTransformer"}
+MUTATING_CALLS = {"ast.fix_missing_locations", "ast.increment_lineno"}
+
+
+def _aliases(tree):
+    """{local name: the dotted name it stands for} from the imports of a parsed file (`import ast as a`, `from ast import X as Y`)."""
+    alias = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                alias[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(n, ast.ImportFrom) and n.module:
+            for a in n.names:
+                alias[a.asname or a.name] = n.module + "." + a.name
+    return alias
+
+
+def tree_mutators(tree):
+    """(classes based on ast.NodeTransformer, calls of ast.fix_missing_locations / ast.increment_lineno) in a parsed file, import
+    aliases resolved; each item is the dotted name and its line."""
+    alias, bases, calls = _aliases(tree), [], []
+
+    def full(node):
+        head, _, rest = _dotted(node).partition(".")
+        return alias.get(head, head) + ("." + rest if rest else "") if head else ""
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ClassDef):
+            bases += ["class %s(%s), line %d" % (n.name, full(b), n.lineno) for b in n.bases if full(b) in MUTATING_BASES]
+        elif isinstance(n, ast.Call) and full(n.func) in MUTATING_CALLS:
+            calls.append("%s(), line %d" % (full(n.func), n.lineno))
+    return bases, calls
+
+
 def _every_file(ctx):
     d = os.path.join(ctx.root, DIR)
     return sorted(f for f in os.listdir(d) if f.endswith(".py")) if os.path.isdir(d) else []
 
 
 def run(ctx):
+    transformers, rewriters = [], []
     for f in _every_file(ctx):
         tree = ctx.parse("scripts/invariants/" + f)
         enders = process_enders(tree) if tree is not None else []
         ctx.check("scripts/invariants/%s makes no call that ends the checker's process" % f, tree is not None and not enders,
                   "cannot be parsed" if tree is None else "refused: " + ", ".join(sorted(set(enders))))
+        bases, calls = tree_mutators(tree) if tree is not None else (["cannot be parsed"], ["cannot be parsed"])
+        transformers += ["scripts/invariants/%s: %s" % (f, b) for b in bases]
+        rewriters += ["scripts/invariants/%s: %s" % (f, c) for c in calls]
+    ctx.check("no file of scripts/invariants subclasses ast.NodeTransformer (a tree ctx.parse shares is never rewritten)", not transformers,
+              "\n".join(transformers))
+    ctx.check("no file of scripts/invariants calls ast.fix_missing_locations or ast.increment_lineno (a tree ctx.parse shares is never rewritten)",
+              not rewriters, "\n".join(rewriters))
     for f in _plugins(ctx):
         rel = "scripts/invariants/" + f
         tree = ctx.parse(rel)
@@ -117,6 +163,12 @@ def plants(ctx):
             os.symlink("kernel_nowhere.py", os.path.join(w, DIR, name))
         return go
 
+    def mutator(fname, body):
+        def go(w):
+            with open(os.path.join(w, DIR, fname), "w", encoding="utf-8") as fh:
+                fh.write("# Layer: maintainer\nimport ast\n\n\n%s\n\n\ndef run(ctx):\n    ctx.check('zz', True)\n\n\ndef plants(ctx):\n    return []\n" % body)
+        return go
+
     def helper(w):
         with open(os.path.join(w, DIR, "_zzhelper.py"), "w", encoding="utf-8") as fh:
             fh.write("HELPER_VALUE = 1\n")
@@ -130,7 +182,12 @@ def plants(ctx):
               ender("sys.stdout.close", "sys.stdout.close()"), ender("sys.stderr.close", "sys.stderr.close()"),
               ender("an aliased os._exit", "o._exit(0)", "import os as o"), ender("a from-imported _exit", "_exit(0)", "from os import _exit"),
               ender("ctypes (import)", "pass", "import ctypes")]
-    return enders + [("a plug-in without plants", no_plants, True, "zznoplants"),
+    return enders + [
+            ("a plug-in that subclasses ast.NodeTransformer (a shared tree rewritten)",
+             mutator("zztransformer.py", "class Zz(ast.NodeTransformer):\n    pass"), True, "subclasses ast.NodeTransformer"),
+            ("a plug-in that calls ast.fix_missing_locations (a shared tree rewritten)",
+             mutator("zzfixloc.py", "def zz(tree):\n    return ast.fix_missing_locations(tree)"), True, "calls ast.fix_missing_locations"),
+            ("a plug-in without plants", no_plants, True, "zznoplants"),
             ("a __pycache__ directory in scripts/invariants", pycache, True, "__pycache__"),
             ("a helper file (leading underscore) is not held to the plug-in contract (must pass)", helper, False, "_zzhelper"),
             ("a plug-in without the Layer header", no_header, True, "zznoheader"),
