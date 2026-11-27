@@ -201,6 +201,11 @@ const scenarios = {
     const r = await run(src, { features: [feat('a', 'A')] }, pass())
     return r.calls.every(c => c.model === undefined)
   },
+  // a "model": "session" config: plan-pipeline.py prints a null model and no models, so the word never reaches agent() as a model id
+  'a model chosen as session reaches no agent as a model id': async src => {
+    const r = await run(src, { model: null, barrierGate: 'make all', features: [feat('a', 'A')] }, pass())
+    return !r.error && r.calls.length > 0 && r.calls.every(c => c.model === undefined)
+  },
   // 3.39.0: the verifier's policy and its scoped rounds.
   'with no verifier policy the verifier is told nothing about mutants': async src => {
     const r = await run(src, { features: [feat('a')] }, pass())

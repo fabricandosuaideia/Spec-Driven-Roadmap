@@ -571,11 +571,14 @@ them for an unattended run:
      recorded the state is unknown and nothing is forced: run the barrier once by hand on a main
      branch you trust and record it with `python3 <this-skill-dir>/scripts/record-barrier.py --root
      <project-root> --sha <commit>`.
-   - **The model** (`"model"`), for every agent the pipeline starts. Left `null`, they all inherit the
-     session's model — say so, and say which one that is: a real run went out on a model nobody chose.
+   - **The model** (`"model"`), for every agent the pipeline starts. `plan-pipeline.py` refuses a launch until it
+     is chosen: a model name, or `"session"` when the user wants every agent to run on the model of the session that
+     launches the Workflow — then say which one that is: a real run went out on a model nobody chose.
      **A model per role** (`"models"`, optional): `{"build": "<model>", "verify": "<model>", ...}` over
      the roles `build`, `prove`, `verify`, `review`, `merge`, `record`, `triage` and `barrier` — `build`
-     here where `"effort"` says `implement`; a role it does not name uses `"model"`. The repairer is a
+     here where `"effort"` says `implement`; a role it does not name uses `"model"`. A `"models"` that
+     names all eight roles is a choice on its own for one section's pipeline; one that names fewer, and
+     manager mode always, also needs `"model"`. The repairer is a
      builder, the triage checker a verifier, the triage merger a merger. It covers the agents of one
      section's pipeline only: manager mode's decomposer and classifier take
      `manager.decomposeModel` or `"model"`, its planner and final recorder `"model"`. The roles do not need the same care: `prove`, `merge`, `record` and `barrier` only

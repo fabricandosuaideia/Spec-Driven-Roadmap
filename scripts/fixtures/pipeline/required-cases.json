@@ -97,7 +97,8 @@
    "the handover text says the merger merges and never rebases, as the merger's own prompt does",
    "P-F27 the returned main-gate line carries the rule a launching session must follow, red or not run",
    "P-F27 a green main gate says nothing of the owner",
-   "identity mutant (no edit) is reported as not caught"
+   "identity mutant (no edit) is reported as not caught",
+   "a model chosen as session reaches no agent as a model id"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
@@ -183,12 +184,21 @@
    "a tag named like the main branch does not stand in for it: the branch's unconfirmed copy refuses the launch",
    "--init does not write through a symbolic link in the directory above pipeline.json",
    "a repository whose branch is master and whose pipeline.json names no mainBranch is refused, saying what to set",
-   "with neither `model` nor `models` the launch says every agent runs on the session's model, in one line, and still plans",
    "a staged edit is dirty too",
    "an untracked file is not a change to a tracked one: the pipeline's own files may be untracked",
    "more than five dirty files name the first five and count the rest",
    "a file name with a control character is printed as an escape: no ESC reaches the output",
-   "manager mode says too that a null model is the session's"
+   "with no model chosen the launch is refused in one line and prints no args",
+   "\"model\": \"session\" launches and prints a null model",
+   "a models that names every role launches without model",
+   "a models that leaves roles out, with no model, is refused and names them",
+   "\"session\" inside models is refused",
+   "manager mode refuses a model nobody chose too",
+   "manager mode with a model launches",
+   "--check-config lists a model nobody chose as a problem and exits 1",
+   "--check-config says \"session\" is chosen",
+   "manager mode with a full models and no model is refused",
+   "\"session\" in manager.decomposeModel is refused"
   ]
  },
  "status-block": {
