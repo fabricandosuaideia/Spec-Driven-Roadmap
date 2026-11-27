@@ -6,6 +6,8 @@ Every scripts/invariants/<name>.py (a file whose name does not start with an und
 shown to fail, which is the empty green this directory exists to prevent. The directory also holds no `__pycache__`.
 No file here subclasses `ast.NodeTransformer` or calls `ast.fix_missing_locations` / `ast.increment_lineno`: under `--parse-cache` the
 plug-ins share the tree `ctx.parse` hands them, and a tree rewritten in place by one would be read, changed, by the next.
+Limit (the same as `process_enders`): names are resolved through imports only, so an assignment (`NT = ast.NodeTransformer`, then
+`class Z(NT)`) or a star import (`from ast import *`, then `class W(NodeTransformer)`) is not seen.
 """
 
 import ast

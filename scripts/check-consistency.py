@@ -21,6 +21,7 @@ Maintainer tool. Not copied by the installers.
     python3 scripts/check-consistency.py --only NAME  # one invariant plug-in (scripts/invariants/NAME.py) and nothing else
     python3 scripts/check-consistency.py --timing [--budget-s N]   # seconds per plug-in; exit 1 when the run took longer than N
     python3 scripts/check-consistency.py --parse-cache   # opt-in: `Ctx.parse` keeps one tree per (file, sha256 of its text) for the run; same lines
+    python3 scripts/check-consistency.py --plugin-jobs N   # opt-in: each plug-in in a child process, N at a time; same lines (see `run_plugins`)
 
 Invariants beyond the core live one per file in scripts/invariants/ (see `Ctx` and `load_plugins`).
 
@@ -41,6 +42,7 @@ Exit codes: 0 all checks passed (all plants killed), 1 at least one failed (a su
 
 import argparse
 import ast
+import concurrent.futures
 import contextlib
 import glob
 import hashlib
@@ -629,6 +631,10 @@ CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,}$")
 
 PLUGIN_DIR = os.path.join("scripts", "invariants")
 PLANT_CAP = 200  # plants taken from one plug-in: a plants() that never ends must not hang the run
+# The ceiling of one `--plugin-jobs` child, in seconds: 2.5 x the slowest plug-in of `python3 -B scripts/check-consistency.py --timing` run
+# on 2026-11-27 under load (load average 35-56 on 32 CPUs): scrub, 41.957 s, so 104.9, rounded up. A child past it is killed with its group and
+# is one failed check. No flag or variable changes it.
+PLUGIN_TIMEOUT_S = 105
 
 
 def _invariant_files(root):
@@ -1047,37 +1053,156 @@ def plugin_plants(mod, root):
     return listed, problems
 
 
-def run_plugins(root, only=None):
+def run_plugins(root, only=None, jobs=1):
     """Run every plug-in (or only the one named) and return [(name, seconds)]. A plug-in that did not load, has no
-    `run`, raised, or registered no check is one failed check named `invariant plug-in <name> ...`."""
+    `run`, raised, or registered no check is one failed check named `invariant plug-in <name> ...`.
+
+    With `jobs` of 2 or more (`--plugin-jobs N`, never with `only`) each plug-in runs in a child process of this script (`--plugin-child
+    NAME`, N at a time, each in a process group of its own under PLUGIN_TIMEOUT_S) and its lines are printed here in file-name order, so the
+    output is the serial one; `_take_child` says what a child owes."""
     plugins = load_plugins(root)
     check("invariant plug-ins found in %s" % PLUGIN_DIR.replace(os.sep, "/"), bool(plugins),
           "no plug-in file in %s: every invariant beyond the core would be skipped in silence" % PLUGIN_DIR)
+    if jobs >= 2 and only is None:
+        return _run_plugins_parallel(root, [name for name, _mod, _err in plugins], jobs)
     timings = []
     for name, mod, err in plugins:
         if only is not None and name != only:
             continue
         started = time.monotonic()
-        before = checks_run + len(not_run)
-        if mod is None:
-            check("invariant plug-in %s failed to import" % name, False, err)
-        elif not callable(getattr(mod, "run", None)):
-            check("invariant plug-in %s has no run(ctx)" % name, False, "a plug-in defines run(ctx) and plants(ctx)")
-        else:
-            saved_path = list(sys.path)
-            try:
-                mod.run(Ctx(root))
-            except (Exception, SystemExit) as exc:  # noqa: BLE001 - an exit() in a plug-in must not end the whole run
-                check("invariant plug-in %s raised" % name, False, "%s: %s" % (type(exc).__name__, exc))
-            finally:
-                sys.path[:] = saved_path
-            if checks_run + len(not_run) == before:
-                check("invariant plug-in %s registered no check" % name, False,
-                      "run(ctx) returned without calling ctx.check: a plug-in that judges nothing is not a pass")
-            _listed, bad = plugin_plants(mod, root)
-            check("invariant plug-in %s lists well-formed plants and a valid COPY" % name, not bad, "\n".join(bad))
+        _run_one_plugin(root, name, mod, err)
         timings.append((name, time.monotonic() - started))
     return timings
+
+
+def _run_one_plugin(root, name, mod, err):
+    """One plug-in's body, with the checks the core owes it (it loaded, it has `run`, it did not raise, it registered a check, its plants
+    and COPY are well formed): the same in this process and in a `--plugin-child`."""
+    before = checks_run + len(not_run)
+    if mod is None:
+        check("invariant plug-in %s failed to import" % name, False, err)
+    elif not callable(getattr(mod, "run", None)):
+        check("invariant plug-in %s has no run(ctx)" % name, False, "a plug-in defines run(ctx) and plants(ctx)")
+    else:
+        saved_path = list(sys.path)
+        try:
+            mod.run(Ctx(root))
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - an exit() in a plug-in must not end the whole run
+            check("invariant plug-in %s raised" % name, False, "%s: %s" % (type(exc).__name__, exc))
+        finally:
+            sys.path[:] = saved_path
+        if checks_run + len(not_run) == before:
+            check("invariant plug-in %s registered no check" % name, False,
+                  "run(ctx) returned without calling ctx.check: a plug-in that judges nothing is not a pass")
+        _listed, bad = plugin_plants(mod, root)
+        check("invariant plug-in %s lists well-formed plants and a valid COPY" % name, not bad, "\n".join(bad))
+
+
+def plugin_child(root, name):
+    """`--plugin-child NAME`: that plug-in's body exactly as `run_plugins` runs it, then the verdict line `plug-in NAME: N checks, F failed, K
+    not run` as the last line, flushed; exit 1 when F >= 1, else 0 (2 when no plug-in has that name: no verdict line)."""
+    for pname, mod, err in load_plugins(root):
+        if pname == name:
+            _run_one_plugin(root, pname, mod, err)
+            print(CHILD_VERDICT % (name, checks_run, len(failures), len(not_run)))
+            sys.stdout.flush()
+            return 1 if failures else 0
+    print("no such invariant plug-in: %s" % name, file=sys.stderr)
+    return 2
+
+
+CHILD_VERDICT = "plug-in %s: %d checks, %d failed, %d not run"
+CHILD_VERDICT_RE = re.compile(r"plug-in (.+): (\d+) checks, (\d+) failed, (\d+) not run")
+
+
+def _plugin_child_argv(root, name):
+    """The command of one child: this script again, `python3 -B` like its parent, on the same root, with `--parse-cache` when this run has it."""
+    return ([sys.executable, "-B", os.path.abspath(__file__), "--root", root, "--plugin-child", name]
+            + (["--parse-cache"] if parse_cache is not None else []))
+
+
+def _run_plugins_parallel(root, names, jobs):
+    """Every plug-in in a child, `jobs` at a time; then each child's lines in file-name order through `_take_child`. [(name, seconds)]."""
+    results = {}
+
+    def one(name):
+        started = time.monotonic()
+        try:
+            got = _run_group(_plugin_child_argv(root, name), PLUGIN_TIMEOUT_S)
+        except OSError as exc:
+            got = ("start", "", "could not be started: %s" % exc)
+        results[name] = got + (time.monotonic() - started,)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        list(pool.map(one, names))
+    timings = []
+    for name in names:
+        rc, out, err, secs = results[name]
+        _take_child(name, rc, out, err)
+        timings.append((name, secs))
+    return timings
+
+
+def judge_child(name, rc, out):
+    """(the child's lines without its verdict line, [(kind, check name)] in order, what is wrong or ""). `rc` is the exit code, None when the
+    child passed PLUGIN_TIMEOUT_S (its group was killed), "start" when it could not be started. What is wrong is the first of: it passed its
+    ceiling; it printed no verdict line; its output is cut (no newline at the end); the verdict is not its last non-empty line (or there are
+    two); the verdict's counts differ from the lines printed; it exited other than 0 with F = 0 or other than 1 with F >= 1."""
+    cut = bool(out) and not out.endswith("\n")
+    lines = out.split("\n")
+    if not cut:
+        lines = lines[:-1]
+    at = [i for i, ln in enumerate(lines) if CHILD_VERDICT_RE.fullmatch(ln) and CHILD_VERDICT_RE.fullmatch(ln).group(1) == name]
+    body = [ln for i, ln in enumerate(lines) if not at or i != at[-1]]
+    seen = []
+    for ln in body:
+        if ln.startswith("  ✓ "):
+            seen.append(("pass", ln[4:]))
+        elif ln.startswith("  ✗ "):
+            seen.append(("fail", ln[4:]))
+        elif ln.startswith("  - %s: " % NOT_RUN_TEXT):
+            seen.append(("not run", ln[len("  - %s: " % NOT_RUN_TEXT):]))
+    printed = (sum(1 for k, _n in seen if k != "not run"), sum(1 for k, _n in seen if k == "fail"), sum(1 for k, _n in seen if k == "not run"))
+    if rc == "start":
+        return body, seen, "it could not be started"
+    if rc is None:
+        return body, seen, "it passed its ceiling of %s s, and its process group was killed" % PLUGIN_TIMEOUT_S
+    if not at:
+        return body, seen, "it printed no verdict line"
+    if cut:
+        return body, seen, "its output is cut: the last line has no newline"
+    last = max(i for i, ln in enumerate(lines) if ln.strip())
+    if len(at) > 1 or last != at[-1]:
+        return body, seen, "its verdict line is not its last non-empty line"
+    counts = tuple(int(x) for x in CHILD_VERDICT_RE.fullmatch(lines[at[-1]]).groups()[1:])
+    if counts != printed:
+        return body, seen, "its verdict counts %d checks, %d failed, %d not run and it printed %d, %d, %d" % (counts + printed)
+    if rc != (1 if counts[1] else 0):
+        return body, seen, "it exited %s with %d failed" % (rc, counts[1])
+    return body, seen, ""
+
+
+def _take_child(name, rc, out, err):
+    """Print one child's lines (its verdict line consumed, every other line unchanged), feed its checks to this run's names_seen, failures
+    and not_run exactly as the serial run would, and make ONE failed check `invariant plug-in NAME (parallel child): <what>` when the child
+    did not keep its contract (`judge_child`)."""
+    global checks_run
+    body, seen, what = judge_child(name, rc, out)
+    for ln in body:
+        print(ln)
+    for kind, cname in seen:
+        names_seen.append(cname)
+        if kind == "not run":
+            not_run.append(cname)
+            continue
+        checks_run += 1
+        if kind == "fail":
+            failures.append(cname)
+    if err:
+        sys.stderr.write(err if err.endswith("\n") else err + "\n")
+    if what:
+        tail = [ln for ln in out.splitlines() if ln.strip()][-3:]
+        check("invariant plug-in %s (parallel child): %s" % (name, what), False,
+              "exit code %s; its last lines: %s; stderr: %s" % (rc, " / ".join(tail) or "none", err.strip()[-300:] or "none"))
 
 
 def run_rails(root):
@@ -1328,7 +1453,9 @@ SELFTEST_BASE = ("scripts", "install.sh", "install.ps1", "CLAUDE.md", "CONTRIBUT
 WORKER_TAG = "SDR-SELFTEST-WORKER "   # what starts a line of the protocol a worker speaks to the process that started it
 MAX_JOBS = 8                          # workers at once by default: the plants are CPU work, and past this the box is shared with whoever else is committing
 # A worker that finishes no plant, and says nothing, for STALL_S seconds is hung and is killed (see `_run_workers`). The slowest single plant
-# measured is 43.6 s at a load average of 22 (the clean-copy check; 17.9 s at a load near 10), so this bound is 4x the loaded figure.
+# measured is 57.3 s at a load average of 7.5-9 (the opt-in run paths' clean-copy comparison, three whole runs side by side:
+# `python3 -B scripts/check-consistency.py --selftest --match "opt-in run paths" --timing`, 2026-11-27), so this bound is 3.1x that figure;
+# the clean-copy check was 43.6 s at a load average of 22 (17.9 s at a load near 10).
 STALL_S = 180.0
 
 
@@ -2510,10 +2637,19 @@ def _collect_units(root, tmp, base):
               "rc=%s out=%s" % (rc, buf.getvalue()[-300:]))
     plant("vocabulary: plants that did not run are counted apart, accepted only without the vocabulary, refused in a release (must pass)", voc_tree, vocabulary_plants, False)
 
-    # The opt-in run paths (`--parse-cache`) print what the default prints. One clean-copy comparison: the copy every plant starts from, plus
+    # The opt-in run paths (`--parse-cache`, `--plugin-jobs 4`) print what the default prints. One clean-copy comparison: the copy every plant starts from, plus
     # what a whole run needs to reach its verdict (SKILL.md, guide/, the READMEs), judged by this script's copy once per mode, the modes side
-    # by side (so the unit costs about one run, not one per mode). No `--timing`: every line must be equal.
+    # by side (so the unit costs about one run, not one per mode). No `--timing`: every line must be equal. The copy's PLUGIN_TIMEOUT_S is
+    # rewritten to STALL_S: this unit runs beside the selftest's workers, and a child killed for load alone would make it red; the ceiling is
+    # judged by its own plant (`plugin jobs: a child that passes the ceiling ...`).
     def whole_run_tree(w):
+        path = os.path.join(w, "scripts", "check-consistency.py")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        text, n = re.subn(r"(?m)^PLUGIN_TIMEOUT_S = \d+$", "PLUGIN_TIMEOUT_S = %d" % STALL_S, text)
+        if n != 1:
+            raise RuntimeError("selftest plant: no `PLUGIN_TIMEOUT_S = <seconds>` line in the copy of check-consistency.py")
+        _write(w, os.path.join("scripts", "check-consistency.py"), text)
         for rel in ["SKILL.md", "guide"] + _sorted_basenames(root, "README*.md"):
             src, dst = os.path.join(root, rel), os.path.join(w, rel)
             if os.path.isdir(src):
@@ -2522,7 +2658,7 @@ def _collect_units(root, tmp, base):
                 shutil.copy(src, dst)
 
     def opt_in_same_lines(w):
-        modes = (("the default run", ()), ("--parse-cache", ("--parse-cache",)))
+        modes = (("the default run", ()), ("--parse-cache", ("--parse-cache",)), ("--plugin-jobs 4", ("--plugin-jobs", "4")))
         script, runs = os.path.join(w, "scripts", "check-consistency.py"), {}
 
         def one_mode(label, flags):
@@ -2544,11 +2680,12 @@ def _collect_units(root, tmp, base):
                   "rc %s against %s; first different line %s: %r against %r; stderr: %s" % (
                       mrc, rc, None if first is None else first + 1, pairs[first][0] if first is not None else "", pairs[first][1] if first is not None else "",
                       merr[-200:]))
-    plant("opt-in run paths: on the clean copy, --parse-cache prints the lines of the default run and exits as it does (must pass)",
+    plant("opt-in run paths: on the clean copy, --parse-cache and --plugin-jobs 4 print the lines of the default run and exit as it does (must pass)",
           whole_run_tree, opt_in_same_lines, False)
 
     # A cache keyed by the path alone serves a file changed during the run stale: a synthetic plug-in rewrites a file between two `ctx.parse`
-    # calls of one run, under --parse-cache, and fails when the second call returns the first text's tree.
+    # calls of one run, under --parse-cache, and fails when the second call returns the first text's tree. It also parses a file that does not
+    # parse twice: a failure is never cached, so each call is its own `cannot parse` check (a cache that kept None would print one).
     twice_plugin = (hdr + "import os\n\n\ndef run(ctx):\n"
                     "    path = os.path.join(ctx.root, 'scripts', 'zzsyn_twice.py')\n"
                     "    with open(path, 'w') as fh:\n        fh.write('OLD_NAME = 1' + chr(10))\n"
@@ -2556,20 +2693,104 @@ def _collect_units(root, tmp, base):
                     "    with open(path, 'w') as fh:\n        fh.write('NEW_NAME = 2' + chr(10))\n"
                     "    second = ctx.parse('scripts/zzsyn_twice.py')\n"
                     "    got = [t.body[0].targets[0].id if t is not None and t.body else None for t in (first, second)]\n"
-                    "    ctx.check('zzsyn the second parse of a changed file reads its new text', got == ['OLD_NAME', 'NEW_NAME'], 'the two parses gave %s' % got)\n\n\n"
+                    "    ctx.check('zzsyn the second parse of a changed file reads its new text', got == ['OLD_NAME', 'NEW_NAME'], 'the two parses gave %s' % got)\n"
+                    "    with open(os.path.join(ctx.root, 'scripts', 'zzsyn_broken.py'), 'w') as fh:\n        fh.write('def (:' + chr(10))\n"
+                    "    ctx.parse('scripts/zzsyn_broken.py')\n    ctx.parse('scripts/zzsyn_broken.py')\n\n\n"
                     + one_plant)
 
     def cache_follows_the_text(w):
         rc, out, err = _run_group([sys.executable, "-B", os.path.join(w, "scripts", "check-consistency.py"), "--root", os.path.join(w, "syn"),
                                    "--parse-cache", "--only", "zzsyn_twice"], 120)
         check("under --parse-cache a file changed between two ctx.parse calls of one run is parsed again, never served stale",
-              rc == 0 and "✓ zzsyn the second parse of a changed file reads its new text" in out, "rc=%s out=%s err=%s" % (rc, out[-400:], err[-200:]))
+              "✓ zzsyn the second parse of a changed file reads its new text" in out, "rc=%s out=%s err=%s" % (rc, out[-400:], err[-200:]))
+        broken = [ln for ln in out.splitlines() if ln == "  ✗ cannot parse scripts/zzsyn_broken.py"]
+        check("under --parse-cache a file that does not parse is a failed `cannot parse` check on each of its two parses (a failure is never cached)",
+              rc == 1 and len(broken) == 2, "rc=%s cannot-parse lines=%d out=%s err=%s" % (rc, len(broken), out[-400:], err[-200:]))
 
     def twice_tree(w):
         syn_tree(w, {"zzsyn_twice": twice_plugin})
         _write(os.path.join(w, "syn"), "SKILL.md", "---\nname: x\n---\n")
-    plant("parse cache: a file changed between two parses of one run is parsed again, keyed by its text and not its path alone (must pass)",
+    plant("parse cache: a file changed between two parses of one run is parsed again, keyed by its text and not its path alone, and a failed parse is never cached (must pass)",
           twice_tree, cache_follows_the_text, False)
+
+    # `--plugin-jobs`: a child that breaks its contract is ONE failed check naming its plug-in, `invariant plug-in NAME (parallel child): ...`.
+    # Each plant is a whole run (`--plugin-jobs 2`) of this script's copy on a synthetic tree (the syn_tree machinery, plus the few files a
+    # whole run needs to reach its verdict) holding a sound plug-in and `zzsyn_child`, whose run breaks one condition. The ceiling's tree holds
+    # `zzsyn_child` alone: under a ceiling of 1 s a loaded machine could kill the sound child too.
+    def child_tree(body, ceiling=None):
+        def edit(w):
+            plugin = hdr + "import atexit\nimport os\nimport time\n\n\ndef run(ctx):\n    ctx.check('zzsyn child judged', True)\n    %s\n\n\n" % body + one_plant
+            syn_tree(w, {"zzsyn_child": plugin} if ceiling is not None else {"zzsyn_child": plugin, "zzsyn_sound": good})
+            syn = os.path.join(w, "syn")
+            _write(syn, "SKILL.md", "---\nname: x\n---\n")
+            _write(syn, "README.md", "# x\n")
+            os.makedirs(os.path.join(syn, "guide"))
+            _write(syn, os.path.join("guide", "x.md"), "# x\n")
+            if ceiling is not None:
+                path = os.path.join(w, "scripts", "check-consistency.py")
+                with open(path, encoding="utf-8") as fh:
+                    text = fh.read()
+                text, n = re.subn(r"(?m)^PLUGIN_TIMEOUT_S = \d+$", "PLUGIN_TIMEOUT_S = %d" % ceiling, text)
+                if n != 1:
+                    raise RuntimeError("selftest plant: no `PLUGIN_TIMEOUT_S = <seconds>` line in the copy of check-consistency.py")
+                _write(w, os.path.join("scripts", "check-consistency.py"), text)
+        return edit
+
+    def child_named(word):
+        def fn(w):
+            rc, out, err = _run_group([sys.executable, "-B", os.path.join(w, "scripts", "check-consistency.py"), "--root", os.path.join(w, "syn"),
+                                       "--plugin-jobs", "2"], 120)
+            mine = [ln.strip() for ln in out.splitlines() if ln.startswith("  ✗ ") and "zzsyn_child" in ln]
+            sound = [ln for ln in out.splitlines() if ln.startswith("  ✗ ") and "zzsyn_sound" in ln]
+            # a child that ends with os._exit, or is killed at the ceiling, loses what it had not flushed, its check line included
+            shown = "✓ zzsyn child judged" in out or word in ("printed no verdict line", "passed its ceiling of 1 s")
+            check("--plugin-jobs 2 with a child that %s: exactly one failed check names the plug-in, `invariant plug-in zzsyn_child (parallel child): ...`, "
+                  "the sound plug-in beside it passes, exit 1" % word,
+                  rc == 1 and len(mine) == 1 and mine[0].startswith("✗ invariant plug-in zzsyn_child (parallel child): ") and word in mine[0] and not sound and shown,
+                  "rc=%s mine=%s sound=%s out=%s err=%s" % (rc, mine, sound, out[-400:], err[-200:]))
+        return fn
+    for label, body, word, ceiling in (
+            ("prints no verdict line", "os._exit(0)", "printed no verdict line", None),
+            ("prints a line after its verdict", "atexit.register(print, 'a line after the verdict')", "not its last non-empty line", None),
+            ("prints a check line it did not register", "print('  ✓ zzsyn a check nobody registered')", "its verdict counts 2 checks, 0 failed, 0 not run and it printed 3, 0, 0", None),
+            ("exits 5 with no failed check", "atexit.register(os._exit, 5)", "it exited 5 with 0 failed", None),
+            ("passes the ceiling (PLUGIN_TIMEOUT_S rewritten to 1 s in this copy)", "time.sleep(6)", "passed its ceiling of 1 s", 1)):
+        plant("plugin jobs: a child that %s is one failed check naming its plug-in" % label, child_tree(body, ceiling), child_named(word), False)
+
+    def judged_outputs(_w):
+        v = "plug-in zz: 2 checks, 1 failed, 0 not run\n"
+        table = (("a sound child with a failed check", 1, "  ✓ a\n  ✗ b\n      why\n" + v, ""),
+                 ("a sound child with no failed check", 0, "  ✓ a\n  ✓ b\n" + v.replace("1 failed", "0 failed"), ""),
+                 ("a child whose verdict is cut (no newline)", 1, "  ✓ a\n  ✗ b\n" + v.rstrip("\n"), "cut"),
+                 ("a child with F >= 1 that exits 0", 0, "  ✓ a\n  ✗ b\n" + v, "it exited 0 with 1 failed"),
+                 ("a child that printed two verdict lines", 1, "  ✓ a\n  ✗ b\n" + v + v, "not its last non-empty line"),
+                 ("a child whose verdict names another plug-in", 1, "  ✓ a\n  ✗ b\n" + v.replace("zz:", "zy:"), "no verdict line"),
+                 ("a child that could not be started", "start", "", "could not be started"),
+                 ("a child with no output that exits 0", 0, "", "no verdict line"))
+        for label, rc, out, want in table:
+            _body, seen, what = judge_child("zz", rc, out)
+            check("judge_child on %s says %r" % (label, want or "nothing wrong"), (want in what) if want else what == "", "it said %r (seen %r)" % (what, seen))
+        body, seen, what = judge_child("zz", 1, "  ✓ a\n  ✗ b\n      why\n  - %s: c\n" % NOT_RUN_TEXT + v.replace("0 not run", "1 not run"))
+        check("judge_child keeps every line but the verdict, in order, and reads the checks from them",
+              what == "" and body == ["  ✓ a", "  ✗ b", "      why", "  - %s: c" % NOT_RUN_TEXT] and seen == [("pass", "a"), ("fail", "b"), ("not run", "c")],
+              "what=%r body=%r seen=%r" % (what, body, seen))
+    plant("plugin jobs: judge_child on outputs whose right answer is known, the cut verdict and a failed child that exits 0 among them (must pass)",
+          lambda w: None, judged_outputs, False)
+
+    def plugin_jobs_refused(w):
+        script = os.path.join(w, "scripts", "check-consistency.py")
+        for label, flags, word in (("--plugin-jobs with --selftest", ["--selftest", "--plugin-jobs", "2"], "not for --selftest"),
+                                   ("--plugin-child with --selftest", ["--selftest", "--plugin-child", "zzsyn_sound"], "--plugin-child are for a check run"),
+                                   ("--plugin-jobs with --only", ["--plugin-jobs", "2", "--only", "zzsyn_sound"], "pick one"),
+                                   ("--plugin-jobs 0", ["--plugin-jobs", "0"], "--plugin-jobs must be 1 or more"),
+                                   ("--plugin-jobs -3", ["--plugin-jobs", "-3"], "--plugin-jobs must be 1 or more"),
+                                   ("--plugin-jobs two", ["--plugin-jobs", "two"], "invalid int value"),
+                                   ("--plugin-jobs 1.5", ["--plugin-jobs", "1.5"], "invalid int value"),
+                                   ("--plugin-child with --only", ["--plugin-child", "zzsyn_sound", "--only", "zzsyn_sound"], "takes neither")):
+            rc, out, err = _run_group([sys.executable, "-B", script, "--root", os.path.join(w, "syn")] + flags, 120)
+            check("%s is a usage error: exit 2, says why, judges nothing" % label, rc == 2 and word in err and "checks," not in out and "planted" not in out,
+                  "rc=%s err=%s out=%s" % (rc, err[-200:], out[-200:]))
+    plant("plugin jobs: bad options are a usage error (exit 2), never a green run", child_tree("pass"), plugin_jobs_refused, False)
 
     # Every loaded plug-in's own plants, each against a copy that holds that plug-in's COPY paths. A plug-in that
     # contributes no plant is a failed result, so skipping this loop cannot end in a green.
@@ -2672,6 +2893,8 @@ def main():
     ap.add_argument("--timing", action="store_true", help="print the seconds each plug-in took")
     ap.add_argument("--budget-s", type=float, metavar="N", help="exit 1 when the whole run took longer than N seconds")
     ap.add_argument("--parse-cache", action="store_true", help="opt-in: Ctx.parse keeps one tree per (file, sha256 of its text) for this run (same lines; selftest workers get it too)")
+    ap.add_argument("--plugin-jobs", type=int, metavar="N", help="opt-in: run each invariant plug-in in a child process, N at a time (1: in this process, as by default); not with --selftest or --only")
+    ap.add_argument("--plugin-child", metavar="NAME", help=argparse.SUPPRESS)   # one child of --plugin-jobs: the parent passes it, nobody types it
     ap.add_argument("--serial", action="store_true", help="with --selftest: every plant in this process, one after the other (the default runs them in worker processes)")
     ap.add_argument("--jobs", type=int, metavar="N", help="with --selftest: N worker processes (default: the smaller of %d and the CPUs this process may use; on one CPU, --serial)" % MAX_JOBS)
     ap.add_argument("--match", metavar="TEXT", help="with --selftest: only the plants whose name holds TEXT (a fast subset for the maintainer; the clean-copy check does not run)")
@@ -2707,6 +2930,8 @@ def main():
             return 2
         print("spec-driven-roadmap: consistency check, plug-in %s only\n" % args.only)
         return finish(run_plugins(root, only=args.only), args, started)
+    if args.plugin_child is not None:
+        return plugin_child(root, args.plugin_child)
 
     print("spec-driven-roadmap: consistency check\n")
     print("versions"); check_versions(root)
@@ -2718,7 +2943,7 @@ def main():
     check_trilingual_parity(root, "guide", scope(root)["guides"], "guide")
     check_trilingual_parity(root, "", scope(root)["readmes"], "README")
     print("procedure"); check_step_numbering(root); check_step_pointers(root); run_rails(root)
-    print("invariant plug-ins"); timings = run_plugins(root)
+    print("invariant plug-ins"); timings = run_plugins(root, jobs=args.plugin_jobs or 1)
     check_pipeline_config_keys(root); check_upgrade_notes(root)
     check_step_8_reminder(root)
     print("benchmark"); check_benchmark(root)
@@ -2745,6 +2970,8 @@ def selftest_usage_error(args):
         return "--stall-s must be more than zero seconds, got %s" % args.stall_s
     if args.match is not None and not args.match:
         return "--match needs some text: an empty one matches every plant, which is no subset"
+    if args.selftest and (getattr(args, "plugin_jobs", None) is not None or getattr(args, "plugin_child", None) is not None):
+        return "--plugin-jobs and --plugin-child are for a check run, not for --selftest (the selftest has --jobs)"
     return None
 
 
@@ -2752,6 +2979,15 @@ def usage_error(args):
     """The usage mistake in the parsed arguments, or None."""
     if args.budget_s is not None and not args.budget_s >= 0:
         return "--budget-s must be zero or more seconds, got %s" % args.budget_s
+    jobs, child, only = getattr(args, "plugin_jobs", None), getattr(args, "plugin_child", None), getattr(args, "only", None)
+    if jobs is not None and jobs < 1:
+        return "--plugin-jobs must be 1 or more, got %d" % jobs
+    if jobs is not None and only is not None:
+        return "--plugin-jobs and --only: one plug-in has nothing to run beside it, pick one"
+    if jobs is not None and jobs >= 2 and not hasattr(os, "killpg"):
+        return "--plugin-jobs needs a POSIX system (a child is a process group); leave it out here"
+    if child is not None and (only is not None or jobs is not None):
+        return "--plugin-child is one child of --plugin-jobs and takes neither --only nor --plugin-jobs"
     return None
 
 
