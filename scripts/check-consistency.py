@@ -20,6 +20,7 @@ Maintainer tool. Not copied by the installers.
     python3 scripts/check-consistency.py --selftest --stall-s N --timing   # kill a worker that finishes no plant for N s (default 180); per-worker seconds
     python3 scripts/check-consistency.py --only NAME  # one invariant plug-in (scripts/invariants/NAME.py) and nothing else
     python3 scripts/check-consistency.py --timing [--budget-s N]   # seconds per plug-in; exit 1 when the run took longer than N
+    python3 scripts/check-consistency.py --parse-cache   # opt-in: `Ctx.parse` keeps one tree per (file, sha256 of its text) for the run; same lines
 
 Invariants beyond the core live one per file in scripts/invariants/ (see `Ctx` and `load_plugins`).
 
@@ -42,6 +43,7 @@ import argparse
 import ast
 import contextlib
 import glob
+import hashlib
 import importlib.util
 import io
 import itertools
@@ -108,6 +110,10 @@ NOT_RUN_TEXT = "NOT RUN (no local vocabulary)"                             # the
 RELEASE_SENTENCE = "a release is never cut by a scanner that did not run"
 DESCRIPTION_MAX = 1024
 checks_run = 0
+# `--parse-cache` (opt-in): None without it, else this run's {(path relative to the root, sha256 of the text): tree} for `Ctx.parse`. The text is
+# read on every call, so a file changed during the run is a new key and never served stale; nothing is written to disk. Plug-ins share the tree
+# they are handed, which is why plugin_contract refuses ast.NodeTransformer and the two ast helpers that rewrite a tree in place.
+parse_cache = None
 
 
 def check(name, ok, detail=""):
@@ -947,16 +953,23 @@ class Ctx:
 
     def parse(self, rel):
         """The `ast` of a repo file; a file that is missing or does not parse is one failed check and None (lesson 6:
-        a unit that could not be read is a failure, never a silence)."""
+        a unit that could not be read is a failure, never a silence). Under `--parse-cache` a tree already built from the same path and the
+        same text (sha256) in this run is returned again; the text is read every time, and a failure is never cached, so the lines are the same."""
         text = self.read(*rel.split("/"))
         if text is None:
             check("cannot read %s" % rel, False, "no such file")
             return None
+        key = (rel, hashlib.sha256(text.encode("utf-8")).hexdigest()) if parse_cache is not None else None
+        if key is not None and key in parse_cache:
+            return parse_cache[key]
         try:
-            return ast.parse(text, filename=rel)
+            tree = ast.parse(text, filename=rel)
         except (SyntaxError, ValueError) as exc:
             check("cannot parse %s" % rel, False, "%s" % exc)
             return None
+        if key is not None:
+            parse_cache[key] = tree
+        return tree
 
 
 def load_plugins(root):
@@ -1593,7 +1606,7 @@ def _worker_argv(root, opts, k, n, work, claims):
     """The command of worker K of N: this script again, `python3 -B` like its parent, on the same root."""
     argv = [sys.executable, "-B", os.path.abspath(__file__), "--selftest", "--root", root, "--slice", "%d/%d" % (k, n), "--work", work,
             "--claims", claims]
-    return argv + (["--match", opts.match] if opts.match is not None else [])
+    return argv + (["--match", opts.match] if opts.match is not None else []) + (["--parse-cache"] if getattr(opts, "parse_cache", False) else [])
 
 
 def _spawn(argv, w):
@@ -2497,6 +2510,67 @@ def _collect_units(root, tmp, base):
               "rc=%s out=%s" % (rc, buf.getvalue()[-300:]))
     plant("vocabulary: plants that did not run are counted apart, accepted only without the vocabulary, refused in a release (must pass)", voc_tree, vocabulary_plants, False)
 
+    # The opt-in run paths (`--parse-cache`) print what the default prints. One clean-copy comparison: the copy every plant starts from, plus
+    # what a whole run needs to reach its verdict (SKILL.md, guide/, the READMEs), judged by this script's copy once per mode, the modes side
+    # by side (so the unit costs about one run, not one per mode). No `--timing`: every line must be equal.
+    def whole_run_tree(w):
+        for rel in ["SKILL.md", "guide"] + _sorted_basenames(root, "README*.md"):
+            src, dst = os.path.join(root, rel), os.path.join(w, rel)
+            if os.path.isdir(src):
+                shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"), dirs_exist_ok=True)
+            elif os.path.isfile(src):
+                shutil.copy(src, dst)
+
+    def opt_in_same_lines(w):
+        modes = (("the default run", ()), ("--parse-cache", ("--parse-cache",)))
+        script, runs = os.path.join(w, "scripts", "check-consistency.py"), {}
+
+        def one_mode(label, flags):
+            runs[label] = _run_group([sys.executable, "-B", script, "--root", w] + list(flags), STALL_S)
+        threads = [threading.Thread(target=one_mode, args=m) for m in modes]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        rc, out, err = runs[modes[0][0]]
+        check("the clean copy's default run reaches its verdict line and runs the plug-ins",
+              rc is not None and re.search(r"(?m)^\d+ checks, \d+ failed", out) is not None and "✓ invariant plug-ins found" in out,
+              "rc=%s out=%s err=%s" % (rc, out[-300:], err[-300:]))
+        for label, _flags in modes[1:]:
+            mrc, mout, merr = runs[label]
+            pairs = list(itertools.zip_longest(mout.splitlines(), out.splitlines()))
+            first = next((i for i, (a, b) in enumerate(pairs) if a != b), None)
+            check("%s prints exactly the lines of the default run on the clean copy and exits as it does" % label, (mrc, mout) == (rc, out),
+                  "rc %s against %s; first different line %s: %r against %r; stderr: %s" % (
+                      mrc, rc, None if first is None else first + 1, pairs[first][0] if first is not None else "", pairs[first][1] if first is not None else "",
+                      merr[-200:]))
+    plant("opt-in run paths: on the clean copy, --parse-cache prints the lines of the default run and exits as it does (must pass)",
+          whole_run_tree, opt_in_same_lines, False)
+
+    # A cache keyed by the path alone serves a file changed during the run stale: a synthetic plug-in rewrites a file between two `ctx.parse`
+    # calls of one run, under --parse-cache, and fails when the second call returns the first text's tree.
+    twice_plugin = (hdr + "import os\n\n\ndef run(ctx):\n"
+                    "    path = os.path.join(ctx.root, 'scripts', 'zzsyn_twice.py')\n"
+                    "    with open(path, 'w') as fh:\n        fh.write('OLD_NAME = 1' + chr(10))\n"
+                    "    first = ctx.parse('scripts/zzsyn_twice.py')\n"
+                    "    with open(path, 'w') as fh:\n        fh.write('NEW_NAME = 2' + chr(10))\n"
+                    "    second = ctx.parse('scripts/zzsyn_twice.py')\n"
+                    "    got = [t.body[0].targets[0].id if t is not None and t.body else None for t in (first, second)]\n"
+                    "    ctx.check('zzsyn the second parse of a changed file reads its new text', got == ['OLD_NAME', 'NEW_NAME'], 'the two parses gave %s' % got)\n\n\n"
+                    + one_plant)
+
+    def cache_follows_the_text(w):
+        rc, out, err = _run_group([sys.executable, "-B", os.path.join(w, "scripts", "check-consistency.py"), "--root", os.path.join(w, "syn"),
+                                   "--parse-cache", "--only", "zzsyn_twice"], 120)
+        check("under --parse-cache a file changed between two ctx.parse calls of one run is parsed again, never served stale",
+              rc == 0 and "✓ zzsyn the second parse of a changed file reads its new text" in out, "rc=%s out=%s err=%s" % (rc, out[-400:], err[-200:]))
+
+    def twice_tree(w):
+        syn_tree(w, {"zzsyn_twice": twice_plugin})
+        _write(os.path.join(w, "syn"), "SKILL.md", "---\nname: x\n---\n")
+    plant("parse cache: a file changed between two parses of one run is parsed again, keyed by its text and not its path alone (must pass)",
+          twice_tree, cache_follows_the_text, False)
+
     # Every loaded plug-in's own plants, each against a copy that holds that plug-in's COPY paths. A plug-in that
     # contributes no plant is a failed result, so skipping this loop cannot end in a green.
     per_plugin = {}
@@ -2597,6 +2671,7 @@ def main():
     ap.add_argument("--only", metavar="NAME", help="run only the invariant plug-in scripts/invariants/NAME.py")
     ap.add_argument("--timing", action="store_true", help="print the seconds each plug-in took")
     ap.add_argument("--budget-s", type=float, metavar="N", help="exit 1 when the whole run took longer than N seconds")
+    ap.add_argument("--parse-cache", action="store_true", help="opt-in: Ctx.parse keeps one tree per (file, sha256 of its text) for this run (same lines; selftest workers get it too)")
     ap.add_argument("--serial", action="store_true", help="with --selftest: every plant in this process, one after the other (the default runs them in worker processes)")
     ap.add_argument("--jobs", type=int, metavar="N", help="with --selftest: N worker processes (default: the smaller of %d and the CPUs this process may use; on one CPU, --serial)" % MAX_JOBS)
     ap.add_argument("--match", metavar="TEXT", help="with --selftest: only the plants whose name holds TEXT (a fast subset for the maintainer; the clean-copy check does not run)")
@@ -2605,6 +2680,8 @@ def main():
     ap.add_argument("--work", metavar="DIR", help=argparse.SUPPRESS)
     ap.add_argument("--claims", metavar="DIR", help=argparse.SUPPRESS)
     args = ap.parse_args()
+    global parse_cache
+    parse_cache = {} if args.parse_cache else None
     scrub_git_environment()
     root = os.path.abspath(args.root)
     init_vocabulary(root)
