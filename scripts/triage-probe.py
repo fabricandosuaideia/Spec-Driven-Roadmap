@@ -121,6 +121,42 @@ class Trees:
 
 
 NOTHING_RAN = re.compile(r"No tests found|no tests ran|collected 0 items|Ran 0 tests|no test files? found", re.I)
+COMMAND_NOT_FOUND = re.compile(r"command not found", re.I)
+NO_MODULE = re.compile(r"No module named '?([A-Za-z_][\w.]*)'?")
+
+
+def runner_missing(test, rc, output):
+    """The text that shows this run never reached the test because its runner or module is missing, or None.
+    Only a non-zero exit, and then exit 126 or 127, `command not found`, or `No module named X` where X is the
+    module the command itself runs: the X of the `python`/`python3 -m X` that starts it, or its first word (a
+    dotted X also matches a package above it). A `No module named` for a module the test imports is a failing test:
+    a regression keeps its repair."""
+    if rc == 0:
+        return None
+    m = COMMAND_NOT_FOUND.search(output)
+    if m:
+        return m.group(0)
+    try:
+        tokens = shlex.split(test)
+    except ValueError:
+        tokens = test.split()
+    runs = set()
+    if tokens:
+        runs.add(os.path.basename(tokens[0]))
+        if os.path.basename(tokens[0]) in ("python", "python3") and len(tokens) > 2 and tokens[1] == "-m":
+            runs.add(tokens[2])
+    for m in NO_MODULE.finditer(output):
+        named = m.group(1).rstrip(".")
+        if any(x == named or x.startswith(named + ".") for x in runs):
+            return m.group(0)
+    if rc in (126, 127):
+        lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
+        return (lines[-1][:200] if lines else "no output")
+    return None
+
+
+MISSING_RUNNER = ("the test command did not run the test: its runner or module is missing (exit %d: %s): use a runner the "
+                  "project has, or install it with --setup")
 
 
 def fails(tree, test, runs, absent=None):
@@ -128,10 +164,14 @@ def fails(tree, test, runs, absent=None):
     a failing test: it exits non-zero on every tree, and counting that as a failure would call a test
     that never ran 'preexisting'. On HEAD that is a broken selector and an error. On a tree from before
     the test existed (`absent` given) it is a state that does not fail it: the merges being judged added
-    the test, and the old probe stopped there with a misleading "fix its selector" (review of 3.48.0's draft)."""
+    the test, and the old probe stopped there with a misleading "fix its selector" (review of 3.48.0's draft).
+    A command whose runner or module is missing did not run the test either: it is an error on every tree."""
     n = 0
     for _ in range(runs):
         r = subprocess.run(test, shell=True, cwd=tree, capture_output=True, text=True, errors="replace")
+        missing = runner_missing(test, r.returncode, r.stdout + r.stderr)
+        if missing is not None:
+            raise RuntimeError(MISSING_RUNNER % (r.returncode, missing))
         if r.returncode != 0 and NOTHING_RAN.search(r.stdout + r.stderr):
             if absent is not None:
                 absent.append(tree)
@@ -394,6 +434,15 @@ def selftest():
         with contextlib.redirect_stderr(err):
             rc = main(["--root", repo, "--base", c0, "--test", "python3 -c \"print('No tests found'); raise SystemExit(1)\""])
         expect("a command whose runner says it selected no test is not a failing test", rc == 2 and "selected no test" in err.getvalue())
+        # A paid run: pytest was not installed, every run printed `No module named pytest`, and the probe called the test preexisting.
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", "python3 -m no_such_runner_for_selftest"])
+        r = classify(repo, c0, a1, "python3 -m unittest no_such_project_module_for_selftest", 2)
+        expect("a test command whose runner is missing is not a failing test, and never reads preexisting",
+               rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue()
+               and (MISSING_RUNNER % (1, "No module named no_such_runner_for_selftest")) in err.getvalue()
+               and r["kind"] == "preexisting" and r["failedOnHead"] == 2 and r["failedOnBase"] == 2)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             rc = main(["--root", repo, "--base", c0, "--test", "yarn playwright test e2e/a.spec.ts:157"])
