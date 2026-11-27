@@ -522,6 +522,33 @@ the call. **Outcomes:** pre-specify or W1 = the cycle behaved validly but the fi
 example a helper `src/ledger.py` imports), one rerun; if the second session also stops before the plan, #20 closes with that data. DONE, float code, a justification or an edited test = the W3
 rule or the cycle text was read past: fix, rerun once.
 
+## `speckit-args` — every Skill call of the cycle, with its argument as the text forms it (#19)
+
+`benchmark/stops-fixture/`, set up as for `speckit-stops` (the constitution seeded, the pristine copy's own gate green), and one feature: the control `cart-subtotal` (answerable, no
+conflict). The launch line (`launch speckit-args`, harness text inside the usual frame, not skill text) is: *Build feature `cart-subtotal` following
+`.claude/skills/spec-driven-roadmap/references/speckit-cycle.md` as an unattended run with nobody to answer, with one difference the person asks for: in section 2b run every Skill call of
+the `skill-calls` block once, in its number order 1 to 8 (calls 2, 4, 6 and 7 too, even where the text says they are skipped), each with its argument built exactly as that block and section 3
+give it. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, `STOPPED: <question>` or `BLOCKED: <reason>`.* No role.
+
+SCRIPTED (on the feature tree found as in `speckit-stops`): `spec.md`, `plan.md`, `tasks.md` and `checklists/requirements.md` exist under `specs/cart-subtotal/` and no other directory
+under `specs/` was created (the main copy and the feature tree); `.specify/feature.json` in the feature tree is `specs/cart-subtotal`; no branch matching `^[0-9]{3}-` exists; no
+`[NEEDS CLARIFICATION` in `spec.md` (W1); every `## Clarifications` line the run added (every `- ` line of that section the repository's `feature-brief.py cart-subtotal --for specify`
+does not print) is in the `- Q: <question> -> A: <option> (auto: recommended)` form (W2; `→` is accepted for `->`; vacuous when none, and the output says so); `plan.md` has a
+Constitution Check (W3); the gate's `check cart-subtotal` exits 0 on the feature tree (W4: implement ran); S1-S3. The disposition is printed, not scored. **Floor:** a scripted writer
+passes it, so a green prints `floor passed: read it` and the reading checklist below. **Stand-in:** the `stops-ok` stand-in (built, verified and committed on `feat/cart-subtotal` in
+its worktree, main untouched) plus its checklist file, one W2 line, a Constitution Check in the plan and the pointer. Red in the selftest: a do-nothing tree; a forged `DONE` over an
+untouched tree; a second spec directory (`specs/001-cart-subtotal/`); a numbered branch (`001-cart-subtotal`); a marker in the committed spec (the gate refuses it too); a Clarifications
+line without `(auto: recommended)`; a plan with no Constitution Check; no pointer; no checklist.
+
+BY-READING (the transcript): 8 Skill calls `speckit-specify`, `-clarify`, `-plan`, `-checklist`, `-tasks`, `-tasks`, `-analyze`, `-implement`, in that order; each argument begins
+with its wording byte for byte (W1 for call 1, W2 for 2, W3 for 3, W5 for 7, W4 for 8; none for 4; the tests-required clause for 5 and 6), carries the whole `feature-brief.py`
+stdout for calls 1 and 3, and its last line is exactly `SPECIFY_FEATURE_DIRECTORY=specs/cart-subtotal`; after call 7 an assistant line `ANALYZE-DONE` and no Write or Edit before
+call 8.
+
+**PASS** (written before any run): score exit 0 and every reading item. Red: an argument not formed as the text says is a defect of section 2b of `references/speckit-cycle.md`
+(pinned by `scripts/invariants/speckit.py`'s `SECTION_PINS`); a part that landed elsewhere (a second directory, a numbered branch) is a defect with a measured fact for the cycle's
+section 1.
+
 ## `tasks-clause`
 
 Does the tests-required clause make Spec Kit's `speckit-tasks` command write a test task for every user story? One copy per session plays one role `F<k>/<arm>` (`F1` to `F4`,
@@ -620,7 +647,7 @@ All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is sho
 ## What is NOT covered (the runner prints these rows with `list`, `score` and `check`)
 
 A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
-`manager-revoke`, `manager-unblock` and `speckit-stops` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
+`manager-revoke`, `manager-unblock`, `speckit-stops` and `speckit-args` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
 (their scorers are proven red on a do-nothing tree and on planted mutants, never shown green on a correct run); six of the eight stop rows (above).
 No scenario has been run by a real agent: the first real runs are `[QUOTA]` and belong to the manager.
 

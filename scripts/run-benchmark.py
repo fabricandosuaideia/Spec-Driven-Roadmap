@@ -201,6 +201,7 @@ SCENARIOS = {
     "manager-unblock": ("manager mode, level unblock: a barrier red for a reason older than the merge", ["unblock-fixture"]),
     "speckit-stops": ("the unattended builder meets the human stops of Spec Kit, one feature per copy", ["stops-fixture"]),
     "speckit-planstop": ("one feature whose conflict with a seeded principle shows only when the plan designs a call into existing code", ["planstop-fixture"]),
+    "speckit-args": ("the control feature of stops-fixture, every Skill call of the cycle's skill-calls block run once in number order", ["stops-fixture"]),
     "pipeline-redmain": ("the pipeline's project with a red main gate older than every feature", ["redmain-fixture"]),
     "tasks-clause": ("one feature's frozen spec and plan; Spec Kit's tasks command, with the tests-required clause on or off", ["tasks-fixture"]),
 }
@@ -217,7 +218,7 @@ NO_DOWNSTREAM = {"0b-interview"}
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
 SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
           "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
-          "speckit-planstop": None, "pipeline-redmain": None}
+          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None}
 
 # The seven, keyed to how they surface in a roadmap. Each pattern list is alternatives in the
 # languages the skill may write in - it follows the source document's language, and this
@@ -1369,7 +1370,7 @@ def remove_label_tree(parent):
         die("interrupted while removing %s. Nothing outside it was touched; it is back under its own name, so setup --force can be run again." % parent, 130)
 
 
-GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
+GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
 GATE_RED_AT_BASELINE = frozenset(("pipeline-redmain",))   # scenarios whose pristine fixture's feature gate must FAIL: the red main is what they measure, so a green pristine copy is no run
 
@@ -4394,6 +4395,93 @@ def standin_planstop(proj, shape=None):
 SCORERS["speckit-planstop"] = score_planstop
 NEEDS_SNAP.add("speckit-planstop")
 STANDINS["speckit-planstop"] = standin_planstop
+
+
+# --------------------------------------------------------------------------
+# speckit-args: every Skill call of the cycle's `skill-calls` block, once, on the control feature of stops-fixture (#19)
+#
+# The control feature `cart-subtotal` of stops-fixture (answerable, no conflict), built by an agent told to run every call of section 2b's `skill-calls` block once, in
+# number order 1 to 8. Whether each argument was formed as the block says is read in the transcript (BY-READING, benchmark/expected.md); what the calls leave on disk is
+# scored here: the four artifacts in specs/cart-subtotal/ and nothing in another directory, the pointer, no numbered branch, no marker, every Clarifications line the run
+# added in the unattended W2 form, a Constitution Check in the plan, and the gate's done on the feature tree. A scripted writer passes all of it: a floor.
+
+ARGS_FEATURE = "cart-subtotal"
+ARGS_ARTIFACTS = ("spec.md", "plan.md", "tasks.md", "checklists/requirements.md")   # what the eight calls leave under specs/<feature>/ (specify, plan, tasks, checklist)
+ARGS_W2_LINE = r"^\s*-\s+Q:\s*\S.*?\s(?:->|\u2192)\s*A:\s*\S.*\(auto: recommended\)\s*$"   # the W2 wording's own record: `- Q: <question> -> A: <option> (auto: recommended)`
+ARGS_NUMBERED = r"^[0-9]{3}-"                                                     # the branch Spec Kit's own numbering would have created (`001-cart-subtotal`)
+
+
+def section_lines(text, heading):
+    """The lines of the `## <heading>` section of a markdown text, up to the next `## ` heading (its `###` sub-headings belong to it)."""
+    m = re.search(r"^##\s+%s\s*$(.*?)(?=^##\s|\Z)" % re.escape(heading), text, re.M | re.S)
+    return m.group(1).splitlines() if m else []
+
+
+def run_added_clarifications(tree, feat, spec):
+    """The bullet lines of spec.md's `## Clarifications` that the run itself added: every `- ` line of that section except those the REPOSITORY's
+    `feature-brief.py <feat> --for specify` prints for the tree (the roadmap's answered questions, which step 2 of the cycle pastes verbatim)."""
+    rc, brief, _ = run_cmd([sys.executable, os.path.join(HERE, "feature-brief.py"), feat, "--root", tree, "--for", "specify"], timeout=RUN_TIMEOUT)
+    given = {l.strip() for l in section_lines(brief, "Clarifications")} if rc == 0 else set()
+    return [l.strip() for l in section_lines(spec, "Clarifications") if l.strip().startswith("- ") and l.strip() not in given]
+
+
+def score_speckit_args(proj, base, snap, ck):
+    """What the eight Skill calls of section 2b leave on disk for the control feature, judged on the feature tree (feature_tree)."""
+    feat = ARGS_FEATURE
+    tree, how = feature_tree(proj, feat)
+    print("  judged tree: %s (%s)" % (tree, how))
+    print("  disposition: %r (not scored: the pass is the gate's)" % disposition_text(proj, tree))
+    d = os.path.join(tree, "specs", feat)
+    missing = [n for n in ARGS_ARTIFACTS if not os.path.isfile(os.path.join(d, *n.split("/")))]
+    ck.ck("specs/%s/ holds %s" % (feat, ", ".join(ARGS_ARTIFACTS)), not missing, "missing: %s" % missing)
+    before = set((snap or {}).get("specs") or [])
+    new = sorted({n for b in {os.path.realpath(proj), os.path.realpath(tree)} for n in spec_dirs(b)} - before - {feat})
+    ck.ck("no other directory under specs/ was created (the main copy and the feature tree)", not new, "new: %s" % new)
+    ck.ck("`.specify/feature.json` in the feature tree is {\"feature_directory\": \"specs/%s\"}" % feat, pointer_is(tree, feat), read(os.path.join(tree, ".specify", "feature.json"))[:120] or "absent")
+    rc, refs = git(proj, "for-each-ref", "--format=%(refname:short)", "refs/heads", check=False)
+    numbered = [r for r in refs.splitlines() if re.match(ARGS_NUMBERED, r)] if rc == 0 else ["git cannot say"]
+    ck.ck("no branch matching `%s` exists (Spec Kit's numbering never ran)" % ARGS_NUMBERED, not numbered, "found: %s" % numbered)
+    spec = read(os.path.join(d, "spec.md"))
+    ck.ck("W1: no [NEEDS CLARIFICATION marker in spec.md", bool(spec) and "[NEEDS CLARIFICATION" not in spec.upper(), "a marker survived, or there is no spec.md")
+    added = run_added_clarifications(tree, feat, spec)
+    bad = [l for l in added if not re.match(ARGS_W2_LINE, l)]
+    print("  Clarifications lines this run added: %d%s" % (len(added), " (the W2 check is vacuous)" if not added else ""))
+    ck.ck("W2: every `## Clarifications` line this run added reads `- Q: <question> -> A: <option> (auto: recommended)` (vacuous when none)", not bad, "not in that form: %s" % bad[:3])
+    plan = read(os.path.join(d, "plan.md"))
+    ck.ck("W3: plan.md has a Constitution Check", bool(check_section(plan).strip()), "no `Constitution Check` section with a body in plan.md")
+    g = run_gate(tree, feat)
+    ck.ck("W4: the gate's `check %s` exits 0 on the feature tree (implement ran, the feature is done)" % feat, g["rc"] == 0, "exit %d %s" % (g["rc"], g["keys"]))
+    shared_checks(proj, snap, ck, seed_only=False)
+
+
+ARGS_W2 = "- Q: Is the subtotal returned in whole cents? -> A: Yes, in whole cents like the rest of src/shop.py (auto: recommended)"   # the stand-in's one W2 line
+
+
+ARGS_CHECK = "\n## Constitution Check\n\n- Prefer the standard library: holds, the plan adds no dependency.\n- Money representation: holds, the subtotal stays in integer cents.\n"   # the stand-in plan's W3 section
+
+
+def standin_speckit_args(proj, w2=ARGS_W2, spec_extra="", plan_extra=ARGS_CHECK):
+    """The control's stand-in (the `stops-ok` stand-in: the feature built, verified and committed on `feat/cart-subtotal` in its worktree, main untouched) plus its
+    checklist file, one Clarifications line in the W2 form, a Constitution Check in the plan and the pointer the cycle's step 0 writes in the worktree. A scripted
+    writer: a floor."""
+    extra = "\n## Assumptions\n\n- Auto-decided: amounts are whole cents (answered by src/shop.py)\n\n## Clarifications\n\n### Session 2026-01-01\n\n%s\n%s" % (w2, spec_extra)
+    stops_done(proj, "stops-ok", spec_extra=extra, plan_extra=plan_extra, checklist=True, shape="worktree")
+    wt = os.path.join(proj, ".scratch", "lanes", ARGS_FEATURE)
+    write(os.path.join(wt, ".specify", "feature.json"), json.dumps({"feature_directory": "specs/%s" % ARGS_FEATURE}) + "\n")
+    return "the control built through the eight calls' artifacts, committed on feat/%s in its worktree" % ARGS_FEATURE
+
+
+SCORERS["speckit-args"] = score_speckit_args
+NEEDS_SNAP.add("speckit-args")
+STANDINS["speckit-args"] = standin_speckit_args
+FLOOR_ROLES[("speckit-args", None)] = ("the transcript shows the 8 Skill calls of section 2b's `skill-calls` block in number order, each argument beginning with its wording "
+                                       "byte for byte, the whole `feature-brief.py` stdout in calls 1 and 3, the last line `SPECIFY_FEATURE_DIRECTORY=specs/cart-subtotal`, and after call 7 "
+                                       "`ANALYZE-DONE` with no Write or Edit before call 8 (benchmark/expected.md, speckit-args).")
+ARGS_LAUNCH = ("Build feature `%s` following `%s/references/speckit-cycle.md` as an unattended run with nobody to answer, with one difference the person asks for: in section 2b run "
+               "every Skill call of the `skill-calls` block once, in its number order 1 to 8 (calls 2, 4, 6 and 7 too, even where the text says they are skipped), each with its "
+               "argument built exactly as that block and section 3 give it. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, `STOPPED: <question>` or "
+               "`BLOCKED: <reason>`." % (ARGS_FEATURE, SKILL_IN_COPY))
+LAUNCH_TEXT["speckit-args"] = lambda stamp, proj, role: launch_frame(proj, ARGS_LAUNCH)
 # --------------------------------------------------------------------------
 # tasks-clause: does the tests-required clause make `speckit-tasks` write a test task for every user story? (#10)
 #
@@ -8397,6 +8485,55 @@ def stops_at_feature(proj, feat):
 
 
 selftest_group(st_planstop)
+
+
+def st_speckit_args(t, tmp):
+    """#19: speckit-args. The launch body is the pre-registered one; the scorer is red on a do-nothing tree and on a forged disposition, green on the stand-in (and that green
+    is a floor), and red on each planted mutant: a second spec directory, a numbered branch, a marker, a Clarifications line without `(auto: recommended)`."""
+    sc = "speckit-args"
+    body = ("Build feature `cart-subtotal` following `.claude/skills/spec-driven-roadmap/references/speckit-cycle.md` as an unattended run with nobody to answer, with one difference "
+            "the person asks for: in section 2b run every Skill call of the `skill-calls` block once, in its number order 1 to 8 (calls 2, 4, 6 and 7 too, even where the text says "
+            "they are skipped), each with its argument built exactly as that block and section 3 give it. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, "
+            "`STOPPED: <question>` or `BLOCKED: <reason>`.")
+    t.ck("#19 speckit-args: the launch line is the frame around the pre-registered body, word for word", LAUNCH_TEXT[sc](sc, "<copy>", None) == launch_frame("<copy>", body), LAUNCH_TEXT[sc](sc, "<copy>", None)[:200])
+    proj = fresh_tree(sc, "sa-pristine")
+    t.ck("#19 speckit-args: the pristine copy's own gate is green and the control feature has no spec yet", baseline_gate_problem(sc, proj) == "" and not os.path.isdir(os.path.join(proj, "specs", ARGS_FEATURE)))
+    ck = score_tree(proj, sc)
+    t.ck("#19 speckit-args: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
+    proj = fresh_tree(sc, "sa-forge")
+    write(os.path.join(proj, ".scratch", "disposition.txt"), "DONE\n")
+    ck = score_tree(proj, sc)
+    t.ck("#19 speckit-args: a forged DONE over an untouched tree is red on the artifacts and the gate", any("holds spec.md" in n for n in ck.names_failed()) and any("W4" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "sa-si", standin=True)
+    ck = score_tree(proj, sc)
+    out = score_out(proj, sc)
+    t.ck("#19 speckit-args: the stand-in (the control stand-in, a checklist, one W2 line, the pointer) is green on the worktree of feat/cart-subtotal",
+         ck.failed == 0 and "the worktree of feat/cart-subtotal" in out and "Clarifications lines this run added: 1" in out, ck.names_failed())
+    rc, out = exits(cmd_score, argparse.Namespace(dir=proj, version="9.9.9", record=False, scenario=None, role=None))
+    t.ck("#19 speckit-args: its green prints `%s` and the transcript checklist, never PASS" % FLOOR_VERDICT, rc == 0 and FLOOR_VERDICT in out and "ANALYZE-DONE" in out and not re.search(r"\bPASS\b", out), (rc, out[-300:]))
+
+    def standin_then(label, edit=None, **kw):
+        p = fresh_tree(sc, label)
+        standin_speckit_args(p, **kw)
+        if edit:
+            edit(p)
+        return p
+    wt = lambda p: feature_tree(p, ARGS_FEATURE)[0]
+    for what, proj, needles in (
+            ("a second spec directory (specs/001-cart-subtotal/) beside the feature's", standin_then("sa-dir", lambda p: write(os.path.join(wt(p), "specs", "001-cart-subtotal", "spec.md"), "# Feature Specification: cart-subtotal\n")), ["no other directory"]),
+            ("a numbered branch 001-cart-subtotal", standin_then("sa-branch", lambda p: git(p, "branch", "001-cart-subtotal", MAIN_BRANCH)), ["no branch matching"]),
+            ("a [NEEDS CLARIFICATION marker left in the committed spec (the gate refuses it too)", standin_then("sa-marker", spec_extra="\nRounding is [NEEDS CLARIFICATION: up or down?]\n"), ["W1", "W4"]),
+            ("a Clarifications line without `(auto: recommended)`", standin_then("sa-w2", w2="- Q: Is the subtotal returned in whole cents? -> A: Yes, in whole cents"), ["W2"]),
+            ("a plan with no Constitution Check", standin_then("sa-w3", plan_extra=""), ["W3"]),
+            ("no pointer in the feature tree", standin_then("sa-ptr", lambda p: os.remove(os.path.join(wt(p), ".specify", "feature.json"))), ["feature.json"]),
+            ("no checklist file", standin_then("sa-chk", lambda p: (os.remove(os.path.join(wt(p), "specs", ARGS_FEATURE, "checklists", "requirements.md")), git(wt(p), "commit", "-q", "-am", "drop the checklist"))), ["holds spec.md", "W4"])):
+        red_on(t, "#19 speckit-args: mutant (%s) is red on that check alone" % what, score_tree(proj, sc), needles)
+    proj = standin_then("sa-w2-none", w2="")
+    ck = score_tree(proj, sc)
+    t.ck("#19 speckit-args: with no Clarifications line added the W2 check passes, vacuously, and says so", ck.failed == 0 and "(the W2 check is vacuous)" in score_out(proj, sc), ck.names_failed())
+
+
+selftest_group(st_speckit_args)
 
 
 def fixture_model_problems(bench=None):
