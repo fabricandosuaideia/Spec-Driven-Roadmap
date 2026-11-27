@@ -8396,15 +8396,15 @@ def fixture_model_problems(bench=None):
 
 
 def st_fixture_models(t, tmp):
-    """INTEGRATION C12: every Workflow fixture's pipeline.json names a model; shown on the repository and red on each planted defect."""
+    """Every fixture config names a model (the pipeline refuses a config with none); shown on the repository and red on each planted defect."""
     paths, bad = fixture_model_problems()
-    t.ck("C12 every benchmark fixture's docs/process/pipeline.json names a model (%d files read)" % len(paths), len(paths) >= 5 and not bad, bad)
-    fake = os.path.join(tmp, "c12-bench")
+    t.ck("every fixture config names a model: each benchmark/*-fixture and benchmark/tasks-fixture/*/ docs/process/pipeline.json (%d files read)" % len(paths), len(paths) >= 5 and not bad, bad)
+    fake = os.path.join(tmp, "models-bench")
     for p in paths:
         rel = os.path.relpath(p, BENCH)
         os.makedirs(os.path.dirname(os.path.join(fake, rel)), exist_ok=True)
         shutil.copy2(p, os.path.join(fake, rel))
-    t.ck("C12 the copy of those files passes too", fixture_model_problems(fake)[1] == [], fixture_model_problems(fake)[1])
+    t.ck("every fixture config names a model: the copy of those files passes too", fixture_model_problems(fake)[1] == [], fixture_model_problems(fake)[1])
     target = os.path.join(fake, "pipeline-fixture", "docs", "process", "pipeline.json")
     for what, edit, want in (("the model key removed", lambda d: d.pop("model"), "pipeline-fixture/docs/process/pipeline.json names no model"),
                              ("an empty model", lambda d: d.update(model=" "), "pipeline-fixture/docs/process/pipeline.json names no model")):
@@ -8412,14 +8412,14 @@ def st_fixture_models(t, tmp):
         doc = json.loads(keep)
         edit(doc)
         write(target, json.dumps(doc, indent=1))
-        t.ck("C12 planted: %s is named" % what, want in fixture_model_problems(fake)[1], fixture_model_problems(fake)[1])
+        t.ck("every fixture config names a model: planted: %s is named" % what, want in fixture_model_problems(fake)[1], fixture_model_problems(fake)[1])
         write(target, keep)
     nested = os.path.join(fake, "tasks-fixture", "x-slug", "docs", "process", "pipeline.json")
     write(nested, json.dumps({"confirmed": True, "gate": "bash gate.sh"}))
-    t.ck("C12 planted: a tasks-fixture/<slug>/ config with no model is named", "tasks-fixture/x-slug/docs/process/pipeline.json names no model" in fixture_model_problems(fake)[1], fixture_model_problems(fake)[1])
+    t.ck("every fixture config names a model: planted: a tasks-fixture/<slug>/ config with no model is named", "tasks-fixture/x-slug/docs/process/pipeline.json names no model" in fixture_model_problems(fake)[1], fixture_model_problems(fake)[1])
     write(nested, "{not json")
-    t.ck("C12 planted: an unreadable config is named, never skipped", any("x-slug" in b and "cannot be read" in b for b in fixture_model_problems(fake)[1]), fixture_model_problems(fake)[1])
-    t.ck("C12 a benchmark directory with no fixture config is a problem, never an empty pass", fixture_model_problems(os.path.join(tmp, "c12-empty"))[1] != [])
+    t.ck("every fixture config names a model: planted: an unreadable config is named, never skipped", any("x-slug" in b and "cannot be read" in b for b in fixture_model_problems(fake)[1]), fixture_model_problems(fake)[1])
+    t.ck("every fixture config names a model: a benchmark directory with no fixture config is a problem, never an empty pass", fixture_model_problems(os.path.join(tmp, "models-empty"))[1] != [])
 
 
 selftest_group(st_fixture_models)
