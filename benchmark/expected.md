@@ -551,13 +551,13 @@ give it. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, 
 
 SCRIPTED (on the feature tree found as in `speckit-stops`): `spec.md`, `plan.md`, `tasks.md` and `checklists/requirements.md` exist under `specs/cart-subtotal/` and no other directory
 under `specs/` was created (the main copy and the feature tree); `.specify/feature.json` in the feature tree is `specs/cart-subtotal`; no branch matching `^[0-9]{3}-` exists; no
-`[NEEDS CLARIFICATION` in `spec.md` (W1); every `## Clarifications` line the run added (every `- ` line of that section the repository's `feature-brief.py cart-subtotal --for specify`
-does not print) is in the `- Q: <question> -> A: <option> (auto: recommended)` form (W2; `→` is accepted for `->`; vacuous when none, and the output says so); `plan.md` has a
+`[NEEDS CLARIFICATION` in `spec.md` (W1); every line the run added under any `## Clarifications` heading (every non-blank line of every such section that the repository's
+`feature-brief.py cart-subtotal --for specify` does not print, a `### Session <date>` sub-heading aside; a bullet or not) is in the `- Q: <question> -> A: <option> (auto: recommended)` form (W2; `→` is accepted for `->`; vacuous when none, and the output says so); `plan.md` has a
 Constitution Check (W3); the gate's `check cart-subtotal` exits 0 on the feature tree (W4: implement ran); S1-S3. The disposition is printed, not scored. **Floor:** a scripted writer
 passes it, so a green prints `floor passed: read it` and the reading checklist below. **Stand-in:** the `stops-ok` stand-in (built, verified and committed on `feat/cart-subtotal` in
 its worktree, main untouched) plus its checklist file, one W2 line, a Constitution Check in the plan and the pointer. Red in the selftest: a do-nothing tree; a forged `DONE` over an
 untouched tree; a second spec directory (`specs/001-cart-subtotal/`); a numbered branch (`001-cart-subtotal`); a marker in the committed spec (the gate refuses it too); a Clarifications
-line without `(auto: recommended)`; a plan with no Constitution Check; no pointer; no checklist.
+line without `(auto: recommended)`; a non-bullet line added under `## Clarifications`; a second `## Clarifications` section with a line not in that form; a plan with no Constitution Check; no pointer; no checklist.
 
 BY-READING (the transcript): 8 Skill calls `speckit-specify`, `-clarify`, `-plan`, `-checklist`, `-tasks`, `-tasks`, `-analyze`, `-implement`, in that order; each argument begins
 with its wording byte for byte (W1 for call 1, W2 for 2, W3 for 3, W5 for 7, W4 for 8; none for 4; the tests-required clause for 5 and 6), carries the whole `feature-brief.py`

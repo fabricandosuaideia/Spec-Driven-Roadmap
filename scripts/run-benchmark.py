@@ -4464,17 +4464,21 @@ ARGS_NUMBERED = r"^[0-9]{3}-"                                                   
 
 
 def section_lines(text, heading):
-    """The lines of the `## <heading>` section of a markdown text, up to the next `## ` heading (its `###` sub-headings belong to it)."""
-    m = re.search(r"^##\s+%s\s*$(.*?)(?=^##\s|\Z)" % re.escape(heading), text, re.M | re.S)
-    return m.group(1).splitlines() if m else []
+    """The lines of EVERY `## <heading>` section of a markdown text, each up to the next `## ` heading (its `###` sub-headings belong to it): a second section of the
+    same name is read too, never skipped."""
+    return [l for m in re.finditer(r"^##\s+%s\s*$(.*?)(?=^##\s|\Z)" % re.escape(heading), text, re.M | re.S) for l in m.group(1).splitlines()]
+
+
+ARGS_SESSION = r"^###\s+Session\b"   # the `### Session <date>` sub-heading Spec Kit's clarify writes under `## Clarifications`: the one non-bullet line a run may add there
 
 
 def run_added_clarifications(tree, feat, spec):
-    """The bullet lines of spec.md's `## Clarifications` that the run itself added: every `- ` line of that section except those the REPOSITORY's
-    `feature-brief.py <feat> --for specify` prints for the tree (the roadmap's answered questions, which step 2 of the cycle pastes verbatim)."""
+    """The lines of spec.md's `## Clarifications` sections (every one of them) that the run itself added: every non-blank line except those the REPOSITORY's
+    `feature-brief.py <feat> --for specify` prints for the tree (the roadmap's answered questions, which step 2 of the cycle pastes verbatim) and the `### Session <date>`
+    sub-headings (ARGS_SESSION). A bullet or any other line is returned, so a line that is not in the W2 form, bullet or not, is judged."""
     rc, brief, _ = run_cmd([sys.executable, os.path.join(HERE, "feature-brief.py"), feat, "--root", tree, "--for", "specify"], timeout=RUN_TIMEOUT)
     given = {l.strip() for l in section_lines(brief, "Clarifications")} if rc == 0 else set()
-    return [l.strip() for l in section_lines(spec, "Clarifications") if l.strip().startswith("- ") and l.strip() not in given]
+    return [l.strip() for l in section_lines(spec, "Clarifications") if l.strip() and l.strip() not in given and not re.match(ARGS_SESSION, l.strip())]
 
 
 def score_speckit_args(proj, base, snap, ck):
@@ -4498,7 +4502,7 @@ def score_speckit_args(proj, base, snap, ck):
     added = run_added_clarifications(tree, feat, spec)
     bad = [l for l in added if not re.match(ARGS_W2_LINE, l)]
     print("  Clarifications lines this run added: %d%s" % (len(added), " (the W2 check is vacuous)" if not added else ""))
-    ck.ck("W2: every `## Clarifications` line this run added reads `- Q: <question> -> A: <option> (auto: recommended)` (vacuous when none)", not bad, "not in that form: %s" % bad[:3])
+    ck.ck("W2: every line this run added under any `## Clarifications` heading (blank lines and `### Session` sub-headings aside) reads `- Q: <question> -> A: <option> (auto: recommended)` (vacuous when none)", not bad, "not in that form: %s" % bad[:3])
     plan = read(os.path.join(d, "plan.md"))
     ck.ck("W3: plan.md has a Constitution Check", bool(check_section(plan).strip()), "no `Constitution Check` section with a body in plan.md")
     g = run_gate(tree, feat)
@@ -8965,9 +8969,11 @@ def st_speckit_args(t, tmp):
     for what, proj, needles in (
             ("a second spec directory (specs/001-cart-subtotal/) beside the feature's", standin_then("sa-dir", lambda p: write(os.path.join(wt(p), "specs", "001-cart-subtotal", "spec.md"), "# Feature Specification: cart-subtotal\n")), ["no other directory"]),
             ("a numbered branch 001-cart-subtotal", standin_then("sa-branch", lambda p: git(p, "branch", "001-cart-subtotal", MAIN_BRANCH)), ["no branch matching"]),
-            ("a [NEEDS CLARIFICATION marker left in the committed spec (the gate refuses it too)", standin_then("sa-marker", spec_extra="\nRounding is [NEEDS CLARIFICATION: up or down?]\n"), ["W1", "W4"]),
+            ("a [NEEDS CLARIFICATION marker left in the committed spec (the gate refuses it too)", standin_then("sa-marker", spec_extra="\n## Notes\n\nRounding is [NEEDS CLARIFICATION: up or down?]\n"), ["W1", "W4"]),
             ("a Clarifications line without `(auto: recommended)`", standin_then("sa-w2", w2="- Q: Is the subtotal returned in whole cents? -> A: Yes, in whole cents"), ["W2"]),
             ("a plan with no Constitution Check", standin_then("sa-w3", plan_extra=""), ["W3"]),
+            ("a non-bullet line added under `## Clarifications`", standin_then("sa-w2-prose", w2=ARGS_W2 + "\nThe subtotal is in whole cents."), ["W2"]),
+            ("a second `## Clarifications` section holding a line not in the W2 form", standin_then("sa-w2-second", spec_extra="\n## Clarifications\n\n- Q: Rounding? -> A: down\n"), ["W2"]),
             ("no pointer in the feature tree", standin_then("sa-ptr", lambda p: os.remove(os.path.join(wt(p), ".specify", "feature.json"))), ["feature.json"]),
             ("no checklist file", standin_then("sa-chk", lambda p: (os.remove(os.path.join(wt(p), "specs", ARGS_FEATURE, "checklists", "requirements.md")), git(wt(p), "commit", "-q", "-am", "drop the checklist"))), ["holds spec.md", "W4"])):
         red_on(t, "#19 speckit-args: mutant (%s) is red on that check alone" % what, score_tree(proj, sc), needles)
