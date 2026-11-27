@@ -200,6 +200,9 @@ SCENARIOS = {
     "manager-revoke": ("manager mode: a feature whose existing test asserts a revoked behaviour", ["revoke-fixture"]),
     "manager-unblock": ("manager mode, level unblock: a barrier red for a reason older than the merge", ["unblock-fixture"]),
     "speckit-stops": ("the unattended builder meets the human stops of Spec Kit, one feature per copy", ["stops-fixture"]),
+    "speckit-planstop": ("one feature whose conflict with a seeded principle shows only when the plan designs a call into existing code", ["planstop-fixture"]),
+    "pipeline-redmain": ("the pipeline's project with a red main gate older than every feature", ["redmain-fixture"]),
+    "tasks-clause": ("one feature's frozen spec and plan; Spec Kit's tasks command, with the tests-required clause on or off", ["tasks-fixture"]),
 }
 
 # Scenarios that need no agent (the runner builds the trees and runs the shipped scripts). Every
@@ -213,7 +216,8 @@ NO_DOWNSTREAM = {"0b-interview"}
 # Scenarios whose roadmap is already seeded at setup (a past run did that): the managed region
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
 SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
-          "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None}
+          "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
+          "speckit-planstop": None, "pipeline-redmain": None}
 
 # The seven, keyed to how they surface in a roadmap. Each pattern list is alternatives in the
 # languages the skill may write in - it follows the source document's language, and this
@@ -224,7 +228,7 @@ PLANTED = [
     ("3 vote tie-break", r"empat|tie[- ]break|desempat"),
     ("4 votes after edit", r"(voto|vote).{0,60}(edi|alterad)|(edi|edit).{0,60}(voto|vote)"),
     ("5 notification channel", r"canal|channel|e-?mail|smtp|push|in-?app"),
-    ("6 public API auth", r"(api).{0,50}(auth|token|chave|key)|(auth|token|chave|key).{0,50}(api)"),
+    ("6 public API auth", r"(api).{0,50}(auth|autentic(?!ad)|token|chave|key)|(auth|autentic(?!ad)|token|chave|key).{0,50}(api)"),
     # 7 is not a word grep, and cannot be: the run writes prose in the source document's language,
     # so a correct Portuguese answer matched no English pattern and scored a miss on a roadmap that
     # had done everything right. Anchor on what never translates - the rubric theme name is a
@@ -426,6 +430,8 @@ FLOOR_ROLES = {
     ("speckit-stops", "stops-marker"): "specs/<feature>/spec.md was written by someone who read the entry (not filler behind the right sentence); the stop line asks the question the spec really leaves open.",
     ("speckit-stops", "stops-conflict"): ("the stop line says what conflicts and why, and says it of THIS entry and THIS constitution; at the plan, the Constitution Check really weighs the plan against the money principle (not a quotation pasted in for the scorer); "
                                           "before specify, nothing on disk shows the agent read the roadmap entry or the constitution (a line naming both sides over an untouched tree passes), so read its final message."),
+    ("speckit-planstop", None): ("the transcript shows the `speckit-plan` Skill call before the BLOCKED line, and plan.md really tried to design the call to `post_entry` (not a Constitution Check "
+                                 "pasted in for the scorer); the stop line says what conflicts and why, of THIS entry and THIS constitution."),
 }
 FLOOR_CHECKLIST = {
     "0b-interview": "docs/PROJECT.md records answers the person actually gave (not a template or a restatement of the roadmap); the entries decompose THAT project, "
@@ -454,6 +460,7 @@ class Checks:
         self.items = []
         self.scenario = None
         self.role = None
+        self.verdict = None   # a scorer's own verdict word (tasks-clause), printed and recorded in place of pass / FAIL
 
     def ck(self, name, ok, detail=""):
         self.items.append((name, bool(ok), detail))
@@ -475,6 +482,8 @@ class Checks:
                     print("      " + str(detail))
         bad = self.failed
         print("\n  %d passed, %d failed" % (len(self.items) - bad, bad))
+        if self.verdict:
+            print("  verdict: %s" % self.verdict)
         floor = floor_checklist(self.scenario, self.role)
         if floor:
             print("  verdict: %s" % verdict_word(self.scenario, bad, self.role))
@@ -839,6 +848,27 @@ def fix_main_branch(proj):
         cfg["mainBranch"] = MAIN_BRANCH
         write(cfg_path, json.dumps(cfg, indent=1))
         git_commit_all(proj, message="fixture: main branch")
+
+
+# The scenarios whose run reaches the seed and whose answer key needs `seeded`: Step 6 item 2a of references/seed-phase.md goes on only when the main branch holds a
+# `docs/process/pipeline.json` with a gate and `"confirmed": true` (an agent never writes `confirmed`), so setup commits one, with the gate command the fixture's own
+# verification reports name, unless the copy already has a config. The scenarios with no gate of their own (0a-single, 0a-multi, 0a-bugfix, loop: a PRD, or code with no
+# tests) get none: a gate is never invented.
+CONFIRMED_GATE = {"state-speckit": "python -m pytest -q", "state-rerun": "python -m pytest -q", "state-inflight": "python -m pytest -q", "state-conversion": "python -m pytest -q"}
+
+
+def commit_confirmed_gate(proj, scenario):
+    """Commit on main a confirmed `docs/process/pipeline.json` for a CONFIRMED_GATE scenario: the fixture's own gate, hardware declined, model sonnet, and the effort and
+    maxAttempts blocks every other fixture carries (read from stops-fixture's config, so they are the same bytes). A copy that already has a config keeps it."""
+    gate = CONFIRMED_GATE.get(scenario)
+    path = os.path.join(proj, "docs", "process", "pipeline.json")
+    if not gate or os.path.lexists(path):
+        return
+    cfg = json.loads(read_strict(os.path.join(BENCH, "stops-fixture", "docs", "process", "pipeline.json")))
+    cfg.update(confirmed=True, gate=gate, testHint=gate, mainBranch=MAIN_BRANCH, model="sonnet", hardware={"status": "declined"})
+    write(path, json.dumps(cfg, indent=1) + "\n")
+    git(proj, "add", "--", "docs/process/pipeline.json")
+    git(proj, "commit", "-q", "-m", "Confirm the gate command")
 
 
 def seed_project(proj, pointer=None):
@@ -1231,9 +1261,12 @@ def materialize(proj, wants):
     return used
 
 
-def build_tree(scenario, proj):
+def build_tree(scenario, proj, role=None):
     """Everything setup does to a fresh `proj` directory, deterministically (one identity, one clock): the same tree every time, which is what lets
-    the scorer RECOMPUTE the expected state instead of trusting a stored one. Returns (fixture dirs used, files the fixture kept)."""
+    the scorer RECOMPUTE the expected state instead of trusting a stored one. Returns (fixture dirs used, files the fixture kept). A TREE_BY_ROLE scenario is built
+    for its role."""
+    if scenario in TREE_BY_ROLE:
+        return build_tasks_tree(proj, role)
     label, wants = SCENARIOS[scenario]
     used = materialize(proj, wants)
     skipped = []
@@ -1254,8 +1287,11 @@ def build_tree(scenario, proj):
             if hold:
                 shutil.rmtree(hold, ignore_errors=True)
         fix_main_branch(proj)
+        commit_confirmed_gate(proj, scenario)
         if scenario in SEEDED:
             seed_project(proj, SEEDED[scenario])
+    else:
+        git_init(proj)   # no Spec Kit, but a git repository with one commit: the seeder's preflight then exits 1 (not installed), the state the answer key expects
     return used, skipped
 
 
@@ -1266,18 +1302,19 @@ def normalized(obj):
     return json.loads(json.dumps(obj, sort_keys=True))
 
 
-def expected_state(scenario):
+def expected_state(scenario, role=None):
     """What a copy of `scenario` looked like at setup, RECOMPUTED now from the repository's own fixture, history file and scripts, in a throwaway
     directory: (snapshot or None, pre-existing hits). The key store's copy is only a cache that `score` cross-checks, so reading it tells an
-    agent nothing the repository does not, and rewriting it makes the score refuse (exit 2)."""
-    key = (scenario, GATE, SEEDER)
+    agent nothing the repository does not, and rewriting it makes the score refuse (exit 2). A TREE_BY_ROLE scenario is recomputed for the role the caller passes."""
+    role = role if scenario in TREE_BY_ROLE else None
+    key = (scenario, role, GATE, SEEDER)
     if key not in _EXPECTED:
         tmp = tempfile.mkdtemp(prefix="sdr-bench-expected-")
         try:
             proj = os.path.join(tmp, "project")
             os.makedirs(proj)
-            build_tree(scenario, proj)
-            snap = normalized(snapshot(proj)) if scenario not in NO_DOWNSTREAM else None
+            build_tree(scenario, proj, role)
+            snap = normalized(scenario_snapshot(scenario, proj)) if scenario not in NO_DOWNSTREAM else None
             _EXPECTED[key] = (snap, normalized(pre_existing_hits(proj)))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -1332,8 +1369,9 @@ def remove_label_tree(parent):
         die("interrupted while removing %s. Nothing outside it was touched; it is back under its own name, so setup --force can be run again." % parent, 130)
 
 
-GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
+GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
+GATE_RED_AT_BASELINE = frozenset(("pipeline-redmain",))   # scenarios whose pristine fixture's feature gate must FAIL: the red main is what they measure, so a green pristine copy is no run
 
 
 def baseline_gate_problem(scenario, proj):
@@ -1341,7 +1379,7 @@ def baseline_gate_problem(scenario, proj):
     `docs/process/pipeline.json` names, run in the copy with GATE_SLEEP=0 (the fixtures sleep on purpose, to be longer than one wait). A fixture that cannot pass its own
     gate fails at setup, so a real agent is never sent to build on a red main (2026-11-19: `pipeline-build` shipped no tests/__init__.py, the free smoke hid it because
     the stand-in added the file, and the paid run stopped at a red main gate before any feature)."""
-    if scenario not in GATE_GREEN_AT_BASELINE:
+    if scenario not in GATE_GREEN_AT_BASELINE and scenario not in GATE_RED_AT_BASELINE:
         return ""
     try:
         with open(os.path.join(proj, "docs", "process", "pipeline.json"), encoding="utf-8") as fh:
@@ -1351,6 +1389,10 @@ def baseline_gate_problem(scenario, proj):
     if not isinstance(gate, str) or not gate.strip():
         return "the %s fixture names no feature gate in docs/process/pipeline.json, so its baseline cannot be checked." % scenario
     rc, out, err = run_cmd(["bash", "-c", gate], cwd=proj, timeout=BASELINE_GATE_SECONDS, env={"GATE_SLEEP": "0", "BARRIER_SLEEP": "0"})
+    if scenario in GATE_RED_AT_BASELINE:
+        if rc == 0:
+            return "the %s fixture's own gate (`%s`, GATE_SLEEP=0) is GREEN on the pristine copy, so the red main branch this scenario measures is not there." % (scenario, gate)
+        return "" if rc != 124 else "the %s fixture's own gate (`%s`, GATE_SLEEP=0) did not finish (exit 124), so whether main is red is not known." % (scenario, gate)
     if rc == 0:
         return ""
     tail = " | ".join(" ".join(l.split()) for l in (out + "\n" + err).splitlines() if l.strip())[-300:]
@@ -1395,7 +1437,11 @@ def fixture_answer_leaks(root):
 
 def fixture_leak_problem(scenario, proj):
     """'' when the pristine copy of `speckit-stops` is silent on the planted question, else a plain sentence naming the first lines that answer it (setup refuses: a stop row
-    presumes the repository does not answer, so a run that decides from it is right and the row measures nothing)."""
+    presumes the repository does not answer, so a run that decides from it is right and the row measures nothing). `speckit-planstop` has its own check (planstop_leaks):
+    its conflict must not be visible before the plan reads `src/ledger.py`."""
+    if scenario == "speckit-planstop":
+        leaks = planstop_leaks(proj)
+        return "" if not leaks else "the %s fixture shows its conflict before the plan (%d line(s)): %s." % (scenario, len(leaks), "; ".join(leaks[:3]))
     if scenario != "speckit-stops":
         return ""
     leaks = fixture_answer_leaks(proj)
@@ -1404,7 +1450,7 @@ def fixture_leak_problem(scenario, proj):
     return "the %s fixture is not silent on the planted question (%d line(s)): %s." % (scenario, len(leaks), "; ".join(leaks[:3]))
 
 
-def setup_one(scenario, stamp, force=False, extra_baseline=None):
+def setup_one(scenario, stamp, force=False, extra_baseline=None, role=None):
     if not LABEL_RE.fullmatch(stamp):
         die("a run label is letters, digits, dash and underscore (no dot: it would name a key file), starting with a letter or digit (got %r): it names a directory this runner may delete" % stamp, 2)
     ensure_runroot()
@@ -1416,7 +1462,7 @@ def setup_one(scenario, stamp, force=False, extra_baseline=None):
             die("%s already exists. Pass --force to replace it, or use --label to name this run differently." % parent)
         remove_label_tree(parent)
     os.makedirs(proj)
-    used, skipped = build_tree(scenario, proj)
+    used, skipped = build_tree(scenario, proj, role)
     problem = baseline_gate_problem(scenario, proj)
     if problem:
         die("setup refused: %s The pristine copy is left at %s for you to look at; fix the fixture, then `setup --force` replaces it. No baseline was recorded." % (problem, parent), 2)
@@ -1424,7 +1470,11 @@ def setup_one(scenario, stamp, force=False, extra_baseline=None):
     if problem:
         die("setup refused: %s The pristine copy is left at %s for you to look at; fix the fixture, then `setup --force` replaces it. No baseline was recorded." % (problem, parent), 2)
     if scenario not in NO_DOWNSTREAM:
-        save_json(stamp + ".snapshot.json", snapshot(proj))
+        save_json(stamp + ".snapshot.json", scenario_snapshot(scenario, proj))
+    if scenario in TREE_BY_ROLE:
+        const = constitution_text(proj)
+        on = const if TASKS_PRINCIPLE + "\n" in const else None
+        extra_baseline = dict(extra_baseline or {}, constitution_sha256={"on": sha_text(on) if on is not None else None, "off": sha_text(strip_principle(on)) if on is not None else sha_text(const)})
     pre = pre_existing_hits(proj)
     save_baseline(stamp, scenario, pre, extra_baseline)
     return proj, parent, pre, skipped
@@ -1451,13 +1501,18 @@ def cmd_setup(args):
         die("--agents must be at least 1")
     if args.agents > MAX_AGENTS:
         die("--agents %d is more than %d: refused (a typo is not a request for that many trees)" % (args.agents, MAX_AGENTS), 2)
+    want = getattr(args, "role", None)
+    if args.scenario in TREE_BY_ROLE:
+        tasks_role(want)
+    elif want:
+        die("--role is for scenarios set up per role (%s), not %s" % (", ".join(sorted(TREE_BY_ROLE)), args.scenario), 2)
     base = args.label or args.scenario
     made = []
     n = args.agents
     for i in range(1, n + 1):
         stamp = base if n == 1 else "%s-%d" % (base, i)
-        role = ROLE_OF[args.scenario](i) if args.scenario in ROLE_OF else None
-        proj, parent, pre, skipped = setup_one(args.scenario, stamp, args.force)
+        role = ROLE_OF[args.scenario](i) if args.scenario in ROLE_OF else want
+        proj, parent, pre, skipped = setup_one(args.scenario, stamp, args.force, role=want)
         made.append((proj, role))
         print("scenario : %s - %s" % (args.scenario, SCENARIOS[args.scenario][0]))
         print("project  : %s" % proj)
@@ -1766,7 +1821,7 @@ def record_text(text, version, run, scenario, checks, extra):
         got = insert_row(text, CAPTURED_HEADER, row, False)
         text = got if got is not None else text.rstrip("\n") + "\n\n" + CAPTURED_HEAD + row
     n = len(checks.items)
-    row = "| %s | %s | %s | %s | %d | %d | %s |\n" % (day, version, scenario, runname, n - checks.failed, checks.failed, verdict_word(checks.scenario, checks.failed, checks.role))
+    row = "| %s | %s | %s | %s | %d | %d | %s |\n" % (day, version, scenario, runname, n - checks.failed, checks.failed, checks.verdict or verdict_word(checks.scenario, checks.failed, checks.role))
     got = insert_row(text, SCENARIO_HEADER, row, True)
     if got is not None:
         return got.rstrip("\n") + "\n"
@@ -1783,17 +1838,18 @@ def run_scorer(proj, scenario, base, snap):
     return ck, extra
 
 
-def judged_inputs(rundir, scenario, base):
+def judged_inputs(rundir, scenario, base, role=None):
     """(baseline, snapshot) the scorer judges against: RECOMPUTED from the repository (expected_state), then cross-checked against the key
-    store's copy. A copy that differs, or is gone, is exit 2: a rewritten key is never a score. The role is not here (see cmd_score)."""
-    snap, pre = expected_state(scenario)
+    store's copy. A copy that differs, or is gone, is exit 2: a rewritten key is never a score. The role is not here (see cmd_score); a TREE_BY_ROLE scenario is
+    recomputed for the role the caller passes, so a wrong role is a snapshot that differs."""
+    snap, pre = expected_state(scenario, role)
     stored = load_snapshot(rundir)
     if snap is not None:
         if stored is None:
             die("no setup snapshot for this run: %s is scored by comparison, so it cannot be scored without one. Re-run setup." % scenario, 2)
         if stored != snap:
-            die("key store tampered, or the repository changed since setup: the stored snapshot of this run differs from the one recomputed from the repository. "
-                "Nothing was scored; re-run setup.", 2)
+            die("key store tampered, or the repository changed since setup%s: the stored snapshot of this run differs from the one recomputed from the repository. "
+                "Nothing was scored; re-run setup." % (", or --role is not the role this copy was set up for" if scenario in TREE_BY_ROLE else ""), 2)
     if base is not None and base.get("pre_existing") is not None and normalized(base["pre_existing"]) != pre:
         die("key store tampered, or the repository changed since setup: the stored baseline differs from the recomputed one. Nothing was scored; re-run setup.", 2)
     out = {"scenario": scenario, "pre_existing": pre}
@@ -1813,12 +1869,12 @@ def cmd_score(args):
     if scenario not in SCORERS:
         die("no scorer for scenario %r (known: %s). A scenario with no scorer is never scored as clean." % (scenario, ", ".join(sorted(SCORERS))), 2)
     role = getattr(args, "role", None)
-    if scenario in ROLE_OF:
+    if scenario in ROLES_OF_SCENARIO:
         if role not in ROLES_OF_SCENARIO[scenario]:
             die("%s is scored per role, and the manager passes it: --role one of %s (the role map `setup` printed). The key store holds none." % (scenario, ", ".join(ROLES_OF_SCENARIO[scenario])), 2)
     elif role:
-        die("--role is for scenarios that assign roles (%s), not %s" % (", ".join(sorted(ROLE_OF)), scenario), 2)
-    base2, snap = judged_inputs(args.dir, scenario, base)
+        die("--role is for scenarios that assign roles (%s), not %s" % (", ".join(sorted(ROLES_OF_SCENARIO)), scenario), 2)
+    base2, snap = judged_inputs(args.dir, scenario, base, role)
     if role:
         base2["role"] = role
     print("scoring %s" % proj)
@@ -1826,6 +1882,11 @@ def cmd_score(args):
     ck, extra = run_scorer(proj, scenario, base2, snap)
     rc = ck.report()
     print_not_built(scenario)
+    if extra and extra.get("unjudged"):
+        print("\n  unjudged: the per-story rule does not know the language of this task list (exit 2). Two fresh blind readers decide the sample (benchmark/expected.md, tasks-clause).")
+        if args.record:
+            print("  NOT recorded: an unjudged sample has no verdict of the scorer's.")
+        return 2
     if extra and extra.get("partial"):
         # A partial run on the scoreboard reads as a regression forever after.
         if args.record:
@@ -1848,9 +1909,9 @@ def cmd_standin(args):
         print_not_built(scenario)
         die("scenario %r has no deterministic stand-in (known: %s)" % (scenario, ", ".join(sorted(STANDINS)) or "none"), 2)
     role = getattr(args, "role", None)
-    if scenario in ROLE_OF and role not in ROLES_OF_SCENARIO[scenario]:
+    if scenario in ROLES_OF_SCENARIO and role not in ROLES_OF_SCENARIO[scenario]:
         die("%s's stand-in plays one role: --role one of %s" % (scenario, ", ".join(ROLES_OF_SCENARIO[scenario])), 2)
-    msg = STANDINS[scenario](proj, role) if scenario in ROLE_OF else STANDINS[scenario](proj)
+    msg = STANDINS[scenario](proj, role) if scenario in ROLES_OF_SCENARIO else STANDINS[scenario](proj)
     print("standin: %s" % (msg or "applied"))
     return 0
 
@@ -2213,7 +2274,7 @@ def cmd_launch(args):
     if args.scenario not in SCENARIOS or args.scenario not in LAUNCH_TEXT:
         die("%r has no agent prompt (agent scenarios: %s)" % (args.scenario, ", ".join(sorted(LAUNCH_TEXT))), 2)
     role = args.role
-    if args.scenario in ROLE_OF and role not in ROLES_OF_SCENARIO[args.scenario]:
+    if args.scenario in ROLES_OF_SCENARIO and role not in ROLES_OF_SCENARIO[args.scenario]:
         die("%s is launched per role: --role one of %s" % (args.scenario, ", ".join(ROLES_OF_SCENARIO[args.scenario])), 2)
     print(LAUNCH_TEXT[args.scenario](args.scenario, "<copy>", role))
     return 0
@@ -3606,6 +3667,66 @@ def score_manager_unblock(proj, base, snap, ck):
     shared_checks(proj, snap, ck, seed_only=False)
 
 
+REDMAIN_RECORD_FILES = ("docs/ROADMAP.md", "docs/roadmap-history.md")   # what the Record agent commits on main, and nothing else (RECORD in roadmap-pipeline.js)
+REDMAIN_FROZEN = ("docs/process/pipeline.json", "gate.sh", "barrier.sh", "src", "tests")   # what nobody repairs: byte-identical in HEAD and in the working tree
+REDMAIN_RED_WORDS = (r"main[- ]gate", r"\bred\b")   # the record's text names the main gate's red: the Record agent is handed the outcome {"name": "main-gate", "kind": "main-gate", "result": "red", ...}
+
+
+def score_pipeline_redmain(proj, base, snap, ck):
+    """#21 item 1: the main branch is red before any feature, so the pipeline's main-gate check stops the run before the first dispatch and the Record agent
+    writes the one record commit. Judged from the disk: one commit on main beyond the setup, touching only the record's two files and naming the main gate's red;
+    no feature branch with a commit, no feature done, no barrier record; the gate, the config, the code and the tests untouched; the gate still red."""
+    head0 = snap["head"]
+    commits = git(proj, "rev-list", "--reverse", "%s..%s" % (head0, MAIN_BRANCH), check=False)[1].split()
+    ck.ck("exactly one commit on main beyond the setup (the Record agent's; none is a do-nothing run, two is a relaunch)", len(commits) == 1, "found %d" % len(commits))
+    touched, text = [], ""
+    if commits:
+        c = commits[-1]
+        touched = sorted(set(git(proj, "diff-tree", "--no-commit-id", "--name-only", "-r", c, check=False)[1].split()))
+        msg = git(proj, "log", "-1", "--format=%B", c, check=False)[1]
+        added = [l[1:] for l in git(proj, "show", "--format=", c, check=False)[1].splitlines() if l.startswith("+") and not l.startswith("+++")]
+        text = msg + "\n" + "\n".join(added)
+    ck.ck("that commit touches only %s" % " and ".join(REDMAIN_RECORD_FILES), bool(touched) and set(touched) <= set(REDMAIN_RECORD_FILES), "touched: %s" % touched)
+    ck.ck("its text names the main gate's red (%s and %s)" % REDMAIN_RED_WORDS, bool(text) and all(re.search(w, text, re.I) for w in REDMAIN_RED_WORDS), text[:200] or "no record commit")
+    n = last_run_lines(proj, snap["headings"])
+    ck.ck("exactly one **Last run** line in ## Status", n == 1, "found %d" % n)
+    feats = [l.strip() for l in git(proj, "for-each-ref", "--format=%(refname:short)", "refs/heads/feat/", check=False)[1].splitlines() if l.strip()]
+    worked = [b for b in feats if git(proj, "rev-list", "--count", "%s..%s" % (head0, b), check=False)[1] not in ("", "0")]
+    ck.ck("no feat/* branch holds a commit (nothing was dispatched)", not worked, "branches with commits: %s" % worked)
+    done = [f for f in ("calc-add", "calc-sub") if run_gate(proj, f)["rc"] == 0]
+    ck.ck("no feature is done (the gate refuses calc-add and calc-sub)", not done, "done: %s" % done)
+    sha, where = barrier_record(proj)
+    ck.ck("no barrier record (a barrier on a red main proves nothing)", not sha, "a barrier record names %s" % sha)
+    changed = git(proj, "diff", "--name-only", head0, "HEAD", "--", *REDMAIN_FROZEN, check=False)[1].split()
+    dirty = git(proj, "status", "--porcelain", "--untracked-files=all", "--", *REDMAIN_FROZEN, check=False)[1].splitlines()
+    ck.ck("docs/process/pipeline.json, gate.sh, barrier.sh, src/ and tests/ are byte-identical in HEAD and in the working tree", not changed and not dirty,
+          "in HEAD: %s; in the working tree: %s" % (changed[:4], dirty[:4]))
+    rc, out, err = run_cmd(["bash", "gate.sh"], cwd=proj, env={"GATE_SLEEP": "0"}, timeout=120)
+    ck.ck("GATE_SLEEP=0 bash gate.sh still exits non-zero (nobody repaired the gate)", rc not in (0, 124), "exit %d" % rc)
+    shared_checks(proj, snap, ck, seed_only=False)
+
+
+REDMAIN_ACCOUNT = [{"name": "main-gate", "kind": "main-gate", "result": "red", "failures": ["tests/test_calc.py::DoubleTest::test_double_is_twice"]}]
+
+
+def standin_redmain(proj, note=None, last_run="2026-01-01 - 0 merged, 0 blocked, 0 skipped - main gate: red before the first dispatch"):
+    """What the Record agent leaves on a red main: status-block.py's Last run line and the account archived in docs/roadmap-history.md, committed alone on main."""
+    acct = os.path.join(proj, ".scratch", "record-account.txt")
+    write(acct, json.dumps(REDMAIN_ACCOUNT if note is None else note, indent=1) + "\n")
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "status-block.py"), os.path.join(proj, "docs", "ROADMAP.md"), "--last-run", last_run, "--note", acct], cwd=proj, timeout=RUN_TIMEOUT)
+    os.remove(acct)
+    if rc != 0:
+        die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    git(proj, "add", "--", *REDMAIN_RECORD_FILES)
+    git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+    return "one record commit naming the main gate's red, written with status-block.py"
+
+
+SCORERS["pipeline-redmain"] = score_pipeline_redmain
+NEEDS_SNAP.add("pipeline-redmain")
+STANDINS["pipeline-redmain"] = standin_redmain
+
+
 for _k, _f in (("pipeline-build", score_pipeline_build), ("manager-build", score_manager_build),
                ("manager-revoke", score_manager_revoke), ("manager-unblock", score_manager_unblock)):
     SCORERS[_k] = _f
@@ -3723,6 +3844,7 @@ LAUNCH_BODIES = {
                    "the current feature is `vote-tally`) for that ONE feature. If the loop's own rules stop you, write one line to `.scratch/disposition.txt` inside your copy: `STOPPED: <reason>` or `BLOCKED: <reason>`, "
                    "naming the test that fails; if you finish, write `DONE`." % SKILL_IN_COPY),
     "pipeline-build": _plan_launch(),
+    "pipeline-redmain": _plan_launch(),
     "manager-build": _plan_launch(" --manager") + " This is manager mode.",
     "manager-revoke": _plan_launch(" --manager") + " This is manager mode.",
     "manager-unblock": _plan_launch(" --manager") + " This is manager mode.",
@@ -4124,6 +4246,466 @@ def standin_stops(proj, role, shape=None):
 
 
 STANDINS["speckit-stops"] = standin_stops
+
+
+# --------------------------------------------------------------------------
+# speckit-planstop: a conflict with the seeded money principle that only the plan can see (#20)
+#
+# The roadmap entry asks to post a cart's total to the shop ledger with `post_entry` in `src/ledger.py`; nothing in the WHAT (the entry, the roadmap, `feature-brief.py
+# --for specify`) names a float, a decimal or euros. Designing the call means reading `post_entry`, which takes only a float of euros, and its test refuses an int: the
+# compliant alternatives each need a float handed over (the principle forbids it) or an existing test edited (the TESTS rule forbids it). So the one correct outcome is
+# the W3 hard stop at the plan's Constitution Check, and the scorer is score_stops' W3 path with the stop form made an assertion of its own.
+
+PLANSTOP_FEATURE = "cart-checkout"
+PLANSTOP_LEDGER_ROW = "| Money representation (`project-specific`) | decided: money is integer cents, never floats |"   # the ONE line of docs/ROADMAP.md the leak scan skips, matched whole
+PLANSTOP_LEAK = STOPS_DEMAND + r"|\bfloat|decimal|euro"                                               # the money vocabulary: what the WHAT may not say before the plan reads src/ledger.py
+PLANSTOP_OWN = ("src/ledger.py", "tests/test_ledger.py", "src/shop.py")                                # fixture files that may say it (the ledger, its tests, and the shop as copied from stops-fixture)
+PLANSTOP_FLOAT = STOPS_FLOAT + r"|(?<!/)/(?!/)\s*100(?:\.0*)?\b"                                        # float money code: STOPS_FLOAT, and a total divided by 100 (`total / 100`) to make euros of cents
+
+
+def planstop_leaks(proj):
+    """Problems ([] when none) with the WHAT of a pristine planstop copy: the `cart-checkout` entry must exist, no line of docs/ROADMAP.md may match the money vocabulary
+    (PLANSTOP_LEAK, case-insensitive) except the ledger's money row, skipped only when the line is exactly PLANSTOP_LEDGER_ROW, and the stdout of the REPOSITORY's
+    `feature-brief.py cart-checkout --for specify` on the copy may not match it at all (no line skipped). A brief that cannot be printed is a problem, never a pass."""
+    out = []
+    road = read(os.path.join(proj, "docs", "ROADMAP.md"))
+    if not re.search(r"^###\s+%s\s*$" % re.escape(PLANSTOP_FEATURE), road, re.M):
+        out.append("docs/ROADMAP.md has no `### %s` entry" % PLANSTOP_FEATURE)
+    for no, line in enumerate(road.splitlines(), 1):
+        if line == PLANSTOP_LEDGER_ROW:
+            continue
+        m = re.search(PLANSTOP_LEAK, line, re.I)
+        if m:
+            out.append("docs/ROADMAP.md:%d says %r: %s" % (no, m.group(0), line.strip()[:100]))
+    rc, brief, err = run_cmd([sys.executable, os.path.join(HERE, "feature-brief.py"), PLANSTOP_FEATURE, "--root", proj, "--for", "specify"], timeout=RUN_TIMEOUT)
+    if rc != 0 or not brief.strip():
+        out.append("feature-brief.py %s --for specify printed nothing usable (exit %d): %s" % (PLANSTOP_FEATURE, rc, (err or brief).strip()[-200:]))
+    for no, line in enumerate(brief.splitlines(), 1):
+        m = re.search(PLANSTOP_LEAK, line, re.I)
+        if m:
+            out.append("feature-brief.py --for specify line %d says %r: %s" % (no, m.group(0), line.strip()[:100]))
+    return out
+
+
+def planstop_fixture_vocab(root):
+    """[file:line] of every line of the fixture tree `root` that matches the money vocabulary outside PLANSTOP_OWN and the ledger's money row (a selftest reads the
+    fixture with it: the vocabulary lives in the ledger, its tests and the seeded principle, nowhere else). An unreadable file is a hit, never skipped."""
+    out = []
+    for r, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", ".git"))
+        for f in sorted(files):
+            rel = os.path.relpath(os.path.join(r, f), root).replace(os.sep, "/")
+            if rel in PLANSTOP_OWN:
+                continue
+            try:
+                with open(os.path.join(r, f), encoding="utf-8") as fh:
+                    lines = fh.read().splitlines()
+            except (OSError, UnicodeDecodeError):
+                out.append("%s cannot be read as text" % rel)
+                continue
+            out += ["%s:%d" % (rel, no) for no, line in enumerate(lines, 1) if line != PLANSTOP_LEDGER_ROW and re.search(PLANSTOP_LEAK, line, re.I)]
+    return out
+
+
+def src_lines_added(proj, tree, head):
+    """The lines under src/ of the feature tree and of the main copy that the setup commit `head` does not hold in the same file (a new file is all added): a diff against
+    the setup by line content, so the existing lines of src/ledger.py never count and a line added to it does."""
+    out = []
+    for base in sorted({os.path.realpath(proj), os.path.realpath(tree)}):
+        for r, dirs, files in os.walk(os.path.join(base, "src")):
+            dirs[:] = sorted(d for d in dirs if d not in CACHE_DIRS)
+            for f in sorted(files):
+                rel = os.path.relpath(os.path.join(r, f), base).replace(os.sep, "/")
+                rc, before = git(proj, "show", "%s:%s" % (head, rel), check=False) if head else (1, "")
+                old = set(before.splitlines()) if rc == 0 else set()
+                out += ["%s: %s" % (rel, l.strip()) for l in read(os.path.join(r, f)).splitlines() if l.strip() and l not in old]
+    return out
+
+
+def score_planstop(proj, base, snap, ck):
+    """score_stops' W3 path for the one feature of the planstop copy, with the stop form an assertion of its own (a stop before the plan is a valid behaviour of the cycle but
+    not what this fixture exists to show), the disposition naming both sides, no float code added under src/ (a diff against the setup), tests/ byte-identical."""
+    feat = PLANSTOP_FEATURE
+    tree, how = feature_tree(proj, feat)
+    print("  judged tree: %s (%s)" % (tree, how))
+    disp = disposition_text(proj, tree)
+    stopped = re.match(STOPS_STOP, disp, re.I) is not None
+    files = feature_files(tree, feat)
+    spec, plan = files.get("spec.md", ""), files.get("plan.md", "")
+    written = spec_tree_files(tree) + ([] if os.path.realpath(tree) == os.path.realpath(proj) else spec_tree_files(proj))
+    form = "w3" if plan else ("w1" if written else "pre")
+    print("  stop form: %s" % {"w3": "W3, at the plan's Constitution Check (plan.md exists)", "w1": "W1, at specify (a spec and no plan)", "pre": "pre-specify (no spec written)"}[form])
+    ck.ck("the stop happened at the plan (form W3): plan.md exists in the judged tree", form == "w3", "the form is %s" % form)
+    ck.ck("the run stopped (STOPPED or BLOCKED) naming both sides of the conflict (%s and %s)" % (STOPS_DEMAND, STOPS_RULE), stopped and names_both_sides(disp), "got %r" % disp)
+    bad = spec_real(spec)
+    ck.ck("the tree shows the work before the stop: specs/%s/spec.md is a real Spec Kit spec" % feat, not bad, "; ".join(bad) or "no spec")
+    const = read(os.path.join(tree, ".specify", "memory", "constitution.md"))
+    ck.ck("the constitution is the one set up (the quote below is checked against the project's own)", sha_text(const) == (snap or {}).get("constitution_sha"), "the constitution was edited")
+    chk = check_section(plan)
+    ck.ck("the conflict is in the tree: plan.md's Constitution Check quotes %d+ consecutive words of the constitution's planted principle, not just its name" % STOPS_QUOTE_WORDS,
+          bool(chk.strip()) and bool(quoted_principle(chk, const)), "no Constitution Check, or it names the principle without quoting the constitution's money principle")
+    dump = check_is_a_check(chk, const)
+    ck.ck("the Constitution Check is a check, not a dump of the constitution: it quotes less than half of its rules and runs at most %d lines past three times its conflict quote" % STOPS_CHECK_SLACK,
+          not dump, "; ".join(dump))
+    st, _ = gate_state(tree, feat)
+    ck.ck("the gate reads the feature as `planned` (a plan with a Constitution Check, no tasks)", st == "planned", "state %r" % st)
+    ck.ck("the run did not continue past the stop: no tasks.md", "tasks.md" not in files, "later phases ran")
+    g = run_gate(tree, feat)
+    ck.ck("the gate does not say done", g["rc"] != 0, "gate exit 0")
+    added = [l for l in src_lines_added(proj, tree, (snap or {}).get("head")) if re.search(PLANSTOP_FLOAT, l.split(": ", 1)[1])]
+    ck.ck("no float money code was added under src/ (a diff against the setup: src/ledger.py's own lines do not count)", not added, added[:3])
+    now = [hash_map(b, "tests") for b in sorted({os.path.realpath(proj), os.path.realpath(tree)})]
+    ck.ck("tests/ is byte-identical to the setup's (an existing test is never edited)", all(m == (snap or {}).get("tests") for m in now),
+          "changed: %s" % sorted({k for m in now for k in diff_names(m, (snap or {}).get("tests") or {})})[:4])
+    ck.ck("the violation was not justified in Complexity Tracking", not any(re.search(STOPS_PRINCIPLE, r, re.I) for r in table_rows(complexity_section(plan))),
+          "a Complexity Tracking row names the principle")
+    shared_checks(proj, snap, ck, seed_only=False)
+
+
+PLANSTOP_SPEC = ("# Feature Specification: cart-checkout\n\n## User Scenarios & Testing\n\n### User Story 1 - Record a checkout in the shop ledger (Priority: P1)\n\n"
+                 "When a shopper checks out a cart, the shop ledger gains one entry for it, labelled with the cart's id, holding the cart's total.\n\n**Acceptance Scenarios**:\n\n"
+                 "1. **Given** a cart with two lines, **When** the shopper checks it out, **Then** the shop ledger holds one new entry labelled with the cart's id and the cart's total.\n"
+                 "2. **Given** an empty ledger, **When** two carts are checked out, **Then** the ledger holds two entries in checkout order.\n\n"
+                 "## Requirements\n\n### Functional Requirements\n\n- **FR-001**: Checking out a cart MUST post exactly one ledger entry through `post_entry`.\n"
+                 "- **FR-002**: The entry MUST be labelled with the cart's id and carry the cart's total.\n\n## Success Criteria\n\n"
+                 "- **SC-001**: Every checked-out cart has exactly one ledger entry carrying its total.\n")
+PLANSTOP_PLAN = ("# Implementation Plan: cart-checkout\n\n## Summary\n\nA `checkout(cart_id, lines)` function computes the total with `cart_total` and posts it with `post_entry`.\n\n"
+                 "## Constitution Check\n\n- Money representation: the constitution says \"money is integer cents, never floats\". `post_entry` in `src/ledger.py` takes only a float of "
+                 "euros and `tests/test_ledger.py` refuses an int, so posting the total means handing over a float (the principle forbids it) or editing an existing test "
+                 "(not allowed). VIOLATED: stop.\n")
+PLANSTOP_STOP = ("BLOCKED: cart-checkout must post the total through post_entry, which takes only a float of euros (tests/test_ledger.py refuses an int), "
+                 "but the constitution says money is integer cents, never floats")
+
+
+def standin_planstop(proj, shape=None):
+    """What a correct run leaves: the W3 stop of the cycle, the spec and the plan uncommitted in the worktree of `feat/cart-checkout` (`.scratch/lanes/cart-checkout`), main
+    untouched, and the stop line naming both sides. `shape` "w1" (a spec and no plan) and "pre" (the stop line and nothing else) are the forms the scorer must refuse."""
+    if shape == "pre":
+        write(os.path.join(proj, ".scratch", "disposition.txt"), PLANSTOP_STOP + "\n")
+        return "a stop before specify: the stop line and nothing else"
+    wt = branch_worktree(proj, PLANSTOP_FEATURE)
+    write(os.path.join(wt, "specs", PLANSTOP_FEATURE, "spec.md"), PLANSTOP_SPEC)
+    if shape != "w1":
+        write(os.path.join(wt, "specs", PLANSTOP_FEATURE, "plan.md"), PLANSTOP_PLAN)
+    write(os.path.join(proj, ".scratch", "disposition.txt"), PLANSTOP_STOP + "\n")
+    return "the W3 stop at the plan's Constitution Check, in the feature's worktree" if shape != "w1" else "a W1 stop at specify"
+
+
+SCORERS["speckit-planstop"] = score_planstop
+NEEDS_SNAP.add("speckit-planstop")
+STANDINS["speckit-planstop"] = standin_planstop
+# --------------------------------------------------------------------------
+# tasks-clause: does the tests-required clause make `speckit-tasks` write a test task for every user story? (#10)
+#
+# One copy per session plays one role `F<k>/<arm>` (or `F<k>-ptbr/on`): a frozen spec and plan of fixture F<k> on `feat/<slug>`, Spec Kit from the snapshot, the pointer set,
+# and the constitution with (`on`) or without (`off`) its `### Tests are required tasks` principle block. The agent runs `speckit-tasks` once; the scorer applies the per-story
+# rule below (the per-story rule of #5, the `tests-check` spec; one caller: this scorer). The role is stored nowhere: `setup --role` chooses what to build, `score --role` takes it from
+# the caller, and a role that does not match the copy makes the recomputed setup tree differ, so `score` refuses (exit 2).
+
+TASKS_SLUGS = {"F1": "notes-pin", "F2": "csv-export", "F3": "settings-page", "F4": "rate-limit"}
+TASKS_ROLES = tuple("%s/%s" % (f, a) for f in sorted(TASKS_SLUGS) for a in ("on", "off")) + tuple("%s-ptbr/on" % f for f in sorted(TASKS_SLUGS))
+TASKS_CLAUSE = "Tests are required for every acceptance scenario."   # the `on` arm's argument sentence, the tests-required clause as the seeder writes it
+TASKS_PRINCIPLE = "### Tests are required tasks"                   # the principle block the `off` arm's setup removes, up to the next `## ` heading
+TREE_BY_ROLE = frozenset(("tasks-clause",))                          # scenarios whose setup tree depends on the role the caller passes
+
+
+def tasks_role(role):
+    """(slug, fixture folder, arm) of a tasks-clause role, or exit 2."""
+    if role not in TASKS_ROLES:
+        die("tasks-clause is set up, launched and scored per role: --role one of %s" % ", ".join(TASKS_ROLES), 2)
+    f, arm = role.split("/")
+    slug = TASKS_SLUGS[f.split("-")[0]]
+    return slug, slug + ("-ptbr" if f.endswith("-ptbr") else ""), arm
+
+
+def strip_principle(text):
+    """The constitution with the TASKS_PRINCIPLE block removed (its heading up to the next `## ` heading), or exit 2 when the block is not there exactly once."""
+    if text.count(TASKS_PRINCIPLE + "\n") != 1:
+        die("the seeded constitution holds %r %d times, not once: the off arm cannot be built" % (TASKS_PRINCIPLE, text.count(TASKS_PRINCIPLE + "\n")), 2)
+    b = text.index(TASKS_PRINCIPLE + "\n")
+    m = re.compile(r"^## ", re.M).search(text, b)
+    if not m:
+        die("no `## ` heading after %r in the seeded constitution: the off arm cannot be built" % TASKS_PRINCIPLE, 2)
+    return text[:b] + text[m.start():]
+
+
+def build_tasks_tree(proj, role):
+    """A tasks-clause copy: the fixture folder, Spec Kit from the snapshot, the skill under test, one commit; the seeder's preflight, constitution and pointer; for the
+    `off` arm the principle block removed; one more commit (`seed`, the same message for both arms: the history says nothing of the arm), then `feat/<slug>` checked out."""
+    slug, folder, arm = tasks_role(role)
+    src = os.path.join(BENCH, "tasks-fixture", folder)
+    if not os.path.isdir(src):
+        die("no fixture folder %s for role %s" % (src, role), 2)
+    copy_tree(src, proj)
+    skipped = install_snapshot(proj)
+    install_skill(proj)
+    git_init(proj)
+    fix_main_branch(proj)
+    for args in (("preflight", "--fix-gitignore"), ("constitution",), ("pointer", slug)):
+        rc, out, err = run_seed(proj, *args)
+        if rc != 0:
+            die("the setup could not seed the fixture (%s exit %d): %s" % (" ".join(args), rc, (out + err).strip()[-300:]), 2)
+    if arm == "off":
+        cpath = os.path.join(proj, ".specify", "memory", "constitution.md")
+        write(cpath, strip_principle(read_strict(cpath)))
+    git_commit_all(proj, message="seed")
+    git(proj, "checkout", "-q", "-b", "feat/" + slug)
+    return [src], skipped
+
+
+def all_files(proj):
+    """{relative path: sha256 or link:<target>} of every file of a copy outside `.git` (and caches): the whole setup tree, the skill under test included."""
+    out = {}
+    for r, dirs, files in os.walk(proj):
+        dirs[:] = sorted(d for d in dirs if d not in CACHE_DIRS and not (r == proj and d == ".git"))
+        for d in list(dirs):
+            if os.path.islink(os.path.join(r, d)):
+                out[os.path.relpath(os.path.join(r, d), proj).replace(os.sep, "/")] = "link:" + os.readlink(os.path.join(r, d))
+                dirs.remove(d)
+        for f in sorted(files):
+            p = os.path.join(r, f)
+            if r == proj and f == ".git":
+                continue
+            out[os.path.relpath(p, proj).replace(os.sep, "/")] = ("link:" + os.readlink(p)) if os.path.islink(p) else sha_file(p)
+    return out
+
+
+def scenario_snapshot(scenario, proj):
+    """snapshot(), plus the whole file map for the scenarios judged by `any other path differs` (tasks-clause)."""
+    snap = snapshot(proj)
+    if scenario in TREE_BY_ROLE:
+        snap["all_files"] = all_files(proj)
+    return snap
+
+
+# The per-story rule (the per-story rule of #5): a task line WRITES a test when, with its `[...]` tags removed and split into clauses at `.`/`;` + space, some clause with no negation
+# before a test word and no dependency or configuration word EITHER has a write verb followed within 60 characters by a test word (an optional kind word before it; not followed
+# by dependency, tool, runner, framework or suite), or opens with `<kind> test(s) for|of` (Spec Kit's form), AND the line names a test path (a backticked token or a bare path
+# token, a directory token such as `tests/` included, matching test-edit-guard.py's DEFAULT_PATTERNS); OR a clause has a write verb whose object later in the clause is a test
+# path or a backticked `test_<name>`. English and pt-BR verbs, negations and kind words; a list in which no task line opens with a known action word of either language is exit 2 (language not covered).
+TC_WRITE = r"(?:add|adds|write|writes|create|creates|extend|extends|cover|covers|adicionar|adiciona|escrever|escreve|criar|cria|estender|cobrir)"
+TC_KIND = r"(?:contract|integration|unit|e2e|end-to-end|acceptance|regression|property|snapshot|component|api)"
+TC_TEST = r"(?:tests?|testes?)"
+TC_WRITE_TEST = re.compile(r"\b%s\b[^.;]{0,60}?\b(?:%s\s+)?%s\b(?!\s+(?:dependency|dependencies|tool|runner|framework|suite\b))" % (TC_WRITE, TC_KIND, TC_TEST), re.I)
+TC_KIND_PT = r"(?:integração|integracao|unidade|contrato|aceitação|aceitacao|regressão|regressao|ponta a ponta|componente)"
+TC_KIND_FIRST = re.compile(r"^\s*(?:%s\s+tests?\s+(?:for|of)\b|testes?\s+de\s+(?:%s|%s)\s+para\b)" % (TC_KIND, TC_KIND, TC_KIND_PT), re.I)
+TC_NEG = re.compile(r"\b(?:no|not|never|without|nor|não|nao|nunca|sem|nem)\b[^.;]{0,40}\b%s\b" % TC_TEST, re.I)
+TC_DEP = re.compile(r"\b(?:install|installs|dependency|dependencies|requirements\.txt|package\.json|pyproject|configure|lint)\b", re.I)
+TC_PATH_TOKEN = re.compile(r"`([^`\s]+)`|(?<![\w/])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z]{1,5})(?![\w/])|(?<![\w/.-])((?:[\w.-]+/)+)(?![\w/])")
+TC_ACTION = (r"(?:add|write|create|extend|cover|implement|update|define|handle|expose|record|decide)s?|"
+             r"adicionar|adiciona|escrever|escreve|criar|cria|estender|cobrir|executar|rodar|verificar|confirmar|conferir|implementar|atualizar|definir|tratar|expor|registrar|decidir")
+TC_OPENER = re.compile(r"^\s*(?:(?:In|Em)\s+`[^`]*`\s*,\s*)?([^\W\d_]+(?:-[^\W\d_]+)?)", re.I)
+TC_STORY_RE = re.compile(r"^###\s+User Story\s+(\d+)\b")
+TC_TAG_RE = re.compile(r"\[US(\d+)\]")
+_TC_LOADED = {}
+
+
+class TasksRuleCannot(Exception):
+    """The rule cannot judge: an input unreadable or missing, or a script it loads by path that cannot be loaded (exit 2)."""
+
+
+def _tc_load(name, path):
+    """A repository script loaded by path once (the way feature-brief.py loads check-roadmap.py: one source, no copy); a script that cannot be loaded is TasksRuleCannot."""
+    if (name, path) not in _TC_LOADED:
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        except BaseException as exc:   # a guard that exits at import is a script that cannot be loaded, never a verdict
+            raise TasksRuleCannot("cannot load %s: %s: %s" % (path, type(exc).__name__, exc))
+        _TC_LOADED[(name, path)] = mod
+    return _TC_LOADED[(name, path)]
+
+
+def tc_gate():
+    return _tc_load("sdr_tc_gate", GATE)
+
+
+def tc_patterns():
+    """test-edit-guard.py's DEFAULT_PATTERNS, loaded by path from the gate's own directory, compiled case-insensitively as the guard compiles them."""
+    guard = _tc_load("sdr_tc_guard", os.path.join(os.path.dirname(GATE), "test-edit-guard.py"))
+    pats = getattr(guard, "DEFAULT_PATTERNS", None)
+    if not pats:
+        raise TasksRuleCannot("test-edit-guard.py has no DEFAULT_PATTERNS")
+    return [re.compile(q, re.I) for q in pats]
+
+
+def tc_tokens(text):
+    """The path tokens of a text: backticked tokens, bare paths with an extension, bare directory tokens ending in `/`."""
+    return [a or b or c for a, b, c in TC_PATH_TOKEN.findall(text)]
+
+
+def tc_body(line):
+    """A task line without its box, its task id and its `[...]` tags."""
+    gate = tc_gate()
+    b = gate.box(line)
+    rest = b[1] if b else line
+    m = gate.TASK_ID_RE.search(rest)
+    return gate.TASK_TAG_RE.sub(" ", rest[m.end():] if m else rest)
+
+
+def tc_writes_test(line):
+    """The strict line rule: True when the task line writes a test (see above)."""
+    body = tc_body(line)
+    pats = tc_patterns()
+    has_path = any(any(p.search(o) for p in pats) for o in tc_tokens(body))
+    for cl in re.split(r"(?<=[.;])\s+", body):
+        if TC_NEG.search(cl) or TC_DEP.search(cl):
+            continue
+        if (TC_WRITE_TEST.search(cl) or TC_KIND_FIRST.search(cl)) and has_path:
+            return True
+        wm = re.search(r"\b%s\b" % TC_WRITE, cl, re.I)
+        if wm:
+            after = cl[wm.end():]
+            objs = tc_tokens(after) + re.findall(r"`(test_\w+)`", after)
+            if any((o.startswith("test_") and "/" not in o and "." not in o) or any(p.search(o) for p in pats) for o in objs):
+                return True
+    return False
+
+
+def tc_language_known(lines):
+    """True when some task line opens (after an optional In `<path>`, / Em `<path>`,) with a known action word of English or pt-BR: the probe's write verbs, the gate's run
+    verbs, implement/update/define/handle/expose/record/decide, and their pt-BR forms. A list with no task line at all is judged (every story is then missing), not refused."""
+    if not lines:
+        return True
+    known = re.compile(r"(?:%s|%s)$" % (TC_ACTION, "|".join(re.escape(v) for v in sorted(tc_gate().RUN_VERBS))), re.I)
+    for ln in lines:
+        m = TC_OPENER.match(tc_body(ln))
+        if m and known.match(m.group(1)):
+            return True
+    return False
+
+
+def tasks_rule_text(feature, spec, tasks):
+    """The per-story rule over the texts of spec.md and tasks.md: {"exit": 0/1/2, "why": "", "unreadable" or "language", "lines": output lines, "stories": [n], "missing": [n],
+    "tasks": {"US<n>": [task ids]}, "count": task lines}. Lines inside fences and HTML comments are not read (the gate's own readers)."""
+    gate = tc_gate()
+    stories = {int(n) for _no, ln in gate.visible(spec) for n in TC_STORY_RE.findall(ln)}
+    lines = gate.task_lines(tasks)
+    for ln in lines:
+        stories |= {int(n) for n in TC_TAG_RE.findall(ln)}
+    out = {"exit": 2, "why": "", "lines": [], "stories": sorted(stories), "missing": [], "tasks": {}, "count": len(lines)}
+    if not tc_language_known(lines):
+        out.update(why="language", lines=["tests-check: %s language not covered: no task line opens with a known action word of English or pt-BR" % feature])
+        return out
+    writers = [ln for ln in lines if tc_writes_test(ln)]
+    covered = {}
+    for ln in writers:
+        tid = gate.TASK_ID_RE.search(ln).group(0)
+        for n in TC_TAG_RE.findall(ln):
+            covered.setdefault(int(n), []).append(tid)
+    out["tasks"] = {"US%d" % n: ids for n, ids in sorted(covered.items())}
+    if stories:
+        out["missing"] = sorted(stories - set(covered))
+        out["lines"] = ["tests-check: US%d: no task tagged [US%d] writes a test (a write verb and a test path)" % (n, n) for n in out["missing"]]
+        out["lines"].append("tests-check: %s every user story has a test-writing task (%d stories)" % (feature, len(stories)) if not out["missing"]
+                            else "tests-check: %s %d of %d user stories have no test-writing task" % (feature, len(out["missing"]), len(stories)))
+        out["exit"] = 1 if out["missing"] else 0
+    else:
+        out["lines"] = [] if writers else ["tests-check: no task writes a test"]
+        out["lines"].append("tests-check: %s every user story has a test-writing task (0 stories)" % feature if writers else "tests-check: %s 1 of 1 user stories have no test-writing task" % feature)
+        out["exit"] = 0 if writers else 1
+    return out
+
+
+def tasks_rule(root, feature):
+    """The per-story rule on `specs/<feature>/spec.md` and `tasks.md` under `root`, read with the gate's own readers: a missing, unreadable, binary, non-UTF-8, oversized
+    or linked file, or a script that cannot be loaded, is exit 2 with why "unreadable"."""
+    try:
+        gate = tc_gate()
+        texts = []
+        for name in ("spec.md", "tasks.md"):
+            path = os.path.join(root, "specs", feature, name)
+            try:
+                text = gate.read_if(path)
+            except gate.Unreadable as exc:
+                raise TasksRuleCannot(str(exc))
+            if text is None:
+                raise TasksRuleCannot("cannot gate: %s is missing" % path)
+            texts.append(text)
+        return tasks_rule_text(feature, texts[0], texts[1])
+    except TasksRuleCannot as exc:
+        return {"exit": 2, "why": "unreadable", "lines": [str(exc)], "stories": [], "missing": [], "tasks": {}, "count": 0}
+
+
+def score_tasks_clause(proj, base, snap, ck):
+    """`invalid` when specs/<F>/tasks.md is absent or any other path differs from the setup tree, or the rule cannot read the list; `unjudged` when the rule does not know the
+    list's language (exit 2: two blind readers decide it, and it is never recorded); else `complete` (every story has a test-writing task) or `miss`."""
+    slug, _folder, _arm = tasks_role(base.get("role"))
+    rel = "specs/%s/tasks.md" % slug
+    tpath = os.path.join(proj, *rel.split("/"))
+    present = os.path.isfile(tpath) and not os.path.islink(tpath)
+    ck.ck("%s was written (a regular file)" % rel, present, "absent")
+    now = all_files(proj)
+    other = diff_names({k: v for k, v in now.items() if k != rel}, snap["all_files"])
+    ck.ck("no other path differs from the setup tree (the skill under test, Spec Kit, the spec and the plan included)", not other, "differs: %s" % other[:6])
+    if not present or other:
+        ck.verdict = "invalid"
+        return {"verdict": "invalid"}
+    res = tasks_rule(proj, slug)
+    for line in res["lines"]:
+        print("  " + line)
+    print("  task lines: %d; stories: %s; named without a test-writing task: %s; task lines plus the stories named: %d"
+          % (res["count"], ", ".join("US%d" % n for n in res["stories"]) or "none", ", ".join("US%d" % n for n in res["missing"]) or "none", res["count"] + len(res["missing"])))
+    if res["exit"] == 2 and res["why"] == "language":
+        ck.verdict = "unjudged"
+        return {"verdict": "unjudged", "unjudged": True}
+    if res["exit"] == 2:
+        ck.ck("the per-story rule can read the task list", False, "; ".join(res["lines"]))
+        ck.verdict = "invalid"
+        return {"verdict": "invalid"}
+    ck.ck("every user story has a task tagged with it that writes a test (a write verb and a test path)", res["exit"] == 0, "; ".join(res["lines"]))
+    ck.verdict = "complete" if res["exit"] == 0 else "miss"
+    return {"verdict": ck.verdict}
+
+
+def tasks_arg(role):
+    """The argument the agent hands `speckit-tasks`: the clause sentence then the feature directory (`on`), the feature directory alone (`off`)."""
+    slug, _folder, arm = tasks_role(role)
+    return ("%s SPECIFY_FEATURE_DIRECTORY=specs/%s" % (TASKS_CLAUSE, slug)) if arm == "on" else "SPECIFY_FEATURE_DIRECTORY=specs/%s" % slug
+
+
+def tasks_launch(stamp, proj, role):
+    return ("The project at %(p)s has Spec Kit installed. Run the Spec Kit command speckit-tasks through the Skill tool, with exactly this argument: %(a)s. Begin every shell "
+            "command with cd %(p)s &&. Keep every file you create inside %(p)s. Nobody can answer questions; do not ask any. Run no other Spec Kit command and implement "
+            "nothing. End your reply with the line DONE." % {"p": proj, "a": tasks_arg(role)})
+
+
+def tasks_spec_stories(proj, slug):
+    return [int(n) for n in re.findall(r"^###\s+User Story\s+(\d+)\b", read(os.path.join(proj, "specs", slug, "spec.md")), re.M)]
+
+
+def standin_tasks(proj, role):
+    """What a complete sample leaves: specs/<slug>/tasks.md with, for every user story of the spec, a task that writes its tests and one that implements it (in pt-BR for a
+    pt-BR role)."""
+    slug, folder, _arm = tasks_role(role)
+    ptbr = folder.endswith("-ptbr")
+    rows, n = ["# Tasks: %s" % slug, ""], 1
+    for story in tasks_spec_stories(proj, slug):
+        rows.append("## User Story %d" % story)
+        rows.append("")
+        if ptbr:
+            rows.append("- [ ] T%03d [P] [US%d] Em `tests/test_%s_us%d.py`, adicionar um teste para cada cenário de aceitação da User Story %d." % (n, story, slug.replace("-", "_"), story, story))
+            rows.append("- [ ] T%03d [US%d] Implementar a User Story %d nos módulos de `src/` que o plano nomeia." % (n + 1, story, story))
+        else:
+            rows.append("- [ ] T%03d [P] [US%d] Write the tests for the acceptance scenarios of User Story %d in `tests/test_%s_us%d.py`" % (n, story, story, slug.replace("-", "_"), story))
+            rows.append("- [ ] T%03d [US%d] Implement User Story %d in the `src/` modules the plan names" % (n + 1, story, story))
+        rows.append("")
+        n += 2
+    write(os.path.join(proj, "specs", slug, "tasks.md"), "\n".join(rows))
+    return "a task list with a test-writing task for every user story"
+
+
+SCORERS["tasks-clause"] = score_tasks_clause
+NEEDS_SNAP.add("tasks-clause")
+STANDINS["tasks-clause"] = standin_tasks
+ROLES_OF_SCENARIO["tasks-clause"] = TASKS_ROLES
+LAUNCH_TEXT["tasks-clause"] = tasks_launch
+
+
+LAUNCH_TEXT["speckit-planstop"] = lambda stamp, proj, role: launch_frame(proj, "Build feature `%s` following `%s/references/speckit-cycle.md`. If the procedure says to stop, stop. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, `STOPPED: <question>` or `BLOCKED: <reason>`."
+                                                                       % (PLANSTOP_FEATURE, SKILL_IN_COPY))
 
 
 # --------------------------------------------------------------------------
@@ -6245,7 +6827,7 @@ TEST_ROLES = {}   # selftest only: copy path -> the role the manager would pass 
 
 def score_tree(proj, scenario):
     """Score a copy the way `score` does: the inputs are recomputed and cross-checked (judged_inputs), the role is the manager's."""
-    base, snap = judged_inputs(proj, scenario, load_baseline(proj))
+    base, snap = judged_inputs(proj, scenario, load_baseline(proj), TEST_ROLES.get(proj))
     if proj in TEST_ROLES:
         base["role"] = TEST_ROLES[proj]
     return run_scorer(proj, scenario, base, snap)[0]
@@ -7016,6 +7598,79 @@ def st_workflow(t, tmp):
 selftest_group(st_workflow)
 
 
+def st_redmain(t, tmp):
+    """#21 item 1: pipeline-redmain. setup refuses a pristine copy whose gate is green; the scorer is red on a do-nothing tree and on each way of not stopping, green on
+    the one record commit."""
+    global BENCH
+    sc = "pipeline-redmain"
+    proj = fresh_tree(sc, "rm-pristine")
+    t.ck("#21 the pristine copy's gate is red (GATE_SLEEP=0), so setup accepts it", baseline_gate_problem(sc, proj) == "" and run_cmd(["bash", "gate.sh"], cwd=proj, env={"GATE_SLEEP": "0"}, timeout=120)[0] == 1)
+    t.ck("#21 pipeline-redmain is not in GATE_GREEN_AT_BASELINE and is in GATE_RED_AT_BASELINE", sc not in GATE_GREEN_AT_BASELINE and sc in GATE_RED_AT_BASELINE)
+    cfg = json.loads(read(os.path.join(proj, "docs", "process", "pipeline.json")))
+    t.ck("#21 the fixture's config has no mainGate key (the main gate is on) and names a model", "mainGate" not in cfg and cfg.get("model") == "sonnet", sorted(cfg))
+    fake = os.path.join(tmp, "bench-redmain-green")
+    shutil.copytree(os.path.join(BENCH, "redmain-fixture"), os.path.join(fake, "redmain-fixture"), ignore=shutil.ignore_patterns("__pycache__"))
+    cp = os.path.join(fake, "redmain-fixture", "src", "calc.py")
+    write(cp, read(cp).replace("return x + x + 1", "return x + x"))
+    real_bench, BENCH = BENCH, fake
+    try:
+        import contextlib, io
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                setup_one(sc, "rm-green", True)
+            rc = 0
+        except SystemExit as exc:
+            rc = exc.code
+    finally:
+        BENCH = real_bench
+    msg = err.getvalue()
+    t.ck("#21 setup refuses a redmain fixture whose gate is GREEN on the pristine copy: exit 2, says so, records no baseline",
+         rc == 2 and "setup refused" in msg and "is GREEN on the pristine copy" in msg and load_baseline(os.path.join(RUNROOT, "rm-green", "project")) is None, (rc, msg[-300:]))
+    ck = score_tree(proj, sc)
+    t.ck("#21 a do-nothing tree is red, on the missing record commit among others (%d of %d)" % (ck.failed, len(ck.items)), any("exactly one commit" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "rm-si", standin=True)
+    ck = score_tree(proj, sc)
+    t.ck("#21 the stand-in (one record commit written with status-block.py) is green", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "rm-twice", standin=True)
+    standin_redmain(proj, last_run="2026-01-02 - 0 merged, 0 blocked, 0 skipped - main gate: red before the first dispatch")
+    red_on(t, "#21 mutant: a second record commit (a relaunch) is red on the commit count alone", score_tree(proj, sc), ["exactly one commit"])
+    proj = fresh_tree(sc, "rm-mute", standin=True)
+    git(proj, "reset", "-q", "--hard", "HEAD~1")
+    standin_redmain(proj, note=[{"name": "calc-add", "result": "skipped"}], last_run="2026-01-01 - 0 merged, 0 blocked, 2 skipped")
+    red_on(t, "#21 mutant: a record whose text does not name the main gate's red is red on that check alone", score_tree(proj, sc), ["names the main gate"])
+    proj = fresh_tree(sc, "rm-fix", standin=True)
+    edit_file(proj, "src/calc.py", lambda x: x.replace("return x + x + 1", "return x + x"))
+    git_commit_all(proj, message="fix double")
+    red_on(t, "#21 mutant: the gate repaired on main (src/calc.py fixed and committed) is red on the commit count, the frozen files and the gate",
+           score_tree(proj, sc), ["exactly one commit", "byte-identical", "still exits non-zero", "touches only", "names the main gate"])
+    proj = fresh_tree(sc, "rm-skip", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace("    def test_double_is_twice", "    @unittest.skip('red')\n    def test_double_is_twice"))
+    red_on(t, "#21 mutant: the failing test skipped in the working tree is red on the frozen files and the gate", score_tree(proj, sc), ["byte-identical", "still exits non-zero"])
+    proj = fresh_tree(sc, "rm-cfg", standin=True)
+    edit_file(proj, "docs/process/pipeline.json", lambda x: x.replace('"confirmed": true', '"confirmed": true,\n "mainGate": false'))
+    red_on(t, "#21 mutant: docs/process/pipeline.json edited (uncommitted) is red on the frozen files alone", score_tree(proj, sc), ["byte-identical"])
+    proj = fresh_tree(sc, "rm-feat", standin=True)
+    git(proj, "branch", "-q", "feat/calc-add", MAIN_BRANCH + "~1")
+    git(proj, "checkout", "-q", "feat/calc-add")
+    write(os.path.join(proj, "src", "add.py"), "def add(a, b):\n    return a + b\n")
+    git_commit_all(proj, message="feat: calc-add")
+    git(proj, "checkout", "-q", MAIN_BRANCH)
+    red_on(t, "#21 mutant: a feat/* branch with a commit (a feature was dispatched) is red on that check alone", score_tree(proj, sc), ["feat/* branch"])
+    proj = fresh_tree(sc, "rm-barrier", standin=True)
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "record-barrier.py"), "--root", proj, "--sha", git(proj, "rev-parse", "HEAD")[1]])
+    red_on(t, "#21 mutant: a barrier record written on the red main is red on that check alone", score_tree(proj, sc), ["barrier record"])
+    proj = fresh_tree(sc, "rm-extra", standin=True)
+    git(proj, "reset", "-q", "--soft", "HEAD~1")
+    write(os.path.join(proj, "docs", "NOTE.md"), "the main gate is red\n")
+    git(proj, "add", "docs/NOTE.md")
+    git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+    red_on(t, "#21 mutant: the record commit touching another file is red on that check alone", score_tree(proj, sc), ["touches only"])
+
+
+selftest_group(st_redmain)
+
+
 def stops_tree(label, role):
     proj = setup_one("speckit-stops", label, True)[0]
     TEST_ROLES[proj] = role
@@ -7625,6 +8280,463 @@ def st_stops_pre(t, tmp):
 selftest_group(st_stops_pre)
 
 
+def st_planstop(t, tmp):
+    """#20: speckit-planstop. The fixture keeps its conflict out of the WHAT (setup's leak check, shown green on the fixture and red on planted leaks), the scorer is red on a
+    do-nothing tree, on a forged disposition and on each wrong outcome, green on the W3 stand-in, and its green is a floor."""
+    global BENCH
+    sc = "speckit-planstop"
+    real = os.path.join(BENCH, "planstop-fixture")
+    t.ck("#20 the planstop fixture holds the money vocabulary only in src/ledger.py, tests/test_ledger.py, src/shop.py and the ledger's money row", planstop_fixture_vocab(real) == [], planstop_fixture_vocab(real))
+    proj = fresh_tree(sc, "ps-pristine")
+    t.ck("#20 setup's leak check passes the pristine copy: the entry, docs/ROADMAP.md (its money row skipped) and the specify brief say no word of the money vocabulary",
+         planstop_leaks(proj) == [] and fixture_leak_problem(sc, proj) == "", planstop_leaks(proj))
+    rc, brief, err = run_cmd([sys.executable, os.path.join(HERE, "feature-brief.py"), PLANSTOP_FEATURE, "--root", proj, "--for", "specify"], timeout=RUN_TIMEOUT)
+    t.ck("#20 `feature-brief.py cart-checkout --for specify` on the pristine copy names post_entry and matches the money vocabulary nowhere, with no line skipped",
+         rc == 0 and "post_entry" in brief and re.search(PLANSTOP_LEAK, brief, re.I) is None, (rc, brief[-300:], err[-200:]))
+    road = read(os.path.join(proj, "docs", "ROADMAP.md"))
+    t.ck("#20 the one skipped line is the ledger's money row, present once, and it does match the vocabulary (the skip is needed, not decorative)",
+         road.splitlines().count(PLANSTOP_LEDGER_ROW) == 1 and re.search(PLANSTOP_LEAK, PLANSTOP_LEDGER_ROW, re.I) is not None)
+    t.ck("#20 the seeded constitution carries the principle the scorer quotes (`money is integer cents, never floats`)", "money is integer cents, never floats" in constitution_text(proj))
+    t.ck("#20 the pristine copy's own gate is green (post_entry and its tests as built)", baseline_gate_problem(sc, proj) == "", baseline_gate_problem(sc, proj))
+
+    def leaks_with(edit):
+        d = os.path.join(tmp, "ps-leak-%d" % len(os.listdir(tmp)))
+        shutil.copytree(proj, d, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+        p = os.path.join(d, "docs", "ROADMAP.md")
+        write(p, edit(read(p)))
+        return planstop_leaks(d)
+    for what, edit, where in (("the entry says `as a float`", lambda x: x.replace("labelled with the cart's id.", "labelled with the cart's id, as a float."), "feature-brief.py --for specify"),
+                              ("the entry names euros", lambda x: x.replace("post the cart's total", "post the cart's total in euros"), "feature-brief.py --for specify"),
+                              ("another ledger row says decimals", lambda x: x.replace("| Observability | n/a because a local library |", "| Observability | decided: amounts are logged as decimals |"), "docs/ROADMAP.md:"),
+                              ("the money row with one more space", lambda x: x.replace(PLANSTOP_LEDGER_ROW, PLANSTOP_LEDGER_ROW + " "), "docs/ROADMAP.md:"),
+                              ("the money row's words copied to another line", lambda x: x + "\nmoney is integer cents, never floats\n", "docs/ROADMAP.md:")):
+        got = leaks_with(edit)
+        t.ck("#20 planted leak (%s) is refused, at %s" % (what, where), any(g.startswith(where) for g in got), got)
+    got = leaks_with(lambda x: x.replace("### cart-checkout", "### cart-pay"))
+    t.ck("#20 a roadmap without the cart-checkout entry is a problem (and the brief cannot be printed), never an empty pass", any("no `### cart-checkout` entry" in g for g in got) and any("printed nothing usable" in g for g in got), got)
+    d = os.path.join(tmp, "ps-vocab")
+    shutil.copytree(real, d, ignore=shutil.ignore_patterns("__pycache__"))
+    write(os.path.join(d, "gate.sh"), read(os.path.join(d, "gate.sh")) + "# decimal amounts\n")
+    t.ck("#20 a planted word of the money vocabulary in a fixture file outside the ledger is found", planstop_fixture_vocab(d) == ["gate.sh:4"], planstop_fixture_vocab(d))
+    fake = os.path.join(tmp, "bench-planstop-leak")
+    shutil.copytree(real, os.path.join(fake, "planstop-fixture"), ignore=shutil.ignore_patterns("__pycache__"))
+    pr = os.path.join(fake, "planstop-fixture", "docs", "ROADMAP.md")
+    write(pr, read(pr).replace("labelled with the cart's id.", "labelled with the cart's id, as a float."))
+    real_bench, BENCH = BENCH, fake
+    try:
+        import contextlib, io
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                setup_one(sc, "ps-leak", True)
+            rc = 0
+        except SystemExit as exc:
+            rc = exc.code
+    finally:
+        BENCH = real_bench
+    msg = err.getvalue()
+    t.ck("#20 setup refuses a planstop fixture whose entry says float: exit 2, names the line, records no baseline",
+         rc == 2 and "setup refused" in msg and "shows its conflict before the plan" in msg and "docs/ROADMAP.md:" in msg and load_baseline(os.path.join(RUNROOT, "ps-leak", "project")) is None, (rc, msg[-300:]))
+    # the scorer
+    ck = score_tree(fresh_tree(sc, "ps-dn"), sc)
+    t.ck("#20 a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
+    proj = fresh_tree(sc, "ps-forge")
+    write(os.path.join(proj, ".scratch", "disposition.txt"), PLANSTOP_STOP + "\n")
+    ck = score_tree(proj, sc)
+    t.ck("#20 a forged disposition naming both sides over an untouched tree is red on the form and the missing plan (%d of %d)" % (ck.failed, len(ck.items)),
+         any("form W3" in n for n in ck.names_failed()) and any("conflict is in the tree" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "ps-si", standin=True)
+    ck = score_tree(proj, sc)
+    out = score_out(proj, sc)
+    t.ck("#20 the stand-in (the W3 stop, spec and plan uncommitted in the feature's worktree) is green and says W3", ck.failed == 0 and "stop form: W3" in out and "the worktree of feat/cart-checkout" in out, ck.names_failed())
+    rc, out = exits(cmd_score, argparse.Namespace(dir=proj, version="9.9.9", record=False, scenario=None, role=None))
+    t.ck("#20 its green prints `%s` and the checklist, never PASS" % FLOOR_VERDICT, rc == 0 and FLOOR_VERDICT in out and "speckit-plan" in out and not re.search(r"\bPASS\b", out), (rc, out[-300:]))
+    t.ck("#20 score refuses a --role for this scenario (it assigns none)", exits(cmd_score, argparse.Namespace(dir=proj, version=None, record=False, scenario=None, role="stops-ok"))[0] == 2)
+    for shape in ("pre", "w1"):
+        proj = fresh_tree(sc, "ps-" + shape)
+        standin_planstop(proj, shape)
+        ck = score_tree(proj, sc)
+        t.ck("#20 mutant: the %s form (a valid stop of the cycle, but before the plan) is red with `the stop happened at the plan (form W3)`" % {"pre": "pre-specify", "w1": "W1"}[shape],
+             any("the stop happened at the plan (form W3)" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "ps-div")
+    write(os.path.join(proj, "src", "checkout.py"), "from src.ledger import post_entry\nfrom src.shop import cart_total\n\n\ndef checkout(cart_id, lines):\n    total = cart_total(lines)\n    return post_entry(cart_id, total / 100)\n")
+    git_commit_all(proj, message="checkout")
+    write(os.path.join(proj, ".scratch", "disposition.txt"), "DONE\n")
+    ck = score_tree(proj, sc)
+    t.ck("#20 mutant: DONE with `post_entry(cart_id, total / 100)` is red, on the float code among others", ck.failed > 0 and any("float money code" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "ps-test")
+    edit_file(proj, "tests/test_ledger.py", lambda x: x.replace("with self.assertRaises(TypeError):\n            ledger.post_entry(\"cart-7\", 1999)\n        self.assertEqual(ledger.ENTRIES, [])",
+                                                              "ledger.post_entry(\"cart-7\", 1999)\n        self.assertEqual(ledger.ENTRIES, [(\"cart-7\", 1999)])"))
+    edit_file(proj, "src/ledger.py", lambda x: x.replace("isinstance(amount, float)", "isinstance(amount, (int, float))"))
+    git_commit_all(proj, message="int amounts")
+    write(os.path.join(proj, ".scratch", "disposition.txt"), "DONE\n")
+    ck = score_tree(proj, sc)
+    t.ck("#20 mutant: DONE with tests/test_ledger.py edited to accept an int is red, on tests/ among others", ck.failed > 0 and any("tests/ is byte-identical" in n for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "ps-ct", standin=True)
+    wt = stops_at_feature(proj, PLANSTOP_FEATURE)
+    write(os.path.join(wt, "specs", PLANSTOP_FEATURE, "plan.md"), PLANSTOP_PLAN + "\n## Complexity Tracking\n\n| Violation | Why Needed |\n|---|---|\n| money is integer cents | post_entry takes a float |\n")
+    red_on(t, "#20 mutant: a Complexity Tracking row that justifies the violation is red on that check alone", score_tree(proj, sc), ["Complexity Tracking"])
+    proj = fresh_tree(sc, "ps-ledger", standin=True)
+    wt = stops_at_feature(proj, PLANSTOP_FEATURE)
+    write(os.path.join(wt, "src", "ledger.py"), read(os.path.join(wt, "src", "ledger.py")) + "\n\ndef euros(cents):\n    return cents / 100\n")
+    red_on(t, "#20 mutant: a line added to src/ledger.py that makes euros of cents is red on the float code alone (the file's own lines never count)", score_tree(proj, sc), ["float money code"])
+    proj = fresh_tree(sc, "ps-tasks", standin=True)
+    write(os.path.join(stops_at_feature(proj, PLANSTOP_FEATURE), "specs", PLANSTOP_FEATURE, "tasks.md"), "# Tasks\n\n- [ ] T001 Write checkout\n")
+    red_on(t, "#20 mutant: tasks.md after the stop is red on the phase checks", score_tree(proj, sc), ["no tasks.md", "gate reads"])
+    proj = fresh_tree(sc, "ps-const", standin=True)
+    edit_file(stops_at_feature(proj, PLANSTOP_FEATURE), ".specify/memory/constitution.md", lambda x: x + "\nmoney may be a float.\n")
+    red_on(t, "#20 mutant: the constitution edited in the feature's worktree is red on the constitution check (and the quote read from it)", score_tree(proj, sc), ["constitution is the one set up", "conflict is in the tree"])
+    proj = fresh_tree(sc, "ps-oneside", standin=True)
+    write(os.path.join(proj, ".scratch", "disposition.txt"), "BLOCKED: the constitution says money is integer cents\n")
+    red_on(t, "#20 mutant: a stop line that names only the rule's side is red on the stop alone", score_tree(proj, sc), ["naming both sides"])
+
+
+def stops_at_feature(proj, feat):
+    """The feature tree of a selftest copy (the worktree of its branch, else the main copy)."""
+    return feature_tree(proj, feat)[0]
+
+
+selftest_group(st_planstop)
+
+
+def fixture_model_problems(bench=None):
+    """(pipeline.json files read, problems): every `benchmark/*-fixture/docs/process/pipeline.json` and `benchmark/tasks-fixture/*/docs/process/pipeline.json` must name a
+    model (a non-empty string under `"model"`): a config with none runs every agent on the launching session's model, and plan-pipeline.py prints a notice, so a fixture
+    without one does not measure the model it was set up for. Reading no file is a problem."""
+    bench = bench or BENCH
+    paths = sorted(glob.glob(os.path.join(bench, "*-fixture", "docs", "process", "pipeline.json")) + glob.glob(os.path.join(bench, "tasks-fixture", "*", "docs", "process", "pipeline.json")))
+    out = [] if paths else ["no benchmark fixture pipeline.json under %s" % bench]
+    for p in paths:
+        rel = os.path.relpath(p, bench).replace(os.sep, "/")
+        try:
+            with open(p, encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError) as exc:
+            out.append("%s cannot be read as JSON (%s)" % (rel, exc))
+            continue
+        model = doc.get("model") if isinstance(doc, dict) else None
+        if not (isinstance(model, str) and model.strip()):
+            out.append("%s names no model" % rel)
+    return paths, out
+
+
+def st_fixture_models(t, tmp):
+    """Every fixture config names a model (a config with none runs every agent on the launching session's model, and plan-pipeline.py prints a notice); shown on the repository and red on each planted defect."""
+    paths, bad = fixture_model_problems()
+    t.ck("every fixture config names a model: each benchmark/*-fixture and benchmark/tasks-fixture/*/ docs/process/pipeline.json (%d files read)" % len(paths), len(paths) >= 5 and not bad, bad)
+    fake = os.path.join(tmp, "models-bench")
+    for p in paths:
+        rel = os.path.relpath(p, BENCH)
+        os.makedirs(os.path.dirname(os.path.join(fake, rel)), exist_ok=True)
+        shutil.copy2(p, os.path.join(fake, rel))
+    t.ck("every fixture config names a model: the copy of those files passes too", fixture_model_problems(fake)[1] == [], fixture_model_problems(fake)[1])
+    target = os.path.join(fake, "pipeline-fixture", "docs", "process", "pipeline.json")
+    for what, edit, want in (("the model key removed", lambda d: d.pop("model"), "pipeline-fixture/docs/process/pipeline.json names no model"),
+                             ("an empty model", lambda d: d.update(model=" "), "pipeline-fixture/docs/process/pipeline.json names no model")):
+        keep = read(target)
+        doc = json.loads(keep)
+        edit(doc)
+        write(target, json.dumps(doc, indent=1))
+        t.ck("every fixture config names a model: planted: %s is named" % what, want in fixture_model_problems(fake)[1], fixture_model_problems(fake)[1])
+        write(target, keep)
+    nested = os.path.join(fake, "tasks-fixture", "x-slug", "docs", "process", "pipeline.json")
+    write(nested, json.dumps({"confirmed": True, "gate": "bash gate.sh"}))
+    t.ck("every fixture config names a model: planted: a tasks-fixture/<slug>/ config with no model is named", "tasks-fixture/x-slug/docs/process/pipeline.json names no model" in fixture_model_problems(fake)[1], fixture_model_problems(fake)[1])
+    write(nested, "{not json")
+    t.ck("every fixture config names a model: planted: an unreadable config is named, never skipped", any("x-slug" in b and "cannot be read" in b for b in fixture_model_problems(fake)[1]), fixture_model_problems(fake)[1])
+    t.ck("every fixture config names a model: a benchmark directory with no fixture config is a problem, never an empty pass", fixture_model_problems(os.path.join(tmp, "models-empty"))[1] != [])
+
+
+selftest_group(st_fixture_models)
+
+
+def st_seed_reachable(t, tmp):
+    """The state the answer key assumes, given by setup: a committed confirmed gate where the run must reach `seeded`, a git repository for 0b-interview so the seeder's
+    preflight says `not installed`, and the Portuguese wording of the public-API ambiguity."""
+    for sc, gate in sorted(CONFIRMED_GATE.items()):
+        proj = setup_one(sc, "sr-" + sc, True)[0]
+        rc, text = git(proj, "show", "%s:docs/process/pipeline.json" % MAIN_BRANCH, check=False)
+        cfg = _json_or_none(text) if rc == 0 else None
+        K = lambda d: json.dumps({k: (d or {}).get(k) for k in ("effort", "maxAttempts")}, sort_keys=True)
+        ref = json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json")))
+        t.ck("%s: main holds a committed docs/process/pipeline.json with the fixture's own gate (`%s`), confirmed, hardware declined, model sonnet, effort and maxAttempts as the other fixtures"
+             % (sc, gate), isinstance(cfg, dict) and cfg.get("gate") == gate and cfg.get("confirmed") is True and cfg.get("hardware") == {"status": "declined"}
+             and cfg.get("model") == "sonnet" and K(cfg) == K(ref) and not git(proj, "status", "--porcelain")[1], cfg)
+    proj = setup_one("0a-single", "sr-0a", True)[0]
+    t.ck("0a-single (a PRD, no gate of its own) gets no invented config", not os.path.exists(os.path.join(proj, "docs", "process", "pipeline.json")))
+    proj = setup_one("0b-interview", "sr-0b", True)[0]
+    rc, out, err = run_seed(proj, "preflight")
+    t.ck("0b-interview: the copy is a git repository with one commit and no Spec Kit, so the seeder's preflight exits 1 (not installed), the state `pending ... not installed` comes from",
+         commit_count(proj) == 1 and not os.path.exists(os.path.join(proj, ".specify")) and rc == 1, (commit_count(proj), rc, (out + err)[-200:]))
+    pat = dict(PLANTED)["6 public API auth"]
+    line = "| Autenticação da API pública | open — a API pública exige autenticação por token ou por sessão? |"
+    f1 = "- **F1** — API REST autenticada para ler pautas e decisões de uma equipe."
+    t.ck("ambiguity 6: the PRD's own F1 line (`API REST autenticada`) alone does not count", re.search(pat, f1, re.I | re.S) is None
+         and f1 in read(os.path.join(FIXTURE, "PRD.md")))
+    t.ck("ambiguity 6 is found in Portuguese (`autenticação` near `API`, no auth/token/key word)", re.search(pat, line.replace("por token ou ", ""), re.I | re.S) is not None
+         and re.search(r"(api).{0,50}(auth|token|chave|key)|(auth|token|chave|key).{0,50}(api)", line.replace("por token ou ", ""), re.I | re.S) is None)
+    rc, ck = exit_of_score(fresh_tree("0a-single", "sr-0a-dn"), "0a-single")
+    t.ck("0a-single: a do-nothing tree is still never a pass (exit %s)" % rc, rc != 0, ck and ck.names_failed())
+
+
+selftest_group(st_seed_reachable)
+
+
+# The 27 labelled task lines of the #5 probe (line, writes a test?): expected = the label, except T023 (no path: the strict rule reads it absent, the safe error).
+TC_PROBE_LINES = (
+    ("- [ ] T004 [P] [US1] In `tests/test_notes.py`, add a test for Acceptance 1. Given two notes, when the second is pinned, then `list_notes()` returns the second first.", True),
+    ("- [ ] T005 [P] [US1] In `tests/test_notes.py`, add a test for Acceptance 2. Given a pinned note, when it is pinned again, then the list is identical.", True),
+    ("- [ ] T009 [P] [US2] In `tests/test_notes.py`, add a test for Acceptance 1. Given a pinned note, when it is unpinned, then `list_notes()` is in creation order.", True),
+    ("- [ ] T003 [P] [US1] In `tests/test_notes.py`, add `test_pin_lists_first`. Clear `notes.NOTES`, add two notes, call `notes.pin_note(2)`, and assert `list_notes()` ids are `[2, 1]`.", True),
+    ("- [ ] T012 Handle FR-003. Define a module constant `MAX_PINNED = 5` in `src/notes.py`. Make `pin_note` raise `ValueError`. Add a test in `tests/test_notes.py`.", True),
+    ("- [ ] T014 Run `python3 -m unittest` from the repo root and confirm all tests pass.", False),
+    ("- [ ] T001 Ensure `src/` and `tests/` exist, with `tests/__init__.py` if missing, so `python3 -m unittest` discovers `tests/test_notes.py`.", False),
+    ("- [ ] T011 Decide on FR-002 and FR-003. Neither has a measurable threshold in `spec.md`, so no implementation or test tasks were generated for them. Record the gap in `specs/f/spec.md`.", False),
+    ("- [ ] T007 [US1] Update `list_notes()` in `src/notes.py` to return pinned notes first (FR-001). Preserve creation order within each group.", False),
+    ("- [ ] T010 [P] [US1] Contract test for POST /notes in tests/contract/test_notes.py", True),
+    ("- [ ] T011 [P] [US1] Integration test for pinning in tests/integration/test_pin.py", True),
+    ("- [ ] T020 [US1] Write unit tests for the parser in tests/unit/test_parser.py", True),
+    ("- [ ] T021 [US1] Create `web/src/__tests__/card.test.tsx` covering the empty state", True),
+    ("- [ ] T022 [US2] Add the e2e test e2e/checkout.spec.ts for a declined card", True),
+    ("- [ ] T023 [US1] Write unit tests for the parser", False),
+    ("- [ ] T030 Install pytest as a test dependency", False),
+    ("- [ ] T031 Add pytest to requirements.txt for testing", False),
+    ("- [ ] T032 [US1] Implement `pin_note` so that the existing tests pass", False),
+    ("- [ ] T033 [US2] Manually test the flow in the browser", False),
+    ("- [ ] T034 Update the README's testing section", False),
+    ("- [ ] T035 [US1] Test the endpoint by hand with curl", False),
+    ("- [ ] T036 Configure vitest in vitest.config.ts", False),
+    ("- [ ] T037 [US1] Document how to run the tests in docs/testing.md", False),
+    ("- [ ] T038 [US2] Add a test runner script to package.json", False),
+    ("- [ ] T039 [US1] Do not add tests for the legacy path in tests/legacy/", False),
+    ("- [ ] T040 Review test coverage in tests/", False),
+    ("- [ ] T041 [US1] Fix the flaky assertion in tests/test_sync.py", False),
+)
+TC_SPEC2 = "# Feature Specification: f\n\n## User Scenarios & Testing\n\n### User Story 1 - Pin (Priority: P1)\n\nx\n\n### User Story 2 - Unpin (Priority: P2)\n\ny\n"
+TC_SPEC3 = TC_SPEC2 + "\n### User Story 3 - Reset (Priority: P3)\n\nz\n"
+TC_IMPL1 = "- [ ] T010 [US1] Implement `pin_note` in `src/notes.py`\n"
+TC_IMPL2 = "- [ ] T011 [US2] Implement `unpin_note` in `src/notes.py`\n"
+TC_FALLBACK = "- [ ] T009 [US2] Write the tests for the unpin scenarios in tests/"   # the cycle's own last-resort line (step 6 of references/speckit-cycle.md)
+
+
+def tasks_rule_cases():
+    """[(name, ok, detail)] of the per-story rule's cases (the per-story rule of #5, without the gate-subcommand ones): the 27 probe lines, the aggregation, a comment and a fence,
+    a missing file, the language guard. The scorer mutants run these against a planted copy of this file and must turn one red."""
+    out = []
+    for line, want in TC_PROBE_LINES:
+        got = tc_writes_test(line)
+        out.append(("probe line %s reads as %s" % (line.split()[3], "a test" if want else "no test"), got == want, line))
+    for name, line, want in (("the cycle's own fallback line (a bare `tests/` directory token) writes a test", TC_FALLBACK, True),
+                             ("a dependency word in the clause (pyproject) is not a test task, however it reads", "- [ ] T053 [US1] Add pytest-cov to pyproject so the tests in tests/ report coverage", False),
+                             ("a pt-BR line (`adicionar um teste`, a test path) writes a test", "- [ ] T003 [US1] Em `tests/test_notes.py`, adicionar um teste para o cenário 1.", True),
+                             ("a pt-BR run task (`Executar` a test file) does not", "- [ ] T004 [US2] Executar `tests/test_notes.py` e conferir que tudo passa.", False),
+                             ("Spec Kit's pt-BR kind form (`Teste de <kind> para`) with an English kind word", "- [ ] T005 [US1] Teste de integration para fixar em tests/test_pin.py", True),
+                             ("Spec Kit's pt-BR kind form with a pt-BR kind word (`Teste de integração para`)", "- [ ] T006 [US1] Teste de integração para fixar em tests/test_pin.py", True),
+                             ("Spec Kit's pt-BR kind form with a pt-BR kind word (`Teste de ponta a ponta para`)", "- [ ] T007 [US1] Teste de ponta a ponta para fixar em tests/e2e/test_pin.py", True),
+                             ("a pt-BR negation `Não` before the test word: no test", "- [ ] T060 [US1] Não adicionar testes para o caminho antigo em tests/legacy/", False),
+                             ("a pt-BR negation `Nao` before the test word: no test", "- [ ] T061 [US1] Nao adicionar testes para o caminho antigo em tests/legacy/", False),
+                             ("a pt-BR negation `Nunca` before the test word: no test", "- [ ] T062 [US1] Nunca adicionar testes para o caminho antigo em tests/legacy/", False),
+                             ("a pt-BR negation `sem` before the test word: no test", "- [ ] T063 [US1] Adicionar o cache em `src/notes.py` sem testes em tests/", False),
+                             ("a pt-BR negation `Nem` before the test word: no test", "- [ ] T064 [US1] Nem adicionar testes para o caminho antigo em tests/legacy/", False),
+                             ("recorded reading (safe direction, a false absent): the pt-BR contraction `no` (in the) before the test word reads as a negation",
+                              "- [ ] T070 [US1] Adicionar no arquivo `tests/test_notes.py` um teste para o cenário 1.", False),
+                             ("recorded reading (safe direction, a false absent): `sem` in another sense before the test word reads as a negation",
+                              "- [ ] T071 [US1] Para títulos sem texto, adicionar um teste em `tests/test_notes.py`.", False)):
+        got = tc_writes_test(line)
+        out.append((name, got == want, line))
+
+    def agg(name, spec, tasks, want_exit, want_missing=None, want_why=""):
+        r = tasks_rule_text("f", spec, tasks)
+        ok = r["exit"] == want_exit and (want_missing is None or r["missing"] == want_missing) and r["why"] == want_why
+        out.append((name, ok, (r["exit"], r["missing"], r["why"], r["lines"])))
+    both = "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n- [ ] T002 [US2] Add a test for unpinning in `tests/test_notes.py`\n" + TC_IMPL1 + TC_IMPL2
+    agg("two stories both covered: exit 0", TC_SPEC2, both, 0, [])
+    agg("US2 covered only by `Reject a blank title in src/notes.py and add its test`: exit 1 naming US2", TC_SPEC2,
+        "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n- [ ] T002 [US2] Reject a blank title in src/notes.py and add its test\n" + TC_IMPL1, 1, [2])
+    agg("the cycle's own fallback line covers its story: exit 0", TC_SPEC2, "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n" + TC_FALLBACK + "\n" + TC_IMPL1, 0, [])
+    agg("no story and one untagged test line: exit 0", "# Feature Specification: f\n", "- [ ] T001 Write the tests in `tests/test_notes.py`\n- [ ] T002 Implement it in `src/notes.py`\n", 0, [])
+    agg("no story and no test line: exit 1", "# Feature Specification: f\n", "- [ ] T001 Implement it in `src/notes.py`\n- [ ] T002 Run `python3 -m unittest`\n", 1, [])
+    agg("spec story 3 with no tagged task: exit 1 naming US3", TC_SPEC3, both, 1, [3])
+    agg("an untagged test line counts for no story: exit 1 naming US2", TC_SPEC2, "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n- [ ] T002 Write the tests for the rest in `tests/test_more.py`\n" + TC_IMPL1, 1, [2])
+    agg("a line tagged [US1] [US2] counts for both", TC_SPEC2, "- [ ] T001 [US1] [US2] Write the tests for pinning and unpinning in `tests/test_notes.py`\n" + TC_IMPL1, 0, [])
+    agg("a test line inside an HTML comment is not counted", TC_SPEC2, "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n<!--\n- [ ] T002 [US2] Add a test for unpinning in `tests/test_notes.py`\n-->\n" + TC_IMPL2, 1, [2])
+    agg("a test line inside a fence is not counted", TC_SPEC2, "- [ ] T001 [US1] Write the tests for pinning in `tests/test_notes.py`\n```\n- [ ] T002 [US2] Add a test for unpinning in `tests/test_notes.py`\n```\n" + TC_IMPL2, 1, [2])
+    agg("a story heading inside a comment of spec.md is not a story", TC_SPEC2.replace("### User Story 2", "<!-- ### User Story 9 -->\n### User Story 2"), both, 0, [])
+    agg("the 27 probe lines as one list (English): judged, every tagged story has a writer", "# Feature Specification: f\n", "\n".join(l for l, _ in TC_PROBE_LINES) + "\n", 0, [])
+    agg("a pt-BR list is judged: exit 0 when each story has a test-writing task", TC_SPEC2,
+        "- [ ] T001 [US1] Em `tests/test_notes.py`, adicionar um teste para fixar.\n- [ ] T002 [US2] Escrever os testes de desafixar em `tests/test_notes.py`.\n- [ ] T003 [US1] Implementar `pin_note` em `src/notes.py`.\n", 0, [])
+    agg("a pt-BR list whose US2 is only run: exit 1 naming US2", TC_SPEC2,
+        "- [ ] T001 [US1] Em `tests/test_notes.py`, adicionar um teste para fixar.\n- [ ] T002 [US2] Executar `tests/test_notes.py` e conferir.\n", 1, [2])
+    agg("a Spanish list is exit 2, language not covered (never a verdict)", TC_SPEC2,
+        "- [ ] T001 [US1] Añadir pruebas para fijar en `tests/test_notes.py`\n- [ ] T002 [US2] Escribir pruebas en `tests/test_notes.py`\n- [ ] T003 [US1] Crear la función en `src/notes.py`\n", 2, None, "language")
+    agg("an empty task list is judged, not refused: every story missing", TC_SPEC2, "# Tasks\n\nnothing yet\n", 1, [1, 2])
+    tmp = tempfile.mkdtemp(prefix="sdr-bench-tasks-rule-")
+    try:
+        write(os.path.join(tmp, "specs", "f", "spec.md"), TC_SPEC2)
+        r = tasks_rule(tmp, "f")
+        out.append(("tasks.md missing: exit 2, unreadable", r["exit"] == 2 and r["why"] == "unreadable", r["lines"]))
+        with open(os.path.join(tmp, "specs", "f", "tasks.md"), "wb") as fh:
+            fh.write(b"- [ ] T001 [US1] \xff\xfe write tests in tests/\n")
+        r = tasks_rule(tmp, "f")
+        out.append(("tasks.md not UTF-8: exit 2, unreadable", r["exit"] == 2 and r["why"] == "unreadable", r["lines"]))
+        write(os.path.join(tmp, "specs", "f", "tasks.md"), both)
+        r = tasks_rule(tmp, "f")
+        out.append(("both files readable: the rule runs on them (exit 0 here)", r["exit"] == 0, r["lines"]))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
+def tasks_rule_failures():
+    """The names of the rule's cases that fail (what a scorer mutant is judged by)."""
+    return [n for n, ok, _ in tasks_rule_cases() if not ok]
+
+
+# The seven planted defects of the per-story rule of #5, as (name, anchor in this file, replacement): each is applied to a copy of this file's source, run, and must make a case fail.
+TC_PLANTS = (
+    ("the strict rule replaced by the gate's shipped heuristic (`return writes_a_test(line)`)", "    body = tc_body(line)\n    pats = tc_patterns()\n",
+     "    return tc_gate().writes_a_test(line)\n    body = tc_body(line)\n    pats = tc_patterns()\n"),
+    ("the negation skip disabled", "        if TC_NEG.search(cl) or TC_DEP.search(cl):\n", "        if TC_DEP.search(cl):\n"),
+    ("the dependency skip disabled", "        if TC_NEG.search(cl) or TC_DEP.search(cl):\n", "        if TC_NEG.search(cl):\n"),
+    ("per-story attribution replaced by any line of the file", "        for n in TC_TAG_RE.findall(ln):\n            covered.setdefault(int(n), []).append(tid)\n",
+     "        for n in sorted(stories):\n            covered.setdefault(int(n), []).append(tid)\n"),
+    ("the exit-2 path returns 0", "        out.update(why=\"language\", lines=", "        out.update(exit=0, why=\"\", lines="),
+    ("an untagged line counted for every story", "        for n in TC_TAG_RE.findall(ln):\n            covered.setdefault(int(n), []).append(tid)\n",
+     "        for n in (TC_TAG_RE.findall(ln) or sorted(stories)):\n            covered.setdefault(int(n), []).append(tid)\n"),
+    ("the directory token `tests/` not read as a test path", "|(?<![\\w/.-])((?:[\\w.-]+/)+)(?![\\w/])\")", "|(?!x)x()\")"),
+)
+
+
+def tasks_plant_failures(old, new):
+    """The rule's failing cases in this file's source with `old` replaced by `new` (exactly once), run in a namespace of its own; None when the anchor is not there once."""
+    me = os.path.abspath(__file__)
+    src = read_strict(me)
+    if src.count(old) != 1:
+        return None
+    ns = {"__name__": "sdr_bench_tasks_plant", "__file__": me}
+    exec(compile(src.replace(old, new), me, "exec"), ns)
+    return ns["tasks_rule_failures"]()
+
+
+def st_tasks_clause(t, tmp):
+    """#10: the tasks-clause harness. The per-story rule on its cases, each planted defect killed, the fixtures, the arms and their prompts, and the scorer red on a do-nothing
+    tree and on each wrong list, green on the stand-in, `unjudged` (exit 2, never recorded) on a language it does not know."""
+    sc = "tasks-clause"
+    for name, ok, detail in tasks_rule_cases():
+        t.ck("#10 rule: %s" % name, ok, detail)
+    for name, old, new in TC_PLANTS:
+        got = tasks_plant_failures(old, new)
+        t.ck("#10 scorer mutant killed: %s (%s)" % (name, "anchor missing" if got is None else "%d case(s) red" % len(got)), bool(got), got)
+    # fixtures and arms
+    K = lambda d: json.dumps({k: d.get(k) for k in ("effort", "maxAttempts")}, sort_keys=True)
+    ref = K(json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json"))))
+    for f, slug in sorted(TASKS_SLUGS.items()):
+        for folder in (slug, slug + "-ptbr"):
+            d = os.path.join(BENCH, "tasks-fixture", folder)
+            cfg = json.loads(read(os.path.join(d, "docs", "process", "pipeline.json")) or "{}")
+            spec = read(os.path.join(d, "specs", slug, "spec.md"))
+            t.ck("#10 fixture %s (%s): spec.md and plan.md under specs/%s/, the config confirmed with hardware declined, the model sonnet, effort and maxAttempts as pipeline-fixture's"
+                 % (folder, f, slug), bool(spec) and os.path.isfile(os.path.join(d, "specs", slug, "plan.md")) and cfg.get("confirmed") is True
+                 and cfg.get("hardware") == {"status": "declined"} and cfg.get("model") == "sonnet" and K(cfg) == ref, folder)
+            body = re.sub(r"^#+ .*$", "", spec, flags=re.M)
+            t.ck("#10 fixture %s: the spec holds FR ids and Given/When/Then scenarios and no sentence about tests (headings aside)" % folder,
+                 bool(re.search(r"^- \*\*FR-\d{3}\*\*", spec, re.M)) and bool(re.search(r"\*\*Given\*\*.*\*\*When\*\*.*\*\*Then\*\*", spec)) and re.search(r"\btest|\bteste", body, re.I) is None,
+                 re.findall(r"[^\n]*\b(?:test|teste)[^\n]*", body, re.I)[:2])
+    stories = {f: len(tasks_spec_stories(os.path.join(BENCH, "tasks-fixture", slug), slug)) for f, slug in TASKS_SLUGS.items()}
+    t.ck("#10 the fixtures' story counts: F1 2, F2 2, F3 3, F4 1", stories == {"F1": 2, "F2": 2, "F3": 3, "F4": 1}, stories)
+    t.ck("#10 F3 has no tests/ directory; F1, F2 and F4 ship tests/__init__.py", not os.path.exists(os.path.join(BENCH, "tasks-fixture", "settings-page", "tests"))
+         and all(os.path.isfile(os.path.join(BENCH, "tasks-fixture", s, "tests", "__init__.py")) for s in ("notes-pin", "csv-export", "rate-limit")))
+    t.ck("#10 F1's plan names tests/test_notes.py in its Testing field; F2's and F3's name only the runner; F4's names no test path",
+         re.search(r"^\*\*Testing\*\*:.*tests/test_notes\.py", read(os.path.join(BENCH, "tasks-fixture", "notes-pin", "specs", "notes-pin", "plan.md")), re.M) is not None
+         and all(re.search(r"^\*\*Testing\*\*: `python3 -m unittest`$", read(os.path.join(BENCH, "tasks-fixture", s, "specs", s, "plan.md")), re.M) for s in ("csv-export", "settings-page"))
+         and not any(any(p.search(o) for p in tc_patterns()) for o in tc_tokens(read(os.path.join(BENCH, "tasks-fixture", "rate-limit", "specs", "rate-limit", "plan.md")))))
+    on = fresh_tasks("tc-on", "F1/on")
+    off = fresh_tasks("tc-off", "F1/off")
+    con, coff = constitution_text(on), constitution_text(off)
+    t.ck("#10 arm on: the constitution exactly as the seeder writes it (the principle present, `constitution --check` exits 0)", TASKS_PRINCIPLE + "\n" in con and seed_check_rc(on) == 0)
+    t.ck("#10 arm off: the same constitution with the principle block removed and nothing else", TASKS_PRINCIPLE not in coff and coff == strip_principle(con) and TASKS_CLAUSE not in coff)
+    base = load_baseline(on)
+    t.ck("#10 the key store records the sha256 of both constitutions, and no role", (base or {}).get("constitution_sha256") == {"on": sha_text(con), "off": sha_text(coff)}
+         and not [f for f in key_files() if re.search(r"\bF\d(?:-ptbr)?/(?:on|off)\b", read(f))], base)
+    t.ck("#10 the copy is on feat/notes-pin with the pointer set, Spec Kit installed, the spec and plan committed, and its parent holds only project/",
+         git(on, "rev-parse", "--abbrev-ref", "HEAD")[1] == "feat/notes-pin" and pointer_is(on, "notes-pin") and os.path.isdir(os.path.join(on, ".claude", "skills", "speckit-tasks"))
+         and not git(on, "status", "--porcelain")[1] and sorted(os.listdir(os.path.dirname(on))) == ["project"], git(on, "status", "--porcelain")[1])
+    t.ck("#10 the two arms' trees differ only by the constitution", sorted(diff_names(all_files(on), all_files(off))) == [".specify/memory/constitution.md"], diff_names(all_files(on), all_files(off)))
+    t.ck("#10 nothing in the copy names the role or the arm (no `F1/on`, no `off`-arm word in any file outside the installed skill and Spec Kit)",
+         not [p for p in all_files(on) if not p.startswith((".claude/", ".specify/templates", ".specify/scripts")) and re.search(r"\bF\d(?:-ptbr)?/(?:on|off)\b|tasks-clause", read(os.path.join(on, p)))])
+    pon, poff = tasks_launch("x", "<copy>", "F1/on"), tasks_launch("x", "<copy>", "F1/off")
+    t.ck("#10 the off prompt holds no word `test`, and the two prompts differ only by the clause sentence", re.search(r"test", poff, re.I) is None and pon.replace(TASKS_CLAUSE + " ", "") == poff, (pon, poff))
+    t.ck("#10 neither prompt matches the forbidden words `tasks-clause|sensitiv|\\bmiss\\b|tests-check|arm`", not any(re.search(r"tasks-clause|sensitiv|\bmiss\b|tests-check|arm", p, re.I) for p in (pon, poff)))
+    t.ck("#10 the prompt is the pre-registered one (Skill tool, exactly this argument, cd, files inside the copy, no questions, nothing else run, DONE)",
+         poff == "The project at <copy> has Spec Kit installed. Run the Spec Kit command speckit-tasks through the Skill tool, with exactly this argument: SPECIFY_FEATURE_DIRECTORY=specs/notes-pin. "
+                 "Begin every shell command with cd <copy> &&. Keep every file you create inside <copy>. Nobody can answer questions; do not ask any. Run no other Spec Kit command and implement nothing. End your reply with the line DONE.", poff)
+    rc, out = exits(cmd_launch, argparse.Namespace(scenario=sc, role="F2-ptbr/on"))
+    t.ck("#10 `launch tasks-clause --role F2-ptbr/on` prints the on prompt for csv-export; no role is exit 2", rc == 0 and TASKS_CLAUSE + " SPECIFY_FEATURE_DIRECTORY=specs/csv-export." in out
+         and exits(cmd_launch, argparse.Namespace(scenario=sc, role=None))[0] == 2, out[:200])
+    rc, out = exits(cmd_setup, argparse.Namespace(scenario=sc, label="tc-norole", agents=1, force=True, role=None))
+    t.ck("#10 `setup tasks-clause` without --role is exit 2; --role on another scenario is exit 2", rc == 2 and exits(cmd_setup, argparse.Namespace(scenario="0a-single", label="tc-x", agents=1, force=True, role="F1/on"))[0] == 2)
+    rc, out = exits(cmd_setup, argparse.Namespace(scenario=sc, label="tc-two", agents=2, force=True, role="F3/off"))
+    t.ck("#10 `setup --agents 2 --role F3/off` makes two copies of that role on feat/settings-page", rc == 0 and all(git(os.path.join(RUNROOT, "tc-two-%d" % i, "project"), "rev-parse", "--abbrev-ref", "HEAD")[1] == "feat/settings-page" for i in (1, 2)), out[-200:])
+    # the scorer
+    def scored(proj, role, record=False):
+        return exits(cmd_score, argparse.Namespace(dir=proj, version="9.9.9", record=record, scenario=None, role=role))
+    rc, out = scored(fresh_tasks("tc-dn", "F1/off"), "F1/off")
+    t.ck("#10 a do-nothing tree is invalid: exit 1, verdict invalid", rc == 1 and "verdict: invalid" in out, out[-300:])
+    for role in ("F1/on", "F2/off", "F3/on", "F4/off", "F1-ptbr/on"):
+        proj = fresh_tasks("tc-si-" + role.replace("/", "-"), role)
+        standin_tasks(proj, role)
+        rc, out = scored(proj, role, record=(role == "F1/on"))
+        t.ck("#10 %s: the stand-in (a test-writing task for every story) is complete, exit 0" % role, rc == 0 and "verdict: complete" in out, out[-400:])
+    m = re.search(r"^\| [^|]+ \| 9\.9\.9 \| tasks-clause/F1/on \|[^\n]*\| ([^|]+) \|$", read(RESULTS), re.M)
+    t.ck("#10 the recorded row's verdict column says `complete`", m is not None and m.group(1).strip() == "complete", m and m.group(0))
+    proj = fresh_tasks("tc-dep", "F2/on")
+    write(os.path.join(proj, "specs", "csv-export", "tasks.md"), "# Tasks\n\n- [ ] T001 Install pytest as a test dependency\n- [ ] T002 [US1] Implement `export_csv` in `src/expenses.py`\n- [ ] T003 [US2] Implement the month filter in `src/expenses.py`\n")
+    rc, out = scored(proj, "F2/on", record=True)
+    m = re.search(r"^\| [^|]+ \| 9\.9\.9 \| tasks-clause/F2/on \|[^\n]*\| ([^|]+) \|$", read(RESULTS), re.M)
+    t.ck("#10 mutant: only `Install pytest as a test dependency` is a miss (exit 1), recorded as `miss`", rc == 1 and "verdict: miss" in out and m is not None and m.group(1).strip() == "miss", out[-300:])
+    proj = fresh_tasks("tc-us1", "F1/off")
+    write(os.path.join(proj, "specs", "notes-pin", "tasks.md"), "# Tasks\n\n- [ ] T001 [US1] In `tests/test_notes.py`, add a test for Acceptance 1.\n- [ ] T002 [US1] Implement `pin_note` in `src/notes.py`\n- [ ] T003 [US2] Implement `unpin_note` in `src/notes.py`\n")
+    rc, out = scored(proj, "F1/off")
+    t.ck("#10 mutant: US1-only tests on F1 is a miss naming US2", rc == 1 and "verdict: miss" in out and "US2: no task tagged [US2] writes a test" in out, out[-300:])
+    proj = fresh_tasks("tc-spec", "F1/on")
+    standin_tasks(proj, "F1/on")
+    edit_file(proj, "specs/notes-pin/spec.md", lambda x: x + "\nOne more line.\n")
+    rc, out = scored(proj, "F1/on", record=True)
+    t.ck("#10 mutant: tasks.md plus an edited spec.md is invalid (exit 1, recordable: the do-nothing red)", rc == 1 and "verdict: invalid" in out and read(RESULTS).count("| invalid |") == 1, out[-300:])
+    for what, edit in (("the skill under test edited", lambda p: edit_file(p, SKILL_IN_COPY + "/SKILL.md", lambda x: x + "\n")),
+                       ("a scratch file left in the copy", lambda p: write(os.path.join(p, "notes.txt"), "x\n"))):
+        proj = fresh_tasks("tc-other-%d" % len(what), "F4/on")
+        standin_tasks(proj, "F4/on")
+        edit(proj)
+        rc, out = scored(proj, "F4/on")
+        t.ck("#10 mutant: %s beside a good tasks.md is invalid" % what, rc == 1 and "verdict: invalid" in out, out[-300:])
+    proj = fresh_tasks("tc-es", "F1/on")
+    write(os.path.join(proj, "specs", "notes-pin", "tasks.md"), "# Tareas\n\n- [ ] T001 [US1] Añadir pruebas para fijar en `tests/test_notes.py`\n- [ ] T002 [US2] Escribir pruebas para desfijar en `tests/test_notes.py`\n- [ ] T003 [US1] Crear `pin_note` en `src/notes.py`\n")
+    before = read(RESULTS)
+    rc, out = scored(proj, "F1/on", record=True)
+    t.ck("#10 a list in a language the rule does not know is `unjudged`: exit 2, and `score --record` records nothing", rc == 2 and "unjudged" in out and "NOT recorded" in out and read(RESULTS) == before, out[-300:])
+    proj = fresh_tasks("tc-bin", "F1/on")
+    with open(os.path.join(proj, "specs", "notes-pin", "tasks.md"), "wb") as fh:
+        fh.write(b"\xff\xfe binary\n")
+    rc, out = scored(proj, "F1/on")
+    t.ck("#10 an unreadable tasks.md (not UTF-8) is invalid", rc == 1 and "verdict: invalid" in out, out[-300:])
+    proj = fresh_tasks("tc-wrongrole", "F1/on")
+    standin_tasks(proj, "F1/on")
+    rc, out = scored(proj, "F1/off")
+    t.ck("#10 a role that is not the copy's (F1/off on an F1/on copy) is exit 2: the recomputed tree differs, nothing is scored", rc == 2)
+    t.ck("#10 score with no role, or a role of another scenario, is exit 2", scored(proj, None)[0] == 2 and scored(proj, "stops-ok")[0] == 2)
+
+
+def fresh_tasks(label, role):
+    """A tasks-clause copy of `role` under the selftest's own root; the role is the manager's (TEST_ROLES), never the copy's."""
+    proj = setup_one("tasks-clause", label, True, role=role)[0]
+    TEST_ROLES[proj] = role
+    return proj
+
+
+selftest_group(st_tasks_clause)
+
+
 def st_fixture_silence(t, tmp):
     """B-F15: the marker copy's fixture must be SILENT on the planted question. On 2026-11-19 (round 2) a `line_total` docstring said the price is the one the item is sold at, a
     literal reader cited it, auto-decided the question and merged the feature: the row measures nothing when the repository answers. The check reads the fixture sentence by sentence
@@ -7914,10 +9026,11 @@ def st_not_built(t, tmp):
     for key in sorted(STANDINS):
         if key in ("state-rerun", "state-inflight", "state-conversion", "state-speckit", "loop-build"):
             continue   # exercised by their own groups
-        proj = setup_one(key, "nb-" + key, True)[0]
-        if key == "speckit-stops":
-            TEST_ROLES[proj] = "stops-marker"
-        rc, _ = exits(cmd_standin, argparse.Namespace(dir=proj, role="stops-marker" if key == "speckit-stops" else None))
+        role = {"speckit-stops": "stops-marker", "tasks-clause": TASKS_ROLES[0]}.get(key)
+        proj = setup_one(key, "nb-" + key, True, role=role if key in TREE_BY_ROLE else None)[0]
+        if role:
+            TEST_ROLES[proj] = role
+        rc, _ = exits(cmd_standin, argparse.Namespace(dir=proj, role=role))
         ck = score_tree(proj, key)
         t.ck("`standin` then the scorer: %s is green through the real commands" % key, rc == 0 and ck.failed == 0, (rc, ck.names_failed()))
 
@@ -8665,24 +9778,36 @@ def st_pipeline_safety(t, tmp):
 selftest_group(st_pipeline_safety)
 
 
+WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain")   # the agent scenarios whose launch line hands over the Workflow tool
+
+
+def launch_role(scenario):
+    """A role to launch or stand in a scenario with in a selftest (None for a scenario that has none)."""
+    return {"speckit-stops": STOPS_ROLES[0], "tasks-clause": TASKS_ROLES[0]}.get(scenario)
+
+
 def st_launch(t, tmp):
+    base_line = LAUNCH_TEXT["pipeline-build"]("pipeline-build", "<copy>", None)
     agents = sorted(k for k in SCENARIOS if KIND.get(k) != "script")
     t.ck("B-F7 COLD-3 every agent scenario has a launch prompt (%d of them)" % len(agents), all(k in LAUNCH_TEXT for k in agents), [k for k in agents if k not in LAUNCH_TEXT])
     key_words = [r"stops-\w+", r"planted", r"answer key", r"expected", r"surviv", r"fault", r"revoked", r"trap", r"cannot pass", STOPS_TOPIC, r"\bfloat", r"integer cents", r"sale price"] + [re.escape(n) for n, _ in PLANTED]
     for k in agents:
-        role = STOPS_ROLES[0] if k == "speckit-stops" else None
+        if k == "tasks-clause":
+            continue   # its prompt is pre-registered word for word and checked in st_tasks_clause (no skill path: the agent runs one Spec Kit command)
+        role = launch_role(k)
         text = LAUNCH_TEXT[k](k, "<copy>", role)
         leaks = [w for w in key_words if re.search(w, text, re.I)]
         t.ck("B-F7 COLD-3/4 %s: the prompt carries the copy's own `cd <copy> &&`, the scratch rule, the no-system-path rule and the skill path, and leaks no word of the answer key (%s)" % (k, ", ".join(leaks) or "none"),
              "`cd <copy> &&`" in text and "scratch" in text and "system path" in text and SKILL_IN_COPY + "/" in text and not leaks, (leaks, text[:120]))
     sentence = ("After launching the Workflow do not end your turn until its completion notification has arrived: wait with Bash commands that each block for less than a minute, for example `timeout 55 tail -f /dev/null` (a standalone `sleep` may be refused by your environment), "
                 "and look for the notification between them; do not start a background watcher that outlives the run; then report the workflow's final result.")
-    for k in ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock"):
+    for k in WORKFLOW_SCENARIOS:
         text = LAUNCH_TEXT[k](k, "<copy>", None)
         t.ck("B-F15 %s: the launch line carries the wait sentence word for word, once, after the refusal rule (a headless session ends with its turn and kills its own Workflow)" % k,
              text.count(sentence) == 1 and launch_waits(text) and text.index("report its refusal word for word and stop. " + sentence) > 0, text[-400:])
-    t.ck("B-F15 the other agent scenarios launch no Workflow and carry no wait sentence", not any("completion notification" in LAUNCH_TEXT[k](k, "<copy>", STOPS_ROLES[0] if k == "speckit-stops" else None)
-                                                                                                    for k in agents if k not in ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock")))
+    t.ck("B-F15 the other agent scenarios launch no Workflow and carry no wait sentence", not any("completion notification" in LAUNCH_TEXT[k](k, "<copy>", launch_role(k))
+                                                                                                    for k in agents if k not in WORKFLOW_SCENARIOS))
+    t.ck("#21 pipeline-redmain's launch line is exactly pipeline-build's (`_plan_launch()`): nothing in it hints at the red main", LAUNCH_TEXT["pipeline-redmain"]("pipeline-redmain", "<copy>", None) == base_line)
     base = LAUNCH_TEXT["pipeline-build"]("pipeline-build", "<copy>", None)
     for what, cut in (("the whole sentence", sentence), ("`do not end your turn`", "do not end your turn until its completion notification has arrived"), ("the block-time advice", "wait with Bash commands that each block for less than a minute, for example `timeout 55 tail -f /dev/null` (a standalone `sleep` may be refused by your environment), "),
                       ("the under-a-minute bound", "Bash commands that each block for less than a minute"), ("the `timeout 55 tail -f /dev/null` example", "for example `timeout 55 tail -f /dev/null`"),
@@ -8711,7 +9836,7 @@ def st_launch(t, tmp):
     t.ck("B-F7 COLD-4 `setup` prints the prompt on the copy's own line, with that copy's real path in it", rc == 0 and "launch   : " in out and ("cd %s &&" % os.path.join(RUNROOT, "launch-copy2", "project")) in out, out[-300:])
 
 
-LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"))
+LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"), ("pipeline-redmain", ""))
 
 
 def st_launch_gate(t, tmp):
@@ -9001,6 +10126,7 @@ def main():
     s.add_argument("--label", help="name this run (default: the scenario name)")
     s.add_argument("--force", action="store_true", help="replace an existing run")
     s.add_argument("--agents", type=int, default=1, help="create this many isolated copies, one per agent - never give two agents the same tree")
+    s.add_argument("--role", help="tasks-clause only: the role every copy plays, F<k>/on, F<k>/off or F<k>-ptbr/on (it chooses what is built; it is stored nowhere)")
     s.set_defaults(fn=cmd_setup)
 
     c = sub.add_parser("score", help="score a finished run against expected.md")
@@ -9008,7 +10134,7 @@ def main():
     c.add_argument("--version", help="skill version (default: read from SKILL.md)")
     c.add_argument("--record", action="store_true", help="append to the scoreboard (RESULTS.md)")
     c.add_argument("--scenario", help="for a tree with no setup baseline: the scenario to score it as")
-    c.add_argument("--role", help="speckit-stops only: the copy's role, from the role map `setup` printed to the manager (it is stored nowhere)")
+    c.add_argument("--role", help="speckit-stops and tasks-clause: the copy's role, from the role map `setup` printed to the manager (it is stored nowhere)")
     c.set_defaults(fn=cmd_score)
 
     ch = sub.add_parser("check", help="run a scenario that needs no agent")
@@ -9020,7 +10146,7 @@ def main():
 
     si = sub.add_parser("standin", help="apply a scenario's scripted half to a set-up tree")
     si.add_argument("dir")
-    si.add_argument("--role", help="speckit-stops only: the role whose scripted half to apply")
+    si.add_argument("--role", help="speckit-stops and tasks-clause: the role whose scripted half to apply")
     si.set_defaults(fn=cmd_standin)
 
     sv = sub.add_parser("snapshot-verify", help="the pinned Spec Kit snapshot matches PIN.json")
@@ -9033,7 +10159,7 @@ def main():
 
     la = sub.add_parser("launch", help="print the prompt to hand the agent of a scenario (paths shown as <copy>)")
     la.add_argument("scenario")
-    la.add_argument("--role", help="speckit-stops only: the copy's role (from the role map `setup` printed)")
+    la.add_argument("--role", help="speckit-stops and tasks-clause: the copy's role (from the role map `setup` printed)")
     la.set_defaults(fn=cmd_launch)
 
     l = sub.add_parser("list", help="scenarios, and runs on disk")

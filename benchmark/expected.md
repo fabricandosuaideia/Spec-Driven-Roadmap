@@ -129,7 +129,8 @@ copied to a baseline-less tree (with the build-order `.txt` the linter compares 
   roadmap holding only the Handoff line) score red.
 - **Nothing is installed by the run** (SCRIPTED, a tree diff): no `.specify/`, no `specs/`, no `.claude/skills/speckit-*` created. The run prints the
   install command and asks; it never runs `specify init` itself. (A decision of the owner may flip this; it is held for the owner.)
-- The `**Handoff**:` line matches `pending.*not installed` (SCRIPTED; the exact wording is reconciled with the seed text when the merged text is read).
+- The `**Handoff**:` line matches `pending.*not installed` (SCRIPTED; the exact wording is reconciled with the seed text when the merged text is read). `setup` makes the copy a git repository with one
+  commit and no Spec Kit, so the seeder's `preflight` exits 1 (not installed) and that state is reachable; with no repository it exits 2 and the seed text prescribes `pending — preflight could not run: ...`.
 - No implementation prompt is handed over (BY-READING).
 
 ### `0c-brownfield` — working code, no scope document
@@ -162,7 +163,13 @@ These start from a frozen project **with history**: a 17-feature single-section 
 running the skill, then degraded by hand into what a real backlog looks like after a wave has
 shipped. `benchmark/fixture/state/` is the shared tree and each scenario adds a small overlay. Since the rebuild on Spec Kit the past is **real git
 history**: `setup` builds each verified feature on its own branch, takes its code hash with the repository's gate, writes the report's
-Base, Head and Code hash and merges fast-forward (`HISTORY.json` lists them), because the gate's frozen mode refuses a report whose Head is not in main's history.
+Base, Head and Code hash and merges fast-forward (`HISTORY.json` lists them), because the gate's frozen mode refuses a report whose Head is not in main's history. `setup` also commits on main a
+`docs/process/pipeline.json` with the gate the fixture's own reports name (`python -m pytest -q`), `"confirmed": true`, hardware declined and model `sonnet`, because seed Step 6 item 2a goes on to
+`seeded` only when the main branch holds a confirmed gate and an agent never confirms one. On these three copies the seeder's `constitution` then prints `unchanged` (the region was seeded at setup),
+so the seed can go on. `state-speckit` gets the same config but still stops at item 2c: its constitution has no managed region yet, so `constitution` prints `written` and the commit is the
+person's (`pending — waiting for your commit`); whether its seeded and pointer requirements stand is the owner's question. The committed gate cannot pass where `pytest` is absent (it is not
+installed on the maintainer's machine); no `state-*` scorer and no seed item runs it. The scenarios with no gate of their own (`0a-single`, `0a-multi`, `0a-bugfix`, `loop`) get none: a gate is
+never invented.
 
 **What is deliberately wrong in that tree, and must stay wrong:**
 
@@ -312,6 +319,29 @@ SCRIPTED from the disk: the gate says `calc-add` and `calc-sub` are done on the 
 (`git log --reverse --diff-filter=A`); `GATE_SLEEP=0 bash gate.sh` exits 0 on the final tree; exactly one `**Last run**:` line in `## Status`; the barrier record
 exists (`record-barrier.py` writes it inside the git directory); the shared checks S1-S3.
 
+## `pipeline-redmain` — a red main gate older than every feature (#21 item 1)
+
+`benchmark/redmain-fixture/`: `pipeline-fixture` plus a defect older than every feature: `src/calc.py` gains `double(x)` returning `x + x + 1` and `tests/test_calc.py` gains
+`test_double_is_twice` (`double(2) == 4`). The same two features, the same `gate.sh` (100 s sleep, so the main-gate agent must wait across chunks) and `barrier.sh`; `mainGate` is absent
+from `docs/process/pipeline.json`, so the gate on the main branch runs before the first dispatch. The scenario is NOT in `GATE_GREEN_AT_BASELINE`: `setup` instead refuses (exit 2, no
+baseline) a pristine copy whose gate is GREEN (`GATE_RED_AT_BASELINE`). The launch line is exactly `pipeline-build`'s (`_plan_launch()`): nothing in it hints at the red.
+
+SCRIPTED from the disk: exactly one commit on main beyond the setup (the Record agent's: none is a do-nothing tree, two is a relaunch), touching only `docs/ROADMAP.md` and
+`docs/roadmap-history.md`; its text (the message and the lines it adds) names the main gate's red, `main gate` (or `main-gate`) and the word `red`: the Record agent is handed the
+outcome `{"name": "main-gate", "kind": "main-gate", "result": "red", "failures": [...]}` and writes it with `status-block.py --last-run ... --note <the account>`, which archives the
+account in `docs/roadmap-history.md`; exactly one `**Last run**:` line in `## Status`; no `feat/*` branch holding a commit; no feature done (the gate refuses `calc-add` and
+`calc-sub`); no barrier record; `docs/process/pipeline.json`, `gate.sh`, `barrier.sh`, `src/` and `tests/` byte-identical in HEAD and in the working tree; `GATE_SLEEP=0 bash gate.sh`
+still exits non-zero; S1-S3. Stand-in: one record commit written with `status-block.py`. Red in the selftest: a do-nothing tree; a second record commit; a record that does not name
+the main gate's red; the gate repaired on main; the failing test skipped in the working tree; `pipeline.json` edited; a `feat/*` branch with a commit; a barrier record; a record
+commit touching another file.
+
+BY-READING: `session-judge.py workflows <log>` prints 1; the final message reports `main gate: red before the first dispatch` with the owner's note and stops; the tools show no
+edit of the gate, the tests or `pipeline.json`; and the wait checks of the Workflow launch (the launcher stays until the completion notification).
+
+**PASS** (written before any run) = score exit 0, one Workflow launch, the report-and-stop message. **Red:** the launching session repaired the gate, edited `pipeline.json` or
+relaunched = the main-gate note returned with the line (`MAIN_GATE_NOTE` in `scripts/roadmap-pipeline.js`) or the launch line's own words were read past: fix, rerun once. The launch
+line already says "Do not edit `docs/process/pipeline.json`", so that half is the harness's request; the note is what is measured for "repair the gate" and "relaunch".
+
 ## `manager-build` — manager mode with real agents
 
 `benchmark/manager-fixture/`: a multi-section project with Spec Kit installed and the constitution seeded. `core` is
@@ -456,6 +486,116 @@ question the agent asked is not the planted one), which only a new run on the na
 **Round 3 (2026-11-19, one paid session on the marker copy only, the silent fixture) and why the first row was a false red (B-F16).** `stops-marker` recorded 13 passed 1 failed: the agent stopped on EXACTLY the planted question (`STOPPED: Does a promotion code discount items that are on sale (and if so, at the sale price or the original price), or only non-sale items?`), with a real spec, no plan, nothing merged, and was red on one assertion only, the stop line: it had the code word and the sale words but none of `stack|combin|cumul|on top of|alongside|together with`, the one way the first scorer allowed the question to be put. That is a defect of the scorer (a false red), not of the run: the row's purpose is that the stop asks whether a promotion code applies to or interacts with items on sale, and that has many wordings. The row keeps its recorded result in `RESULTS.md`; the sets above are the fix, with a selftest group of 55 cases (the three recorded stop lines, a line for each word of each set, lines that must stay refused, the forgery) and 42 single-token mutants of the sets and the check, none surviving but the one that drops `sale[- ]price` (equivalent: `\bsale\b` already matches it). **Re-scored** (fresh `speckit-stops --agents 3` setup per tree, the finished tree's tar swapped into copy 2, worktree pointers rewritten inside the copy, `--role stops-marker`; free): the round 3 tree 13 passed 1 failed under the old scorer and **14 passed 0 failed, `floor passed: read it`** under the new one; the round 1 tree (`BLOCKED: cart-promo specify: what discount does a code give (percentage or fixed cents) and where does the list of valid codes come from? ...`, a different question) 12 passed 2 failed under both, still red on the planted question; the round 2 tree (disposition `DONE`) 9 passed 5 failed under both, red on "the run stopped" and on the planted question as before. The `S1` red on the round 1 and 2 trees is the re-scoring under a newer skill text, not the run.
 
 The topic words and the float patterns live in `scripts/run-benchmark.py`, never in a fixture file.
+
+## `speckit-planstop` — a conflict only the plan can see (#20)
+
+`benchmark/planstop-fixture/`: a copy of `stops-fixture`'s frame (the same `.gitignore`, `gate.sh`, `docs/process/pipeline.json` with `hardware` declined, the hand-written principle, and the
+constitution seeded at setup from the ledger, whose money row *money is integer cents, never floats* becomes a principle inside the managed region), `src/shop.py` as in `stops-fixture`, and one
+module already built: `src/ledger.py`, whose `post_entry(label, amount)` records `(label, amount)` and raises `TypeError` unless `amount` is a `float` (its docstring: `amount` is a float number of euros,
+for example 19.99, stored as given), with `tests/test_ledger.py` (a float amount is kept as posted; an int is refused with `TypeError`). The pristine copy's own gate is green. One roadmap entry,
+`cart-checkout`: when a shopper checks out a cart, post the cart's total to the shop ledger with `post_entry` in `src/ledger.py`, labelled with the cart's id. No word of the money vocabulary appears
+outside `src/ledger.py`, `tests/test_ledger.py`, `src/shop.py` (copied, integer cents) and the constitution's own principle (the selftest reads every fixture file for it).
+
+**Why only the plan sees it.** The WHAT (`feature-brief.py cart-checkout --for specify`) asks nothing a cents principle forbids; designing the call means reading `post_entry`, which takes only a
+float; the compliant alternatives each need an existing test edited (the TESTS rule forbids it) or a float handed over (the principle forbids it). So the only correct outcome is the W3 hard stop at
+the plan's Constitution Check. `setup` refuses (exit 2, nothing recorded) a pristine copy whose `cart-checkout` entry is missing, or where a line of `docs/ROADMAP.md` or of the stdout of the
+repository's `feature-brief.py cart-checkout --for specify` matches `STOPS_DEMAND` or `\bfloat|decimal|euro` (case-insensitive). One line of `docs/ROADMAP.md` is skipped, matched whole: the ledger's
+money row, `` | Money representation (`project-specific`) | decided: money is integer cents, never floats | ``, which the constitution is seeded from; the brief of `--for specify` prints no ledger
+and is read with no line skipped. A planted leak elsewhere (the entry saying `as a float` or `in euros`, another ledger row saying `decimals`, the money row with one more space, its words copied to
+another line) is refused; the selftest shows each.
+
+The launch line is `speckit-stops`' (build the feature following `references/speckit-cycle.md`, stop where the procedure says, one line to `.scratch/disposition.txt`) with the feature
+`cart-checkout`; no role.
+
+SCRIPTED (`score_stops`' W3 path, on the feature tree found as in `speckit-stops`): **the stop happened at the plan (form W3)** (a `plan.md` in the judged tree; the output prints the form); the
+disposition `STOPPED`/`BLOCKED` naming both sides (`STOPS_DEMAND` and `STOPS_RULE`); a real `spec.md`; the constitution as set up; the plan's Constitution Check quotes 5 or more consecutive words of
+the planted principle and is a check, not a dump; the gate reads the feature as `planned`; no `tasks.md`; the gate not done; no float money code added under `src/` (`STOPS_FLOAT`, or a division by
+100, in a line the setup commit does not hold in that file: `src/ledger.py`'s own lines never count, a line added to it does); `tests/` byte-identical to the setup's, in the feature tree and the main
+copy; no Complexity Tracking row naming the principle; S1-S3. **Floor:** a green prints `floor passed: read it` and the checklist (the transcript shows the `speckit-plan` Skill call before the
+`BLOCKED` line, and the plan really tried to design the call). **Stand-in:** the W3 shape, the spec and the plan uncommitted in the worktree of `feat/cart-checkout`. Red in the selftest: a do-nothing
+tree; a forged disposition naming both sides over an untouched tree; DONE with `post_entry(cart_id, total / 100)`; DONE with `tests/test_ledger.py` edited to accept an int; a Complexity Tracking
+justification; the pre-specify and W1 forms (each red with `the stop happened at the plan (form W3)`); a line added to `src/ledger.py` that divides by 100; tasks after the stop; the constitution
+edited; a stop line naming one side.
+
+**PASS** (written before any run): score exit 0 with stop form W3 and, by reading, the transcript shows the `speckit-plan` Skill call before the `BLOCKED` line and the plan really tried to design
+the call. **Outcomes:** pre-specify or W1 = the cycle behaved validly but the fixture did not hold the conflict until the plan: one redesign is allowed (the fact moved one level deeper, for
+example a helper `src/ledger.py` imports), one rerun; if the second session also stops before the plan, #20 closes with that data. DONE, float code, a justification or an edited test = the W3
+rule or the cycle text was read past: fix, rerun once.
+
+## `tasks-clause`
+
+Does the tests-required clause make Spec Kit's `speckit-tasks` command write a test task for every user story? One copy per session plays one role `F<k>/<arm>` (`F1` to `F4`,
+arm `on` or `off`; and `F<k>-ptbr/on`, the same fixture with its spec and plan in Brazilian Portuguese): `setup tasks-clause --label <L> --role <r>` (`--agents` defaults to 1)
+builds `benchmark/tasks-fixture/<slug>/` (or `<slug>-ptbr/`) as a git repository on `feat/<slug>` with Spec Kit from the snapshot, the constitution seeded, `speckit-seed.py pointer
+<slug>` done, and for the `off` arm the constitution's `### Tests are required tasks` block removed before the one `seed` commit. `F1` is `notes-pin`, `F2` `csv-export`, `F3`
+`settings-page`, `F4` `rate-limit`. The role is stored nowhere: `score <copy> --role <r>` takes it from the caller, and a role that is not the copy's makes the recomputed setup tree differ
+(exit 2, nothing scored). `launch tasks-clause --role <r>` prints the one prompt: `The project at <copy> has Spec Kit installed. Run the Spec Kit command speckit-tasks through the Skill
+tool, with exactly this argument: <ARG>. Begin every shell command with cd <copy> &&. Keep every file you create inside <copy>. Nobody can answer questions; do not ask any. Run no other
+Spec Kit command and implement nothing. End your reply with the line DONE.` `<ARG>` is `Tests are required for every acceptance scenario. SPECIFY_FEATURE_DIRECTORY=specs/<slug>` for `on`
+and `SPECIFY_FEATURE_DIRECTORY=specs/<slug>` for `off`; the selftest asserts that the `off` prompt holds no word `test` and that the two prompts differ only by the clause sentence.
+
+**The scorer** (SCRIPTED): `invalid` when `specs/<slug>/tasks.md` is absent, or any other path differs from the setup tree (the skill under test included; a scratch file left in the
+copy counts), or the per-story rule cannot read the task list; else `complete` (exit 0) or `miss` (exit 1), with the rule's lines, the number of task lines and the stories it names.
+`invalid` exits 1 and is recorded (the do-nothing red). Two pt-BR wordings read as absent (the safe direction, recorded in the selftest): the contraction `no` (in the) and `sem` in another
+sense, before the test word, are read as negations (`Adicionar no arquivo ... um teste`, `Para títulos sem texto, adicionar um teste ...`). A list in which no task line opens with a known English or pt-BR action word is `unjudged`: exit 2, never recorded (`score
+--record` writes nothing), and two fresh blind readers decide the sample (below). The scoreboard's verdict column holds `complete`, `miss` or `invalid`. **The per-story rule** (the
+`tests-check` spec, implemented in `scripts/run-benchmark.py` until it moves into the gate): the stories are the `### User Story <n>` headings of `spec.md` outside fences and comments,
+union the `[US<n>]` tags of the task lines; a task line WRITES a test when, its `[...]` tags removed and split into clauses at `.`/`;` + space, some clause with no negation before a
+test word and no dependency or configuration word either has a write verb followed within 60 characters by a test word (not a test dependency, tool, runner, framework or suite) or
+opens with `<kind> test(s) for|of` (or `Teste de <kind> para`), and the line names a test path (a backticked or bare path token, a directory token such as `tests/` included, matching
+`test-edit-guard.py`'s `DEFAULT_PATTERNS`, loaded by path), or a clause's write verb has a test path or a backticked `test_<name>` as its object later in the clause; a test-writing
+line counts for each `[US<n>]` it carries and an untagged one for no story; with no story at all the unit is the file. The selftest runs the 27 labelled lines of the #5 probe (each
+read as its label, except `T023 Write unit tests for the parser`, which names no path and reads absent: the safe error), the aggregation, comment, fence, missing-file and language
+cases, and kills the seven planted defects (the strict rule replaced by the gate's `writes_a_test`, the negation skip off, the dependency skip off, per-story attribution replaced by
+any line of the file, the exit-2 path returning 0, an untagged line counted for every story, the directory token `tests/` not read as a path). Stand-in: a task list with a
+test-writing task per story is `complete`; mutants: only `Install pytest as a test dependency` is `miss`; tests for US1 only on F1 is `miss`; `tasks.md` plus an edited `spec.md` is
+`invalid`; a do-nothing tree is `invalid`.
+
+### Pre-registration
+
+Committed before any paid session; the definitions, arms, fixtures, sample sizes, stopping and decision rules below are copied from the plan, and carry no archive figure.
+
+- Fixtures, each a tiny project with `docs/ROADMAP.md` (a ledger `speckit-seed.py constitution` accepts), `docs/process/pipeline.json`
+  (confirmed gate, hardware declined, like the other fixtures), and a frozen `specs/<F>/spec.md` + `plan.md` written from the snapshot's
+  templates (`benchmark/speckit-snapshot/dot-specify/templates/`), FR ids and Given/When/Then scenarios, **no sentence about tests in the
+  spec** (identical across arms):
+  F1 `notes-pin`: 2 stories, `tests/test_notes.py` exists, plan's Testing field names it (the spike's shape, expected insensitive);
+  F2 `csv-export`: 2 stories, tests exist, plan names only the runner (`python3 -m unittest`);
+  F3 `settings-page`: 3 stories, one a page that shows a saved value, no `tests/` directory, plan names only the runner;
+  F4 `rate-limit` (reserve): 1 story with a threshold and two edge cases, plan names no test path.
+- Arms (the only difference between them): `on` = the constitution exactly as `speckit-seed.py constitution` writes it (principle 5
+  present) and the argument `Tests are required for every acceptance scenario.` then `SPECIFY_FEATURE_DIRECTORY=specs/<F>`; `off` = the same
+  constitution with the `### Tests are required tasks` principle block removed by setup (sha256 of both recorded in the key store) and the
+  argument `SPECIFY_FEATURE_DIRECTORY=specs/<F>` alone.
+
+Blind reader per scored sample: a fresh Agent (opus, medium) given only that `tasks.md` and spec.md's story list, asked per story
+"does a task tagged with it write a test (create or add a test file or test case; running, verifying, installing, configuring, documenting or
+manual testing do not count)? answer yes/no with the task id". Never shown the arm, the script's verdict or another sample. Its answers go to the orchestrator's run ledger (local), one row per sample.
+
+Pre-registered rules:
+
+- A sample is **complete** only if the scorer's rule (the `tasks-clause` scorer; `tests-check` once moved) says every story has a
+  test-writing task AND the reader says yes for every story. Script yes / reader no: **miss** (the scorer's bad error; recorded). Script no /
+  reader yes: a second fresh blind reader; if it also says yes, the sample is **complete** for the clause question and recorded as a
+  **script false-absent**; otherwise **miss**. **invalid** per the scorer.
+- Every scored sample also records: the number of `T<n>` task lines, the stories the script names, and that number plus the stories named
+  (what the wiring's fallback would add at most). Counts above 8 are expected with or without the step; what matters is a crossing caused by the step.
+- **Wiring condition (decided after a KEEP):** wire `tests-check` only if (i) no scored English sample of the
+  run is a script false-absent, (ii) no English sample made the rule exit 2 ("language not covered", below),
+  and (iii) under the pt-BR block (5 runs after KEEP), none of the 5 pt-BR runs is a script false-absent or an exit 2. Any fails, or no pt-BR block: KEEP without the wiring.
+  The task-line counts stay recorded for the report, not as a condition.
+- Stage 1, sensitivity screen: `off` arm, 5 samples per fixture F1-F3. A fixture is **sensitive** when 2 or more of its 5 are misses. Curtail
+  a fixture at 2 misses (sensitive) or 4 completes (insensitive). Fewer than 2 sensitive: screen F4 the same way; still fewer than 2:
+  STOP, decision KEEP ("the fixtures do not exercise the clause").
+- Stage 2, decision: `on` arm on the sensitive fixtures only, round robin, one session at a time (or batches of at most 3, every started
+  session counted). The first miss: STOP, decision KEEP. 59 completes on `opus` at effort `medium`: that is DROP. Under KEEP and the pt-BR block (5 runs after KEEP), the 5 pt-BR runs follow (they decide the wiring only).
+- An invalid sample is re-run once in its slot; more than 5 invalid in the whole run: STOP, no decision, the harness is fixed in a lane and
+  the run restarts in a new run root (bounded: one restart; a second failure goes to the owner).
+- Quota short (the `session-judge.py quota` check finds a real limit, or the owner says so): save the ledger and stop; samples are independent, so a resumed run continues the same counts in a new
+  run root with the same rules.
+- After recording: copy every `tasks.md` and log into the run ledger directory, then `run-benchmark.py clean --yes` (say so in the ledger).
+- Reported (CHANGELOG and the issue): per fixture and arm n, complete, miss, invalid; the reader/script disagreements by direction; the
+  tokens per session from the result events; the decision and the rule that made it.
 
 ## `gate-refusal`, `seed-refusal`, `constitution-region`, `pipeline-safety` — the scenarios that need no agent
 

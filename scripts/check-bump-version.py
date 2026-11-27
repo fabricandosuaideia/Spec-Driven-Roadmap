@@ -18,10 +18,11 @@ from outside `$REPO_ROOT` runs for real either way.
 
 A stub is red only for ONE call: the file name and the exact arguments it was started with. One stub can be started by several gate
 lines (a python stub that sits directly in `scripts/` by its own line and by the self-test loop with `--selftest`; the stub of
-`require_cases.py` by three lines, one argument each), so a stub that was red by name alone could be red on several gate lines at
-once and no case could tell one line from the other. The calls are read from a green run, and each one is turned red in
-turn (the gate must exit 1). Then each gate line that ends `|| ok=1` (the node line only where `node` exists) loses that suffix in
-a copy of the script, and the call that
+`require_cases.py` by fourteen lines, one key each but for the PowerShell branch's, which names two), so a stub that was red by name
+alone could be red on several gate lines at once and no case could tell one line from the other. The calls are read from a green run,
+and each one is turned red in turn (the gate must exit 1). Then each gate line that ends `|| ok=1` (the `require_cases.py" check-pipeline`
+line only where `node` exists, and of the two installer lines only the one the PATH takes) loses that suffix in a copy of the script,
+and the call that
 line makes is turned red: the script must still exit non-zero, which holds only while the gate is called plainly, with `set -e` in
 force inside it (called on the left of `||`, such a line fails open and the script exits 0). Such a case also requires that the
 script ENDED at the red call (it was the last call made and the gate's own last message was not printed), so a line that never ran
@@ -63,8 +64,12 @@ NOT covered, and not claimed (this lists what is known; it does not claim to be 
 - A platform without `signal.pthread_sigmask`: a signal in the instant the directory, or a child, is being created can lose it.
 - An interruption in the instant between a child being collected and python recording it: the group kill that follows is sent to a
   group number that may no longer be the child's.
-- Without `node` the gate does not run its node line; that line's case prints a `--` line, is not run, the case that turns the node
-  call red alone is not run either, and the summary can still be `0 failed`.
+- Without `node` the gate does not run its `require_cases.py" check-pipeline` line; that line's case prints a `--` line, is not run,
+  the case that turns that call red alone is not run either, and the summary can still be `0 failed`.
+- The gate's two installer lines are exclusive (the `if` on `pwsh` or `powershell` being on PATH): only the branch this machine's PATH
+  takes is run. Where PowerShell is found the `require_cases.py" installers || ok=1` line (the branch without it) is not run; where
+  neither is found the `require_cases.py" installers installers-powershell` line is not run. The line not run prints a `--` line, its
+  case is NOT run, and the summary can still be `0 failed`.
 - A gate that fails open only in bump mode, on a line after the first, is not noticed: the lines after the first are tried without
   their suffix in gate-only mode alone.
 - "Writes nothing" under `--gate-only` is judged by the sha256 of the files of the tree: a rewrite with the same bytes, a change of
@@ -127,6 +132,10 @@ process.exit(process.env.BUMP_STUB_RED === name && process.env.BUMP_STUB_RED_ARG
 RED_STUB = "check-kernel.py"   # the stub the plain red-gate cases turn red, on the call of its own gate line (no argument): one failing step must be enough
 GATE_SUFFIX = "|| ok=1"        # what makes a gate line count its failure instead of ending the script
 ROOT_TOKEN = '"$REPO_ROOT"'    # how a gate line writes the tree's root: a logged argument equal to the root is compared as this
+# The gate lines a PATH can leave unrun: the node suite's (behind `command -v node`) and the two branches of the PowerShell test (exactly one runs).
+NODE_LINE = 'require_cases.py" check-pipeline || ok=1'
+INSTALLERS_ALONE = 'require_cases.py" installers || ok=1'
+INSTALLERS_BOTH = 'require_cases.py" installers installers-powershell || ok=1'
 # The file whose presence makes the gate run the conversion guards: without it that gate line would never be called here.
 GUARDS_FIXTURE = "scripts/fixtures/conversion/state/docs/ROADMAP.md"
 
@@ -492,9 +501,13 @@ def _cases(parent, script, failures):
     lines = gate_lines(text)
     expect("the gate of the script under test has lines that end `%s`, one per stubbed file at least in kind (found %d)" % (GATE_SUFFIX, len(lines)),
            len(lines) >= 8 and len(set(lines)) == len(lines), "lines=%s" % lines)
+    powershell = shutil.which("pwsh") is not None or shutil.which("powershell") is not None
     for n, line in enumerate(lines):
-        if line.startswith("node ") and shutil.which("node") is None:
-            print("  --   node not found: the gate line `%s` is not run here, so its case was NOT run" % line[:60])
+        if NODE_LINE in line and shutil.which("node") is None:
+            print("  --   node not found: the gate line `%s` is not run here, so its case was NOT run" % line[:110])
+            continue
+        if (INSTALLERS_ALONE in line and powershell) or (INSTALLERS_BOTH in line and not powershell):
+            print("  --   PowerShell %s: the gate line `%s` is the branch not taken here, so its case was NOT run" % ("found" if powershell else "not found", line))
             continue
         made = [c for c in green_calls if may_make(line, c, tree_root_of_green)]
         mutated = text.replace(line, line[:-len(GATE_SUFFIX)].rstrip(), 1)
