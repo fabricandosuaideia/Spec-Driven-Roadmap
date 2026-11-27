@@ -3878,7 +3878,7 @@ LAUNCH_BODIES = {
 for _sc, _body in LAUNCH_BODIES.items():
     LAUNCH_TEXT[_sc] = (lambda b: lambda stamp, proj, role: launch_frame(proj, b.replace("<copy>", proj)))(_body)
 
-# A scenario run as more than one session in ONE copy: the later sessions' prompts (`launch <scenario> --stage <name>`), each a fresh agent in the same copy. 0a-multi (#18, D6 option 1):
+# A scenario run as more than one session in ONE copy: the later sessions' prompts (`launch <scenario> --stage <name>`), each a fresh agent in the same copy. 0a-multi (#18, the second-session procedure of benchmark/expected.md):
 # session 1 runs the `launch 0a-multi` line (one section), its score is printed and saved, never recorded (the scorer refuses a partial run); session 2 decomposes every
 # remaining section and that complete tree is the run's one recorded row. The session-2 prompt is pre-registered word for word.
 MULTI_REST = ("This project already has a roadmap index with sections not yet decomposed. Run the skill again and decompose every remaining section, as the skill says to for an "
