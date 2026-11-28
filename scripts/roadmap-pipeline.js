@@ -520,7 +520,9 @@ const completionClean = r => !!r && r.completionExit === 0
 const completionNoVerdict = r => !!r && r.completionExit === 2
 const completionRefused = r => !!r && Number.isInteger(r.completionExit) && r.completionExit !== 0 && r.completionExit !== 2
 // the recheck's WARNING words, for the account and the record: a word of the gate's shape only, printed plain
-const gateWarnings = r => (r && Array.isArray(r.warnings) ? r.warnings : []).filter(w => typeof w === 'string' && /^[a-z][a-z-]{1,40}$/.test(w)).map(plain)
+const gateWarnings = r => (r && Array.isArray(r.warnings) ? r.warnings : []).filter(w => typeof w === 'string' && /^[a-z][a-z-]{1,40}$/.test(w)).filter((w, i, all) => all.indexOf(w) === i).slice(0, 10).map(plain)
+// the recheck's exit as the account prints it: a whole number as it is, anything else as JSON ("0" is not 0), and nothing reported said so
+const exitText = v => v === undefined ? 'nothing (no completionExit was reported)' : Number.isInteger(v) ? String(v) : plain(JSON.stringify(v))
 // the first refused: line of a reply's notes, for the next reader
 const firstRefused = notes => { const l = String(notes || '').split('\n').find(s => s.includes('refused:')); return l ? plain(l.slice(l.indexOf('refused:'))).slice(0, 300) : '' }
 const mergedAt = {}
@@ -717,7 +719,7 @@ const runFeature = async f => {
     if (pass && VERIFY_FIRST) {
       pass = await proveStep(); gateRefused = !pass
       if (spared) { attempt--; carry = { built, proveOk: false, proverNotes, ver: ver0, rev: tier === 'A' ? rev0 : null }; continue }
-      if (completionBlock) { feedback = [{ severity: 'blocker', where: 'completion gate', problem: `the completion gate, run again by the prover, exited ${completionBlock.completionExit === undefined ? 'nothing (no completionExit was reported)' : plain(String(completionBlock.completionExit))}${firstRefused(completionBlock.notes) ? ': ' + firstRefused(completionBlock.notes) : ''}`, fix: 'read the gate\'s refused: lines; the feature was not merged' }]; reviewerIssues = []; break }
+      if (completionBlock) { feedback = [{ severity: 'blocker', where: 'completion gate', problem: `the completion gate, run again by the prover, exited ${exitText(completionBlock.completionExit)}${firstRefused(completionBlock.notes) ? ': ' + firstRefused(completionBlock.notes) : ''}`, fix: 'read the gate\'s refused: lines; the feature was not merged' }]; reviewerIssues = []; break }
     }
     if (ver) staleReport = gateRefused
     log(`${f.name}: attempt ${attempt} ${pass ? 'passed' : gateRefused ? 'passed verification, refused by the gate' : 'refused'}`)
@@ -738,7 +740,7 @@ const runFeature = async f => {
     const out = { name: f.name, result: 'blocked', lastIssues: [...reviewerIssues, ...(feedback || []).filter(i => !reviewerIssues.includes(i))].slice(0, 5),
       ...(staleReport ? { because: `branch feat/${f.name} carries a PASS report that the gate refused` }
         : reviewRefusedAt ? { because: `branch feat/${f.name} carries a PASS report the tier A reviewer refused in attempt ${reviewRefusedAt}${reviewRefusedAt === MAX[tier] ? ' (its findings are lastIssues in docs/roadmap-history.md)' : ''}` } : {}) }
-    if (completionBlock) out.because = `the completion gate, run again by the prover, exited ${completionBlock.completionExit === undefined ? 'nothing (no completionExit was reported)' : plain(String(completionBlock.completionExit))}, so the feature was not merged`
+    if (completionBlock) out.because = `the completion gate, run again by the prover, exited ${exitText(completionBlock.completionExit)}, so the feature was not merged`
     // #4: stopped by the spin stop, the reason comes first and the other reasons that still hold follow it; the result stays blocked, never done
     if (spun) out.because = `spin stop: attempt ${spun.a} was refused the same way as attempt ${spun.k}: ` + plain(spun.sig).slice(0, 200) + (out.because ? '; ' + out.because : '')
     outcomes.push(out)
@@ -750,13 +752,13 @@ const runFeature = async f => {
     if (completionStop) return { held: true }
     const m00 = await agent(MERGE(f), { phase: 'Merge', label: `merge:${f.name}`, schema: VERIFY_FIRST ? MERGE_SCHEMA : MERGE_SCHEMA_RC, effort: effortFor('merge', f), ...modelFor('merge') })
     // the recheck's exit 2 is no verdict, whatever ok says, read before anything else reads the reply: nothing merged, merge-failed, retried by the next run
-    const m0 = completionNoVerdict(m00) ? { ...m00, infrastructure: true } : m00
+    const m0 = !VERIFY_FIRST && completionNoVerdict(m00) ? { ...m00, infrastructure: true } : m00  // a verify-first merger is never asked for the field
     spare(m0)  // counted for the run-wide breaker; a merge is never retried here
     const m = noVerdict(m0) ? { ok: false, notes: 'the merger returned no verdict (infrastructure): no verdict; verify main before retrying (it may or may not have moved)' } : m0
     // the merger ran config-guard.py before it merged and a key of docs/process/pipeline.json had changed (or it could not read the file): nothing was merged
     if (m && !m.ok && guardRefused(m)) return { ok: false, configEdited: true, guardExit: m.guardExit, notes: m.notes }
     // the merger ran the completion gate again before main came in and it refused the feature: nothing was merged, and nothing retries it
-    if (m && !m.ok && completionRefused(m)) return { ok: false, completionRefused: true, completionExit: m.completionExit, notes: m.notes }
+    if (!VERIFY_FIRST && m && !m.ok && completionRefused(m)) return { ok: false, completionRefused: true, completionExit: m.completionExit, notes: m.notes }
     if (m && m.ok) {
       const configUnclean = !guardClean(m)  // it says it merged, without a guard that exited 0: the merge cannot be undone here, so it is said and nothing more is merged
       const completionUnclean = !VERIFY_FIRST && m.ok && !completionClean(m)  // gate-first: it says it merged, without a recheck that exited 0 (verify-first merge replies carry none)
@@ -789,7 +791,7 @@ const runFeature = async f => {
   }
   if (m && m.completionRefused) {
     // the verifier reported that the gate passed and the gate, run again, says otherwise: for the person to read, never for the next builder
-    const why = `the completion gate, run again by the merger before ${MAIN} came in, exited ${plain(m.completionExit)} while the verifier reported 0: ${plain(String(m.notes || '')).slice(0, 600)}`
+    const why = `the completion gate, run again by the merger before ${MAIN} came in, exited ${exitText(m.completionExit)} while the verifier reported 0: ${plain(String(m.notes || '')).slice(0, 600)}`
     outcomes.push({ name: f.name, result: 'blocked', lastIssues: [{ severity: 'blocker', where: 'completion gate', problem: why, fix: 'read the gate\'s refused: lines; the feature was not merged' }], because: why })
     log(`${f.name}: blocked (the completion recheck refused the merge)`)
     return

@@ -2509,7 +2509,7 @@ Object.assign(managerMutants, {
     "Write each as \\`status: answered\\`, its answer beginning **Decided by the manager (owner's delegation of ${A.delegatedOn || 'the recorded date'})**: followed by the answer and one sentence of why — the owner reviews",
   ],
 })
-// ---- #9 point 5 (D4): the completion gate is run again before main comes in, by the merger (gate-first, step 0b) or the prover (verify-first, step 0), and the
+// ---- #9 point 5, the recheck: the completion gate is run again before main comes in, by the merger (gate-first, step 0b) or the prover (verify-first, step 0), and the
 // script reads that exit, never the verifier's: an exit that is not 0 blocks the feature unmerged and nothing retries it; 2 is no verdict; the warning words reach the account.
 const REFUSED_NOTES = 'refused: faults-missing: tier A (main\'s docs/ROADMAP.md: size large): no Faults row'
 const recordOf = r => (r.calls.find(c => c.role === 'record') || { prompt: '' }).prompt
@@ -2539,6 +2539,11 @@ Object.assign(scenarios, {
     const gp = gf.calls.find(c => c.role === 'prove')
     const blockedOnce = (x, said) => !x.error && roleCount(x, 'build') === 1 && roleCount(x, 'verify') === 1 && roleCount(x, 'prove') === 1 && !x.calls.some(c => c.role === 'merge') &&
       line(x.out, 'a') === 'a: blocked — the completion gate, run again by the prover, exited ' + said + ', so the feature was not merged' && /^b: skipped/.test(line(x.out, 'b')) && completionIssues(x) === 1
+    // the unrecoverable direction: a ready reply whose recheck is not exactly 0 never merges (one prove call, blocked)
+    for (const [exit, said] of [[1, '1'], [null, 'null'], ['0', '"0"']]) {
+      const x = await run(src, VF, pass({ prove: n => (n === 'a' ? { ready: true, notes: '', blockers: [], completionExit: exit } : undefined) }))
+      if (!blockedOnce(x, said)) return false
+    }
     return blockedOnce(r, '1') && blockedOnce(silent, 'nothing (no completionExit was reported)') && recordOf(r).includes('the completion gate, run again by the prover, exited 1: ' + REFUSED_NOTES) &&
       p.includes('do not verify again: you are the last step before the merge.\n0. COMPLETION RECHECK, before anything else changes the branch: in /p') && p.indexOf('0. COMPLETION RECHECK') < p.indexOf("\n1. In the feature's working tree") &&
       /reply ready=false with completionExit and the refused: lines it printed/.test(p) && p.includes('Report completionExit (the exit code of step 0). Reply ready=true only when main is in the branch') &&
@@ -2546,7 +2551,7 @@ Object.assign(scenarios, {
       !gf.error && !/COMPLETION RECHECK|completionExit/.test(gp.prompt) && !gp.schema.required.includes('completionExit')
   },
   'a merger that merged with a completion recheck that was not 0, or whose completionExit is named undefined, is said in the account and holds every later feature': async src => {
-    for (const over of [{ completionExit: 1 }, { completionExit: undefined }, { completionExit: '0' }]) {
+    for (const over of [{ completionExit: 1 }, { completionExit: undefined }, { completionExit: '0' }, { completionExit: null }]) {
       const r = await run(src, { barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b', 'B', ['a'])] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', ...over }) }))
       if (r.error || !/^a: merged \(attempt 1\) \[completion gate not clean\]$/.test(line(r.out, 'a')) ||
           line(r.out, 'b') !== "b: held — the completion gate was not clean when the merger ran it for a, which merged: read that feature's report on main before anything else is built" ||
@@ -2569,16 +2574,21 @@ Object.assign(scenarios, {
     return true
   },
   'the warning words of the completion recheck reach the feature\'s account line and the record': async src => {
-    const gf = await run(src, { features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', warnings: ['faults-waived', 'self-verified', 'Not A Word', 'x\x1b[2J', 7] }) }))
+    const gf = await run(src, { features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', warnings: ['faults-waived', 'self-verified', 'faults-waived', 'Not A Word', 'x\x1b[2J', 7, 'ok\n[completion gate not clean]'] }) }))
+    const many = await run(src, { features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', warnings: Array.from({ length: 12 }, (_, i) => 'w-' + 'abcdefghijkl'[i]) }) }))
+    // a verify-first merger is never asked for the recheck: a field it adds anyway is not read
+    const vfm = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 1 }) }))
     const vf = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ prove: () => ({ ready: true, notes: '', blockers: [], completionExit: 0, warnings: ['tier-unknown'] }) }))
     const none = await run(src, { features: [feat('a')] }, pass())
-    return !gf.error && line(gf.out, 'a') === 'a: merged (attempt 1) [gate warnings: faults-waived, self-verified]' && /"gateWarnings": \[\s*"faults-waived",\s*"self-verified"\s*\]/.test(recordOf(gf)) &&
+    return !gf.error && line(gf.out, 'a') === 'a: merged (attempt 1) [gate warnings: faults-waived, self-verified]' && !gf.out.some(l => l.includes('[completion gate not clean]')) &&
+      line(many.out, 'a') === 'a: merged (attempt 1) [gate warnings: ' + Array.from({ length: 10 }, (_, i) => 'w-' + 'abcdefghij'[i]).join(', ') + ']' &&
+      !vfm.error && line(vfm.out, 'a') === 'a: merged (attempt 1)' && /"gateWarnings": \[\s*"faults-waived",\s*"self-verified"\s*\]/.test(recordOf(gf)) &&
       !vf.error && line(vf.out, 'a') === 'a: merged (attempt 1) [gate warnings: tier-unknown]' && /"gateWarnings": \[\s*"tier-unknown"\s*\]/.test(recordOf(vf)) &&
       line(none.out, 'a') === 'a: merged (attempt 1)' && !/gateWarnings/.test(recordOf(none))
   },
 })
 Object.assign(mutants, {
-  'completion recheck refusal merged anyway': ['if (m && !m.ok && completionRefused(m)) return {', 'if (false) return {'],
+  'completion recheck refusal merged anyway': ['if (!VERIFY_FIRST && m && !m.ok && completionRefused(m)) return {', 'if (false) return {'],
   'completion recheck unclean merge holds nothing': ['if (completionUnclean) { completionStop = f.name;', 'if (false) { completionStop = f.name;'],
   'verify-first completion recheck ignored': ['if (completionBlock) { feedback = ', 'if (false) { feedback = '],
   'completion recheck warnings dropped from the account': ["${o.gateWarnings && o.gateWarnings.length ? ' [gate warnings: ' + o.gateWarnings.join(', ') + ']' : ''}", ''],
