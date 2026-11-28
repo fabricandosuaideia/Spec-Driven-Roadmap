@@ -425,6 +425,11 @@ def selftest():
         expect("a backtick fence inside a tilde fence does not close it",
                c == 0 and classes(o) == ["rm-recursive", "rm-recursive"] and "plan.md:3: rm-recursive" in o and "plan.md:5: rm-recursive" in o, o + e)
 
+        p = project({"plan.md": "~~~ `x`\nrm -rf a\n~~~\n"})
+        c, o, e = call(p, "plan.md")
+        expect("a tilde fence whose info string holds a backtick still opens a fence",
+               c == 0 and classes(o) == ["rm-recursive"] and "plan.md:2: rm-recursive: rm -rf" in o, o + e)
+
         p = project({"plan.md": "Run ``rm -rf `pwd`/x`` now.\n"})
         c, o, e = call(p, "plan.md")
         expect("a double-backtick span holding a backtick is read", c == 0 and classes(o) == ["rm-recursive"] and "plan.md:1: rm-recursive: rm -rf" in o, o + e)

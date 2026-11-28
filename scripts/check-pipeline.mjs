@@ -2482,12 +2482,13 @@ Object.assign(managerScenarios, {
   'M7 an answered question the decomposer writes is one feature-brief reads': async src => {
     const r = await runManager(src, { sections: [sec('a')] })
     const p = r.calls.find(c => c.role === 'decompose').prompt
-    return p.includes('**<feature>**') && p.includes('status: answered') && p.includes("Answer: **Decided by the manager (owner's delegation of 2026-09-29)")
+    return p.includes('**<feature>**') && p.includes('status: answered') && p.includes("Answer: **Decided by the manager (owner's delegation of 2026-09-29)") &&
+      p.includes('cross-cutting') && p.includes('affects:')
   },
 })
 Object.assign(managerMutants, {
   'M7 the decomposer prompt drops the answered-question form': [
-    "Write each in the one form the builder's brief reads (${SKILL}/scripts/feature-brief.py; ${SKILL}/references/speckit-cycle.md §2c), one bullet of the section's \\`## Open Questions\\`: \\`- **<feature>** — <question>? status: answered. Answer: **Decided by the manager (owner's delegation of ${A.delegatedOn || 'the recorded date'})**: <the answer>. <one sentence of why>\\` (the answer may also sit on a wrapped line or a nested bullet, never after a blank line). An item that does not open with \\`**<feature>**\\`, or that carries no \\`Answer:\\`, stops that feature's builder before it starts. The owner reviews",
+    "Write each as one bullet the builder's brief reads (${SKILL}/scripts/feature-brief.py; ${SKILL}/references/speckit-cycle.md §2c), in the section's \\`## Open Questions\\`: \\`- **<feature>** — <question>? status: answered. Answer: **Decided by the manager (owner's delegation of ${A.delegatedOn || 'the recorded date'})**: <the answer>. <one sentence of why>\\` (the answer may also sit on a wrapped line or a nested bullet, never after a blank line). An item of one feature opens with **<feature>**; a cross-cutting question keeps its \\`cross-cutting\\` tag and its affects: line (decompose-phase.md Step 7a); either way an answered item carries Answer: as above. An item of a feature that neither opens with **<feature>** nor carries an affects: line, or an answered one with no Answer:, stops that feature's builder before it starts. The owner reviews",
     "Write each as \\`status: answered\\`, its answer beginning **Decided by the manager (owner's delegation of ${A.delegatedOn || 'the recorded date'})**: followed by the answer and one sentence of why — the owner reviews",
   ],
 })
