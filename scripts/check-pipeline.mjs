@@ -2557,6 +2557,10 @@ Object.assign(scenarios, {
           line(r.out, 'b') !== "b: held — the completion gate was not clean when the merger ran it for a, which merged: read that feature's report on main before anything else is built" ||
           r.calls.some(c => c.name === 'b') || r.calls.some(c => c.role === 'barrier') || !/"completionUnclean": true/.test(recordOf(r))) return false
     }
+    // an unclean recheck that also carries warnings keeps its mark and its hold: the warnings never hide it
+    const warned = await run(src, { barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b', 'B', ['a'])] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 1, warnings: ['faults-waived'] }) }))
+    if (warned.error || line(warned.out, 'a') !== 'a: merged (attempt 1) [completion gate not clean] [gate warnings: faults-waived]' || !/^b: held — the completion gate was not clean/.test(line(warned.out, 'b')) ||
+        warned.calls.some(c => c.name === 'b') || warned.calls.some(c => c.role === 'barrier')) return false
     // with two lanes a merge already in flight is held too
     const two = await run(src, { lanes: 2, features: [feat('a', 'B', [], 1), feat('b', 'B', [], 2)] }, pass({ merge: n => (n === 'a' ? { ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 1 } : undefined) }))
     return !two.error && /^b: held — the completion gate was not clean when the merger ran it for a/.test(line(two.out, 'b')) && roleCount(two, 'merge') === 1
@@ -2565,6 +2569,9 @@ Object.assign(scenarios, {
     let q = 0
     const vf = await run(src, { gateOrder: 'verify-first', features: [feat('a', 'C')] }, pass({ prove: () => (q++ === 0 ? { ready: false, notes: 'speckit-gate: could not decide', blockers: [], completionExit: 2 } : undefined) }), { maxCalls: 60 })
     if (vf.error || vf.calls.map(c => c.role).join() !== 'build,verify,prove,prove,merge,record' || !line(vf.out, 'a').includes('merged (attempt 1)')) return false
+    // a gate-first prover is never asked for the recheck: a completionExit 2 it adds anyway is not read as no verdict
+    const gp = await run(src, { features: [feat('a', 'C')] }, pass({ prove: () => ({ ready: true, notes: '', blockers: [], completionExit: 2 }) }), { maxCalls: 60 })
+    if (gp.error || gp.calls.map(c => c.role).join() !== 'build,prove,verify,merge,record' || line(gp.out, 'a') !== 'a: merged (attempt 1)') return false
     // a merger reply ok: false with completionExit 2 and no infrastructure field, and one that says ok: true with it: merge-failed, never blocked
     for (const reply of [{ ok: false, before: 'b0', commit: '', notes: 'speckit-gate: could not decide', completionExit: 2 }, { ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 2 }]) {
       const r = await run(src, { features: [feat('a'), feat('b')] }, pass({ merge: n => (n === 'a' ? reply : undefined) }), { maxCalls: 60 })
@@ -2578,11 +2585,14 @@ Object.assign(scenarios, {
     const many = await run(src, { features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', warnings: Array.from({ length: 12 }, (_, i) => 'w-' + 'abcdefghijkl'[i]) }) }))
     // a verify-first merger is never asked for the recheck: a field it adds anyway is not read
     const vfm = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 1 }) }))
+    // ...neither as a refusal (ok: false with 1 is a failed merge, never blocked) nor as no verdict (ok: true with 2 is merged, never merge-failed)
+    const vfRefused = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ merge: () => ({ ok: false, before: 'b0', commit: '', notes: 'x', completionExit: 1 }) }))
+    const vfTwo = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 2 }) }))
     const vf = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ prove: () => ({ ready: true, notes: '', blockers: [], completionExit: 0, warnings: ['tier-unknown'] }) }))
     const none = await run(src, { features: [feat('a')] }, pass())
     return !gf.error && line(gf.out, 'a') === 'a: merged (attempt 1) [gate warnings: faults-waived, self-verified]' && !gf.out.some(l => l.includes('[completion gate not clean]')) &&
       line(many.out, 'a') === 'a: merged (attempt 1) [gate warnings: ' + Array.from({ length: 10 }, (_, i) => 'w-' + 'abcdefghij'[i]).join(', ') + ']' &&
-      !vfm.error && line(vfm.out, 'a') === 'a: merged (attempt 1)' && /"gateWarnings": \[\s*"faults-waived",\s*"self-verified"\s*\]/.test(recordOf(gf)) &&
+      !vfm.error && line(vfm.out, 'a') === 'a: merged (attempt 1)' && !vfRefused.error && line(vfRefused.out, 'a') === 'a: merge-failed' && !vfTwo.error && line(vfTwo.out, 'a') === 'a: merged (attempt 1)' && /"gateWarnings": \[\s*"faults-waived",\s*"self-verified"\s*\]/.test(recordOf(gf)) &&
       !vf.error && line(vf.out, 'a') === 'a: merged (attempt 1) [gate warnings: tier-unknown]' && /"gateWarnings": \[\s*"tier-unknown"\s*\]/.test(recordOf(vf)) &&
       line(none.out, 'a') === 'a: merged (attempt 1)' && !/gateWarnings/.test(recordOf(none))
   },

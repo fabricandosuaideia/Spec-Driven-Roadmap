@@ -680,7 +680,7 @@ const runFeature = async f => {
     const proveStep = async () => {
       const proved0 = await agent(PROVE(f), { phase: 'Build', label: `prove:${f.name}:${attempt}`, schema: VERIFY_FIRST ? PROVE_SCHEMA_RC : PROVE_SCHEMA, effort: effortFor('prove', f), ...modelFor('prove') })
       // the recheck's exit 2 is no verdict, read before anything else reads the reply: asked again alone, no attempt spent
-      const proved = completionNoVerdict(proved0) ? { ...proved0, infrastructure: true } : proved0
+      const proved = VERIFY_FIRST && completionNoVerdict(proved0) ? { ...proved0, infrastructure: true } : proved0  // a gate-first prover is never asked for the field
       spared = spare(proved)
       proveNV = noVerdict(proved)
       proverNotes = (proved && proved.notes) || ''
@@ -771,7 +771,7 @@ const runFeature = async f => {
       log(`${f.name}: merged`)
       sinceBarrier.push(f.name)
       if (configUnclean) { configStop = f.name; log(`${f.name}: merged, but config-guard did not exit 0 (${m.guardExit === undefined ? 'no exit code was reported' : 'exit ' + plain(m.guardExit)})`) }
-      if (completionUnclean) { completionStop = f.name; log(`${f.name}: merged, but the completion recheck did not exit 0 (${m.completionExit === undefined ? 'no exit code was reported' : 'exit ' + plain(m.completionExit)})`) }
+      if (completionUnclean) { completionStop = f.name; log(`${f.name}: merged, but the completion recheck did not exit 0 (exit ${exitText(m.completionExit)})`) }
       if (postFailed) { postMergeFailed = f.name; log(`${f.name}: merged, but the post-merge command did not exit 0`) }
       else if (configUnclean) { /* nothing more runs on a main branch that may carry another gate */ }
       else if (BARRIER_EVERY && sinceBarrier.length >= BARRIER_EVERY) await runBarrier()
