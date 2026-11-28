@@ -963,6 +963,10 @@ def fault_findings(rep, opts, raw, res):
         if r["killed"] == "waived" and len(rows) == 1 and not placeholder(r["fault"]):
             warn(res, "faults-waived", "the Faults table's only row is waived: %s" % r["fault"])
             continue
+        if r["killed"] == "waived" and placeholder(r["fault"]):
+            m = PLACEHOLDER_HEAD_RE.match(r["fault"])
+            raw.append(("fault-survived", "a waived row's Fault must say why nothing could be mutated, and it opens with a placeholder word (%s)" % (m.group(0) if m else r["fault"] or "empty")))
+            continue
         if r["killed"] != "yes":
             if opts.survivors == "minor" and fault_named_by_minor(r, rep.findings):
                 warn(res, "fault-survived", "%s (Killed %r)" % (r["fault"], r["killed"]))
@@ -1409,6 +1413,7 @@ def read_tier(root, feature, res):
         return found, any_file
     except (sdrlib.SdrExit, SystemExit, OSError, ValueError, ImportError, SyntaxError) as exc:
         why = getattr(exc, "message", None) or (("feature-brief.py exited %s" % exc.code) if isinstance(exc, SystemExit) else str(exc))
+        why = why[len("cannot gate: "):] if why.startswith("cannot gate: ") else why  # a wrapped gate refusal keeps one prefix, never two
         raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier cannot be read from the roadmap: %s" % " ".join(clean(why, 400).splitlines()))
 
 
@@ -2023,6 +2028,7 @@ scenario("tier_a_faults_header_only", 1, "faults-missing", report=report_text(fa
 scenario("tier_a_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED), tier="A")
 scenario("tier_a_waived_beside_killed", 1, "fault-survived", report=report_text(faults=FAULT_KILLED + FAULT_WAIVED), tier="A")
 scenario("tier_a_waived_no_reason", 1, "fault-survived", report=report_text(faults=[("-", "waived", "src/notes.py:42")]), tier="A")
+scenario("tier_a_waived_placeholder_word", 1, "fault-survived", report=report_text(faults=[("None of the changed lines carries logic", "waived", "src/notes.py:42")]), tier="A")
 scenario("tier_c_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED))
 scenario("require_faults_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED), require_faults=True)
 scenario("receipt_agrees", 0, files={"gate-receipt.json": json.dumps(T_RECEIPT)})
@@ -4008,11 +4014,39 @@ def case_matrix_tier_roadmap_unreadable_is_exit_2():
     def go(w):
         said = could_not_gate("main's roadmap with an unclosed fence", w.check)
         expect("risk tier" in said and "docs/ROADMAP.md" in said, "the exit 2 does not say what could not be read: %r" % said)
+        put(w.root, "docs/ROADMAP-x.md", "not utf-8 \xff".encode("latin-1"))
+        said = could_not_gate("a checkout roadmap that is not UTF-8", w.check)
+        expect(said.count("cannot gate:") == 1, "the exit 2 says its prefix twice: %r" % said)
+        os.remove(os.path.join(w.root, "docs", "ROADMAP-x.md"))
         put(w.root, "docs/ROADMAP.md", tier_roadmap("sample", *TIER_LARGE))
         w.commit("roadmap: the branch closes the fence")
         said = could_not_gate("main's committed roadmap with an unclosed fence, the checkout's fixed", w.check)
         expect("docs/ROADMAP.md" in said, "the exit 2 does not name the file: %r" % said)
     with_world(go, roadmap={"docs/ROADMAP.md": UNCLOSED_ROADMAP})
+
+
+def case_matrix_tier_branch_cannot_drop_a_section_file():
+    def go(w):
+        w.g("rm", "-q", "docs/ROADMAP-notes.md")
+        w.commit("roadmap: the branch deletes the section file that holds its entry")
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["faults-missing"] and "main's docs/ROADMAP-notes.md" in dict(res.refusals).get("faults-missing", ""),
+               "a branch that deletes main's section file gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/ROADMAP-notes.md": tier_roadmap("sample", *TIER_LARGE)})
+
+
+def case_matrix_tier_main_roadmap_not_a_file_is_exit_2():
+    def go(w):
+        w.g("checkout", "-q", "main")
+        os.symlink("guide.md", os.path.join(w.root, "docs", "ROADMAP.md"))
+        w.commit("main: docs/ROADMAP.md is a symbolic link")
+        w.g("checkout", "-q", "feat/sample")
+        expect(not os.path.lexists(os.path.join(w.root, "docs", "ROADMAP.md")), "the fixture's checkout has the link")
+        said = could_not_gate("main's docs/ROADMAP.md is a link", w.check)
+        expect("docs/ROADMAP.md" in said and "not a regular file" in said, "the exit 2 does not name the entry: %r" % said)
+        st = status_of(w.root, "sample", Opts(False))
+        expect(st["exit"] == 2 and st["state"] != "done", "status with main's roadmap a link was %r" % st)
+    with_world(go)
 
 
 def case_matrix_tier_sections_roadmap():
@@ -4104,7 +4138,10 @@ PLANTS = [
     ("G-T-5", "a waived row beside a killed row passes", 'if r["killed"] == "waived" and len(rows) == 1 and not placeholder(r["fault"]):', 'if r["killed"] == "waived" and not placeholder(r["fault"]):', ("scenario_tier_a_waived_beside_killed",)),
     ("G-T-6", "a lone waived row is a survivor", 'if r["killed"] == "waived" and len(rows) == 1 and not placeholder(r["fault"]):', "if False:", ("scenario_tier_a_waived_alone",)),
     ("G-T-7", "--tier overrides the roadmap's tier instead of raising it", '            found.append((opts.tier, "--tier %s" % opts.tier))\n', '            found = [(opts.tier, "--tier %s" % opts.tier)]\n', ("matrix_tier_flag_cannot_lower",)),
-    ("G-T-8", "main's committed roadmap is not read", '            sources.insert(0, ("main\'s", roadmap_at_main(root)))\n', "            pass\n", ("matrix_tier_branch_cannot_lower",)),
+    ("G-T-8", "main's committed roadmap is not read", '            sources.insert(0, ("main\'s", roadmap_at_main(root)))\n', "            pass\n", ("matrix_tier_branch_cannot_lower", "matrix_tier_branch_cannot_drop_a_section_file")),
+    ("G-T-8b", "main reads only docs/ROADMAP.md", 'if not rel.startswith("docs/") or not is_roadmap_name(rel[len("docs/"):]):', 'if rel != "docs/ROADMAP.md":', ("matrix_tier_branch_cannot_drop_a_section_file",)),
+    ("G-T-8c", "a main roadmap entry that is not a file is skipped", '        if kind != "blob" or mode not in ("100644", "100755"):\n            raise sdrlib.Cannot(', '        if kind != "blob" or mode not in ("100644", "100755"):\n            continue\n            raise sdrlib.Cannot(',
+     ("matrix_tier_main_roadmap_not_a_file_is_exit_2",)),
     ("G-T-9", "a waived row with no reason passes", 'len(rows) == 1 and not placeholder(r["fault"]):', "len(rows) == 1:", ("scenario_tier_a_waived_no_reason",)),
     ("G-T-10", "an unreadable roadmap reads as no tier", '        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier', '        return [], False\n        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier',
      ("matrix_tier_roadmap_unreadable_is_exit_2",)),
