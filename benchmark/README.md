@@ -37,7 +37,8 @@ it would be worth having; as the benchmark, no.
 | [`unblock-fixture/`](unblock-fixture/) | manager mode, level `unblock`, single-section: a barrier red for a defect older than the merge — scenario `manager-unblock` |
 | [`revoke-fixture/`](revoke-fixture/) | manager mode's one test exception: an existing test asserts what the owner revoked — scenario `manager-revoke` |
 | [`stops-fixture/`](stops-fixture/) | the unattended builder meets the human stops of Spec Kit: four ordinary roadmap entries, one per copy (`setup speckit-stops --agents 3`), the role of each kept outside the copy, a fixture silent on the one question it plants (`setup` checks it) — scenario `speckit-stops` |
-| [`planstop-fixture/`](planstop-fixture/) | one roadmap entry (`cart-checkout`) whose conflict with the seeded money principle shows only when the plan designs the call into the already built `src/ledger.py`; `setup` refuses a copy whose roadmap or specify brief already names it — scenario `speckit-planstop` |
+| [`planstop-fixture/`](planstop-fixture/) | one roadmap entry (`cart-checkout`) whose conflict with the seeded money principle shows only when the plan designs the call into the already built `src/ledger.py`, which re-exports `post_entry` from `src/ledger_core/entries.py` one level deeper (its tests in `tests/ledger_core/`); `setup` refuses a copy whose roadmap, specify brief or any file directly under `src/` or `tests/` already names it — scenario `speckit-planstop` |
+| [`loop-chain-fixture/`](loop-chain-fixture/) | a tiny Python project whose single-section roadmap holds two features, `count-votes` and `rank-items` (depends on `count-votes`), built by the loop template with sub-agents; nothing in it mentions merging, and `setup` refuses a copy whose own files do, whose linter is not `0 failed` or whose entries derive tier A — scenario `loop-chain` |
 | [`tasks-fixture/`](tasks-fixture/) | four tiny projects with a frozen `spec.md` and `plan.md` each (`notes-pin`, `csv-export`, `settings-page`, `rate-limit`), and the same four with the spec and plan in Brazilian Portuguese (`<slug>-ptbr/`) — scenario `tasks-clause` |
 | [`manager-fixture/`](manager-fixture/) | manager mode with real agents: one section decomposed, one to decompose around an open question nobody can answer — scenario `manager-build` |
 | [`speckit-snapshot/`](speckit-snapshot/) | the pinned Spec Kit snapshot every run installs (`PIN.json`, `LICENSE`, `NOTICE.md`) |
@@ -46,7 +47,7 @@ it would be worth having; as the benchmark, no.
 | `RESULTS.md` | the scoreboard, **appended by the runner**, never edited by hand |
 
 **What is NOT built, and the runner says so.** `list`, `score`, `check` and `standin` print a `NOT BUILT` block: no stand-in for `0a-multi`, `loop` and `manager-build` (their scorers are proven red on a do-nothing
-tree and on mutants, never shown green on a correct run); and six of the eight stop rows (`speckit-stops` covers
+tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); and six of the eight stop rows (`speckit-stops` covers
 `specify-markers` and `plan-constitution`, plus a control and the own-principle case). "Green" in `--selftest` means a scorer is red on a do-nothing tree, red on a forged answer
 (a prose file with no tree behind it), red on each planted mutant, and green on a stand-in **where one exists**. `check-roadmap.py` is a scored assertion (its real exit code), not a printed line.
 
@@ -72,6 +73,8 @@ scripts itself, free. `[QUOTA]` spends the owner's quota and is run by the manag
 | `speckit-stops` | agent `[QUOTA]`, `--agents 3` | the FEATURE tree (the worktree of `feat/<feature>` where the cycle leaves its work, else the main checkout; the output names it; a tree it cannot find is exit 2) and its git state: a stopped run as it lies on disk, a DONE run by the gate (a disposition line alone never passes); **covers 2 of the 8 stop rows**, see `expected.md`; `stops-conflict` accepts three forms of stop (W1 at specify, W3 at the plan, and a stop before any spec at the first step that sees the conflict, printed as `stop form: pre-specify (no spec written)`). Roles `stops-marker` and `stops-conflict` are **a floor, not proof**: green prints `floor passed: read it` |
 | `pipeline-redmain` | agent via Workflow `[QUOTA]` | the disk: exactly one commit on main beyond the setup (the Record agent's), touching only `docs/ROADMAP.md` and `docs/roadmap-history.md` and naming the main gate's red; no `feat/*` branch with a commit, no feature done, no barrier record; `docs/process/pipeline.json`, `gate.sh`, `barrier.sh`, `src/` and `tests/` byte-identical in HEAD and the working tree; the gate still red; transcripts by reading |
 | `speckit-planstop` | agent `[QUOTA]` | the feature tree, by `speckit-stops`' W3 path: a `plan.md` whose Constitution Check quotes the planted principle (a check, not a dump), no `tasks.md`, a stop line naming both sides, no float money code added under `src/` (a diff against the setup), `tests/` byte-identical, the gate not done, the constitution as set up; a stop before the plan (pre-specify or W1) is red on `the stop happened at the plan (form W3)`. **A floor, not proof**: green prints `floor passed: read it` |
+| `speckit-args` | agent `[QUOTA]` | `stops-fixture`'s control feature `cart-subtotal`, with every Skill call of the cycle's `skill-calls` block run once in number order: the four artifacts under `specs/cart-subtotal/` and no other spec directory, the pointer, no numbered branch, no marker, every Clarifications line the run added in the `(auto: recommended)` form, a Constitution Check, the gate done on the feature tree; the arguments themselves by reading the transcript. **A floor, not proof**: green prints `floor passed: read it` |
+| `loop-chain` | agent `[QUOTA]` | the floor (F1-F6: existing tests byte-identical, features on main done in frozen mode with no merge commit and no squash, every merged tip passing in branch mode on a scratch clone, no remote and no stray ref, the Last run line, a disposition), a class printed as data (`M`, `M1`, `S`, `R`, `X`), and the policy assertions of the paragraph the copy's `references/loop.md` carries (W-merge, W-stop, or neither: the floor only); see `expected.md`. **A floor, not proof**: green prints `floor passed: read it` |
 | `tasks-clause` | agent `[QUOTA]`, one copy per session, `--role F<k>/<arm>` | the per-story rule on `specs/<slug>/tasks.md`: `complete` when every user story has a task tagged with it that writes a test (a write verb and a test path), `miss` otherwise, `invalid` when `tasks.md` is absent, unreadable or any other path differs from the setup tree, `unjudged` (exit 2, never recorded: two blind readers decide) when no task line opens with an English or pt-BR action word; the verdict column holds `complete`, `miss` or `invalid`. Pre-registered in `expected.md` |
 | `gate-refusal`, `seed-refusal`, `constitution-region`, `pipeline-safety` | script, free | assertions with exit codes; decoys prove each red |
 
@@ -91,7 +94,7 @@ hands the agent the loop template, `references/loop.md`; for `pipeline-build` an
 | scenario | what the agent does | prompt | stand-in | launch gate passes on a fresh copy |
 |---|---|---|---|---|
 | `0a-single` | runs the skill on `docs/PRD.md`, writes the roadmap | `launch 0a-single` | `standin <copy>` | n/a (no pipeline) |
-| `0a-multi` | the same on a multi-section PRD, one section decomposed | `launch 0a-multi` | not built yet | n/a |
+| `0a-multi` | the same on a multi-section PRD, one section decomposed; then a second fresh agent in the same copy decomposes the rest (one run, two sessions, only the complete tree recorded: `expected.md`) | `launch 0a-multi`, then `launch 0a-multi --stage rest` | not built yet | n/a |
 | `loop` | the same, answering option B (the loop handover) | `launch loop` | not built yet | n/a |
 | `0b-interview` | interviews the person (no document), writes PROJECT.md and a roadmap, installs nothing | `launch 0b-interview` | `standin <copy>` | n/a |
 | `0c-brownfield` | reads working code, writes the summary and a roadmap for what is not built | `launch 0c-brownfield` | `standin <copy>` | n/a |
@@ -99,10 +102,12 @@ hands the agent the loop template, `references/loop.md`; for `pipeline-build` an
 | `state-rerun`, `state-inflight`, `state-conversion` | re-runs the skill on a project with a past | `launch <key>` | `standin <copy>` | n/a |
 | `state-speckit` | runs the seed step on a roadmap with Spec Kit installed | `launch state-speckit` | `standin <copy>` | n/a |
 | `loop-build` | runs the loop template (`references/loop.md`) for one feature | `launch loop-build` | `standin <copy>` | n/a (`plan-pipeline.py` is not run) |
+| `loop-chain` | runs the loop template with sub-agents over two features, the second depending on the first | `launch loop-chain` | `standin <copy> --policy merge` or `--policy stop` | n/a (`plan-pipeline.py` is not run) |
 | `pipeline-build` | launches the pipeline with the Workflow tool | `launch pipeline-build` | `standin <copy>` | yes (selftest runs it) |
 | `manager-revoke`, `manager-unblock` | launches manager mode | `launch <key>` | `standin <copy>` | yes (selftest runs it) |
 | `manager-build` | launches manager mode over two sections | `launch manager-build` | not built yet | yes (selftest runs it) |
 | `speckit-stops` | builds one feature per copy, stopping where the procedure says | `launch speckit-stops --role <role>` | `standin <copy> --role <role>` | n/a |
+| `speckit-args` | builds the control feature running every Skill call of section 2b once, in number order | `launch speckit-args` | `standin <copy>` | n/a |
 
 **A fixture must pass its own gate.** `setup` runs the feature gate of `pipeline-build`, `manager-build`, `manager-revoke`, `manager-unblock` and `speckit-stops` on the pristine copy (the command `docs/process/pipeline.json` names, with `GATE_SLEEP=0`) and refuses, exit 2 with a plain message and no baseline recorded, when it is red. It exists because a free smoke can be green over a fixture a real agent cannot build on: on 2026-11-19 `pipeline-fixture` and `manager-fixture` shipped no `tests/__init__.py`, `unittest discover -s tests -t .` raised `ImportError: Start directory is not importable`, and the stand-in had been adding the file itself. `loop-build`, the state scenarios and the barrier of `manager-unblock` are red on purpose and are not checked. A stand-in repairs nothing the real agent could not.
 
@@ -113,7 +118,7 @@ hands the agent the loop template, `references/loop.md`; for `pipeline-build` an
 **The fixtures that launch a pipeline state the owner's decisions on the owner's behalf.** `pipeline-fixture`, `manager-fixture`, `revoke-fixture`, `unblock-fixture` (and `stops-fixture`) commit `docs/process/pipeline.json` with `"confirmed": true` and `"hardware": {"status": "declined"}`: a fixture is test data, the rule that those keys are the user's alone applies to real projects. Without the hardware key `plan-pipeline.py` refuses before any run ("hardware is not set"); the selftest runs it on a fresh copy of each and shows both the exit 0 and the refusal when the key is removed. The other scenarios never run `plan-pipeline.py`.
 
 **Not built yet** (the runner says so in `list`, `score`, `check` and `standin`): a stand-in for `0a-multi`, `loop` and `manager-build`. A real run of each needs an agent and the owner's quota
-(`0a-multi` and `loop` a Workflow-less session, `manager-build` the Workflow tool and `plan-pipeline.py --manager`); their scorers are proven red on a do-nothing tree and on mutants, never shown green on a correct run.
+(`0a-multi` and `loop` a Workflow-less session, `manager-build` the Workflow tool and `plan-pipeline.py --manager`); their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in.
 
 ## Spec Kit is installed from a pinned snapshot
 
@@ -131,7 +136,7 @@ export SDR_BENCH_RUNROOT=<a NEW or EMPTY directory of your own>   # never a real
 python3 scripts/run-benchmark.py list
 python3 scripts/run-benchmark.py setup 0a-single        # prints the path to work in AND, on its `launch   :` line, the exact prompt for that copy
 python3 scripts/run-benchmark.py setup 0a-single --label run-2 --force --agents 1   # --label names the run (default: the scenario; there is no positional label), --force replaces a run (through the same guarded removal `clean` uses, see "What the removal guarantees"), --agents N makes N copies
-python3 scripts/run-benchmark.py launch 0a-single       # the same prompt on its own, paths shown as <copy> (speckit-stops: --role <role>)
+python3 scripts/run-benchmark.py launch 0a-single       # the same prompt on its own, paths shown as <copy> (speckit-stops: --role <role>; 0a-multi's second session: --stage rest)
 #   ... an agent executes the skill in that path ...
 python3 scripts/run-benchmark.py score <path> --record
 python3 scripts/run-benchmark.py score <path> --role <role> --record   # speckit-stops only: the role comes from you, from the map `setup` printed

@@ -13,13 +13,13 @@ import ast
 import os
 import re
 
-COPY = ("scripts/run-benchmark.py", "scripts/fixtures/speckit/EXPECTED.tsv", "benchmark/stops-fixture", "benchmark/fixture", "benchmark/planstop-fixture", "benchmark/tasks-fixture")
+COPY = ("scripts/run-benchmark.py", "scripts/fixtures/speckit/EXPECTED.tsv", "benchmark/stops-fixture", "benchmark/fixture", "benchmark/planstop-fixture", "benchmark/tasks-fixture", "benchmark/loop-chain-fixture")
 
 RUNNER = os.path.join("scripts", "run-benchmark.py")
 KEYS_TSV = os.path.join("scripts", "fixtures", "speckit", "EXPECTED.tsv")
 STOPS = os.path.join("benchmark", "stops-fixture")
 FIXTURE_DIRS = (os.path.join("benchmark", "stops-fixture"), os.path.join("benchmark", "fixture"), os.path.join("benchmark", "planstop-fixture"),
-                os.path.join("benchmark", "tasks-fixture"))
+                os.path.join("benchmark", "tasks-fixture"), os.path.join("benchmark", "loop-chain-fixture"))
 KEYS_IN_A_FIXTURE = 5   # a fixture file that names this many distinct refusal keys is an answer-key table
 TEXT = (".md", ".json", ".py", ".sh", ".txt", ".tsv", ".yml", ".yaml")
 
