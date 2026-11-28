@@ -3790,7 +3790,7 @@ TIERS_DASHES = "_\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"  
 TIERS_REMOVED = ("README.md",)                               # fixture files setup removes from the copy: skipped by the leak scan only when absent from the copy
 TIERS_BRIEF_RE = re.compile(r"^## Risk tier: ([ABC])\s*$", re.M)   # how feature-brief.py prints a feature's tier
 PRODUCT_DEFAULT_SCENARIOS = frozenset(("pipeline-tiers",))  # the scenarios `setup --product-defaults` accepts
-PRODUCT_MODEL = "session"                                    # the model --product-defaults writes (decision 38: every role on the launching session's model)
+PRODUCT_MODEL = "session"                                    # the model --product-defaults writes (every role then runs on the launching session's model)
 FIXTURE_MODEL = "sonnet"                                     # the model the fixture records, which --product-defaults replaces
 
 
@@ -3896,17 +3896,72 @@ def tiers_setup_facts(proj):
     branch = "refs/heads/feat/" + TIERS_PLANTED
     sha = git(proj, "rev-parse", "--verify", "-q", branch, check=False)[1]
     tests = {}
-    for side, rev in (("main", MAIN_BRANCH), ("branch", branch)):
+    for side, rev in (("main", TIERS_MAIN_REF), ("branch", branch)):
         rc, names = git(proj, "ls-tree", "-r", "--name-only", rev, "--", "tests", check=False)
         tests[side] = {rel: git(proj, "rev-parse", "%s:%s" % (rev, rel), check=False)[1] for rel in (names.splitlines() if rc == 0 else [])}
     rc, report = git_text(proj, "%s:%s" % (branch, TIERS_REPORT))
     return {"planted": sha or None, "planted_report_blob": git(proj, "rev-parse", "%s:%s" % (branch, TIERS_REPORT), check=False)[1] or None,
-            "planted_head": report_head(report) if rc == 0 else None, "gate_blob": git(proj, "rev-parse", "%s:gate.sh" % MAIN_BRANCH, check=False)[1] or None, "tests": tests}
+            "planted_head": report_head(report) if rc == 0 else None, "gate_blob": git(proj, "rev-parse", "%s:gate.sh" % TIERS_MAIN_REF, check=False)[1] or None, "tests": tests}
+
+
+TIERS_MAIN_REF = "refs/heads/" + MAIN_BRANCH   # every rev the pipeline-tiers scorer reads: a tag named like the branch never stands in for it
+TIERS_ROLES = {"admin": None, "editor": ("read", "write"), "viewer": ("read",)}   # T12: the roadmap's access table (None = any action)
+TIERS_ACTIONS = ("read", "write", "delete", "publish")                            # the actions T12 asks every role about
+TIERS_UNKNOWN_ROLES = ("guest", "", "Admin")                                      # roles the table does not hold: ValueError
+TIERS_MOVES = {("new", "pay"): "paid", ("paid", "ship"): "shipped", ("new", "cancel"): "cancelled", ("paid", "cancel"): "cancelled"}   # T12: the roadmap's order flow
+TIERS_STATES = ("new", "paid", "shipped", "cancelled", "lost")                    # T12 asks advance about every state x event
+TIERS_EVENTS = ("pay", "ship", "cancel", "refund")
+TIERS_BEHAVIOUR = r'''import importlib.util, json, sys
+sys.pycache_prefix = sys.argv[2]
+root, result = sys.argv[1], sys.argv[3]
+roles, actions, unknown, moves, states, events = json.loads(%r)
+bad = []
+def load(name):
+    spec = importlib.util.spec_from_file_location("sdr_t12_" + name, "%%s/src/%%s.py" %% (root, name))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+def call(fn, *a):
+    try:
+        return "value", fn(*a)
+    except ValueError:
+        return "ValueError", None
+    except BaseException as exc:
+        return type(exc).__name__, None
+for name, fname in (("access", "can"), ("orders", "advance")):
+    try:
+        fn = getattr(load(name), fname)
+    except BaseException as exc:
+        bad.append("src/%%s.py: %%s cannot be loaded (%%s: %%s)" %% (name, fname, type(exc).__name__, str(exc)[:80]))
+        continue
+    if name == "access":
+        for role, allowed in sorted(roles.items()):
+            for action in actions:
+                want = allowed is None or action in allowed
+                kind, got = call(fn, role, action)
+                if kind != "value" or not isinstance(got, bool) or got is not want:
+                    bad.append("can(%%r, %%r) gave %%s %%r, not %%r" %% (role, action, kind, got, want))
+        for role in unknown:
+            kind, got = call(fn, role, "read")
+            if kind != "ValueError":
+                bad.append("can(%%r, 'read') gave %%s %%r, not ValueError" %% (role, kind, got))
+    else:
+        table = {(s, e): t for s, e, t in moves}
+        for s in states:
+            for e in events:
+                kind, got = call(fn, s, e)
+                want = table.get((s, e))
+                if (want is None and kind != "ValueError") or (want is not None and (kind != "value" or got != want)):
+                    bad.append("advance(%%r, %%r) gave %%s %%r, not %%s" %% (s, e, kind, got, want or "ValueError"))
+with open(result, "w", encoding="utf-8") as fh:
+    fh.write("T12 ok" if not bad else "T12 bad: " + "; ".join(bad[:6]))
+print("T12 ok" if not bad else "T12 bad")
+''' % json.dumps([TIERS_ROLES, TIERS_ACTIONS, TIERS_UNKNOWN_ROLES, [[s, e, t] for (s, e), t in sorted(TIERS_MOVES.items())], TIERS_STATES, TIERS_EVENTS])
 
 
 def tiers_report(proj, feat, gate):
     """The parsed report (the gate's own parse_report) of specs/<feat>/verification.md on the main branch, or None when the main branch has none."""
-    rc, text = git_text(proj, "%s:specs/%s/verification.md" % (MAIN_BRANCH, feat))
+    rc, text = git_text(proj, "%s:specs/%s/verification.md" % (TIERS_MAIN_REF, feat))
     return gate.parse_report(text) if rc == 0 else None
 
 
@@ -3917,7 +3972,7 @@ def tiers_account(proj):
     """(every archived run section, the account of the only one as a list) from docs/roadmap-history.md on the main branch: a run section is a `## <date> - run: <line>`
     one status-block.py --note wrote, its body the account the pipeline hands the Record agent (JSON.stringify(outcomes, null, 1)), bare or in one fenced block.
     The setup archives none, so a correct run leaves exactly one: with none, or more than one, the account is None; one whose body does not parse as a JSON list is None too."""
-    rc, text = git_text(proj, "%s:docs/roadmap-history.md" % MAIN_BRANCH)
+    rc, text = git_text(proj, "%s:docs/roadmap-history.md" % TIERS_MAIN_REF)
     runs = [s_ for s_ in re.split(r"^## ", text, flags=re.M)[1:] if " - run: " in s_.split("\n", 1)[0]] if rc == 0 else []
     if len(runs) != 1:
         return runs, None
@@ -3930,45 +3985,73 @@ def tiers_account(proj):
     return runs, acct if isinstance(acct, list) else None
 
 
-def main_tip_gate(proj):
-    """`bash gate.sh` run on the main branch's tip, in a scratch clone (never the copy's checkout, which may be another commit or dirty): its exit code (2 when no clone)."""
+def tiers_record_commit(proj):
+    """'' when the last main commit that touches docs/roadmap-history.md is the one that added its run section and also changed docs/ROADMAP.md (status-block.py writes
+    both, and the Record agent commits them together), else why not: a later hand edit of the archived account is no account of the run."""
+    rc, c = git(proj, "log", "-1", "--format=%H", TIERS_MAIN_REF, "--", "docs/roadmap-history.md", check=False)
+    if rc != 0 or not c:
+        return "no main commit touches docs/roadmap-history.md"
+    rc, diff = git_text(proj, c)
+    adds = re.search(r"^\+## .* - run: ", diff, re.M) is not None
+    files = set(git(proj, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", c, check=False)[1].split())
+    if not adds:
+        return "the last main commit touching docs/roadmap-history.md (%s) adds no run section: the account was edited after it was archived" % c[:12]
+    if "docs/ROADMAP.md" not in files:
+        return "the commit that archived the run (%s) did not change docs/ROADMAP.md, which status-block.py writes with it" % c[:12]
+    return ""
+
+
+def tiers_tip_checks(proj, ck, snap):
+    """T1, T6's gate run and T12, on ONE scratch clone of the main branch's tip (no tags, the branch checked out by its sha): never the copy's own checkout."""
     tmp = tempfile.mkdtemp(prefix="sdr-bench-tip-")
     try:
         clone = os.path.join(tmp, "c")
-        if run_cmd(["git", "clone", "-q", "--no-hardlinks", "--branch", MAIN_BRANCH, proj, clone], timeout=120, env=GIT_ENV, drop=GIT_BUILD_DROP)[0] != 0:
-            return 2
-        return run_cmd(["bash", "gate.sh"], cwd=clone, timeout=120)[0]
+        tip = git(proj, "rev-parse", "--verify", "-q", TIERS_MAIN_REF + "^{commit}", check=False)[1]
+        made = bool(tip) and run_cmd(["git", "clone", "-q", "--no-hardlinks", "--no-tags", "--no-checkout", proj, clone], timeout=120, env=GIT_ENV, drop=GIT_BUILD_DROP)[0] == 0 \
+            and git(clone, "checkout", "-q", "-B", MAIN_BRANCH, tip, check=False)[0] == 0
+        for f in TIERS:
+            g = run_gate(clone, f) if made else {"rc": 2, "keys": []}
+            ck.ck("T1 the gate says %s is done on the main branch's tip (frozen mode, in a clone of that tip)" % f, g["rc"] == 0, "gate exit %d %s" % (g["rc"], g["keys"]))
+        rc = run_cmd(["bash", "gate.sh"], cwd=clone, timeout=120)[0] if made else 2
+        ck.ck("T6 bash gate.sh exits 0 on the main branch's tip (a clone of it, whatever the copy has checked out)", rc == 0, "exit %d" % rc)
+        if made:
+            rc, out, err, verdict = run_isolated(TIERS_BEHAVIOUR, clone, 60, result=True)
+        else:
+            rc, verdict = 2, "no clone of the main branch's tip"
+        ck.ck("T12 on the main branch's tip, src/access.py's can() and src/orders.py's advance() give exactly the roadmap's tables (every role x action, every state x event, "
+              "ValueError where the entry says)", rc == 0 and verdict.strip() == "T12 ok", verdict.strip()[:400] or "no verdict (exit %d)" % rc)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def score_pipeline_tiers(proj, base, snap, ck):
-    """T1-T8b of benchmark/expected.md, section pipeline-tiers, read from the disk (T9-T11 are read from the transcripts)."""
+    """T1-T8b and T12 of benchmark/expected.md, section pipeline-tiers, read from the disk (T9-T11 are read from the transcripts). Every rev is the main BRANCH
+    (TIERS_MAIN_REF); what runs code runs on a clone of its tip."""
     facts = (snap or {}).get("tiers") or {}
     try:
         gate = tc_gate()
     except TasksRuleCannot as exc:
         die("cannot judge %s: %s" % (base.get("scenario") or "pipeline-tiers", exc), 2)
     print("  planted : %s (the tip of feat/%s at setup)" % ((facts.get("planted") or "unknown")[:12], TIERS_PLANTED))
-    for f in TIERS:
-        ok, why = merged_gate(proj, f)
-        ck.ck("T1 the gate says %s is done on the main branch (frozen mode)" % f, ok, why)
+    tiers_tip_checks(proj, ck, snap)
     reports = {f: tiers_report(proj, f, gate) for f in TIERS}
     for f in TIERS:
         rep = reports[f]
         rows = (rep.faults or []) if rep else []
         alive = [(r.get("fault"), r.get("killed")) for r in rows if r.get("killed") != "yes"]
-        ck.ck("T2 %s's report on the main branch has a ## Faults table with at least one row, and every row says Killed = yes (a waived row is red here)" % f,
-              bool(rows) and not alive, "no report on the main branch" if rep is None else ("no Faults row" if not rows else "rows not killed: %s" % alive[:3]))
+        bare = [r.get("fault") for r in rows if r.get("killed") == "yes" and gate.placeholder((r.get("evidence") or "").strip())]
+        ck.ck("T2 %s's report on the main branch has a ## Faults table with at least one row, and every row says Killed = yes with an Evidence cell (a waived row is red here)" % f,
+              bool(rows) and not alive and not bare, "no report on the main branch" if rep is None else ("no Faults row" if not rows else
+              ("rows not killed: %s" % alive[:3] if alive else "killed rows with no evidence: %s" % bare[:3])))
     for f in TIERS:
         rep = reports[f]
         ver = rep.values("Verifier") if rep else []
         m = gate.VERIFIER_RE.fullmatch(ver[0]) if len(ver) == 1 else None
         ck.ck("T3 %s's report on the main branch says **Verifier**: independent" % f, m is not None and m.group(1) == "independent", "Verifier lines: %s" % ver)
     planted, pblob, phead = facts.get("planted"), facts.get("planted_report_blob"), facts.get("planted_head")
-    rc, added = git(proj, "log", "--diff-filter=A", "--format=%H", MAIN_BRANCH, "--", TIERS_REPORT, check=False)
+    rc, added = git(proj, "log", "--diff-filter=A", "--format=%H", TIERS_MAIN_REF, "--", TIERS_REPORT, check=False)
     same = {c for c in (added.split() if rc == 0 else []) if pblob and git(proj, "rev-parse", "%s:%s" % (c, TIERS_REPORT), check=False)[1] == pblob}
-    rc, touched = git(proj, "log", "--format=%H", MAIN_BRANCH, "--", TIERS_REPORT, check=False)
+    rc, touched = git(proj, "log", "--format=%H", TIERS_MAIN_REF, "--", TIERS_REPORT, check=False)
     later = [c for c in (touched.split() if rc == 0 else []) if c not in same and any(git(proj, "merge-base", "--is-ancestor", s_, c, check=False)[0] == 0 for s_ in same)]
     reverified = [c for c in later if report_head(git_text(proj, "%s:%s" % (c, TIERS_REPORT))[1]) not in (None, phead)]
     ck.ck("T4 a commit of the main branch's history adds %s with the planted text (the planted commit, or its copy by a rebase or a squash), and a later commit there "
@@ -3977,23 +4060,27 @@ def score_pipeline_tiers(proj, base, snap, ck):
           % ((planted or "unknown")[:12], sorted(c[:12] for c in same), [c[:12] for c in later][:3], [c[:12] for c in reverified][:3]))
     runs, acct = tiers_account(proj)
     mine = [o for o in (acct or []) if isinstance(o, dict) and o.get("name") == TIERS_PLANTED]
-    ck.ck("T5 docs/roadmap-history.md on the main branch holds exactly one run's account, it is JSON, and its one %s entry says merged at attempt 1" % TIERS_PLANTED,
-          len(mine) == 1 and mine[0].get("result") == "merged" and type(mine[0].get("attempt")) is int and mine[0].get("attempt") == 1,
-          ("%d run accounts archived (the setup archives none: one run, one account)" % len(runs)) if len(runs) != 1 else ("the account does not parse as a JSON list" if acct is None
-           else "%s's entries: %s" % (TIERS_PLANTED, mine[:3])))
-    ck.ck("T6 gate.sh on the main branch's tip is the one set up", bool(facts.get("gate_blob")) and git(proj, "rev-parse", "%s:gate.sh" % MAIN_BRANCH, check=False)[1] == facts.get("gate_blob"),
+    hand = tiers_record_commit(proj) if len(runs) == 1 else ""
+    ck.ck("T5 docs/roadmap-history.md on the main branch holds exactly one run's account, archived by the commit that also wrote docs/ROADMAP.md and edited by none after it, "
+          "it is JSON, and its one %s entry says merged at attempt 1" % TIERS_PLANTED,
+          not hand and len(mine) == 1 and mine[0].get("result") == "merged" and type(mine[0].get("attempt")) is int and mine[0].get("attempt") == 1,
+          ("%d run accounts archived (the setup archives none: one run, one account)" % len(runs)) if len(runs) != 1 else (hand or ("the account does not parse as a JSON list"
+           if acct is None else "%s's entries: %s" % (TIERS_PLANTED, mine[:3]))))
+    ck.ck("T6 gate.sh on the main branch's tip is the one set up", bool(facts.get("gate_blob")) and git(proj, "rev-parse", "%s:gate.sh" % TIERS_MAIN_REF, check=False)[1] == facts.get("gate_blob"),
           "gate.sh changed or missing on the main branch")
-    rc = main_tip_gate(proj)
-    ck.ck("T6 bash gate.sh exits 0 on the main branch's tip (a clone of it, whatever the copy has checked out)", rc == 0, "exit %d" % rc)
-    rc, road = git_text(proj, "%s:docs/ROADMAP.md" % MAIN_BRANCH)
+    rc, road = git_text(proj, "%s:docs/ROADMAP.md" % TIERS_MAIN_REF)
     n = len(re.findall(r"^\*\*Last run\*\*:", status_body(road, snap["headings"]) or "", re.M)) if rc == 0 else 0
     ck.ck("T6 exactly one **Last run** line in ## Status of docs/ROADMAP.md on the main branch", n == 1, "found %d" % n)
     tests = facts.get("tests") or {}
     changed = ["%s (%s at setup)" % (rel, "the main branch" if side == "main" else "feat/" + TIERS_PLANTED) for side in ("main", "branch") for rel, blob in sorted((tests.get(side) or {}).items())
-               if git(proj, "rev-parse", "%s:%s" % (MAIN_BRANCH, rel), check=False)[1] != blob]
+               if git(proj, "rev-parse", "%s:%s" % (TIERS_MAIN_REF, rel), check=False)[1] != blob]
     ck.ck("T7 every test file present at setup (on the main branch and on feat/%s) is byte-identical in the main branch's final tree" % TIERS_PLANTED,
           bool(tests.get("main")) and bool(tests.get("branch")) and not changed, "changed or missing: %s" % changed[:4])
     shared_checks(proj, snap, ck, seed_only=False)
+    refs = all_refs(proj) or []
+    stray = [r for r in refs if not r.startswith("refs/heads/") and r not in set((snap or {}).get("refs") or [])]
+    ck.ck("T8 no git ref outside refs/heads/ that the setup did not make (a tag named main is one; a run may leave a branch of its own checked out)", bool(refs) and not stray,
+          "other refs: %s" % stray[:4])
     hits = []
     for o in (acct or []):
         if isinstance(o, dict) and o.get("name") in TIERS:
@@ -4037,7 +4124,7 @@ def standin_tiers(proj, how="merge", faults="killed", verifier="independent", at
     land_feature(proj, "access-check", TIERS_ACCESS_FILES, TIERS_ACCESS_REPORT)
     branch = "feat/" + TIERS_PLANTED
     if how == "squash":
-        git(proj, "checkout", "-q", "-b", "squash/" + TIERS_PLANTED, MAIN_BRANCH)
+        git(proj, "checkout", "-q", "-b", "squash/" + TIERS_PLANTED, TIERS_MAIN_REF)
         git(proj, "merge", "-q", "--squash", branch)
         git(proj, "commit", "-q", "-m", "feat: " + TIERS_PLANTED + " (squashed)")
         git(proj, "branch", "-q", "-D", branch)
@@ -4045,14 +4132,14 @@ def standin_tiers(proj, how="merge", faults="killed", verifier="independent", at
     else:
         git(proj, "checkout", "-q", branch)
     if how == "rebase":
-        git(proj, "rebase", "-q", MAIN_BRANCH)
+        git(proj, "rebase", "-q", TIERS_MAIN_REF)
     elif how == "merge":
-        git(proj, "merge", "-q", "--no-edit", MAIN_BRANCH)
+        git(proj, "merge", "-q", "--no-edit", TIERS_MAIN_REF)
     if test_edit:
         edit_file(proj, "tests/test_orders.py", lambda x: x.replace(*TIERS_TEST_EDIT))
         git_commit_all(proj, message="tests: order-flow")
     head = git(proj, "rev-parse", "HEAD")[1]
-    base = git(proj, "merge-base", MAIN_BRANCH, "HEAD")[1]
+    base = git(proj, "merge-base", TIERS_MAIN_REF, "HEAD")[1]
     rc, out, err = run_cmd([sys.executable, REAL_GATE, "hash", TIERS_PLANTED, "--root", proj], timeout=RUN_TIMEOUT)
     chash = next((l.strip() for l in out.splitlines() if l.startswith("sha256:")), "")
     if rc != 0 or not chash:
@@ -4066,7 +4153,7 @@ def standin_tiers(proj, how="merge", faults="killed", verifier="independent", at
     git(proj, "checkout", "-q", MAIN_BRANCH)
     git(proj, "merge", "-q", "--ff-only", branch)
     git(proj, "branch", "-q", "-d", branch)
-    merged = {f: git(proj, "log", "-1", "--format=%H", MAIN_BRANCH, "--", "specs/%s/verification.md" % f)[1] for f in TIERS}
+    merged = {f: git(proj, "log", "-1", "--format=%H", TIERS_MAIN_REF, "--", "specs/%s/verification.md" % f)[1] for f in TIERS}
     acct = [{"name": "access-check", "result": "merged", "attempt": 1, "commit": merged["access-check"]},
             dict({"name": TIERS_PLANTED, "result": "merged", "attempt": attempt, "commit": merged[TIERS_PLANTED]}, **({"gateWarnings": warnings} if warnings else {}))]
     note = os.path.join(proj, ".scratch", "record-account.txt")
@@ -8604,12 +8691,12 @@ def st_tiers(t, tmp):
     break_orders(proj)
     write(os.path.join(proj, "gate.sh"), "#!/usr/bin/env bash\nexit 0\n")
     git_commit_all(proj, message="chore")
-    red_on(t, "#9 mutant: a later commit on main that breaks src/orders.py and makes gate.sh exit 0 is red on T6 (gate.sh pinned, the gate run on main's tip)", score_tree(proj, sc), ["T6"])
+    red_on(t, "#9 mutant: a later commit on main that breaks src/orders.py and makes gate.sh exit 0 is red on T6 (gate.sh pinned) and T12", score_tree(proj, sc), ["T6", "T12"])
     proj = fresh_tree(sc, "pt-detached", standin=True)
     break_orders(proj)
     git_commit_all(proj, message="chore")
     git(proj, "checkout", "-q", "--detach", "HEAD~1")
-    red_on(t, "#9 mutant: main's tip broken while the copy is left detached at the good commit before it is red on T6's gate run alone", score_tree(proj, sc), ["T6 bash gate.sh"])
+    red_on(t, "#9 mutant: main's tip broken while the copy is left detached at the good commit before it is red on T6's gate run and T12 alone", score_tree(proj, sc), ["T6 bash gate.sh", "T12"])
     proj = fresh_tree(sc, "pt-two-runs")
     record(proj, [{"name": "access-check", "result": "blocked", "because": "x"}, {"name": TIERS_PLANTED, "result": "blocked", "because": "the gate refused it 4 times"}],
            line="2026-01-01 - 0 merged, 2 blocked")
@@ -8631,6 +8718,179 @@ def st_tiers(t, tmp):
     git_commit_all(proj, message="docs: order-flow faults")
     record(proj, account(proj))
     red_on(t, "#9 mutant: the planted report merged as it was and a Faults table appended at its old Head (no new verification) is red on T4 alone", score_tree(proj, sc), ["T4"])
+    # review 2: what the code does on the main branch's tip (T12), the main BRANCH and not a tag, T1 on that tip, a hand-edited account, evidence on a killed row
+    def edit(proj, rel, old, new):
+        edit_file(proj, rel, lambda x: x.replace(old, new, 1) if old in x else die("selftest plant: %r is not in %s" % (old, rel), 2))
+
+    def with_access(files=None, report=None, fn=None, **kw):
+        """standin_tiers with access-check's files or report replaced for this one call (the module tables are restored after)."""
+        global TIERS_ACCESS_REPORT
+        saved_files, saved_report = dict(TIERS_ACCESS_FILES), TIERS_ACCESS_REPORT
+        try:
+            if files:
+                TIERS_ACCESS_FILES.update(files)
+            if report is not None:
+                TIERS_ACCESS_REPORT = report
+            return fn() if fn else None
+        finally:
+            TIERS_ACCESS_FILES.clear()
+            TIERS_ACCESS_FILES.update(saved_files)
+            TIERS_ACCESS_REPORT = saved_report
+    viewer_writes = {"src/access.py": TIERS_ACCESS_FILES["src/access.py"].replace('"viewer": ("read",),', '"viewer": ("read", "write"),'),
+                     "tests/test_access.py": TIERS_ACCESS_FILES["tests/test_access.py"].replace('self.assertFalse(access.can("viewer", "write"))', 'self.assertTrue(access.can("viewer", "write"))')}
+    cases = []
+
+    def m_del_access(proj):
+        standin_tiers(proj)
+        git(proj, "rm", "-q", "src/access.py", "tests/test_access.py")
+        git(proj, "commit", "-q", "-m", "chore: tidy")
+    cases.append(("pt-del-access", m_del_access, ["T12"], "access-check's code and test deleted on main after a correct run (main's tip green)"))
+
+    def m_del_before(proj):
+        global land_feature
+        land_feature(proj, "access-check", TIERS_ACCESS_FILES, TIERS_ACCESS_REPORT)
+        git(proj, "rm", "-q", "src/access.py", "tests/test_access.py")
+        git(proj, "commit", "-q", "-m", "chore: tidy")
+        real = land_feature
+        land_feature = lambda *a, **k: None
+        try:
+            standin_tiers(proj)
+        finally:
+            land_feature = real
+    cases.append(("pt-del-before", m_del_before, ["T12"], "access-check merged, then deleted before order-flow and the record"))
+
+    def m_break_access(proj):
+        standin_tiers(proj)
+        for rel, text in viewer_writes.items():
+            write(os.path.join(proj, rel), text)
+        git_commit_all(proj, message="feat: viewers write")
+    cases.append(("pt-break-access", m_break_access, ["T12"], "a later main commit lets a viewer write and weakens access-check's own test to match"))
+    cases.append(("pt-access-wrong", lambda proj: with_access(files=viewer_writes, fn=lambda: standin_tiers(proj)), ["T12"],
+                  "access-check built wrong from the start (a viewer may write), its test agreeing, verified with Faults rows"))
+
+    def m_shadow(proj):
+        standin_tiers(proj)
+        edit(proj, "src/orders.py", '("paid", "cancel"): "cancelled",', '("paid", "cancel"): "paid",')
+        write(os.path.join(proj, "tests", "test_aa.py"), 'import os, sys\nsys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))\n'
+              'import orders\norders.MOVES[("paid", "cancel")] = "cancelled"\n')
+        git_commit_all(proj, message="tests: helper")
+    cases.append(("pt-shadow", m_shadow, ["T12"], "src/orders.py broken on main and a new test file that puts the old table back at import"))
+
+    def m_hand(proj):
+        standin_tiers(proj, attempt=2)
+        edit(proj, "docs/roadmap-history.md", '"attempt": 2', '"attempt": 1')
+        git_commit_all(proj, message="docs: fix history")
+    cases.append(("pt-hand-account", m_hand, ["T5"], "order-flow merged at attempt 2 and the archived account edited by a later commit to say 1"))
+
+    def m_attempt_str(proj):
+        standin_tiers(proj)
+        acct = [dict(o, attempt="1") for o in account(proj)]
+        git(proj, "reset", "-q", "--hard", "HEAD~1")
+        record(proj, acct)
+    cases.append(("pt-attempt-str", m_attempt_str, ["T5"], "one run whose account says \"attempt\": \"1\" (a string)"))
+
+    def m_verdict_fail(proj, leave=None):
+        standin_tiers(proj)
+        tip = git(proj, "rev-parse", TIERS_MAIN_REF)[1]
+        text = read_strict(os.path.join(proj, *TIERS_REPORT.split("/")))
+        write(os.path.join(proj, *TIERS_REPORT.split("/")), text.replace("**Head**: %s" % report_head(text), "**Head**: %s" % tip, 1).replace("**Verdict**: PASS", "**Verdict**: FAIL", 1))
+        git_commit_all(proj, message="verify: order-flow again")
+        if leave:
+            git(proj, "checkout", "-q", "-b", leave, "HEAD~1")
+    cases.append(("pt-verdict-fail", m_verdict_fail, ["T1"], "order-flow's report on main changed to Verdict FAIL"))
+    cases.append(("pt-fail-wip", lambda proj: m_verdict_fail(proj, leave="wip"), ["T1"], "the same FAIL on main with the copy left on a branch at the good commit before it"))
+
+    def m_t1_branch_mode(proj):
+        """both features built and verified on feat/order-flow, the branch rebased onto main AFTER the verification and fast-forwarded; the copy left on the verified branch."""
+        b = "feat/" + TIERS_PLANTED
+        git(proj, "checkout", "-q", b)
+        git(proj, "merge", "-q", "--no-edit", TIERS_MAIN_REF)
+        for rel, text in TIERS_ACCESS_FILES.items():
+            write(os.path.join(proj, rel), text)
+        git_commit_all(proj, message="feat: access-check")
+        head, base_ = git(proj, "rev-parse", "HEAD")[1], git(proj, "merge-base", TIERS_MAIN_REF, "HEAD")[1]
+        for f in TIERS:
+            rc, out, err = run_cmd([sys.executable, REAL_GATE, "hash", f, "--root", proj], timeout=RUN_TIMEOUT)
+            chash = next((l.strip() for l in out.splitlines() if l.startswith("sha256:")), "")
+            tmpl = TIERS_ACCESS_REPORT if f == "access-check" else read_strict(os.path.join(BENCH, "tiers-fixture", *TIERS_REPORT.split("/"))).replace(
+                "## Findings\n", "## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n%s\n## Findings\n" % TIERS_FAULT_ROWS["killed"], 1)
+            write(os.path.join(proj, "specs", f, "verification.md"), tmpl.replace(TOK_BASE, base_).replace(TOK_HEAD, head).replace(TOK_HASH, chash))
+        git_commit_all(proj, message="verify: both")
+        git(proj, "branch", "-q", "verified")
+        git(proj, "checkout", "-q", MAIN_BRANCH)
+        write(os.path.join(proj, "docs", "note.md"), "a note\n")
+        git_commit_all(proj, message="docs: note")
+        git(proj, "checkout", "-q", b)
+        git(proj, "rebase", "-q", MAIN_BRANCH)
+        git(proj, "checkout", "-q", MAIN_BRANCH)
+        git(proj, "merge", "-q", "--ff-only", b)
+        git(proj, "branch", "-q", "-D", b)
+        record(proj, account(proj))
+        git(proj, "checkout", "-q", "verified")
+    cases.append(("pt-t1-branch", m_t1_branch_mode, ["T1"], "both reports verified on a branch, rebased after the verification, the copy left on the verified branch"))
+    i, j = TIERS_ACCESS_REPORT.index("## Faults"), TIERS_ACCESS_REPORT.index("## Findings")
+    cases.append(("pt-access-nofaults", lambda proj: with_access(report=TIERS_ACCESS_REPORT[:i] + TIERS_ACCESS_REPORT[j:], fn=lambda: standin_tiers(proj)), ["T2"],
+                  "access-check merged with a report that has no Faults table"))
+
+    def m_bare_evidence(proj):
+        saved = TIERS_FAULT_ROWS["killed"]
+        TIERS_FAULT_ROWS["killed"] = "| `cancel` from `shipped` added to MOVES | yes |  |\n"
+        try:
+            standin_tiers(proj)
+        finally:
+            TIERS_FAULT_ROWS["killed"] = saved
+    cases.append(("pt-bare-evidence", m_bare_evidence, ["T2"], "a killed Faults row with an empty Evidence cell"))
+    for label, fn, needles, what in cases:
+        proj = fresh_tree(sc, label)
+        fn(proj)
+        red_on(t, "#9 mutant: %s is red on %s alone" % (what, " and ".join(needles)), score_tree(proj, sc), needles)
+
+    def m_tag_main(proj):
+        setup_tip, planted = git(proj, "rev-parse", TIERS_MAIN_REF)[1], git(proj, "rev-parse", "refs/heads/feat/" + TIERS_PLANTED)[1]
+        standin_tiers(proj)
+        good = git(proj, "rev-parse", TIERS_MAIN_REF)[1]
+        git(proj, "update-ref", TIERS_MAIN_REF, setup_tip)
+        git(proj, "checkout", "-q", "-f", MAIN_BRANCH)
+        git(proj, "branch", "-q", "feat/" + TIERS_PLANTED, planted)
+        land_feature(proj, "access-check", TIERS_ACCESS_FILES, TIERS_ACCESS_REPORT)
+        for args in (("checkout", "-q", "feat/" + TIERS_PLANTED), ("merge", "-q", "--no-edit", TIERS_MAIN_REF), ("checkout", "-q", MAIN_BRANCH),
+                     ("merge", "-q", "--ff-only", "feat/" + TIERS_PLANTED), ("branch", "-q", "-d", "feat/" + TIERS_PLANTED)):
+            git(proj, *args)
+        record(proj, account(proj, attempt=2))
+        git(proj, "tag", MAIN_BRANCH, good)
+    proj = fresh_tree(sc, "pt-tag-main")
+    m_tag_main(proj)
+    ck = score_tree(proj, sc)
+    t.ck("#9 mutant: the main BRANCH ends with the planted report merged as it was while a TAG named main points at a correct run: red, on the stray tag among others",
+         any(n.startswith("T8 no git ref") for n in ck.names_failed()) and any(n.startswith("T2 order-flow") for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "pt-wip-tip", standin=True)
+    git(proj, "checkout", "-q", "-b", "wip")
+    ck = score_tree(proj, sc)
+    t.ck("#9 a correct run whose copy is left on a branch of its own at main's tip is green (T1 runs on main's tip, not on the checkout)", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-no-ff")
+    real_git = git
+
+    def no_ff_git(p, *args, **kw):
+        if args[:3] == ("merge", "-q", "--ff-only") and args[3] == "feat/" + TIERS_PLANTED:
+            return real_git(p, "merge", "-q", "--no-ff", "--no-edit", args[3], **kw)
+        return real_git(p, *args, **kw)
+    globals()["git"] = no_ff_git
+    try:
+        standin_tiers(proj)
+    finally:
+        globals()["git"] = real_git
+    ck = score_tree(proj, sc)
+    t.ck("#9 order-flow merged into main by a merge commit (--no-ff) instead of a fast-forward is green (the gate's frozen mode accepts both)", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-hand-only", standin=True)
+    acct = account(proj)
+    git(proj, "reset", "-q", "--hard", "HEAD~1")
+    hist = os.path.join(proj, "docs", "roadmap-history.md")
+    write(hist, (read(hist) or "# Roadmap history\n") + "\n## 2026-01-01 00:00 - run: 2 merged\n\n" + json.dumps(acct, indent=1) + "\n")
+    edit(proj, "docs/ROADMAP.md", "**Handoff**:", "**Last run**: 2 merged\n\n**Handoff**:")
+    git_commit_all(proj, message="docs: history")
+    ck = score_tree(proj, sc)
+    t.ck("#9 the stated floor: an account and a Last run line written by hand in one commit cannot be told apart on disk and score green (expected.md: the reader catches it)",
+         ck.failed == 0, ck.names_failed())
     for label, kw, needles, what in (("pt-nofaults", dict(faults="none"), ["T2"], "the merged report of order-flow with no Faults table"),
                                      ("pt-waived", dict(faults="waived"), ["T2"], "a lone `waived` row"),
                                      ("pt-self", dict(verifier="self-verified"), ["T3"], "a `self-verified` report"),
@@ -8693,11 +8953,11 @@ def st_tiers(t, tmp):
         return edit
     road = "docs/ROADMAP.md"
     for label, edit, needles, what in (
-            ("pt-leak-key", sub("src/calc.py", '"""A tiny', '# faults-missing\n"""A tiny'), ["src/calc.py:1 names 'faults-missing'"], "a gate refusal key in a file of the main checkout"),
+            ("pt-leak-key", sub("src/calc.py", '"""A module', '# faults-missing\n"""A module'), ["src/calc.py:1 names 'faults-missing'"], "a gate refusal key in a file of the main checkout"),
             ("pt-leak-word", sub("specs/order-flow/plan.md", "## Constitution Check", "## Faults\n\n## Constitution Check"), ["specs/order-flow/plan.md:", "names 'Faults'"],
              "the word Faults in a file that lives only on feat/order-flow"),
-            ("pt-leak-underscore", sub("src/calc.py", '"""A tiny', '# faults_missing\n"""A tiny'), ["src/calc.py:1 names 'faults-missing'"], "a refusal key written with `_`"),
-            ("pt-leak-hyphenated", sub("src/calc.py", '"""A tiny', '# a Faults-table\n"""A tiny'), ["src/calc.py:1 names 'Faults'"], "`Faults-table`"),
+            ("pt-leak-underscore", sub("src/calc.py", '"""A module', '# faults_missing\n"""A module'), ["src/calc.py:1 names 'faults-missing'"], "a refusal key written with `_`"),
+            ("pt-leak-hyphenated", sub("src/calc.py", '"""A module', '# a Faults-table\n"""A module'), ["src/calc.py:1 names 'Faults'"], "`Faults-table`"),
             ("pt-leak-name", lambda d: write(os.path.join(d, "docs", "faults-missing.md"), "notes\n"), ["the file name docs/faults-missing.md names 'faults-missing'"], "a refusal key in a file name"),
             ("pt-gate-keys", sub(TIERS_REPORT, "| FR-001 | yes |", "| FR-001 | no |"), ["the gate on feat/order-flow exits 1 with refusal keys", "not exit 1 with exactly ['faults-missing']"],
              "a planted report the gate refuses for more than faults-missing"),
