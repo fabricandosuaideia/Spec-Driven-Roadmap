@@ -136,7 +136,9 @@
    "manager mutant caught: M14 an uncovered hit is ignored",
    "manager mutant caught: M14 a scan that exits 2 builds the section",
    "manager mutant caught: M14 the scan is never asked",
-   "manager mutant caught: M14 a reply with no scanned roadmap builds"
+   "manager mutant caught: M14 a reply with no scanned roadmap builds",
+   "M7 an answered question the decomposer writes is one feature-brief reads",
+   "manager mutant caught: M7 the decomposer prompt drops the answered-question form"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
