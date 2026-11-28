@@ -30,7 +30,7 @@ export const meta = {
 // args (from plan-pipeline.py): { project, skillDir, specKit: { specsDir, report }, statusPath, mainBranch,
 //   gate, barrierGate?, barrierEvery?, model?, waitChunk?, testHint, setup, push, lanes, worktreeRoot,
 //   checklist, effort, maxAttempts, models?: { <role>: model }, gateOrder?, mergeGate?, postMerge?, verifier?: { sensor?: { A, B, C }, survivor?, rounds? }, selfMutate?: { A, B, C } (a cap of mutants per tier the builder breaks before it hands over; off unless set), barrierPending?: { base, head },
-//   hardware?, noVerdict?: { perFeature, consecutive }, gateExpect?, mainGate?: { command, kind, sha, proved },
+//   hardware?, noVerdict?: { perFeature, consecutive }, gateExpect?, mainGate?: { command, kind, sha, proved }, spinStop?,
 //   features: [{ name, roadmap, tier, dependsOn[], lane, worktree?, startAttempt?, feedback? }] }
 // `gateOrder` is 'gate-first' (the default: build, prove, verify) or 'verify-first' (build, verify, and the
 // full gate only for a feature the verifier passed): see VERIFY_FIRST below.
@@ -73,6 +73,28 @@ const countNoVerdict = r => {
   if (runNoVerdict >= NV.consecutive && !runStopped) { runStopped = `${runNoVerdict} agents in a row returned no result (a usage or rate limit, a server error or a host refusal?)`; log(`run stopped: ${runStopped}`) }
   return true
 }
+// #4, the spin stop: a feature whose refused attempt is refused the same way as an earlier attempt of the same run (any earlier one: A-B-A
+// counts) ends blocked with that refusal instead of spending its remaining attempts. The owner's `spinStop` key: "feature" turns it on, anything
+// else (absent, false) leaves it off, and the release ships it off. Counted per feature; a refusal for infrastructure never counts. The signature
+// is exact-set equality on the refusal text after the normalisations below (lower case, hashes, line numbers, whitespace): a verifier that rephrases defeats it (budget only, the cheap way).
+const SPIN = A.spinStop === 'feature'
+// spin-signature: begin
+const SPIN_INFRA = [/infrastructure/, /no result/, /returned nothing/, /did not finish, or the gate failed/, /\bkilled\b/, /\bsignal (9|15)\b/,
+  /\b(exit(ed)?|code) (124|129|130|137|143)\b/, /\btime(d)? ?out\b/, /\b(rate|usage) limit\b/, /\b429\b/, /\b5\d\d\b/, /could not (decide|run)/,
+  /cap-unenforceable/, /lock-timeout/]
+const spinNorm = s => String(s).toLowerCase()
+  .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b/g, '<hash>')          // a hash: 7-64 hex characters with at least one digit
+  .replace(/(\.[a-z0-9]+):\d+(:\d+)?\b/g, '$1:<line>')               // file.py:12 and file.py:12:5
+  .replace(/\bline \d+\b/g, 'line <line>')
+  .replace(/\s+/g, ' ').trim()
+const spinSignature = issues => {                                    // null: nothing that may count
+  const items = (issues || []).map(i => spinNorm(typeof i === 'string' ? i : `${i.where || ''}: ${i.problem || ''}`))
+    .filter(t => t && !SPIN_INFRA.some(rx => rx.test(t)))
+  return items.length ? [...new Set(items)].sort().join('\n') : null
+}
+// spin-signature: end
+// the log's short name for a signature (two 32-bit FNV-1a hashes, the first 12 hex): evidence of why a run did or did not stop, never compared
+const spinHash = s => [0x811c9dc5, 0x01000193].map(h => { for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0; return h.toString(16).padStart(8, '0') }).join('').slice(0, 12)
 const REPORT = (A.specKit && A.specKit.report) || 'verification.md'
 const BARRIER_EVERY = Math.max(0, A.barrierEvery || 0)
 const CHUNK = Math.max(30, Math.min(540, A.waitChunk || 540))
@@ -376,7 +398,7 @@ ${LAUNCHED}
 THE FAILURES the barrier reported: ${JSON.stringify(failures || [])}
 For each failing test, write ONE command that runs just that test from the project root and exits non-zero when it fails. Select the test by its NAME or id, never a file:line — a line moves the moment anyone adds one above it, and the command then runs no test: a pytest node id (path.py::test_name), --grep "<exact title>" (-g) for playwright, -t "<exact name>" for jest and vitest, or the runner's own name filter; the filters are regular expressions, so escape the title's special characters and anchor it. Then run:
 python3 ${SKILL}/scripts/triage-probe.py --root ${P} --base ${base} --test "<that command>" --runs 3${A.setup ? ` --setup "${A.setup}"` : ''} ${specs.map(x => '--merged ' + x).join(' ')}
-It checks out ${MAIN} as it was before these merges and as it is now into temporary worktrees, runs the test in both, and prints its kind: regression (with the commit, and the merged feature that introduced it when it names one — it names none when the test broke after every merge, as a first cycle's repair can), preexisting (it fails before the merges too), or not-reproduced. Its classification is the answer: copy it, never override it. If a failure is not a test (the barrier could not start, a service did not come up), report it as not-reproduced with what you saw.
+It checks out ${MAIN} as it was before these merges and as it is now into temporary worktrees, runs the test in both, and prints its kind: regression (with the commit, and the merged feature that introduced it when it names one — it names none when the test broke after every merge, as a first cycle's repair can), preexisting (it fails before the merges too), intermittent (it failed on some runs now and on none before: no commit is named), or not-reproduced. Its classification is the answer: copy it, never override it. If the probe exits 2, it printed no kind: read its message, fix the command if you can (select the test by name, with a runner the project already has; add no --setup and install nothing) and run the probe again; if it still exits 2, report that test as not-reproduced with the probe's message as its evidence. Never write regression, preexisting or intermittent unless the probe printed it. If a failure is not a test (the barrier could not start, a service did not come up), report it as not-reproduced with what you saw.
 Reply with items: one per failing test, with test, command, kind, feature (for a regression) and evidence (the probe's JSON).`
 
 const REPAIR = (items, cycle) => `You are the REPAIRER of a triaged barrier failure in the project at ${P}, manager mode at level unblock. Nobody is available: decide, never ask.
@@ -441,7 +463,7 @@ const PROVE_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'bo
 const VERIFY_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, gateExit: { type: 'number' }, pass: { type: 'boolean' }, notMet: { type: 'array', items: { type: 'string' } }, issues: ISSUES }, required: ['gateExit', 'pass', 'notMet', 'issues'] }
 const REVIEW_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, issues: ISSUES }, required: ['issues'] }
 const MERGE_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ok: { type: 'boolean' }, before: { type: 'string' }, commit: { type: 'string' }, notes: { type: 'string' }, postMerge: { type: 'boolean' }, pushed: { type: 'boolean' }, guardExit: { type: 'number' } }, required: ['ok', 'before', 'commit', 'notes', 'guardExit'] }
-const TRIAGE_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, items: { type: 'array', items: { type: 'object', properties: { test: { type: 'string' }, command: { type: 'string' }, kind: { type: 'string', enum: ['regression', 'preexisting', 'not-reproduced'] }, feature: { type: 'string' }, evidence: { type: 'string' } }, required: ['test', 'command', 'kind', 'evidence'] } } }, required: ['items'] }
+const TRIAGE_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, items: { type: 'array', items: { type: 'object', properties: { test: { type: 'string' }, command: { type: 'string' }, kind: { type: 'string', enum: ['regression', 'preexisting', 'intermittent', 'not-reproduced'] }, feature: { type: 'string' }, evidence: { type: 'string' } }, required: ['test', 'command', 'kind', 'evidence'] } } }, required: ['items'] }
 const REPAIR_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ready: { type: 'boolean' }, fixed: { type: 'array', items: { type: 'string' } }, blockers: { type: 'array', items: { type: 'string' } } }, required: ['ready', 'fixed', 'blockers'] }
 const CHECK_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ok: { type: 'boolean' }, issues: ISSUES }, required: ['ok', 'issues'] }
 const BARRIER_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ok: { type: 'boolean' }, exitCode: { type: 'number' }, failures: { type: 'array', items: { type: 'string' } } }, required: ['ok', 'exitCode', 'failures'] }
@@ -510,6 +532,7 @@ const repair = async (merged, failures) => {
     const items = (t && t.items) || []
     if (!items.length) return stop('nothing could be classified', cycle)
     if (items.some(i => i.kind === 'not-reproduced')) return stop('a failure did not reproduce on either tree: ' + items.filter(i => i.kind === 'not-reproduced').map(i => i.test).join(', '), cycle)
+    if (items.some(i => i.kind === 'intermittent')) return stop('a failure is intermittent on the merged main branch, so no merge can be named as its cause: ' + items.filter(i => i.kind === 'intermittent').map(i => i.test).join(', '), cycle)
     const fx0 = await agent(REPAIR(items, cycle), { phase: 'Barrier', label: `repair:${cycle}`, schema: REPAIR_SCHEMA, effort: effortFor('implement', { tier: 'A' }), ...modelFor('build') })
     countNoVerdict(fx0)
     const fx = noVerdict(fx0) ? null : fx0
@@ -587,6 +610,21 @@ const runFeature = async f => {
   }
   const tier = tierOf(f)
   let feedback = f.feedback || null
+  // #4: the signatures of this feature's spent refusals in this run (a refusal recorded by an earlier run is not compared), and the repeat that
+  // ended the loop. Called only where a refused attempt is SPENT and `feedback` was just set, never on an `attempt--` path. `counted` is false
+  // for a reply that is no verdict (`infrastructure`, or none) spent past the per-feature cap: whatever its blockers say, nothing looked at the code.
+  const seen = []
+  let spun = null
+  const spinRepeat = (attempt, counted = true) => {
+    if (!SPIN) return 0
+    const sig = counted ? spinSignature(feedback) : null
+    log(`${f.name}: attempt ${attempt} refusal signature ${sig === null ? 'none' : spinHash(sig)}`)
+    if (sig === null) return 0  // nothing that may count (an infrastructure refusal, or none): never matched, never kept
+    const earlier = seen.find(s => s.sig === sig)
+    if (earlier) { spun = { a: attempt, k: earlier.attempt, sig }; return earlier.attempt }
+    seen.push({ attempt, sig })
+    return 0
+  }
   let passedAt = 0
   let staleReport = false
   let reviewerIssues = []  // the last attempt's serious reviewer findings: in no committed file, so they head the recorded copy
@@ -610,14 +648,17 @@ const runFeature = async f => {
     }
     if (!built || !built.ready) {
       feedback = [{ severity: 'blocker', where: 'build', problem: 'the builder did not finish: ' + (((built && built.blockers) || []).join('; ') || 'no result'), fix: 'finish the work on the existing branch' }]
+      if (spinRepeat(attempt)) break
       continue
     }
     let gateRefused = false
     let proverNotes = had ? had.proverNotes : ''
     let spared = false
+    let proveNV = false  // #4: the prover's reply was no verdict: its blockers are never signed
     const proveStep = async () => {
       const proved = await agent(PROVE(f), { phase: 'Build', label: `prove:${f.name}:${attempt}`, schema: PROVE_SCHEMA, effort: effortFor('prove', f), ...modelFor('prove') })
       spared = spare(proved)
+      proveNV = noVerdict(proved)
       proverNotes = (proved && proved.notes) || ''
       if (proved && proved.ready && !noVerdict(proved)) return true
       feedback = ((proved && proved.blockers && proved.blockers.length) ? proved.blockers : ['the prover did not finish, or the gate failed'])
@@ -625,7 +666,7 @@ const runFeature = async f => {
       return false
     }
     const proveOk = !!(had && had.proveOk)  // a gate-first prover that already said ready is not asked again for the same tree
-    if (!VERIFY_FIRST && !proveOk) { if (!(await proveStep())) { if (spared) { attempt--; carry = { built } } continue } }
+    if (!VERIFY_FIRST && !proveOk) { if (!(await proveStep())) { if (!spared && spinRepeat(attempt, !proveNV)) break; if (spared) { attempt--; carry = { built } } continue } }
     // only the verifier and the reviewer that has no real verdict yet are asked
     let ver0 = had ? had.ver : null, rev0 = had ? had.rev : null
     const asked = []
@@ -656,7 +697,7 @@ const runFeature = async f => {
     if (ver) staleReport = gateRefused
     log(`${f.name}: attempt ${attempt} ${pass ? 'passed' : gateRefused ? 'passed verification, refused by the gate' : 'refused'}`)
     if (pass) { passedAt = attempt; break }
-    if (gateRefused) continue
+    if (gateRefused) { if (spinRepeat(attempt, !proveNV)) break; continue }
     feedback = [...serious(ver && ver.issues), ...serious(rev && rev.issues),
       ...((ver && ver.notMet) || []).map(n => ({ severity: 'blocker', where: 'criterion', problem: 'not met: ' + n, fix: 'meet it' }))]
     reviewerIssues = serious(rev && rev.issues)
@@ -665,13 +706,17 @@ const runFeature = async f => {
     if (tier === 'A' && !rev) feedback.push({ severity: 'blocker', where: 'review', problem: 'the reviewer returned nothing', fix: 'nothing to change for it: the next attempt reviews again' })
     if (!feedback.length) feedback.push({ severity: 'blocker', where: 'verify', problem: `the verifier refused without a blocker, a major or an unmet criterion`, fix: `read ${FEATURE_DIR(f)}/${REPORT} and resolve what it refuses` })
     if (ver) reviewRefusedAt = ver.pass && tier === 'A' && rev && serious(rev.issues).length ? attempt : 0  // a new report replaces the old
+    if (spinRepeat(attempt)) break
   }
   if (!passedAt) {
     blocked.add(f.name)
-    outcomes.push({ name: f.name, result: 'blocked', lastIssues: [...reviewerIssues, ...(feedback || []).filter(i => !reviewerIssues.includes(i))].slice(0, 5),
+    const out = { name: f.name, result: 'blocked', lastIssues: [...reviewerIssues, ...(feedback || []).filter(i => !reviewerIssues.includes(i))].slice(0, 5),
       ...(staleReport ? { because: `branch feat/${f.name} carries a PASS report that the gate refused` }
-        : reviewRefusedAt ? { because: `branch feat/${f.name} carries a PASS report the tier A reviewer refused in attempt ${reviewRefusedAt}${reviewRefusedAt === MAX[tier] ? ' (its findings are lastIssues in docs/roadmap-history.md)' : ''}` } : {}) })
-    log(`${f.name}: blocked after ${MAX[tier]} attempts`)
+        : reviewRefusedAt ? { because: `branch feat/${f.name} carries a PASS report the tier A reviewer refused in attempt ${reviewRefusedAt}${reviewRefusedAt === MAX[tier] ? ' (its findings are lastIssues in docs/roadmap-history.md)' : ''}` } : {}) }
+    // #4: stopped by the spin stop, the reason comes first and the other reasons that still hold follow it; the result stays blocked, never done
+    if (spun) out.because = `spin stop: attempt ${spun.a} was refused the same way as attempt ${spun.k}: ` + plain(spun.sig).slice(0, 200) + (out.because ? '; ' + out.because : '')
+    outcomes.push(out)
+    log(spun ? `${f.name}: blocked by the spin stop at attempt ${spun.a}` : `${f.name}: blocked after ${MAX[tier]} attempts`)
     return
   }
   const doMerge = async () => {

@@ -82,7 +82,7 @@ Reply ok (true only when that commit exists) and decided (one line each: feature
 // from the args is checked here, the planner is asked again with the reason, and a block names what was missing.
 const ARGS_NEEDED = ['project', 'skillDir', 'specKit', 'statusPath', 'mainBranch', 'gate', 'lanes', 'worktreeRoot', 'effort', 'maxAttempts', 'features']
 const PLAN_TRIES = 3
-const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect']
+const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect', 'spinStop']
 // The review of 3.47.0 ran a reply that dropped keys the check did not name (the recorder got `status-block.py undefined`)
 // and one that carried another section's plan, which the child then built; both are refused here. `barrierGate` is always
 // printed, null when there is none, so its absence means a dropped key; `postMerge` is printed only when set and cannot be
@@ -95,7 +95,7 @@ const argsProblem = (o, s, p = {}) => {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return 'it is not a JSON object'
   const lacks = ARGS_NEEDED.filter(k => o[k] === undefined || o[k] === null || o[k] === '')
   if (!('barrierGate' in o)) lacks.push('barrierGate')
-  // plan-pipeline.py always prints these; an LLM planner that drops one turns the lever off in silence (selfMutate, verifier, hardware, noVerdict and gateExpect print null when unset)
+  // plan-pipeline.py always prints these; an LLM planner that drops one turns the lever off in silence (selfMutate, verifier, hardware, noVerdict, gateExpect and spinStop print null when unset)
   for (const k of ARGS_ALWAYS) if (!(k in o)) lacks.push(k)
   if (lacks.length) return `it lacks ${lacks.join(', ')}`
   if (typeof p.mainGateKey !== 'boolean') return 'its mainGateKey is not true or false (it says whether the stdout file has a "mainGate" key)'
@@ -136,6 +136,33 @@ ROLE: run git -C ${P} rev-parse refs/heads/${A.mainBranch} and reply sha: the 40
 const CLASSIFY_GUARD = (s, before) => `You are the CONFIG CHECKER of section \`${s.slug}\` in the project at ${P}. A classifier has just committed on ${A.mainBranch}.
 ${LAUNCHED}
 ROLE: run python3 ${SKILL}/scripts/config-guard.py check --root ${P} --base ${before} --head refs/heads/${A.mainBranch} --allow featureStatus — and reply guardExit: its exit code, as the script returned it, never through a pipe (0 is the only clean one), and lines: the lines it printed that begin "refused:", verbatim, at most 10. You read, you run that one command, you change nothing and you decide nothing: a classifier may change featureStatus and no other key of docs/process/pipeline.json.`
+// #14: before a section is planned, destructive-scan.py reads its roadmap and the plan and task list of each pending feature (inside code only) for five
+// kinds of destructive step; a hit the delegation does not name (`destructive: <kind>`) stops the section for the owner. After the child pipeline the same
+// command over the merged features' files is reported, never a stop. The script decides, not the recorder, and its reply is checked for shape (fails closed).
+// LIMIT, declared: a plan or task list written during the build is read only after it, and a recorder can still forge a consistent JSON.
+const FEATURE_NAME = /^[a-z0-9][a-z0-9-]*$/
+const SCAN_SHOWN = 5
+const scanPaths = names => names.flatMap(f => [`specs/${f}/plan.md`, `specs/${f}/tasks.md`])
+const SCAN = (s, label, paths) => `You are a RECORDER in a manager run, for section \`${s.slug}\` of the project at ${P} (${label}).
+${LAUNCHED}
+ROLE: run python3 ${SKILL}/scripts/destructive-scan.py --root ${P} --delegation --json ${Q(s.roadmap)} ${paths.map(x => '--if-present ' + Q(x)).join(' ')} — and reply exitCode: its exit code, as the script returned it, never through a pipe, and json: what it printed on stdout, verbatim (one JSON object; empty when it printed nothing). You run that one command, you change nothing and you decide nothing.`
+const SCAN_SCHEMA = { type: 'object', properties: { exitCode: { type: 'integer' }, json: { type: 'string' } }, required: ['exitCode', 'json'] }
+// [which, parsed]: `which` is '' only when every shape check holds (R2 M3: a skipped command or a cheap forgery is refused).
+const scanRead = (r, s, paths) => {
+  if (!r || typeof r !== 'object') return ['no reply', null]
+  if (r.exitCode !== 0) return [`destructive-scan.py exit ${plain(r.exitCode)}`, null]
+  let j = null
+  try { j = JSON.parse(r.json) } catch (e) { return ['its JSON does not parse', null] }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return ['its JSON is not one object', null]
+  if (!(Array.isArray(j.scanned) && j.scanned.includes(s.roadmap))) return [`it does not list ${s.roadmap} as scanned`, null]
+  const absent = Array.isArray(j.absent) ? j.absent : []
+  const lost = paths.filter(x => !j.scanned.includes(x) && !absent.includes(x))
+  if (lost.length) return [`it lists ${lost.map(plain).join(', ')} neither as scanned nor as absent`, null]
+  if (!Number.isInteger(j.uncovered)) return ['its uncovered count is not an integer', null]
+  if (!(Array.isArray(j.hits) && j.hits.every(h => h && typeof h === 'object') && j.uncovered === j.hits.filter(h => !h.covered).length)) return ['its uncovered count does not match its hits', null]
+  return ['', j]
+}
+const scanList = (hits, sep) => hits.slice(0, SCAN_SHOWN).map(h => `${plain(h.path)}:${plain(h.line)}${sep}${plain(h.class)}`).join(', ') + (hits.length > SCAN_SHOWN ? `, and ${hits.length - SCAN_SHOWN} more` : '')
 const TIP_SCHEMA = { type: 'object', properties: { sha: { type: 'string' } }, required: ['sha'] }
 const GUARD_SCHEMA = { type: 'object', properties: { guardExit: { type: 'number' }, lines: { type: 'array', items: { type: 'string' } } }, required: ['guardExit', 'lines'] }
 const CLASSIFY_SCHEMA = { type: 'object', properties: { ok: { type: 'boolean' }, decided: { type: 'array', items: { type: 'string' } } }, required: ['ok', 'decided'] }
@@ -176,12 +203,24 @@ for (const s of SECTIONS) {
   } else if (doubt.length) { blockedSections.add(s.slug); lines.push(`${s.slug}: needs the owner — the gate cannot decide ${doubt.join(', ')}; classify each in featureStatus`); log(`${s.slug}: needs the owner`); continue }
   if (built >= PER_RUN) { stopped = `sectionsPerRun (${PER_RUN}) reached — launch again to continue`; break }
 
+  let d = null
   if (!s.decomposed) {
-    const d = await agent(DECOMPOSE(s), { phase: 'Decompose', label: `decompose:${s.slug}`, schema: DECOMPOSE_SCHEMA, effort: EFFORT.decompose, ...DECOMPOSE_MODEL })
+    d = await agent(DECOMPOSE(s), { phase: 'Decompose', label: `decompose:${s.slug}`, schema: DECOMPOSE_SCHEMA, effort: EFFORT.decompose, ...DECOMPOSE_MODEL })
     if (!d || !d.ok) { blockedSections.add(s.slug); lines.push(`${s.slug}: blocked — decomposition did not finish`); log(`${s.slug}: decomposition failed`); continue }
     for (const x of d.decided || []) decisions.push(`${s.slug}: ${x}`)
     log(`${s.slug}: decomposed, ${(d.features || []).length} features, ${(d.decided || []).length} decisions`)
   }
+
+  // #14, before the plan: the features decomposed in this run, else the section's pending ones
+  const scanNames = d ? d.features : (s.pending || [])
+  const badName = Array.isArray(scanNames) ? scanNames.find(f => typeof f !== 'string' || !FEATURE_NAME.test(f)) : 'the feature list'
+  if (badName !== undefined) { blockedSections.add(s.slug); lines.push(`${s.slug}: needs the owner — the destructive-step scan could not be read: feature name ${plain(badName)} is not a roadmap name`); log(`${s.slug}: needs the owner`); continue }
+  const scanBefore = scanPaths(scanNames)
+  const scan = await agent(SCAN(s, 'before the plan', scanBefore), { phase: 'Plan', label: `scan:${s.slug}`, schema: SCAN_SCHEMA, effort: EFFORT.plan, ...MODEL })
+  const [unread, scanned] = scanRead(scan, s, scanBefore)
+  if (unread) { blockedSections.add(s.slug); lines.push(`${s.slug}: needs the owner — the destructive-step scan could not be read: ${unread}`); log(`${s.slug}: needs the owner`); continue }
+  const uncovered = scanned.hits.filter(h => !h.covered)
+  if (scanned.uncovered > 0) { blockedSections.add(s.slug); lines.push(`${s.slug}: needs the owner — destructive step(s) the delegation does not name: ${scanList(uncovered, ' ')}`); log(`${s.slug}: needs the owner`); continue }
 
   let pargs = null, p = null, why = ''
   for (let t = 0; t < PLAN_TRIES && !pargs; t++) {
@@ -230,6 +269,19 @@ for (const s of SECTIONS) {
   const mainGate = out.find(l => l.startsWith('main gate: '))
   const triaged = out.filter(l => /^triage: (repaired|not enough|stopped) \(cycle \d+\)/.test(l))
   if (out.length) lines.push(`${s.slug}: ${merged} merged${unfinished.length ? ', ' + unfinished.length + ' not finished (' + unfinished.map(l => l.split(':')[0]).join(', ') + ')' : ''}${stillRed || barrierNotRun ? ' — ' + (stillRed || barrierNotRun) : ''}`)
+  // #14, after the build: the merged features' plans and task lists exist now; what they hold is reported, never a stop
+  const mergedNames = out.filter(l => /^[^\s:]+: merged\b/.test(l)).map(l => l.split(':')[0])
+  if (mergedNames.length) {
+    const afterBad = mergedNames.find(f => !FEATURE_NAME.test(f))
+    if (afterBad !== undefined) lines.push(`${s.slug}: the destructive-step scan after the build could not be read: feature name ${plain(afterBad)} is not a roadmap name`)
+    else {
+      const scanAfter = scanPaths(mergedNames)
+      const sa = await agent(SCAN(s, 'after the build', scanAfter), { phase: 'Plan', label: `scan-after:${s.slug}`, schema: SCAN_SCHEMA, effort: EFFORT.plan, ...MODEL })
+      const [afterUnread, afterScan] = scanRead(sa, s, scanAfter)
+      if (afterUnread) lines.push(`${s.slug}: the destructive-step scan after the build could not be read: ${afterUnread}`)
+      else if (afterScan.hits.length) lines.push(`${s.slug}: built with destructive step(s): ${scanList(afterScan.hits, ': ')}`)
+    }
+  }
   for (const t of triaged) lines.push(`  ${s.slug} ${t}`)
   // what a builder stashed and a push that failed are the owner's to know; the child says them, the manager passes them on
   for (const l of out.filter(l => l.startsWith('stashed: before ') || /^[^\s:]+: merged\b.*\[push failed\]/.test(l))) lines.push(`  ${s.slug} ${l}`)

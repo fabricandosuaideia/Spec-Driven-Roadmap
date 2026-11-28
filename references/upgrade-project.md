@@ -94,9 +94,9 @@ upgrade: say so, and offer the normal first run (Phase 0).
    flight or the seed refuses, it writes the constitution's managed region and the pointer through
    `scripts/speckit-seed.py`.
 6. **Spec Kit.** Run `python3 <this-skill-dir>/scripts/speckit-seed.py preflight --root <project-root>`. If Spec Kit is
-   missing, say so and offer the install command it prints; never run it without the person's yes. A feature built before
-   4.0.0 under the previous build engine has no `specs/<f>` directory and is **not** read as built: the planner will plan
-   it again. Say so, ask the person which of their features were built before 4.0.0, and tell them that marking those done
+   missing, say so and offer the install command it prints; never run it without the person's yes. A feature built by an
+   internal version that did not build with Spec Kit has no `specs/<f>` directory and is **not** read as built: the planner will plan
+   it again. Say so, ask the person which of their features were built that way, and tell them that marking those done
    is theirs alone (`featureStatus` in `docs/process/pipeline.json`, set to `done` BEFORE the first pipeline run); nothing
    marks them for them.
 7. **The bridge lines.** Read the project's `CLAUDE.md` (or the file its agent auto-loads). If it holds

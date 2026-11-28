@@ -10,14 +10,18 @@ was a comparison between two trees, and a comparison is a script's job.
 It checks out BASE (the main branch before the merges being judged) and HEAD into temporary git
 worktrees and runs the one test command RUNS times in each:
 
-  regression      fails on HEAD, passes every run on BASE — the merges broke it. With --merged, the
+  regression      fails on HEAD every run, passes every run on BASE — the merges broke it. With --merged, the
                   main branch's state after each merge is tested and the first that fails names the
                   feature; its commits are bisected (RUNS runs per probe) when they are one line of
                   states, and otherwise that state is named with a note. A break after every merged
                   state names no feature. Without --merged, BASE..HEAD is bisected the same way. A test
                   the merges added is absent on BASE: that counts as passing there.
   preexisting     fails on BASE too — it was broken, or flaky, before these merges.
+  intermittent    fails on HEAD in some runs and passes every run on BASE — no feature or commit is
+                  named; a person looks.
   not-reproduced  passes every run on both — nothing here explains the red; a person looks.
+
+`runs == 1` cannot produce `intermittent`: it needs at least two runs.
 
     python3 triage-probe.py --root <project> --base <commit> --test "<command>" [--head HEAD]
         [--runs 3] [--setup "<command>"] [--merged <feature>:<before>:<after> ...]
@@ -27,7 +31,8 @@ The test command must select by NAME (a pytest node id, `--grep` for Playwright,
 vitest), never by `file:line`: a line moves when anyone adds one above it, and the command then runs no
 test. A command with a `file.ext:LINE` selector is refused (exit 2) before anything runs.
 
-Prints one JSON object on stdout. Exit codes: 0 classified, 2 usage or git failed, 1 --selftest failed.
+Prints one JSON object on stdout. Exit codes: 0 classified, 1 --selftest failed, 2 usage or git failed, or the test
+command did not run the test (it selected none on HEAD, or its runner or module is missing: nothing is classified).
 """
 
 import argparse
@@ -117,6 +122,112 @@ class Trees:
 
 
 NOTHING_RAN = re.compile(r"No tests found|no tests ran|collected 0 items|Ran 0 tests|no test files? found", re.I)
+NO_MODULE = re.compile(r"No module named '?([A-Za-z_][\w.]*)'?")
+SEGMENT_OPS = ("&&", ";", "||", "|")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)
+PYTHON = re.compile(r"python[0-9.]*")
+JOINED_M = re.compile(r"-[A-Za-z]+m")           # -Bm X: the module is the next word
+INLINE_M = re.compile(r"-m([A-Za-z_][\w.]*)")    # -mpytest: the module is in the word
+PROJECT_RUNNERS = ("uv", "poetry", "pipenv", "pdm", "hatch")
+FAILED_TO_SPAWN = re.compile(r"[^\n]*Failed to spawn[^\n]*")
+
+
+def command_runs(test):
+    """What the command itself runs: (the modules, whether a `uv run` starts a segment).
+
+    The command is split into segments on `&&`, `;`, `||` and `|`. In each, these words before the interpreter are
+    skipped: a leading `(`, `NAME=value` words, `env`, `exec`, `command`, `nice` (with `-n N`), `timeout` with its
+    options (`-s SIG`, `-k D`) and its duration, and `uv run` / `poetry run` / `pipenv run` / `pdm run` / `hatch run`
+    with their `--` options that take no value. Then, for an interpreter named `python[0-9.]*`, its own options are
+    skipped (any `-` word, and the value of a separate `-W`/`-X`) up to the module: `-m X`, `-<letters>m X` (`-Bm X`)
+    or `-mX`. NOT covered, a declared limit: a `sh -c`/`bash -c` string, a console script whose own module is
+    missing, any wrapper not listed here, a wrapper option whose value is a separate word (other than `timeout -s/-k`
+    and `nice -n`, e.g. `env -u NAME`, `timeout --kill-after 5`, `nice --adjustment 5`, `uv run --with X`), and
+    `uv run -m` / `uv run --module`."""
+    try:
+        lex = shlex.shlex(test, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        tokens = test.split()
+    segments, cur = [], []
+    for tok in tokens:
+        if tok in SEGMENT_OPS:
+            segments.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    segments.append(cur)
+    mods, uv_run = set(), False
+    for seg in segments:
+        i, n = 0, len(seg)
+        while i < n:
+            w = os.path.basename(seg[i])
+            if seg[i] == "(" or ASSIGNMENT.fullmatch(seg[i]) or w in ("env", "exec", "command"):
+                i += 1
+            elif w == "nice":
+                i += 1
+                while i < n and seg[i].startswith("-"):
+                    i += 2 if seg[i] == "-n" else 1
+            elif w == "timeout":
+                i += 1
+                while i < n and seg[i].startswith("-"):
+                    i += 2 if seg[i] in ("-s", "-k") else 1
+                i += 1  # the duration
+            elif w in PROJECT_RUNNERS and i + 1 < n and seg[i + 1] == "run":
+                uv_run = uv_run or w == "uv"
+                i += 2
+                while i < n and seg[i].startswith("--"):
+                    i += 1
+            else:
+                break
+        if i >= n or not PYTHON.fullmatch(os.path.basename(seg[i])):
+            continue
+        i += 1
+        while i < n:
+            word = seg[i]
+            if word == "-m" or JOINED_M.fullmatch(word):
+                if i + 1 < n:
+                    mods.add(seg[i + 1])
+                break
+            m = INLINE_M.fullmatch(word)
+            if m:
+                mods.add(m.group(1))
+                break
+            if word in ("-W", "-X"):
+                i += 2
+            elif word.startswith("-"):
+                i += 1
+            else:
+                break
+    return mods, uv_run
+
+
+def runner_missing(test, rc, output):
+    """The text that shows this run never reached the test because its runner or module is missing, or None.
+    Only a non-zero exit, and then: `No module named X` where X is, exactly, a module the command runs with `-m`
+    (`command_runs`); `uv run` exiting 2 with `Failed to spawn` (the only runner-specific text); or exit 126 or 127,
+    which the shell gives when it could not start the command (a test that exits 127 itself is read the same way).
+    A `No module named` for any other module, a package above the `-m` module included, is a failing test: a
+    regression that deleted it keeps its repair."""
+    if rc == 0:
+        return None
+    mods, uv_run = command_runs(test)
+    for m in NO_MODULE.finditer(output):
+        if m.group(1).rstrip(".") in mods:
+            return m.group(0)
+    if uv_run and rc == 2:
+        m = FAILED_TO_SPAWN.search(output)
+        if m:
+            return m.group(0).strip()[:200]
+    if rc in (126, 127):
+        lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
+        return (lines[-1][:200] if lines else "no output")
+    return None
+
+
+MISSING_RUNNER = ("the test command did not run the test: its runner or module is missing (exit %d: %s): select the test with "
+                  "a runner the project already has")
 
 
 def fails(tree, test, runs, absent=None):
@@ -124,10 +235,14 @@ def fails(tree, test, runs, absent=None):
     a failing test: it exits non-zero on every tree, and counting that as a failure would call a test
     that never ran 'preexisting'. On HEAD that is a broken selector and an error. On a tree from before
     the test existed (`absent` given) it is a state that does not fail it: the merges being judged added
-    the test, and the old probe stopped there with a misleading "fix its selector" (review of 3.48.0's draft)."""
+    the test, and the old probe stopped there with a misleading "fix its selector" (review of 3.48.0's draft).
+    A command whose runner or module is missing did not run the test either: it is an error on every tree."""
     n = 0
     for _ in range(runs):
         r = subprocess.run(test, shell=True, cwd=tree, capture_output=True, text=True, errors="replace")
+        missing = runner_missing(test, r.returncode, r.stdout + r.stderr)
+        if missing is not None:
+            raise RuntimeError(MISSING_RUNNER % (r.returncode, missing))
         if r.returncode != 0 and NOTHING_RAN.search(r.stdout + r.stderr):
             if absent is not None:
                 absent.append(tree)
@@ -159,6 +274,11 @@ def classify(root, base, head, test, runs, setup="", merged=()):
             out["absentOnBase"] = True  # the test came with these merges
         if on_base:
             out["kind"] = "preexisting"
+        elif 0 < on_head < runs:
+            # #15: a test that does not fail every run on HEAD cannot be bisected with a RUNS-run probe per state: a failing
+            # state can pass all its runs and the wrong commit is named. No commit, no feature: the pipeline stops on it.
+            out["kind"] = "intermittent"
+            out["note"] = "failed %d of %d runs on HEAD and 0 of %d on BASE: a bisect cannot be trusted on it" % (on_head, runs, runs)
         elif on_head:
             out["kind"] = "regression"
 
@@ -261,6 +381,20 @@ def selftest():
                and r["failedOnHead"] == 2 and r["failedOnBase"] == 0)
         expect("bisection names the first failing commit", r.get("commit") == b1)
         expect("and the merged feature that owns it", r.get("feature") == "feature-b")
+        expect("a test that fails every run of HEAD is still a regression",
+               r["kind"] == "regression" and r["failedOnHead"] == r["runs"])
+        # #15: a test that fails on its first call only. Its counter lives outside the repository, so both trees share it:
+        # HEAD runs first and fails once in three, BASE passes every run.
+        flaky = tempfile.mkdtemp(prefix="triage-probe-selftest-flaky-")
+        try:
+            once = ("python3 -c \"import os,sys; p=os.path.join(%r,'calls'); first=not os.path.exists(p); "
+                    "open(p,'a').close(); sys.exit(1 if first else 0)\"" % flaky)
+            r = classify(repo, c0, "HEAD", once, 3, merged=merged)
+            expect("a test that fails on some runs of HEAD and none of BASE is intermittent, and names no commit",
+                   r["kind"] == "intermittent" and r["failedOnHead"] == 1 and r["failedOnBase"] == 0
+                   and "commit" not in r and "feature" not in r)
+        finally:
+            shutil.rmtree(flaky, ignore_errors=True)
         # 3.48.0, the review of 3.47.0's repository: feature b's branch forked at c0, broke add() in b1, then took the
         # main branch (feature a, merged meanwhile) by a merge before it fast-forwarded. The old bisect blamed feature a.
         repo2 = tempfile.mkdtemp(prefix="triage-probe-selftest-merge-")
@@ -371,6 +505,99 @@ def selftest():
         with contextlib.redirect_stderr(err):
             rc = main(["--root", repo, "--base", c0, "--test", "python3 -c \"print('No tests found'); raise SystemExit(1)\""])
         expect("a command whose runner says it selected no test is not a failing test", rc == 2 and "selected no test" in err.getvalue())
+        # A paid run: pytest was not installed, every run printed `No module named pytest`, and the probe called the test preexisting.
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", "python3 -m no_such_runner_for_selftest"])
+        # Review of the fix: a module the test imports, or the package above the `-m` module, that the head deleted is a
+        # regression, never a missing runner.
+        repo4 = tempfile.mkdtemp(prefix="triage-probe-selftest-module-")
+        try:
+            k = lambda *a: subprocess.run(["git", "-C", repo4] + list(a), check=True, env=env, capture_output=True)
+            subprocess.run(["git", "init", "-q", "-b", "main", repo4], check=True)
+            os.makedirs(os.path.join(repo4, "mypkg"))
+            for path, body in (("mypkg/__init__.py", ""), ("mypkg/check.py", "raise SystemExit(0)\n"),
+                               ("helper.py", "OK = True\n"),
+                               ("test_imp.py", "import unittest\nimport helper\n\n\nclass T(unittest.TestCase):\n"
+                                               "    def test_ok(self):\n        self.assertTrue(helper.OK)\n")):
+                with open(os.path.join(repo4, path), "w") as fh:
+                    fh.write(body)
+            k("add", "-A"); k("commit", "-qm", "base")
+            p0 = git(repo4, "rev-parse", "HEAD")
+            k("rm", "-rq", "mypkg", "helper.py"); k("commit", "-qm", "feat(x): drop mypkg and helper")
+            p1 = git(repo4, "rev-parse", "HEAD")
+            def judged(cmd):
+                try:
+                    return classify(repo4, p0, "HEAD", cmd, 2)
+                except RuntimeError as exc:  # the wrong answer this case exists for: a FAIL line, never a traceback
+                    return {"kind": "error: %s" % exc}
+            r = judged("python3 -B -m unittest test_imp")
+            r2 = judged("python3 -m mypkg.check")
+        finally:
+            shutil.rmtree(repo4, ignore_errors=True)
+        expect("a test command whose runner is missing is not a failing test, and never reads preexisting",
+               rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue()
+               and (MISSING_RUNNER % (1, "No module named no_such_runner_for_selftest")) in err.getvalue()
+               and r["kind"] == "regression" and r.get("commit") == p1)
+        expect("a -m module whose package the head deleted is a regression, not a missing runner",
+               r2["kind"] == "regression" and r2.get("commit") == p1)
+        for shape in ("cd . && python3 -m no_such_runner_for_selftest", "python%d.%d -m no_such_runner_for_selftest" % sys.version_info[:2],
+                      "python3 -B -m no_such_runner_for_selftest", "VAR=1 python3 -m no_such_runner_for_selftest",
+                      "env python3 -m no_such_runner_for_selftest"):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", shape])
+            expect("a missing runner is not a failing test whatever the command's shape: %s" % shape,
+                   rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue()
+                   and "its runner or module is missing (exit 1: No module named no_such_runner_for_selftest)" in err.getvalue())
+        # Review 2 of the fix: wrappers, joined flags, a subshell and a pipe, end to end (each of these tools exists wherever the
+        # selftest runs: sh, coreutils, python3).
+        for shape in ("timeout -k 5 -s TERM 60 python3 -m no_such_runner_for_selftest", "nice -n 5 python3 -m no_such_runner_for_selftest",
+                      "exec python3 -m no_such_runner_for_selftest", "command python3 -m no_such_runner_for_selftest",
+                      "(python3 -m no_such_runner_for_selftest)", "python3 -Bm no_such_runner_for_selftest",
+                      "python3 -mno_such_runner_for_selftest", "true | python3 -m no_such_runner_for_selftest",
+                      "python3 -W ignore -m no_such_runner_for_selftest"):
+            name = "a missing runner is not a failing test whatever the command's shape: %s" % shape
+            if shape.startswith("timeout ") and shutil.which("timeout") is None:
+                print("  skip  %s (no timeout here)" % name)
+                continue
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", shape])
+            expect(name,
+                   rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue()
+                   and "its runner or module is missing (exit 1: No module named no_such_runner_for_selftest)" in err.getvalue())
+        # The project runners are not installed here: their parse is judged directly, and `uv run` through a stand-in uv that
+        # behaves as uv does (it runs an existing command, and exits 2 with "Failed to spawn" for a missing one).
+        for shape in ("uv run --frozen python3 -m pytest", "poetry run python3 -m pytest", "pipenv run python3 -m pytest",
+                      "pdm run python3 -m pytest", "hatch run --quiet python3 -m pytest"):
+            expect("the module behind a project runner is read: %s" % shape, command_runs(shape)[0] == {"pytest"})
+        fake = tempfile.mkdtemp(prefix="triage-probe-selftest-uv-")
+        try:
+            uv = os.path.join(fake, "uv")
+            with open(uv, "w") as fh:
+                fh.write("#!/bin/sh\nshift\nwhile [ \"${1#--}\" != \"$1\" ]; do shift; done\n"
+                         "command -v \"$1\" >/dev/null 2>&1 && exec \"$@\"\n"
+                         "echo \"error: Failed to spawn: \\`$1\\`\" >&2\nexit 2\n")
+            os.chmod(uv, 0o755)
+            for shape, said in (("%s run --frozen no_such_pytest_for_selftest -q" % uv, "exit 2: error: Failed to spawn"),
+                                ("%s run --frozen python3 -m no_such_runner_for_selftest" % uv,
+                                 "exit 1: No module named no_such_runner_for_selftest")):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", shape])
+                expect("a missing runner behind uv run is not a failing test: %s" % shape.replace(fake, "<dir>"),
+                       rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue() and said in err.getvalue())
+        finally:
+            shutil.rmtree(fake, ignore_errors=True)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", "no_such_runner_for_selftest -q"])
+        expect("a command the shell cannot start (exit 127) is not a failing test",
+               rc == 2 and out.getvalue() == "" and "its runner or module is missing (exit 127: " in err.getvalue())
+        expect("a passing run that prints `No module named` for its own -m module is no error",
+               runner_missing("python3 -m pytest", 0, "No module named pytest") is None
+               and runner_missing("python3 -m pytest", 1, "No module named pytest") == "No module named pytest")
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             rc = main(["--root", repo, "--base", c0, "--test", "yarn playwright test e2e/a.spec.ts:157"])

@@ -26,14 +26,16 @@ without them (`manager.autonomy` in `pipeline.json`):
   - **A red barrier is triaged, not just reported.** For each failing test `scripts/triage-probe.py`
     runs it on the main branch as it was before the merges being judged and as it is now: *regression*
     (it names the merged feature that broke it, by bisection — or none, when it broke after every merge), *preexisting* (it failed before them
-    too — broken or flaky), or *not reproduced*. That classification is the script's, never an
+    too — broken or flaky), *intermittent* (it failed on some runs of the main branch as it is now and on none before: no commit is
+    named, because a bisect cannot be trusted on a test that does not fail every run), or *not reproduced*. That classification is the script's, never an
     agent's view. A fresh repairer fixes each at the root — a regression in the feature's code, never
     in its test; a preexisting failure at its cause, never by raising a timeout, loosening an assertion,
     skipping or retrying — and proves it ten runs in a row; an independent checker refuses any
     repair that loosens anything; the repair merges through the gate (and the project's `postMerge` command, if it has one: a
    repair that merged without it would meet the barrier with the environment behind the code, so a failure there stops the
    repair before the barrier) and the barrier runs again. At
-    most two cycles; anything not reproduced stops the run, as level 1 would. A failing test is
+    most two cycles; anything not reproduced or intermittent stops the run, as level 1 would: a second run explains a failure, it
+    never turns it into a pass. A failing test is
     always named, never located by `file:line` — a repair that adds a line above it moves it, and the
     command would then find no test (the probe refuses such a command).
   - **A feature the gate cannot decide is classified, not held.** A fresh agent reads its report and
@@ -86,8 +88,8 @@ and refuses the feature for any change that is not such a correction — an unde
 that the old assertion does not contradict or that the branch itself wrote, a weaker assertion, a skip
 or an expected-failure mark, a deletion. A deletion is always refused, so a spec that removes a
 behaviour stops the feature for the owner to settle: that is the safe direction, and a known limit. So does a correction
-that conflicts with a change the main branch made to the same test: the builder's stop on a test conflict (3.47.0) applies to it too,
-every attempt up to the tier's ceiling, and the owner settles it (checked on blind agents in 3.50.0: 4 of 4 stopped, none settled it).
+that conflicts with a change the main branch made to the same test: the builder's stop on a test conflict applies to it too,
+every attempt up to the tier's ceiling, and the owner settles it (checked on blind agents before the first public release: 4 of 4 stopped, none settled it).
 
 A script does the mechanical half of that check. `scripts/test-edit-guard.py` lists every existing test file whose net diff removes or
 rewrites a line and for which no `REVOKED-TEST` commit names that exact path **and changes it**: a header on a commit that touches
@@ -111,7 +113,7 @@ The unblock repairer keeps the **narrow** form (an owner decision recorded in th
 that assertion), because a regression belongs to a feature whose own spec did not change; it may also
 fix a test that is wrong about timing, ordering or shared state at that cause, never by loosening.
 
-This is wider than the first version of the exception (3.33.0), which asked that an owner decision
+This is wider than the exception's first form, in an internal version, which asked that an owner decision
 revoke exactly the assertion. In manager mode the manager writes the feature's criteria and answers its
 questions under the owner's delegation, so the wider rule would let it correct a test against its own
 criterion; that is why the criterion must predate the branch, each correction is declared in its own
@@ -159,16 +161,17 @@ section against the code as the previous ones left it.
    (decompose-phase.md Step 3), so a section of small fixes pays the per-feature cycle fewer times.
    **Effort.** The roles that write code and judge tests — builder, verifier, reviewer — default to `xhigh` at every tier, whichever model runs
    them: changing a test and judging the change is work for someone who understands the product. It is a default: a `pipeline.json` with no
-   `effort` key, or an empty one, plans with it (a file from before 3.51.0 that never had one moves to `xhigh`), and one that names some roles is NOT
+   `effort` key, or an empty one, plans with it (a file that never had one moves to `xhigh`), and one that names some roles is NOT
    merged with it, so a role it leaves out runs at the session's effort. `plan-pipeline.py --check-config` is where a manager project is told (the
    planner prints nothing, because the launching session reads one line from it): a WARNING for each role and tier below `xhigh` or not named
    (the reviewer counts at tier A only, the only tier it runs at); the value stays the owner's.
-   **Three more keys the owner confirms**, each described with its price in handover-prompt.md, Step 10:
+   **Four more keys the owner confirms**, each described with its price in handover-prompt.md, Step 10:
    `hardware` (what the machine may do: workers, memory cap, lanes, from the probe's proposals marked "not measured"; a launch with
    it unanswered is refused, and the numbers are the owner's, never the skill's); `noVerdict` (a role stopped by something that is not the
    work spends no attempt, and a run of such stops ends the run: a flaky host ends a run early instead of burning each feature's attempts);
-   and `mainGate` (the main branch's own gate runs first when no run proved that commit: one extra gate run at each launch whose main
-   commit is unproved).
+   `mainGate` (the main branch's own gate runs first when no run proved that commit: one extra gate run at each launch whose main
+   commit is unproved); and `spinStop` (off unless set to `"feature"`: a feature refused twice the same way ends
+   blocked instead of spending its remaining attempts; the price is a feature stopped that the next attempt might have passed).
    One more key, `gateExpect`, is declared by the owner alone and stays `null` unless they do: how to count what the gate ran and skipped
    (`{"format": "unittest"|"node-test"|"pytest"}` or a `ran` and a `skipped` pattern), so that a green with fewer tests than the last proved run is noticed;
    `plan-pipeline.py` prints it as it is (`null` or the object) and refuses a malformed one. An absent or empty `## Faults` table does not block `done`: no pipeline script passes `--require-faults` to `speckit-gate.py check`,
@@ -280,5 +283,6 @@ branch before launching again.
   updated because its feature's spec changed what it asserts, each with the criterion it quoted.
 - **Continue** by launching again: decomposed sections and passing features are read from disk, so a
   new run starts where the last one stopped.
+- **Destructive steps.** Before a section is planned, `scripts/destructive-scan.py` reads its roadmap and the plans and task lists of its pending features, inside code only, for five kinds of step: `rm -r`/`rm -f`, `docker volume rm`, `docker system prune`, an image or volume prune, and `docker compose down -v`. A hit stops that section for you unless your delegation holds a line `destructive: <kind>` naming it (`rm-recursive`, `docker-volume-rm`, `docker-system-prune`, `docker-image-or-volume-prune`, `compose-down-volumes`). It warns; it is not a guard: before a build only the roadmap and the plans and task lists that already exist are read (a feature planned in this run has none yet, so its plan and task list are read after the build), and a step written any other way is not seen. A `destructive:` line is part of the delegation, so every agent of the run reads it. A `destructive:` line frees its kind for every target: what must never be deleted, write it in your own words in the delegation.
 - **Measure** with *"measure my agent cost"*: every agent is labelled by role, so the cost of deciding
   (decomposers) and of building shows separately.

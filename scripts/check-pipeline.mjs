@@ -8,11 +8,39 @@
 // the outcome; a scenario that cannot fail is not a test, so the first one is run against a
 // deliberately broken copy too (see `mutants` at the bottom).
 //
-//   node scripts/check-pipeline.mjs            exit 0 all held, 1 a scenario failed
+//   node scripts/check-pipeline.mjs            exit 0 all held, 1 a scenario failed, 2 a refused argument
+//     --mutant-jobs N      N >= 2: the mutants are split over N child processes, which only NOMINATE a killing scenario; after every
+//                          child has exited the parent confirms each nomination with the serial rule. 1 (the default) is the serial path.
+//     --record-kills FILE  writes {"mutants": {name: killing scenario or null}, "managerMutants": {...}}, keys in table order, in both modes
 import fs from 'node:fs'
 import path from 'node:path'
 import url from 'node:url'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+
+// The arguments, read before anything runs. `--mutant-slice K/N` is the child's own (hidden): it nominates for every K-th item of N.
+const OPT = (() => {
+  const a = process.argv.slice(2), o = { jobs: 1, record: null, slice: null }
+  const refuse = why => {
+    console.error('check-pipeline: ' + why)
+    console.error('usage: node scripts/check-pipeline.mjs [--mutant-jobs N] [--record-kills FILE]   (N an integer, at least 1; 1 is the serial path)')
+    process.exit(2)
+  }
+  for (let i = 0; i < a.length; i++) {
+    const v = a[i + 1]
+    if (a[i] === '--mutant-jobs') {
+      if (v === undefined || !/^[0-9]+$/.test(v) || Number(v) < 1) refuse('--mutant-jobs takes an integer of at least 1, not ' + JSON.stringify(v === undefined ? '' : v))
+      o.jobs = Number(v); i++
+    } else if (a[i] === '--record-kills') {
+      if (!v) refuse('--record-kills takes a file')
+      o.record = v; i++
+    } else if (a[i] === '--mutant-slice') {
+      const m = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(v || '')
+      if (!m || Number(m[1]) > Number(m[2])) refuse('--mutant-slice takes K/N with 1 <= K <= N')
+      o.slice = { k: Number(m[1]), n: Number(m[2]) }; i++
+    } else refuse('unknown argument ' + JSON.stringify(a[i]))
+  }
+  return o
+})()
 
 const HERE = path.dirname(url.fileURLToPath(import.meta.url))
 const SOURCE = fs.readFileSync(path.join(HERE, 'roadmap-pipeline.js'), 'utf8')
@@ -45,8 +73,9 @@ async function run(src, argsOver, behave, opts = {}) {
   const parallel = fns => Promise.all(fns.map(f => f().catch(e => { if (e && e.message === 'runaway') throw e; return null })))  // a runaway ends the run: swallowed into a null it would loop for ever
   const fn = new AsyncFunction('args', 'agent', 'parallel', 'phase', 'log', src.replace(/^export const meta/m, 'const meta'))
   let out, error = null
-  try { out = await fn({ ...BASE, ...argsOver }, agent, parallel, () => {}, () => {}) } catch (e) { error = e.message }
-  return { out, error, calls, maxMerging }
+  const logs = []  // what the script logs (the spin stop's signature lines are read by its scenarios)
+  try { out = await fn({ ...BASE, ...argsOver }, agent, parallel, () => {}, m => logs.push(String(m))) } catch (e) { error = e.message }
+  return { out, error, calls, maxMerging, logs }
 }
 
 const ok = { build: { ready: true, summary: '', blockers: [] }, prove: { ready: true, notes: '', blockers: [] },
@@ -172,6 +201,11 @@ const scenarios = {
   'with no models the session model is inherited by every role': async src => {
     const r = await run(src, { features: [feat('a', 'A')] }, pass())
     return r.calls.every(c => c.model === undefined)
+  },
+  // a "model": "session" config: plan-pipeline.py prints a null model and no models, so the word never reaches agent() as a model id
+  'a model chosen as session reaches no agent as a model id': async src => {
+    const r = await run(src, { model: null, barrierGate: 'make all', features: [feat('a', 'A')] }, pass())
+    return !r.error && r.calls.length > 0 && r.calls.every(c => c.model === undefined)
   },
   // 3.39.0: the verifier's policy and its scoped rounds.
   'with no verifier policy the verifier is told nothing about mutants': async src => {
@@ -374,6 +408,13 @@ const scenarios = {
     return !r.calls.some(c => c.role === 'repair') && line(r.out, 'b').includes('held') &&
       (r.out || []).some(l => /triage: stopped \(cycle 1\) — a failure did not reproduce/.test(l))
   },
+  'an intermittent failure stops the run as one the probe cannot reproduce does': async src => {
+    const r = await run(src, { managerMode: true, autonomy: 'unblock', barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b')] },
+      pass({ barrier: () => ({ ok: false, exitCode: 1, failures: ['t'] }),
+             triage: () => ({ items: [{ test: 't', command: 'c', kind: 'intermittent', evidence: '{}' }] }) }))
+    return !r.calls.some(c => c.role === 'repair') && line(r.out, 'b').includes('held') &&
+      (r.out || []).some(l => /triage: stopped \(cycle 1\) — a failure is intermittent/.test(l))
+  },
   'a repair the checker refuses never merges': async src => {
     const r = await run(src, { managerMode: true, autonomy: 'unblock', barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b')] },
       pass({ barrier: () => ({ ok: false, exitCode: 1, failures: ['t'] }),
@@ -523,6 +564,7 @@ const mutants = {
   'checker told nothing about a command that finds no test': ['No tests found', 'Something else'],
   'triage allowed a line selector': ['never a file:line', 'any selector'],
   'a not-reproduced failure repaired anyway': ["if (items.some(i => i.kind === 'not-reproduced')) return stop(", "if (false) return stop("],
+  'an intermittent failure repaired anyway': ["if (items.some(i => i.kind === 'intermittent')) return stop(", "if (false) return stop("],
 }
 
 // ---- 3.43.1: clause by clause. A phrase of a prompt that no scenario reads can be deleted and nothing notices
@@ -936,17 +978,24 @@ const MBASE = {
   delegatedOn: '2026-09-29', stopAt: [], sectionsPerRun: 4, effort: { decompose: 'xhigh', plan: 'low', final: 'medium' },
 }
 const sec = (slug, over = {}) => ({ slug, roadmap: `docs/ROADMAP-${slug}.md`, txt: `docs/roadmap-${slug}.txt`, dependsOn: [], decomposed: false, pending: [], ...over })
-const planArgs = slug => ({ project: '/p', skillDir: '/s', specKit: { specsDir: 'specs', report: 'verification.md' }, statusPath: 'docs/ROADMAP-INDEX.md', mainBranch: 'main', gate: 'make check', barrierGate: null, gateOrder: 'gate-first', mergeGate: 'rerun', verifier: null, selfMutate: null, hardware: null, noVerdict: null, gateExpect: null, lanes: 1, worktreeRoot: '/p.lanes', effort: {}, maxAttempts: { A: 5, B: 4, C: 3 }, features: [{ name: slug + '-a', roadmap: `docs/ROADMAP-${slug}.md` }], roadmap: `docs/ROADMAP-${slug}.md`, mainGate: { command: 'make check', kind: 'gate', sha: 'abc', proved: true } })
+const planArgs = slug => ({ project: '/p', skillDir: '/s', specKit: { specsDir: 'specs', report: 'verification.md' }, statusPath: 'docs/ROADMAP-INDEX.md', mainBranch: 'main', gate: 'make check', barrierGate: null, gateOrder: 'gate-first', mergeGate: 'rerun', verifier: null, selfMutate: null, hardware: null, noVerdict: null, gateExpect: null, spinStop: null, lanes: 1, worktreeRoot: '/p.lanes', effort: {}, maxAttempts: { A: 5, B: 4, C: 3 }, features: [{ name: slug + '-a', roadmap: `docs/ROADMAP-${slug}.md` }], roadmap: `docs/ROADMAP-${slug}.md`, mainGate: { command: 'make check', kind: 'gate', sha: 'abc', proved: true } })
+// #14: an honest recorder of destructive-scan.py: the roadmap scanned, every --if-present path absent, then `hits` and `over` laid on top
+const scanReply = (prompt, hits = [], over = {}) => {
+  const m = prompt.match(/destructive-scan\.py --root .+? --delegation --json (\S+)((?: --if-present \S+)*)/)
+  const ifp = m ? [...m[2].matchAll(/--if-present (\S+)/g)].map(x => x[1]) : []
+  return { exitCode: 0, json: JSON.stringify({ hits, absent: ifp, scanned: m ? [m[1]] : [], uncovered: hits.filter(h => !h.covered).length, ...over }) }
+}
 async function runManager(src, argsOver, child = () => ['x: merged (attempt 1)', 'barrier: green after x'], behave = {}) {
   const calls = [], children = []
   const agent = async (prompt, opts) => {
     const [role, slug] = opts.label.split(':')
     calls.push({ role, slug, prompt, model: opts.model, effort: opts.effort, schema: opts.schema })
     if (behave[role]) {
-      const r = behave[role](slug)
+      const r = behave[role](slug, prompt)
       // an honest planner says from the stdout whether it has a mainGate key; a scenario that sets `mainGateKey` itself plays a dishonest one
       if (r !== undefined) { if (r && r.exitCode === 0 && !('mainGateKey' in r)) { try { return { ...r, mainGateKey: 'mainGate' in JSON.parse(r.argsJson) } } catch (e) {} } return r }
     }
+    if (role === 'scan' || role === 'scan-after') return scanReply(prompt)
     if (role === 'tip') return { sha: 'a'.repeat(40) }
     if (role === 'guard') return { guardExit: 0, lines: [] }
     if (role === 'decompose') return { ok: true, features: [slug + '-a'], decided: ['q? → a'] }
@@ -964,7 +1013,7 @@ const managerScenarios = {
   'manager: a section not yet decomposed is decomposed, planned, then built by the pipeline, in order': async src => {
     const r = await runManager(src, { sections: [sec('a'), sec('b', { decomposed: true, pending: ['b-a'] })] })
     const roles = r.calls.map(c => c.role + ':' + (c.slug || '')).join()
-    return roles === 'decompose:a,plan:a,plan:b,final:' && r.children.map(c => c.slug).join() === 'a,b' &&
+    return roles === 'decompose:a,scan:a,plan:a,scan-after:a,scan:b,plan:b,scan-after:b,final:' && r.children.map(c => c.slug).join() === 'a,b' &&
       r.children.every(c => c.ref.scriptPath === '/s/scripts/roadmap-pipeline.js')
   },
   'manager: every child pipeline runs in manager mode': async src => {
@@ -1232,7 +1281,7 @@ Object.assign(managerMutants, {
   'P-PD-33 a main gate line is ignored': ['  if (mainGate) { lines.push(', '  if (false) { lines.push('],
   'not-run is not an unfinished feature': ['merge-failed|not-run)\\b/.test(l))', 'merge-failed)\\b/.test(l))'],
   'P-PD-34 a plan without specKit is accepted': ["'skillDir', 'specKit', 'statusPath',", "'skillDir', 'statusPath',"],
-  'a plan that dropped hardware is accepted': ["const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect']", "const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'noVerdict', 'gateExpect']"],
+  'a plan that dropped hardware is accepted': ["const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect', 'spinStop']", "const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'noVerdict', 'gateExpect', 'spinStop']"],
 })
 
 // ---- lane P: the protected clauses, the retired names, the real CLI of every script a prompt calls ----
@@ -1330,7 +1379,7 @@ Object.assign(scenarios, {
   },
   'every script call in the recorded prompts is accepted by the real CLI of that script': async src => {
     const ps = await allPrompts(src)
-    const lines = [...new Set(ps.flatMap(p => p.split('\n')).filter(l => /scripts\/(speckit-gate|speckit-seed|gate-run|gate-facts|hardware-probe|feature-brief|status-block|record-barrier|test-edit-guard|config-guard)\.py/.test(l)))]
+    const lines = [...new Set(ps.flatMap(p => p.split('\n')).filter(l => /scripts\/(speckit-gate|speckit-seed|gate-run|gate-facts|hardware-probe|feature-brief|status-block|record-barrier|destructive-scan|test-edit-guard|config-guard)\.py/.test(l)))]
     const fresh = lines.filter(l => !cliSeen.has(l))
     if (lines.length < 5) return false
     if (!fresh.length) return true
@@ -2129,7 +2178,7 @@ Object.assign(mutants, {
   'R4 a dollar sign in the path is not escaped inside double quotes': ["const dq = s => String(s).replace(/[\\\\\"$`]/g, '\\\\$&')", "const dq = s => String(s)"],
 })
 
-const MGUARD_ROLES = 'tip:a,classify:a,guard:a,plan:a,decompose:b,plan:b,final:'
+const MGUARD_ROLES = 'tip:a,classify:a,guard:a,scan:a,plan:a,scan-after:a,decompose:b,scan:b,plan:b,scan-after:b,final:'
 const doubtfulA = () => [sec('a', { decomposed: true, pending: ['a-x'], doubtful: { 'a-x': 'has a verification.md the gate refuses' } }), sec('b')]
 const classifyOk = { classify: () => ({ ok: true, decided: ['a-x → build, Decided by the manager (owner\'s delegation of x): no report'] }) }
 Object.assign(managerScenarios, {
@@ -2212,25 +2261,6 @@ Object.assign(managerMutants, {
   'R4 the planner project is compared with the quoted path': ['if (o.project !== RAW_P)', 'if (o.project !== P)'],
 })
 
-let failed = 0
-for (const [name, test] of Object.entries(managerScenarios)) {
-  let held
-  try { held = await test(MANAGER) } catch (e) { held = false }
-  console.log((held ? '  ok   ' : '  FAIL ') + name)
-  if (!held) failed++
-}
-for (const [name, [from, to]] of Object.entries(managerMutants)) {
-  if (!MANAGER.includes(from)) { console.log('  FAIL manager mutant anchor missing: ' + name); failed++; continue }
-  const broken = MANAGER.replace(from, to)
-  let caught = false
-  for (const test of Object.values(managerScenarios)) {
-    let held
-    try { held = await test(broken) } catch (e) { held = false }
-    if (!held) { caught = true; break }
-  }
-  console.log((caught ? '  ok   ' : '  FAIL ') + 'manager mutant caught: ' + name)
-  if (!caught) failed++
-}
 const NOTE27 = 'The owner decides: report this and stop; do not repair the gate, edit docs/process/pipeline.json or relaunch.'
 Object.assign(scenarios, {
   'P-F27 the returned main-gate line carries the rule a launching session must follow, red or not run': async src => {
@@ -2252,6 +2282,200 @@ Object.assign(mutants, {
   'P-F27 the rule drops the relaunch ban': ["edit docs/process/pipeline.json or relaunch.'", "edit docs/process/pipeline.json.'"],
   'P-F27 the rule no longer says to stop': ["report this and stop; do not repair", "report this; do not repair"],
 })
+// ---- #4, the spin stop (off unless spinStop is "feature"): a feature refused the same way as an earlier attempt of the same run ends blocked
+const refusedAs = (...notMet) => pass({ verify: (n, att) => att <= notMet.length ? { gateExit: 1, pass: false, notMet: [notMet[att - 1]], issues: [] } : undefined })
+const alwaysAC1 = pass({ verify: () => ({ gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] }) })
+const sigLogs = (r, n = 'a') => r.logs.filter(l => l.startsWith(`${n}: attempt `) && l.includes(' refusal signature '))
+const spinSig = src => {
+  const m = src.match(/\/\/ spin-signature: begin\n([\s\S]*?)\n\/\/ spin-signature: end/)
+  return m ? new Function(m[1] + '\nreturn spinSignature')() : null
+}
+Object.assign(scenarios, {
+  'spin stop off: the same refusal on every attempt still runs to the tier ceiling': async src => {
+    const held = r => !r.error && roleCount(r, 'build') === 3 && line(r.out, 'a').includes('blocked') && !r.out.some(l => /spin stop/.test(l)) &&
+      !r.logs.some(l => /spin stop|refusal signature/.test(l)) && r.logs.includes('a: blocked after 3 attempts')
+    return held(await run(src, { features: [feat('a', 'C')] }, alwaysAC1)) && held(await run(src, { spinStop: false, features: [feat('a', 'C')] }, alwaysAC1))
+  },
+  'spin stop on: the second identical refusal ends the feature blocked, names the refusal and merges nothing': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] }, alwaysAC1)
+    const l = line(r.out, 'a'), sl = sigLogs(r)
+    return !r.error && roleCount(r, 'build') === 2 && l.startsWith('a: blocked') && l.includes('spin stop') && l.includes('not met: ac-1') &&
+      l.includes('attempt 2 was refused the same way as attempt 1') && !r.calls.some(c => c.role === 'merge') &&
+      sl.length === 2 && /refusal signature [0-9a-f]{12}$/.test(sl[0]) && sl[0].split(' ').pop() === sl[1].split(' ').pop() &&
+      r.logs.includes('a: blocked by the spin stop at attempt 2') && !r.logs.some(l => /blocked after/.test(l))
+  },
+  'spin stop on: a different refusal on the second attempt does not end the feature': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] }, refusedAs('AC-1', 'AC-2'))
+    const sl = sigLogs(r)
+    return !r.error && line(r.out, 'a').includes('merged (attempt 3)') && !r.out.some(l => /spin stop/.test(l)) && sl.length === 2 && sl[0].split(' ').pop() !== sl[1].split(' ').pop()
+  },
+  'spin stop on: an infrastructure refusal never counts': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'C')] }, pass({ prove: () => ({ ready: false, notes: '', blockers: ['the gate runner was killed (exit 137)'] }) }))
+    const sl = sigLogs(r)
+    return !r.error && roleCount(r, 'build') === 3 && line(r.out, 'a').includes('blocked') && !r.out.some(l => /spin stop/.test(l)) &&
+      sl.length === 3 && sl.every(l => l.endsWith(' refusal signature none'))
+  },
+  'spin stop on: hashes and line numbers do not make two refusals different': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] },
+      pass({ prove: (n, att) => att === 1 ? { ready: false, notes: '', blockers: ['FAILED tests/t.py:12 at abc1234'] } : att === 2 ? { ready: false, notes: '', blockers: ['FAILED tests/t.py:40 at def5678'] } : undefined }))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 2 && l.includes('spin stop') && l.includes('failed tests/t.py:<line> at <hash>') && !r.calls.some(c => c.role === 'merge')
+  },
+  'spin stop on: the signature vectors hold': async src => {
+    const sig = spinSig(src)
+    if (typeof sig !== 'function') return false
+    const one = sig(['not met: ac-1'])
+    return typeof one === 'string' && one.length > 0 &&
+      sig(['Not Met: AC-1']) === one &&                                                              // case only differs
+      sig(['failed at abc1234']) === sig(['failed at 9f8e7d6c']) &&                                  // hash differs
+      sig(['tests/t.py:12 failed']) === sig(['tests/t.py:40:7 failed']) && sig(['at line 3']) === sig(['at line 90']) &&  // line differs
+      sig(['not met: ac-1']) !== sig(['not met: ac-2']) &&                                           // a different criterion
+      sig(['the gate runner was killed (exit 137)', 'a usage limit was reached', 'the provider answered 503', 'the verifier returned nothing']) === null &&  // all infrastructure
+      sig(['not met: ac-1', 'not met: ac-2']) === sig(['not met: ac-2', 'not met: ac-1']) &&         // item order
+      sig([]) === null && sig(null) === null &&                                                      // empty
+      sig(['not met:  AC-1\n']) === sig(['not met: AC-1']) &&                                       // whitespace
+      sig([{ severity: 'blocker', where: 'criterion', problem: 'not met: AC-1', fix: 'meet it' }]) === sig([{ severity: 'major', where: 'criterion', problem: 'not met: ac-1', fix: 'other' }])
+  },
+  'spin stop on: a no-verdict prover reply never counts': async src => {
+    const held = async over => {
+      const r = await run(src, { spinStop: 'feature', noVerdict: { perFeature: 0, consecutive: 5 }, features: [feat('a', 'C')], ...over },
+        pass({ prove: () => ({ infrastructure: true, ready: false, notes: '', blockers: ['the disk is full'] }) }))
+      const sl = sigLogs(r)
+      return !r.error && roleCount(r, 'build') === 3 && line(r.out, 'a').includes('blocked') && !r.out.some(l => /spin stop/.test(l)) &&
+        sl.length === 3 && sl.every(l => l.endsWith(' refusal signature none'))
+    }
+    return await held({}) && await held({ gateOrder: 'verify-first' })
+  },
+  'spin stop on: a refusal repeating an earlier, not the previous, attempt stops': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] }, refusedAs('AC-1', 'AC-2', 'AC-1'))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 3 && l.startsWith('a: blocked') && l.includes('attempt 3 was refused the same way as attempt 1') && l.includes('not met: ac-1') &&
+      !r.calls.some(c => c.role === 'merge')
+  },
+  'spin stop on: a builder that did not finish for the same reason twice stops': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] }, pass({ build: () => ({ ready: false, summary: '', blockers: ['cannot compile foo'] }) }))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 2 && l.includes('attempt 2 was refused the same way as attempt 1') && l.includes('cannot compile foo')
+  },
+  'spin stop on: verify-first, a gate that refuses a passed feature the same way twice stops': async src => {
+    const r = await run(src, { spinStop: 'feature', gateOrder: 'verify-first', features: [feat('a', 'B')] }, pass({ prove: () => ({ ready: false, notes: '', blockers: ['FAILED tests/t.py::x'] }) }))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 2 && roleCount(r, 'verify') === 2 && l.includes('attempt 2 was refused the same way as attempt 1') &&
+      l.includes('failed tests/t.py::x') && l.includes('; branch feat/a carries a PASS report that the gate refused') && !r.calls.some(c => c.role === 'merge')
+  },
+  'spin stop on: a spared prover is not counted, and each spent attempt is signed once': async src => {
+    let k = 0
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'C')] },
+      pass({ prove: () => (k++ % 2 === 0) ? { infrastructure: true, ready: false, notes: '', blockers: ['FAILED x'] } : { ready: false, notes: '', blockers: ['FAILED x'] } }))
+    const sl = sigLogs(r)
+    return !r.error && roleCount(r, 'build') === 2 && roleCount(r, 'prove') === 4 && sl.length === 2 &&
+      sl[0].startsWith('a: attempt 1 ') && sl[1].startsWith('a: attempt 2 ') && r.logs.includes('a: blocked by the spin stop at attempt 2')
+  },
+  'spin stop on: at tier A, a reviewer\'s major repeated stops': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'A')] },
+      pass({ review: () => ({ issues: [{ severity: 'major', where: 'src/x.py:10', problem: 'leaks a handle', fix: 'f' }] }) }))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 2 && l.includes('spin stop: attempt 2 was refused the same way as attempt 1') && l.includes('leaks a handle') &&
+      l.includes('; branch feat/a carries a PASS report the tier A reviewer refused in attempt 2') && r.logs.includes('a: blocked by the spin stop at attempt 2') &&
+      !r.calls.some(c => c.role === 'merge')
+  },
+  'spin stop on: in manager mode two features refused the same way once each are not stopped by each other': async src => {
+    const r = await run(src, { spinStop: 'feature', managerMode: true, features: [feat('a', 'B'), feat('b', 'B')] }, refusedAs('AC-1'))
+    return !r.error && line(r.out, 'a').includes('merged (attempt 2)') && line(r.out, 'b').includes('merged (attempt 2)') && !r.out.some(l => /spin stop/.test(l))
+  },
+})
+Object.assign(mutants, {
+  'spin stop never fires': ['if (earlier) { spun = ', 'if (false) { spun = '],
+  'spin stop fires on any second refusal': ['seen.find(s => s.sig === sig)', 'seen.find(s => true)'],
+  'spin signature keeps line numbers': [String.raw`.replace(/(\.[a-z0-9]+):\d+(:\d+)?\b/g, '$1:<line>')`, ''],
+  'spin stop counts infrastructure': ['.filter(t => t && !SPIN_INFRA.some(rx => rx.test(t)))', '.filter(t => t)'],
+  'spin stop is on unless set to false': ["const SPIN = A.spinStop === 'feature'", 'const SPIN = A.spinStop !== false'],
+  'spin stop counts a no-verdict reply': ['const sig = counted ? spinSignature(feedback) : null', 'const sig = spinSignature(feedback)'],
+  'spin stop compares with the previous attempt only': ['seen.find(s => s.sig === sig)', '[seen[seen.length - 1]].find(s => s && s.sig === sig)'],
+  'spin stop never counts a builder that did not finish': ['      if (spinRepeat(attempt)) break\n      continue', '      continue'],
+  'spin stop skips tier A': ["    if (spinRepeat(attempt)) break\n  }", "    if (tier !== 'A' && spinRepeat(attempt)) break\n  }"],
+  'spin stop counts a verify-first no-verdict reply': ['if (gateRefused) { if (spinRepeat(attempt, !proveNV)) break; continue }', 'if (gateRefused) { if (spinRepeat(attempt)) break; continue }'],
+  'spin stop never counts a verify-first gate refusal': ['if (gateRefused) { if (spinRepeat(attempt, !proveNV)) break; continue }', 'if (gateRefused) continue'],
+  'spin stop signs a spared prover too': ['if (!spared && spinRepeat(attempt, !proveNV)) break;', 'if (spinRepeat(attempt, !proveNV)) break;'],
+})
+Object.assign(managerScenarios, {
+  'manager: a plan that dropped spinStop is asked again': async src => {
+    let n = 0
+    const { spinStop, ...dropped } = planArgs('a')
+    const r = await runManager(src, { sections: [sec('a', { decomposed: true, pending: ['a-a'] })] }, undefined,
+      { plan: slug => n++ === 0 ? { exitCode: 0, line: 'ok', argsJson: JSON.stringify(dropped) } : undefined })
+    const plans = r.calls.filter(c => c.role === 'plan')
+    return plans.length === 2 && /it lacks spinStop/.test(plans[1].prompt) && r.children.length === 1
+  },
+})
+Object.assign(managerMutants, {
+  'spinStop dropped from ARGS_ALWAYS is accepted': ["const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect', 'spinStop']", "const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect']"],
+})
+// ---- #14: the destructive-step scan before a section's plan (a hit the delegation does not name stops it) and after its build (reported only)
+const HIT = (path, ln, cls, covered = false) => ({ path, line: ln, class: cls, text: 'x', covered })
+const SCAN_A = 'python3 /s/scripts/destructive-scan.py --root /p --delegation --json docs/ROADMAP-a.md --if-present specs/a-a/plan.md --if-present specs/a-a/tasks.md — and reply exitCode'
+const builtA = () => [sec('a', { decomposed: true, pending: ['a-a'] }), sec('b', { decomposed: true, pending: ['b-a'] })]
+const scanOf = (slug, hits, over) => (s, prompt) => s === slug ? scanReply(prompt, hits, over) : undefined
+Object.assign(managerScenarios, {
+  'M14 a section with a destructive step the delegation does not name needs the owner and is not built': async src => {
+    const r = await runManager(src, { sections: builtA() }, undefined, { scan: scanOf('a', [HIT('docs/ROADMAP-a.md', 3, 'rm-recursive'), HIT('specs/a-a/plan.md', 7, 'docker-volume-rm', true)]) })
+    const many = await runManager(src, { sections: builtA() }, undefined, { scan: scanOf('a', Array.from({ length: 7 }, (_, i) => HIT('specs/a-a/tasks.md', i + 1, 'docker-system-prune'))) })
+    return !r.calls.some(c => c.role === 'plan' && c.slug === 'a') && r.children.map(c => c.slug).join() === 'b' &&
+      r.calls.find(c => c.role === 'scan' && c.slug === 'a').prompt.includes(SCAN_A) &&
+      r.out.includes('a: needs the owner — destructive step(s) the delegation does not name: docs/ROADMAP-a.md:3 rm-recursive') &&
+      many.out.includes('a: needs the owner — destructive step(s) the delegation does not name: ' + [1, 2, 3, 4, 5].map(n => 'specs/a-a/tasks.md:' + n + ' docker-system-prune').join(', ') + ', and 2 more')
+  },
+  'M14 a destructive step the delegation names is built': async src => {
+    const r = await runManager(src, { sections: builtA() }, undefined, { scan: scanOf('a', [HIT('docs/ROADMAP-a.md', 3, 'docker-volume-rm', true)]) })
+    return r.children.map(c => c.slug).join() === 'a,b' && !r.out.some(l => /needs the owner/.test(l))
+  },
+  'M14 a scan that could not run holds the section, never builds it': async src => {
+    const replies = [
+      () => null, p => ({ ...scanReply(p), exitCode: 2 }), () => ({ exitCode: 0, json: 'destructive-scan: 0 hit(s) in 1 file(s), 0 not covered' }),
+      p => scanReply(p, [], { uncovered: '0' }), p => scanReply(p, [], { uncovered: 1 }), p => scanReply(p, [], { absent: ['specs/a-a/plan.md'] }), p => scanReply(p, [], { hits: 'none' }),
+    ]
+    for (const reply of replies) {
+      const r = await runManager(src, { sections: builtA() }, undefined, { scan: (s, p) => s === 'a' ? reply(p) : undefined })
+      if (r.children.map(c => c.slug).join() !== 'b' || r.calls.some(c => c.role === 'plan' && c.slug === 'a') ||
+        !r.out.some(l => l.startsWith('a: needs the owner — the destructive-step scan could not be read: '))) return false
+    }
+    const name = await runManager(src, { sections: [sec('a')] }, undefined, { decompose: () => ({ ok: true, features: ['a-a', 'Bad name'], decided: [] }) })
+    return name.children.length === 0 && !name.calls.some(c => c.role === 'scan' || c.role === 'plan') &&
+      name.out.includes('a: needs the owner — the destructive-step scan could not be read: feature name Bad name is not a roadmap name')
+  },
+  'M14 a section with no destructive step is built and scanned once before': async src => {
+    const r = await runManager(src, { sections: [sec('a', { decomposed: true, pending: ['a-a'] }), sec('b')] })
+    const roles = r.calls.map(c => c.role + ':' + (c.slug || '')), sa = r.calls.find(c => c.role === 'scan' && c.slug === 'a'), sb = r.calls.find(c => c.role === 'scan' && c.slug === 'b')
+    return r.children.map(c => c.slug).join() === 'a,b' && roles.filter(x => x === 'scan:a').length === 1 && roles.indexOf('scan:a') < roles.indexOf('plan:a') &&
+      roles.indexOf('decompose:b') < roles.indexOf('scan:b') && roles.indexOf('scan:b') < roles.indexOf('plan:b') && sa.prompt.includes(SCAN_A) &&
+      sb.prompt.includes('--json docs/ROADMAP-b.md --if-present specs/b-a/plan.md --if-present specs/b-a/tasks.md — and reply') &&
+      /You run that one command, you change nothing and you decide nothing/.test(sa.prompt) && sa.schema.properties.exitCode.type === 'integer' &&
+      sa.schema.required.join() === 'exitCode,json' && !r.out.some(l => /destructive/.test(l))
+  },
+  'M14 a hit after the build is reported and stops nothing': async src => {
+    const hit = await runManager(src, { sections: builtA() }, undefined, { 'scan-after': scanOf('a', [HIT('specs/x/plan.md', 2, 'docker-volume-rm'), HIT('specs/x/tasks.md', 9, 'rm-recursive', true)]) })
+    const bad = await runManager(src, { sections: builtA() }, undefined, { 'scan-after': (s, p) => s === 'a' ? { ...scanReply(p), exitCode: 2 } : undefined })
+    const after = hit.calls.find(c => c.role === 'scan-after' && c.slug === 'a')
+    return hit.children.map(c => c.slug).join() === 'a,b' && bad.children.map(c => c.slug).join() === 'a,b' && !!after &&
+      after.prompt.includes('--json docs/ROADMAP-a.md --if-present specs/x/plan.md --if-present specs/x/tasks.md — and reply') &&
+      hit.out.includes('a: built with destructive step(s): specs/x/plan.md:2: docker-volume-rm, specs/x/tasks.md:9: rm-recursive') &&
+      bad.out.includes('a: the destructive-step scan after the build could not be read: destructive-scan.py exit 2') &&
+      ![...hit.out, ...bad.out].some(l => /^stopped:|needs the owner/.test(l))
+  },
+  'M14 a scan reply that does not list the roadmap as scanned holds the section': async src => {
+    for (const scanned of [[], ['docs/ROADMAP-b.md'], 'docs/ROADMAP-a.md']) {
+      const r = await runManager(src, { sections: builtA() }, undefined, { scan: scanOf('a', [], { scanned }) })
+      if (r.children.map(c => c.slug).join() !== 'b' || !r.out.includes('a: needs the owner — the destructive-step scan could not be read: it does not list docs/ROADMAP-a.md as scanned')) return false
+    }
+    return true
+  },
+})
+Object.assign(managerMutants, {
+  'M14 an uncovered hit is ignored': ['  if (scanned.uncovered > 0) { blockedSections.add(s.slug)', '  if (false) { blockedSections.add(s.slug)'],
+  'M14 a scan that exits 2 builds the section': ['if (r.exitCode !== 0) return [', 'if (r.exitCode !== 0 && r.exitCode !== 2) return ['],
+  'M14 the scan is never asked': ["  const scan = await agent(SCAN(s, 'before the plan', scanBefore), { phase: 'Plan', label: `scan:${s.slug}`, schema: SCAN_SCHEMA, effort: EFFORT.plan, ...MODEL })", "  const scan = { exitCode: 0, json: JSON.stringify({ hits: [], absent: scanBefore, scanned: [s.roadmap], uncovered: 0 }) }"],
+  'M14 a reply with no scanned roadmap builds': ['j.scanned.includes(s.roadmap)', 'true'],
+})
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'
 const RETIRED_MUTANT = 'a removed downstream word is back in the common block'
@@ -2264,27 +2488,172 @@ if (VOCAB.state === 'present') {
 } else if (VOCAB.state === 'absent') {
   notRun.push(RETIRED_SCENARIO, 'mutant caught: ' + RETIRED_MUTANT)
 }
-for (const [name, test] of Object.entries(scenarios)) {
-  let held
-  try { held = await test(SOURCE) } catch (e) { held = false }
-  console.log((held ? '  ok   ' : '  FAIL ') + name)
-  if (!held) failed++
-}
-for (const [name, [from, to]] of Object.entries(mutants)) {
-  if (!SOURCE.includes(from)) { console.log('  FAIL mutant anchor missing: ' + name); failed++; continue }
-  const broken = SOURCE.replace(from, to)
+// ---- the run. Three modes: serial (no flag, or --mutant-jobs 1: today's loops), parallel (--mutant-jobs N >= 2: N child processes
+// only NOMINATE, the parent confirms every nomination serially after every child has exited) and child (--mutant-slice K/N, hidden).
+// One work list, in table order: the manager mutants, the pipeline mutants, then the identity mutant (from === to, so its copy IS the source:
+// it must never be caught, and it has no `mutant caught:` line and no --record-kills entry).
+const IDENTITY = 'identity mutant (no edit) is reported as not caught'
+const IDENTITY_FROM = Object.values(mutants)[0][0]
+const ITEMS = [
+  ...Object.entries(managerMutants).map(([name, [from, to]]) => ({ kind: 'manager', name, from, to })),
+  ...Object.entries(mutants).map(([name, [from, to]]) => ({ kind: 'pipeline', name, from, to })),
+  { kind: 'identity', name: IDENTITY, from: IDENTITY_FROM, to: IDENTITY_FROM },
+]
+const srcOf = it => it.kind === 'manager' ? MANAGER : SOURCE
+const tableOf = it => it.kind === 'manager' ? managerScenarios : scenarios
+const anchored = it => it.kind === 'identity' || srcOf(it).includes(it.from)
+const brokenOf = it => srcOf(it).replace(it.from, it.to)
+// today's serial rule: the index of the killing scenario (the first false in table order, a throw counting as false), or -1 when none is.
+// Manager scenarios run one at a time and stop at the first false; pipeline scenarios run side by side, as they always have.
+async function serialKill(it) {
+  const tests = Object.values(tableOf(it)), broken = brokenOf(it)
+  if (it.kind === 'manager') {
+    for (let i = 0; i < tests.length; i++) {
+      let held
+      try { held = await tests[i](broken) } catch (e) { held = false }
+      if (!held) return i
+    }
+    return -1
+  }
   // every scenario builds its own state and waits only on timers, so they run side by side: a mutant is caught
   // when ANY scenario fails on it, and the order in which they finish does not matter
-  const held = await Promise.all(Object.values(scenarios).map(test => Promise.resolve().then(() => test(broken)).catch(() => false)))
-  const caught = held.some(h => !h)
-  console.log((caught ? '  ok   ' : '  FAIL ') + 'mutant caught: ' + name)
-  if (!caught) failed++
+  const held = await Promise.all(tests.map(test => Promise.resolve().then(() => test(broken)).catch(() => false)))
+  return held.findIndex(h => !h)
 }
-if (VOCAB.state === 'broken') { console.log('  FAIL the local list of retired names could not be judged: ' + VOCAB.why); failed++ }
-for (const name of notRun) console.log('  ' + NOT_RUN + ': ' + name)
-if (notRun.length) {
-  console.log(NOT_RUN + ': ' + notRun.length + ' cases')
-  if (process.env.SDR_RELEASE === '1') { console.log('  FAIL refused: a release is never cut by a scanner that did not run'); failed++ }
+// the parent's confirmation of a nomination (M4): the scenarios from the first up to and including the nominee, one at a time, unloaded,
+// a throw counting as false; the first false kills. If none is false, today's full serial rule decides.
+async function confirm(it, nominee) {
+  const tests = Object.values(tableOf(it)), broken = brokenOf(it)
+  for (let i = 0; i <= nominee && i < tests.length; i++) {
+    let held
+    try { held = await tests[i](broken) } catch (e) { held = false }
+    if (!held) return i
+  }
+  return serialKill(it)
 }
-console.log(`\n${failed} failed`)
-process.exit(failed ? 1 : 0)
+const CEILING_MS = 300000   // a scenario on a mutant, in a child: 2.5 x the 120 s spawnSync bound above
+const CEILING = 'ceiling'
+const within = p => {
+  let t
+  return Promise.race([p, new Promise(r => { t = setTimeout(() => r(CEILING), CEILING_MS) })]).finally(() => clearTimeout(t))
+}
+// a child's nomination: the first scenario in table order that returned false, threw or passed its ceiling; -1 when none did
+async function nominate(it) {
+  const tests = Object.values(tableOf(it)), broken = brokenOf(it)
+  const one = test => within(Promise.resolve().then(() => test(broken))).catch(() => false)
+  const bad = h => !h || h === CEILING
+  if (it.kind === 'manager') {
+    for (let i = 0; i < tests.length; i++) if (bad(await one(tests[i]))) return i
+    return -1
+  }
+  return (await Promise.all(tests.map(one))).findIndex(bad)
+}
+const inSlice = (i, k, n) => i % n === k - 1
+
+if (OPT.slice) {
+  // a child: its slice only, nothing decided, one line of nominations; exit 0 whenever the whole slice ran
+  const { k, n } = OPT.slice
+  try {
+    const got = {}
+    for (let i = 0; i < ITEMS.length; i++) {
+      if (!inSlice(i, k, n) || !anchored(ITEMS[i])) continue
+      const j = await nominate(ITEMS[i])
+      got[i] = [ITEMS[i].name, j < 0 ? null : j]
+    }
+    process.stdout.write(`mutant-slice ${k}/${n}: ` + JSON.stringify(got) + '\n', () => process.exit(0))
+  } catch (e) {
+    console.error('mutant slice ' + k + '/' + n + ': ' + ((e && e.stack) || e))
+    process.exit(1)
+  }
+} else {
+  let failed = 0
+  const kills = { mutants: {}, managerMutants: {} }
+  for (const [name, test] of Object.entries(managerScenarios)) {
+    let held
+    try { held = await test(MANAGER) } catch (e) { held = false }
+    console.log((held ? '  ok   ' : '  FAIL ') + name)
+    if (!held) failed++
+  }
+  const runScenarios = async say => {
+    for (const [name, test] of Object.entries(scenarios)) {
+      let held
+      try { held = await test(SOURCE) } catch (e) { held = false }
+      say((held ? '  ok   ' : '  FAIL ') + name)
+      if (!held) failed++
+    }
+  }
+  const JOBS = OPT.jobs
+  let verdict   // (item, its index) -> the killing scenario's index, -1 when none, null when no child reported the item
+  let scenarioLines = null
+  if (JOBS < 2) {
+    verdict = it => serialKill(it)
+  } else {
+    // the scenarios on the clean source run first, in the parent, as today; their lines print in their usual place below
+    scenarioLines = []
+    await runScenarios(l => scenarioLines.push(l))
+    const SELF = url.fileURLToPath(import.meta.url)
+    const work = ITEMS.map((it, i) => i).filter(i => anchored(ITEMS[i]))
+    const slices = Array.from({ length: JOBS }, (_, x) => x + 1).filter(k => work.some(i => inSlice(i, k, JOBS)))
+    const runChild = k => new Promise(resolve => {
+      const ch = spawn(process.execPath, [...process.execArgv, SELF, '--mutant-slice', `${k}/${JOBS}`], { stdio: ['ignore', 'pipe', 'pipe'], env: process.env })
+      let out = '', err = ''
+      ch.stdout.on('data', d => { out += d })
+      ch.stderr.on('data', d => { err += d })
+      ch.on('error', e => { err += String(e && e.message) })
+      ch.on('close', code => resolve({ k, code, out, err }))
+    })
+    const nominated = new Map()   // item index -> nominee index, or -1: the child ran it and nothing failed
+    for (const { k, code, out, err } of await Promise.all(slices.map(runChild))) {
+      const tag = `mutant-slice ${k}/${JOBS}: `
+      const ln = out.split('\n').find(l => l.startsWith(tag))
+      let got = null
+      try { got = code === 0 && ln ? JSON.parse(ln.slice(tag.length)) : null } catch (e) { got = null }
+      if (!got || typeof got !== 'object') {
+        console.error(`mutant slice ${k}/${JOBS} exited ${code} and nominates nothing: ${err.trim().split('\n').pop() || 'no output'}`)
+        continue
+      }
+      for (const [i, v] of Object.entries(got)) {
+        const it = ITEMS[Number(i)]
+        // an item outside this slice, or one whose name differs (the child built other tables): no nomination
+        if (!it || !inSlice(Number(i), k, JOBS) || !Array.isArray(v) || v[0] !== it.name) continue
+        nominated.set(Number(i), Number.isInteger(v[1]) ? v[1] : -1)
+      }
+    }
+    // after EVERY child has exited: each nomination is confirmed with the serial rule; a mutant no child nominated is not caught
+    verdict = async (it, i) => {
+      if (!nominated.has(i)) return it.kind === 'identity' ? null : -1
+      const j = nominated.get(i)
+      return j < 0 ? -1 : confirm(it, j)
+    }
+  }
+  const judge = async (it, i) => {
+    if (it.kind === 'identity') {
+      const k = await verdict(it, i)
+      console.log((k === -1 ? '  ok   ' : '  FAIL ') + IDENTITY)
+      if (k !== -1) failed++
+      return
+    }
+    const label = it.kind === 'manager' ? 'manager mutant' : 'mutant'
+    const record = it.kind === 'manager' ? kills.managerMutants : kills.mutants
+    if (!anchored(it)) { record[it.name] = null; console.log(`  FAIL ${label} anchor missing: ` + it.name); failed++; return }
+    const k = await verdict(it, i)
+    record[it.name] = k < 0 ? null : Object.keys(tableOf(it))[k]
+    console.log((k >= 0 ? '  ok   ' : '  FAIL ') + label + ' caught: ' + it.name)
+    if (k < 0) failed++
+  }
+  for (let i = 0; i < ITEMS.length; i++) if (ITEMS[i].kind === 'manager') await judge(ITEMS[i], i)
+  if (scenarioLines) for (const l of scenarioLines) console.log(l)
+  else await runScenarios(l => console.log(l))
+  for (let i = 0; i < ITEMS.length; i++) if (ITEMS[i].kind !== 'manager') await judge(ITEMS[i], i)
+  if (VOCAB.state === 'broken') { console.log('  FAIL the local list of retired names could not be judged: ' + VOCAB.why); failed++ }
+  for (const name of notRun) console.log('  ' + NOT_RUN + ': ' + name)
+  if (notRun.length) {
+    console.log(NOT_RUN + ': ' + notRun.length + ' cases')
+    if (process.env.SDR_RELEASE === '1') { console.log('  FAIL refused: a release is never cut by a scanner that did not run'); failed++ }
+  }
+  if (OPT.record) {
+    try { fs.writeFileSync(OPT.record, JSON.stringify(kills, null, 2) + '\n') } catch (e) { console.log('  FAIL --record-kills could not write ' + OPT.record + ': ' + e.message); failed++ }
+  }
+  console.log(`\n${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}

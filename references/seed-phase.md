@@ -249,8 +249,8 @@ gate prints `WARNING self-verified` and still exits `0`. The feature counts as d
 say that its PASS was read by the builder's own session. Refusing these would leave every unattended run on a
 CLI without sub-agents unable to finish a roadmap — but the acceptance is *visible*, never silent.
 
-**A feature with no `specs/<feature>/` directory is not done — even when it was built before this release under
-the previous build engine.** The gate has nothing to read for it. Name every such feature in Step 7 and say that
+**A feature with no `specs/<feature>/` directory is not done — even when an internal version of this skill
+built it without Spec Kit.** The gate has nothing to read for it. Name every such feature in Step 7 and say that
 marking it done is the user's alone (`featureStatus` in `docs/process/pipeline.json`); this skill never marks one.
 
 **One exception — question-only features.** Phase 2 may formalize a blocking open question as its own feature
@@ -579,7 +579,7 @@ Tell the user, plainly:
 - the roadmap status list from Step 3, one line each;
 - **every feature counted done on a self-verified PASS** (Step 2), by name, with one sentence saying its PASS was
   read by the builder's own session and not by an independent one;
-- **every feature that predates this release** — a feature built under the previous build engine, with no
+- **every feature built without Spec Kit** — a feature an internal version of this skill built, with no
   `specs/<feature>/` directory — by name, counted not done, with the sentence that marking it done is the user's
   alone (`featureStatus` in `docs/process/pipeline.json`);
 - **every feature the in-flight test could not judge, or counted in flight because `.specify/` was missing**

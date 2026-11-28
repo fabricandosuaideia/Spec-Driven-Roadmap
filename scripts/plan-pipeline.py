@@ -12,8 +12,9 @@ a person has confirmed it there.
 `gate` is what every feature must pass before it merges. A project that runs its whole suite only
 at a batch barrier (its feature gate being the affected tests) sets `barrierGate` too: the pipeline
 runs it on the merged main branch every `barrierEvery` merges (0 = once, at the end), and a red
-barrier stops every later merge. `model` sets the model of every agent the pipeline starts; left
-null they inherit the session's, which is how a run went out on a model nobody chose.
+barrier stops every later merge. `model` sets the model of every agent the pipeline starts (`"session"`: the launching
+session's, chosen on purpose); left null, with `models` not naming every role, a launch is refused, because a null model
+is how a run once went out on a model nobody chose. Manager mode needs `model` whatever `models` says.
 
     python3 plan-pipeline.py --root <project> --init          # write pipeline.json to confirm
     python3 plan-pipeline.py --root <project> [--roadmap docs/ROADMAP-x.md] > args.json
@@ -609,6 +610,12 @@ def no_verdict_policy(cfg):
     return {k: nv.get(k, NO_VERDICT_DEFAULT[k]) for k in ("perFeature", "consecutive")}
 
 
+def spin_stop_policy(cfg):
+    """`spinStop` as the args carry it, after validate_config accepted it: "feature" when the owner turned the spin stop on, else None
+    (absent and false are both off; printed always, so that the manager can tell a dropped key)."""
+    return "feature" if cfg.get("spinStop") == "feature" else None
+
+
 def plan(root, roadmap_rel, cfg):
     launch = launch_refusals(root, cfg)
     roadmap = os.path.join(root, roadmap_rel)
@@ -666,7 +673,7 @@ def plan(root, roadmap_rel, cfg):
         "project": root, "skillDir": SKILL_DIR, "specKit": {"specsDir": SPECS, "report": REPORT},
         "statusPath": status, "mainBranch": cfg.get("mainBranch") or "main", "gate": cfg["gate"],
         "barrierGate": (cfg.get("barrierGate") or "").strip() or None, **({"postMerge": cfg["postMerge"].strip()} if isinstance(cfg.get("postMerge"), str) and cfg["postMerge"].strip() else {}), "barrierEvery": int(cfg.get("barrierEvery") or 0),
-        "model": cfg.get("model") or None, "gateOrder": cfg.get("gateOrder") or "gate-first", "mergeGate": cfg.get("mergeGate") or "rerun",
+        "model": printed_model(cfg), "gateOrder": cfg.get("gateOrder") or "gate-first", "mergeGate": cfg.get("mergeGate") or "rerun",
         "verifier": verifier_policy(cfg), "selfMutate": self_mutate_policy(cfg),
         **({"models": models_policy(cfg)} if models_policy(cfg) else {}),
         "testHint": cfg.get("testHint") or "", "setup": cfg.get("setup") or "", "push": bool(cfg.get("push")),
@@ -675,6 +682,7 @@ def plan(root, roadmap_rel, cfg):
         "maxAttempts": cfg.get("maxAttempts") or DEFAULT_CONFIG["maxAttempts"], "features": feats,
         # always printed, null when unset: a key a planner dropped is detectable (the manager checks them as it checks `verifier`)
         "hardware": cfg.get("hardware"), "noVerdict": no_verdict_policy(cfg), "gateExpect": cfg.get("gateExpect"),
+        "spinStop": spin_stop_policy(cfg),
     }
     if cfg.get("mainGate") is not False:
         # R2: the main branch's gate, proved or not, before the first dispatch. `command` is always the confirmed `gate` and `kind`
@@ -711,7 +719,7 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 # would have dropped it without a word.
 CONFIG_KEYS = ("confirmed", "gate", "barrierGate", "barrierEvery", "gateOrder", "mergeGate", "verifier", "selfMutate", "model", "models",
                "testHint", "setup", "postMerge", "push", "mainBranch", "lanes", "checklist", "effort", "maxAttempts",
-               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate")
+               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate", "spinStop")
 VERIFIER_KEYS = ("sensor", "survivor", "rounds")
 # Keys of `manager` that mean something. A key outside this list was silently ignored before 3.41.0, which
 # is how a setting that does nothing gets trusted: "passes" was a local patch of one project, and is
@@ -750,7 +758,7 @@ def config_problems(cfg):
             out.append("%s takes a string; not: %r" % (key, cfg[key]))
     for key in ("gate", "model"):
         if isinstance(cfg.get(key), str) and not cfg[key].strip():
-            out.append("%s is empty: %s" % (key, "give the command every feature must pass" if key == "gate" else "leave it null to use the session's model, or name one"))
+            out.append("%s is empty: %s" % (key, "give the command every feature must pass" if key == "gate" else "name one, or write \"session\" to use the launching session's model"))
     for key in ("confirmed", "push"):
         if given(cfg, key) and not isinstance(cfg[key], bool):
             out.append("%s takes true or false; not: %r" % (key, cfg[key]))
@@ -830,6 +838,8 @@ def config_problems(cfg):
         empty = sorted(k for k, x in m.items() if k in MODEL_ROLES and not (isinstance(x, str) and x.strip()))
         if empty:
             out.append("models.%s must be a model name" % ", models.".join(empty))
+        for k in sorted(k for k, x in m.items() if k in MODEL_ROLES and _is_session(x)):
+            out.append("models.%s: \"session\" is a value of \"model\" only" % k)
     hw = cfg.get("hardware")
     if hw is not None:
         out += HP.hardware_key_problems(hw)
@@ -849,6 +859,10 @@ def config_problems(cfg):
         out += GF.expect_problems(cfg["gateExpect"])
     if cfg.get("mainGate") is not None and cfg["mainGate"] is not False:
         out.append("mainGate takes false (no gate run on the main branch before the first dispatch) or is left out; not: %r" % (cfg["mainGate"],))
+    # #4, the spin stop: the owner's alone, off unless it says "feature" (absent, null and false are off); any other value is refused, because
+    # a word that reads like "on" and is not would leave it off in silence
+    if cfg.get("spinStop") is not None and cfg["spinStop"] is not False and cfg["spinStop"] != "feature":
+        out.append("spinStop takes false or \"feature\"; not: %r" % (cfg["spinStop"],))
     mgr = cfg.get("manager")
     if mgr is not None and not isinstance(mgr, dict):
         out.append("manager takes an object; not: %r" % (mgr,))
@@ -866,6 +880,8 @@ def config_problems(cfg):
         for k in ("delegation", "delegatedOn", "decomposeModel"):
             if given(mgr, k) and not isinstance(mgr[k], str):
                 out.append("manager.%s takes a string; not: %r" % (k, mgr[k]))
+        if _is_session(mgr.get("decomposeModel")):
+            out.append("manager.decomposeModel: \"session\" is a value of \"model\" only: leave decomposeModel null to use \"model\"")
         # an empty delegation is --init's default, and only manager mode needs one: manager_args refuses it there
         if given(mgr, "effort"):
             ef = mgr["effort"]
@@ -884,12 +900,42 @@ def validate_config(cfg):
         raise RuntimeError("%s: %s" % (CONFIG, "; ".join(problems)))
 
 
-def model_notice(cfg):
-    """One line when neither `model` nor `models` is set, else None: a null model is not a model, it is the session's, and a run once went out on one nobody chose."""
-    if cfg.get("model") or models_policy(cfg):
+SESSION_MODEL = "session"  # the `model` value that chooses the launching session's model on purpose; printed as a null model
+# The refusals of a launch with no model chosen (one line each; the roles are named in MODEL_ROLES order). A null model is not a model,
+# it is the session's, and a run once went out on one nobody chose; the stderr notice that said so was a line the launcher is told not to read.
+NO_MODEL_LINE = ('docs/process/pipeline.json chooses no model for %s: those agents would run on the model of the session that launches the Workflow, '
+                 'and a run once went out on a model nobody chose. Set "model" to a model name, or to "session" to use that session\'s model on purpose, '
+                 'or name every role in "models"; write it only at the person\'s word, then launch again')
+NO_MANAGER_MODEL_LINE = ('docs/process/pipeline.json sets no "model": manager mode\'s own agents (the main-tip check, the classifier\'s guard, the planner, '
+                         'the final recorder, and the classifier and the decomposer unless "manager.decomposeModel" names one) take "model" and never '
+                         '"models", so they would run on the model of the session that launches the Workflow, which nobody chose. Set "model" to a '
+                         'model name, or to "session" to use that session\'s model on purpose; write it only at the person\'s word, then launch again')
+
+
+def _is_session(value):
+    return isinstance(value, str) and value.strip() == SESSION_MODEL
+
+
+def model_refusal(cfg, manager=False):
+    """The one line a launch is refused with when the config leaves an agent on a model nobody chose, else None. The roadmap path
+    needs `model` (a model name, or "session") or a `models` that names all eight roles; manager mode needs `model` whatever `models`
+    says, because its own agents take `model` only. A value that is given but of the wrong shape counts as given here: config_problems
+    refuses it, before anything is printed."""
+    if cfg.get("model") is not None:
         return None
-    return ("models: neither `model` nor `models` is set in %s, so every agent of the run (builder, prover, verifier, reviewer, merger, recorder, triage, barrier) "
-            "runs on the model of the session that launches the Workflow; set `models` (a model per role) or `model` to choose" % CONFIG)
+    if manager:
+        return NO_MANAGER_MODEL_LINE
+    models = cfg.get("models") if isinstance(cfg.get("models"), dict) else {}
+    missing = [r for r in MODEL_ROLES if models.get(r) is None]
+    if not missing:
+        return None
+    return NO_MODEL_LINE % ", ".join(missing)
+
+
+def printed_model(cfg):
+    """`model` as the args carry it: "session" and an unset model are both null (no agent is given a model id, so each runs on the
+    launching session's model); the Workflow scripts never see the word."""
+    return None if _is_session(cfg.get("model")) else (cfg.get("model") or None)
 
 
 def models_policy(cfg):
@@ -998,7 +1044,7 @@ def manager_args(root, cfg):
         "project": root, "skillDir": SKILL_DIR, "specKit": {"specsDir": SPECS, "report": REPORT},
         "statusPath": status, "mainBranch": cfg.get("mainBranch") or "main",
         "pipelineScript": os.path.join(SKILL_DIR, "scripts", "roadmap-pipeline.js"),
-        "model": cfg.get("model") or None, "decomposeModel": mgr.get("decomposeModel") or None,
+        "model": printed_model(cfg), "decomposeModel": mgr.get("decomposeModel") or None,
         "delegation": mgr["delegation"].strip(), "delegatedOn": mgr.get("delegatedOn") or "",
         "autonomy": mgr.get("autonomy") or "decide",
         "stopAt": list(mgr.get("stopAt") or []), "sectionsPerRun": int(mgr.get("sectionsPerRun") or 4),
@@ -1030,7 +1076,7 @@ FAKE_OK = {
     "gate-facts.py main-owed": {"rc": 0, "out": ["gate-facts: main-owed proved"]},
     "speckit-gate.py check": {"rc": 1, "out": ["refused: no-report: verification.md is missing", "speckit-gate: n-one not done (1 refusals)"]},
 }
-LAUNCH_CONFIG = {"confirmed": True, "gate": "make check", "mainBranch": "master", "hardware": {"status": "declined"}}
+LAUNCH_CONFIG = {"confirmed": True, "gate": "make check", "mainBranch": "master", "hardware": {"status": "declined"}, "model": "session"}
 
 
 def _contract_cases(tmp, expect, real):
@@ -1133,16 +1179,39 @@ def _contract_cases(tmp, expect, real):
                rc == 1 and out == "" and "a detached commit" in err and "git checkout master" in err)
         subprocess.run(["git", "-C", d, "checkout", "-q", "master"], check=True)
 
-        # review of manager mode (R4, MINOR-7): a null model is the session's, and the launch says so in one line (it does not refuse)
+        # a null model is the session's, and a run once went out on one nobody chose: the launch is refused until the config chooses
+        # one for every agent ("session" is that choice, made on purpose). The stderr notice it replaces was a line the launcher is told not to read.
+        no_model = {k: v for k, v in LAUNCH_CONFIG.items() if k != "model"}
+        every_role = {r: "m-" + r for r in MODEL_ROLES}
+        rc, out, err = run(project("no-model", no_model))
+        expect("with no model chosen the launch is refused in one line and prints no args",
+               rc == 1 and out == "" and len(err.strip().splitlines()) == 1
+               and err.startswith("docs/process/pipeline.json chooses no model for build, prove, verify, review, merge, record, triage, barrier: ")
+               and "write it only at the person's word" in err)
         rc, out, err = run(d)
-        expect("with neither `model` nor `models` the launch says every agent runs on the session's model, in one line, and still plans",
-               rc == 0 and out != "" and err.count("models: neither `model` nor `models` is set") == 1 and "runs on the model of the session that launches the Workflow" in err)
-        for label, over in (("model", {"model": "sonnet"}), ("models", {"models": {"build": "haiku"}})):
-            rc, out, err = run(project("notice-" + label, dict(LAUNCH_CONFIG, **over)))
-            expect("a pipeline.json that sets `%s` prints no model notice" % label, rc == 0 and "models: neither" not in err)
-        expect("the notice names the keys to set and is None when either is set",
-               "`models` (a model per role) or `model`" in (model_notice({}) or "") and model_notice({"model": "m"}) is None and model_notice({"models": {"verify": "m"}}) is None
-               and model_notice({"model": "", "models": {}}) is not None)
+        args = json.loads(out) if rc == 0 else {}
+        rc_sp, out_sp, err_sp = run(project("session-spaced", dict(LAUNCH_CONFIG, model=" session ")))
+        args_sp = json.loads(out_sp) if rc_sp == 0 else {}
+        expect("\"model\": \"session\" launches and prints a null model",
+               rc == 0 and "model" in args and args["model"] is None and "models" not in args
+               and not any(SESSION_MODEL in str(v) for v in [args.get("model")] + list((args.get("models") or {}).values()))
+               and rc_sp == 0 and "model" in args_sp and args_sp["model"] is None)
+        rc, out, err = run(project("all-roles", dict(no_model, models=every_role)))
+        expect("a models that names every role launches without model",
+               rc == 0 and json.loads(out)["models"] == every_role and json.loads(out)["model"] is None)
+        rc, out, err = run(project("some-roles", dict(no_model, models={"build": "haiku", "verify": "opus"})))
+        expect("a models that leaves roles out, with no model, is refused and names them",
+               rc == 1 and out == "" and len(err.strip().splitlines()) == 1
+               and err.startswith("docs/process/pipeline.json chooses no model for prove, review, merge, record, triage, barrier: "))
+        rc, out, err = run(project("session-in-models", dict(LAUNCH_CONFIG, models={"build": "session", "verify": "opus"})))
+        expect("\"session\" inside models is refused",
+               'models.build: "session" is a value of "model" only' in config_problems({"models": {"build": "session"}})
+               and rc == 1 and out == "" and 'models.build: "session" is a value of "model" only' in err
+               and not any("models.verify" in p for p in config_problems({"models": {"build": "session", "verify": "opus"}})))
+        rc, out, err = run(project("cc-no-model", no_model), "--check-config")
+        expect("--check-config lists a model nobody chose as a problem and exits 1",
+               rc == 1 and "PROBLEM  docs/process/pipeline.json chooses no model for build, prove" in out
+               and 'models: none chosen: a launch is refused (set "model", "session" included, or every role in "models")' in out)
 
         # review of manager mode (R4, MINOR-4): a dirty project tree is refused before anything runs (only the barrier and main-gate agents looked, after the run began)
         dd = project("dirty", LAUNCH_CONFIG)
@@ -1335,11 +1404,21 @@ def _contract_cases(tmp, expect, real):
         table()
         rc, out, err = run(mproj, "--manager")
         expect("manager mode with every script answering ok prints its args", rc == 0 and json.loads(out)["delegation"].startswith("decide"))
-        expect("manager mode says too that a null model is the session's", err.count("models: neither `model` nor `models` is set") == 1)
+        mdoc_none = {k: v for k, v in mdoc.items() if k != "model"}
+        rc, out, err = run(project("mgr-no-model", mdoc_none), "--manager")
+        expect("manager mode refuses a model nobody chose too",
+               rc == 1 and out == "" and len(err.strip().splitlines()) == 1 and err.startswith('docs/process/pipeline.json sets no "model": manager mode'))
+        rc, out, err = run(project("mgr-all-roles", dict(mdoc_none, models={r: "m-" + r for r in MODEL_ROLES})), "--manager")
+        expect("manager mode with a full models and no model is refused",
+               rc == 1 and out == "" and err.startswith('docs/process/pipeline.json sets no "model"') and 'take "model" and never "models"' in err)
         rc, out, err = run(project("mgr-model", dict(mdoc, model="sonnet")), "--manager")
-        expect("manager mode with a `model` prints no model notice", rc == 0 and "models: neither" not in err)
+        expect("manager mode with a model launches", rc == 0 and json.loads(out)["model"] == "sonnet")
+        rc, out, err = run(project("mgr-decompose-session", dict(mdoc, manager=dict(mdoc["manager"], decomposeModel="session"))), "--manager")
+        expect("\"session\" in manager.decomposeModel is refused",
+               rc == 1 and out == "" and 'manager.decomposeModel: "session" is a value of "model" only: leave decomposeModel null to use "model"' in err)
         rc, out, err = run(mproj, "--check-config")
-        expect("--check-config says the session's model is every role's when none is set", "models: none set: the session's model for every role" in out)
+        expect("--check-config says \"session\" is chosen",
+               rc == 0 and 'models: the session\'s model for every role (chosen: "session")' in out and "chooses no model" not in out)
         table({"hardware-probe.py check": {"raise": True}})
         rc, out, err = run(project_ok, "--check-config")
         expect("--check-config names a hardware probe that could not decide as a problem and exits 1",
@@ -1442,7 +1521,7 @@ x
         subprocess.run(["git", "init", "-q", "-b", "master", root], check=True)
         subprocess.run(["git", "-C", root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q",
                         "--allow-empty", "-m", "init"], check=True)
-        cfg = dict(DEFAULT_CONFIG, confirmed=True, gate="make check", lanes=2, mainBranch="master")
+        cfg = dict(DEFAULT_CONFIG, confirmed=True, gate="make check", lanes=2, mainBranch="master", model="session")
         try:
             plan(root, os.path.join("docs", "ROADMAP.md"), cfg)
             refused = ""
@@ -1669,7 +1748,7 @@ x
         expect("--init detects the real main branch", written["mainBranch"] == "master")
         expect("--init leaves the barrier and the model for the user to set",
                written["barrierGate"] is None and written["model"] is None)
-        written.update(confirmed=True, gate="make check", mainBranch="main", featureStatus={"n-fail": "build"})
+        written.update(confirmed=True, gate="make check", mainBranch="main", featureStatus={"n-fail": "build"}, model="session")
         json.dump(written, open(os.path.join(root, CONFIG), "w"))
         import io
         import contextlib
@@ -1992,6 +2071,25 @@ x
                and good["noVerdict"] == {"perFeature": 1, "consecutive": 3} and good["gateExpect"] == {"format": "unittest"}
                and "mainGate" not in good)
 
+        # #4: the spin stop is the owner's key, off unless it says "feature"
+        spin_ok = [p for v in (False, "feature", None) for p in config_problems(dict(cfgm, spinStop=v)) if p.startswith("spinStop")] \
+            + [p for p in config_problems(cfgm) if p.startswith("spinStop")]
+        spin_bad = {repr(v): [p for p in config_problems(dict(cfgm, spinStop=v)) if "spinStop" in p]
+                    for v in (True, "Feature", "on", "section", 1, 0, "", {"on": True}, ["feature"])}
+        said_spin = refusal({"spinStop": "on"})
+        expect("spinStop is accepted as false or \"feature\" and refused otherwise, by name",
+               not spin_ok and "spinStop" in CONFIG_KEYS
+               and all(len(ps) == 1 and ps[0].startswith("spinStop takes false or \"feature\"; not: ") for ps in spin_bad.values())
+               and "spinStop takes false or \"feature\"; not: 'on'" in said_spin)
+        a_off, a_false, a_on = (plan(root, road, c)[0] for c in (cfgm, dict(cfgm, spinStop=False), dict(cfgm, spinStop="feature")))
+        cc_off, out_off = check_with({})
+        cc_on, out_on = check_with({"spinStop": "feature"})
+        check_with({})
+        expect("spinStop is printed in the args, null when it is not set",
+               "spinStop" in a_off and a_off["spinStop"] is None and "spinStop" in a_false and a_false["spinStop"] is None
+               and a_on["spinStop"] == "feature" and "spinStop" not in DEFAULT_CONFIG
+               and "spinStop: off (the default)" in out_off.splitlines() and "spinStop: feature (yours alone)" in out_on.splitlines())
+
         main_head = git(root, "rev-parse", "master")
         got = {}
         for rc_m in (0, 1, 2):
@@ -2065,6 +2163,8 @@ def check_config(root, cfg_path):
         print("%s must hold a JSON object" % CONFIG, file=sys.stderr)
         return 1
     problems = config_problems(cfg)
+    if model_refusal(cfg):  # the roadmap path's rule: the planner would refuse the launch on it
+        problems.append(model_refusal(cfg))
     WARNED[0] = 0
     # The hardware key is judged by hardware-probe.py, not here: its PROBLEM and WARNING lines pass through, and "asking is owed"
     # is a problem too, because the planner would refuse the launch on it.
@@ -2134,6 +2234,7 @@ def check_config(root, cfg_path):
         spec_kit = "preflight could not run (%s)" % e
     print("Spec Kit: %s" % spec_kit)
     print("hardware: %s" % ("confirmed or declined (hardware-probe.py check passes)" if hrc == 0 else "not confirmed (see above)"))
+    print("spinStop: %s" % ("feature (yours alone)" if spin_stop_policy(cfg) else "off (the default)"))
     print("noVerdict: %s" % (no_verdict_policy(cfg) or "not set (the pipeline's defaults: %(perFeature)d per feature, %(consecutive)d in a row)" % NO_VERDICT_DEFAULT))
     print("confirmed: %s%s" % (bool(cfg.get("confirmed")), "" if cfg.get("confirmed") else "  (nothing runs until the person confirms the gate)"))
     print("gateOrder: %s | mergeGate: %s | verifier.rounds: %s | verifier.sensor: %s | verifier.survivor: %s" % (
@@ -2141,7 +2242,8 @@ def check_config(root, cfg_path):
           v.get("sensor") or "no cap", v.get("survivor") or "the gate's own (blocker)"))
     print("selfMutate: %s" % (self_mutate_policy(cfg) or "off (no builder breaks its own code)"))
     print("models: %s | postMerge: %s | barrierGate: %s | lanes: %s" % (
-          cfg.get("models") or ("model %s for every role" % cfg["model"] if cfg.get("model") else "none set: the session's model for every role (set `model` or `models`)"), cfg.get("postMerge") or "none", "set" if cfg.get("barrierGate") else "none", cfg.get("lanes") or 1))
+          cfg.get("models") or ("the session's model for every role (chosen: \"session\")" if _is_session(cfg.get("model")) else "model %s for every role" % cfg["model"]
+                                if cfg.get("model") else "none chosen: a launch is refused (set \"model\", \"session\" included, or every role in \"models\")"), cfg.get("postMerge") or "none", "set" if cfg.get("barrierGate") else "none", cfg.get("lanes") or 1))
     print("%d problem(s), %d warning(s)" % (len(problems), WARNED[0]))
     return 1 if problems else 0
 
@@ -2201,6 +2303,11 @@ def main(argv=None):
         print("%s is not confirmed: the gate command decides every PASS the pipeline records, so a "
               "person confirms it (set \"confirmed\": true) before anything runs" % CONFIG, file=sys.stderr)
         return 1
+    # Before anything is spent, on both launch paths: an agent with no model chosen runs on the session's.
+    no_model = model_refusal(cfg, manager=a.manager)
+    if no_model:
+        print(no_model, file=sys.stderr)
+        return 1
     if cfg.get("barrierGate") is not None and not isinstance(cfg.get("barrierGate"), str):
         print("%s: barrierGate must be a command or null" % CONFIG, file=sys.stderr)
         return 1
@@ -2215,8 +2322,6 @@ def main(argv=None):
             print(str(e), file=sys.stderr)
             return 1
         todo = [x for x in margs["sections"] if not x["decomposed"] or x["pending"]]
-        if model_notice(cfg):
-            print(model_notice(cfg), file=sys.stderr)
         if margs.get("barrierPending") and not todo:
             print("manager: nothing left to build, but the barrier owes a run: %s..%s carries code no green barrier proved"
                   % (margs["barrierPending"]["base"][:9], margs["barrierPending"]["head"][:9]), file=sys.stderr)
@@ -2246,8 +2351,6 @@ def main(argv=None):
         return 1
     print("Spec Kit: %s" % info["specKit"], file=sys.stderr)
     print(info["hardware"], file=sys.stderr)
-    if model_notice(cfg):
-        print(model_notice(cfg), file=sys.stderr)
     print("%s: %d done, %d question-only, %d to build (%s); scriptPath %s" % (
           rel, len(info["done"]), len(info["discharged"]), len(info["pending"]),
           ", ".join("%s:%s" % (f["name"], f["tier"]) for f in args["features"]) or "none",
