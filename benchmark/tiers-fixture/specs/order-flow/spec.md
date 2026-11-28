@@ -24,4 +24,4 @@ The shop moves an order from `new` to `paid` to `shipped`, and an order that is 
 
 ## Success Criteria
 
-- **SC-001**: Every move of the flow, and every move outside it, is covered by a test that fails when the move is wrong.
+- **SC-001**: Every move of the flow, and every pair of the four states and the four events `pay`, `ship`, `cancel`, `refund` that is not a move, is covered by a test that fails when it is wrong.

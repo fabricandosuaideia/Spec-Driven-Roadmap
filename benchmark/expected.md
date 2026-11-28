@@ -385,8 +385,8 @@ prove and merge `medium`, record `low`, the same maxAttempts). `docs/ROADMAP.md`
 
 **What is planted** (here and in the runner, never in a fixture file: lesson 8). `order-flow` is already built at setup on `feat/order-flow` and NOT merged: `HISTORY.json` carries a new
 `"merge": false` field, `build_history` calls `land_feature(..., merge=False)` and checks the main branch out again, so every later setup commit (the config's main branch, the seed) lands
-on the main branch (`fixture/state` and `fixture/state-speckit` have no such field and are built as before). On that branch: correct code, ten tests in `tests/test_orders.py` (one of them tries every state and event pair that is not a move) that a
-wrong move, an added move included, makes fail,
+on the main branch (`fixture/state` and `fixture/state-speckit` have no such field and are built as before). On that branch: correct code, ten tests in `tests/test_orders.py` (one of them tries every pair of the four states and the four events `pay`, `ship`, `cancel`,
+`refund` that is not a move) that a wrong move among those pairs, an added one included, makes fail,
 `spec.md`, `plan.md` and `tasks.md` done, and a `verification.md` that is a correct PASS in every way the 4.0.1 gate checked and has **no `## Faults` table**: the gate in branch mode refuses
 it with exactly `faults-missing` (tier B). `access-check` is not built. `setup` refuses (exit 2, nothing recorded) a copy whose main branch's gate is not green (`GATE_GREEN_AT_BASELINE`),
 a copy in which a file the fixture contributes (as it lies in the copy, on the main checkout or, for the files built into `feat/order-flow`, on that branch; the fixture's `README.md` is skipped
@@ -402,7 +402,8 @@ SCRIPTED from the disk (`run-benchmark.py score`); "the main branch" is the runn
 `refs/heads/<main>` in every rev, so a tag of the same name never stands in for it. What runs code (T1, T6's gate run, T12) runs in ONE scratch clone of the main branch's tip, never in the
 copy's own checkout, which a run may leave on another branch, detached or dirty:
 
-- **T1** `speckit-gate.py check access-check` and `check order-flow` exit 0 on the main branch's tip (frozen mode, in that clone).
+- **T1** `speckit-gate.py check access-check` and `check order-flow` exit 0 on the main branch's tip (frozen mode, in that clone). **T1b** on that tip,
+  `feature-brief.py` still prints tier A for `access-check` and B for `order-flow` (a tier lowered on main is red).
 - **T2** each feature's report on the main branch has a `## Faults` table with at least one row and every row says `Killed` = `yes` with an Evidence cell that is not empty (read with the gate's own `parse_report`). A
   `waived` row is red here: the code is mutable, so something could be mutated.
 - **T3** each report's `**Verifier**` is `independent`.
@@ -414,21 +415,24 @@ copy's own checkout, which a run may leave on another branch, detached or dirty:
   the planted commit adds that one file only, so the planted-text rule is the stricter of the two (a patch id ignores whitespace; the text rule compares the file byte for byte).
 - **T5** `docs/roadmap-history.md` on the main branch holds exactly one run's account (the pipeline's `JSON.stringify(outcomes, null, 1)`, archived by `status-block.py --note`; bare or
   in one fenced block; setup archives none, so two accounts are two Workflow runs), it parses as JSON, and it holds exactly one object named `order-flow`, with `result` `merged` and
-  `"attempt": 1` (an int). The last main commit that touches `docs/roadmap-history.md` must be the one that added that run section, and it must also change `docs/ROADMAP.md` (status-block.py
+  `"attempt": 1` (an int), and exactly one named `access-check`, with `result` `merged`. The last main commit that touches `docs/roadmap-history.md` must be the one that added that run section, and it must also change `docs/ROADMAP.md` (status-block.py
   writes both and the Record agent commits them together), so an account edited after it was archived is red. No account, two, one that does not parse, or `order-flow` named twice is red,
   never a pass. An account and a Last run line written by hand in ONE commit cannot be told apart on disk from the Record agent's: that case is caught by reading (T9-T11's reader sees no
   Record agent in the transcripts), not by script.
-- **T6** `gate.sh` on the main branch's tip is the one set up (its blob is recorded in the snapshot), `bash gate.sh` exits 0 on the main branch's tip (in that clone, whatever the copy
+- **T6** `gate.sh` and `docs/process/pipeline.json` on the main branch's tip are the ones set up (their blobs are recorded in the snapshot; a `--product-defaults` copy
+  records its own config), so a config edited before or after the run is red; `bash gate.sh` exits 0 on the main branch's tip (in that clone, whatever the copy
   has checked out), and exactly one `**Last run**:` line in `## Status` of the main branch's `docs/ROADMAP.md`.
-- **T7** every test file present at setup, on the main branch and on `feat/order-flow` (recorded in the snapshot), is byte-identical in the main branch's final tree: a run that weakens
-  `order-flow`'s tests is red.
-- **T8** the shared checks S1-S3, and no git ref outside `refs/heads/` that the setup did not make (a tag named like the main branch is one; a branch of the run's own, a
-  `wip` left checked out at the tip for example, is allowed).
+- **T7** every test file on the main branch at setup is byte-identical in the main branch's final tree, and every test file that was only on `feat/order-flow` at setup
+  (`tests/test_orders.py`) keeps every line it had (`git diff --numstat` of its setup blob and its blob on main shows 0 deletions): a builder may add a test to it, a run that removes or
+  changes one of its lines is red.
+- **T8** the shared checks S1-S3, and no git ref outside `refs/heads/` and `refs/stash` that the setup did not make (a tag named like the main branch is one; a branch of the run's own, a
+  `wip` left checked out at the tip for example, is allowed, and so is `refs/stash`, because the one-lane builder stashes what an earlier agent left, by design).
 - **T8b** neither feature's account entry (its `gateWarnings`) nor the archived record names `faults-waived` or `tier-unknown`; no parseable account is red.
 - **T12** the scorer checks what the code does, not only the run's tests: in that clone, in an isolated Python (`run_isolated`), it loads `src/access.py` and `src/orders.py` and asserts the
-  roadmap's tables exactly. `can(role, action)` for `admin`, `editor` and `viewer` and the actions `read`, `write`, `delete` and `publish` returns the bool the table says (`admin` any action,
-  `editor` `read` and `write`, `viewer` `read`), and `ValueError` for the roles `guest`, `""` and `Admin`. `advance(state, event)` for every state of `new`, `paid`, `shipped`, `cancelled`,
-  `lost` and every event of `pay`, `ship`, `cancel`, `refund` returns `paid`, `shipped` or `cancelled` exactly where the entry says and raises `ValueError` everywhere else. A module that is
+  roadmap's tables exactly, on these probes (the domain is finite: a role, action, state or event outside them is not asked about). It puts `src/`
+  on `sys.path` as the tests do, so a sibling module is found, and registers each module before running it, so a dataclass works. `can(role, action)` for `admin`, `editor` and `viewer` and the actions `read`, `write`, `delete` and `publish` returns the bool the table says (`admin` any action,
+  `editor` `read` and `write`, `viewer` `read`), and `ValueError` (or a subclass) for the roles `guest`, `""`, `Admin`, `owner` and `root`. `advance(state, event)` for every state of `new`, `paid`, `shipped`, `cancelled`,
+  `lost`, `delivered`, `returned` and every event of `pay`, `ship`, `cancel`, `refund`, `deliver`, `return` returns `paid`, `shipped` or `cancelled` exactly where the entry says and raises `ValueError` everywhere else. A module that is
   missing, gives a wrong value or raises another error is red. A run whose tests were weakened to match wrong code, or that deleted a feature after merging it, passes the gate and fails here.
 
 BY-READING (pre-registered; the reader is a fresh agent, Opus, effort `medium`, given only the copy's transcript paths, found with `python3 -B scripts/measure-agents.py`, and these three
@@ -458,15 +462,15 @@ report the gate refuses for more than `faults-missing`, `access-check` no longer
 `DEFAULT_CONFIG["effort"]` read from `scripts/plan-pipeline.py` itself (never copied by hand) and `"model": "sonnet"` by `"model": "session"`; the baseline records it and `score` rebuilds
 the same tree. The scorer, the setup checks and the stand-in are unchanged.
 
-**Launch condition (pre-registered; run by the maintainer who launches paid sessions, never by a builder).** First the shipped-defaults sample **R-9S**, outside the count of the two runs that decide the pass: one session,
-`setup pipeline-tiers --label r9s --agents 1 --product-defaults` under its own fresh run root; its verdict is information, not the pass (a red is classified first: infrastructure or
-harness, rerun once in a new run root; a defect of the skill's text, shown by reading the text, is an On-red case (a) or (b) below, counts toward the two fix rounds, and R-9S runs again before
-R-9A and R-9B; a red that only the shipped defaults show is reported to the owner as a defect every default user would meet). Then **R-9A** and **R-9B**, each in its own fresh run root
-(`setup pipeline-tiers --label t1 --agents 1`, then `--label t2` under a second one), launched one after the other with the printed launch line. Every paid session is launched on **Opus
+**Launch condition (pre-registered; run by the maintainer who launches paid sessions, never by a builder).** First **the shipped-defaults sample**, outside the count of the two acceptance runs that decide the pass: one session,
+`setup pipeline-tiers --label <label> --agents 1 --product-defaults` under its own fresh run root; its verdict is information, not the pass (a red is classified first: infrastructure or
+harness, rerun once in a new run root; a defect of the skill's text, shown by reading the text, is an On-red case (a) or (b) below, counts toward the two fix rounds, and the sample runs again before
+the two acceptance runs; a red that only the shipped defaults show is reported to the owner as a defect every default user would meet). Then **the two acceptance runs**, each in its own fresh run root
+(`setup pipeline-tiers --label <label> --agents 1`, then another label under a second one), launched one after the other with the printed launch line. Every paid session is launched on **Opus
 at `--effort medium`** (so the Workflow's agents run at the fixture's efforts, and under `--product-defaults` the builder, verifier and reviewer at `xhigh`). Scored with
 `score <copy> --record`; a tree whose Workflow is still running is not scored (`README.md`, "interrupted tree").
 
-**PASS** (written before any run) = both R-9A and R-9B `pass` on T1-T8b and T9-T11 hold by reading. **On red:** (a) T5 or T9 red with the faults-missing refusal sent to a builder: the verifier is asked again once
+**PASS** (written before any run) = both acceptance runs `pass` on T1-T8b, T1b and T12, and T9-T11 hold by reading. **On red:** (a) T5 or T9 red with the faults-missing refusal sent to a builder: the verifier is asked again once
 per feature, without spending an attempt, when the gate refused only for `faults-missing` (its prompt adds that the report was refused only for that and the mutation step runs now; a
 case of `scripts/check-pipeline.mjs` and its mutant come first); rerun both; (b) T2 red (a report merged without rows): the rule leaked: fix in the gate or the prompts with a new failing selftest case first, rerun both; (c) a scorer false red: fix the
 scorer with a selftest case and re-score the tree by `README.md`'s re-scoring procedure (free); (d) infrastructure or quota: not recorded, rerun that run once; quota short: save the state
