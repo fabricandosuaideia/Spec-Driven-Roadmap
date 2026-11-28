@@ -82,7 +82,7 @@ Reply ok (true only when that commit exists) and decided (one line each: feature
 // from the args is checked here, the planner is asked again with the reason, and a block names what was missing.
 const ARGS_NEEDED = ['project', 'skillDir', 'specKit', 'statusPath', 'mainBranch', 'gate', 'lanes', 'worktreeRoot', 'effort', 'maxAttempts', 'features']
 const PLAN_TRIES = 3
-const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect']
+const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect', 'spinStop']
 // The review of 3.47.0 ran a reply that dropped keys the check did not name (the recorder got `status-block.py undefined`)
 // and one that carried another section's plan, which the child then built; both are refused here. `barrierGate` is always
 // printed, null when there is none, so its absence means a dropped key; `postMerge` is printed only when set and cannot be
@@ -95,7 +95,7 @@ const argsProblem = (o, s, p = {}) => {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return 'it is not a JSON object'
   const lacks = ARGS_NEEDED.filter(k => o[k] === undefined || o[k] === null || o[k] === '')
   if (!('barrierGate' in o)) lacks.push('barrierGate')
-  // plan-pipeline.py always prints these; an LLM planner that drops one turns the lever off in silence (selfMutate, verifier, hardware, noVerdict and gateExpect print null when unset)
+  // plan-pipeline.py always prints these; an LLM planner that drops one turns the lever off in silence (selfMutate, verifier, hardware, noVerdict, gateExpect and spinStop print null when unset)
   for (const k of ARGS_ALWAYS) if (!(k in o)) lacks.push(k)
   if (lacks.length) return `it lacks ${lacks.join(', ')}`
   if (typeof p.mainGateKey !== 'boolean') return 'its mainGateKey is not true or false (it says whether the stdout file has a "mainGate" key)'

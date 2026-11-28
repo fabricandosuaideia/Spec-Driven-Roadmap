@@ -165,12 +165,13 @@ section against the code as the previous ones left it.
    merged with it, so a role it leaves out runs at the session's effort. `plan-pipeline.py --check-config` is where a manager project is told (the
    planner prints nothing, because the launching session reads one line from it): a WARNING for each role and tier below `xhigh` or not named
    (the reviewer counts at tier A only, the only tier it runs at); the value stays the owner's.
-   **Three more keys the owner confirms**, each described with its price in handover-prompt.md, Step 10:
+   **Four more keys the owner confirms**, each described with its price in handover-prompt.md, Step 10:
    `hardware` (what the machine may do: workers, memory cap, lanes, from the probe's proposals marked "not measured"; a launch with
    it unanswered is refused, and the numbers are the owner's, never the skill's); `noVerdict` (a role stopped by something that is not the
    work spends no attempt, and a run of such stops ends the run: a flaky host ends a run early instead of burning each feature's attempts);
-   and `mainGate` (the main branch's own gate runs first when no run proved that commit: one extra gate run at each launch whose main
-   commit is unproved).
+   `mainGate` (the main branch's own gate runs first when no run proved that commit: one extra gate run at each launch whose main
+   commit is unproved); and `spinStop` (off unless set to `"feature"`: a feature refused twice the same way ends
+   blocked instead of spending its remaining attempts; the price is a feature stopped that the next attempt might have passed).
    One more key, `gateExpect`, is declared by the owner alone and stays `null` unless they do: how to count what the gate ran and skipped
    (`{"format": "unittest"|"node-test"|"pytest"}` or a `ran` and a `skipped` pattern), so that a green with fewer tests than the last proved run is noticed;
    `plan-pipeline.py` prints it as it is (`null` or the object) and refuses a malformed one. An absent or empty `## Faults` table does not block `done`: no pipeline script passes `--require-faults` to `speckit-gate.py check`,

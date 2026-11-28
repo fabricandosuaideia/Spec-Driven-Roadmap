@@ -99,7 +99,34 @@
    "P-F27 a green main gate says nothing of the owner",
    "identity mutant (no edit) is reported as not caught",
    "a model chosen as session reaches no agent as a model id",
-   "an intermittent failure stops the run as one the probe cannot reproduce does"
+   "an intermittent failure stops the run as one the probe cannot reproduce does",
+   "spin stop off: the same refusal on every attempt still runs to the tier ceiling",
+   "spin stop on: the second identical refusal ends the feature blocked, names the refusal and merges nothing",
+   "spin stop on: a different refusal on the second attempt does not end the feature",
+   "spin stop on: an infrastructure refusal never counts",
+   "spin stop on: hashes and line numbers do not make two refusals different",
+   "spin stop on: the signature vectors hold",
+   "spin stop on: in manager mode two features refused the same way once each are not stopped by each other",
+   "mutant caught: spin stop never fires",
+   "mutant caught: spin stop fires on any second refusal",
+   "mutant caught: spin signature keeps line numbers",
+   "mutant caught: spin stop counts infrastructure",
+   "mutant caught: spin stop is on unless set to false",
+   "manager: a plan that dropped spinStop is asked again",
+   "manager mutant caught: spinStop dropped from ARGS_ALWAYS is accepted",
+   "spin stop on: a no-verdict prover reply never counts",
+   "spin stop on: a refusal repeating an earlier, not the previous, attempt stops",
+   "spin stop on: a builder that did not finish for the same reason twice stops",
+   "spin stop on: verify-first, a gate that refuses a passed feature the same way twice stops",
+   "spin stop on: a spared prover is not counted, and each spent attempt is signed once",
+   "mutant caught: spin stop counts a no-verdict reply",
+   "mutant caught: spin stop compares with the previous attempt only",
+   "mutant caught: spin stop never counts a builder that did not finish",
+   "mutant caught: spin stop never counts a verify-first gate refusal",
+   "mutant caught: spin stop signs a spared prover too",
+   "mutant caught: spin stop counts a verify-first no-verdict reply",
+   "spin stop on: at tier A, a reviewer's major repeated stops",
+   "mutant caught: spin stop skips tier A"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
@@ -199,7 +226,9 @@
    "--check-config lists a model nobody chose as a problem and exits 1",
    "--check-config says \"session\" is chosen",
    "manager mode with a full models and no model is refused",
-   "\"session\" in manager.decomposeModel is refused"
+   "\"session\" in manager.decomposeModel is refused",
+   "spinStop is accepted as false or \"feature\" and refused otherwise, by name",
+   "spinStop is printed in the args, null when it is not set"
   ]
  },
  "status-block": {

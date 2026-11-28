@@ -73,8 +73,9 @@ async function run(src, argsOver, behave, opts = {}) {
   const parallel = fns => Promise.all(fns.map(f => f().catch(e => { if (e && e.message === 'runaway') throw e; return null })))  // a runaway ends the run: swallowed into a null it would loop for ever
   const fn = new AsyncFunction('args', 'agent', 'parallel', 'phase', 'log', src.replace(/^export const meta/m, 'const meta'))
   let out, error = null
-  try { out = await fn({ ...BASE, ...argsOver }, agent, parallel, () => {}, () => {}) } catch (e) { error = e.message }
-  return { out, error, calls, maxMerging }
+  const logs = []  // what the script logs (the spin stop's signature lines are read by its scenarios)
+  try { out = await fn({ ...BASE, ...argsOver }, agent, parallel, () => {}, m => logs.push(String(m))) } catch (e) { error = e.message }
+  return { out, error, calls, maxMerging, logs }
 }
 
 const ok = { build: { ready: true, summary: '', blockers: [] }, prove: { ready: true, notes: '', blockers: [] },
@@ -977,7 +978,7 @@ const MBASE = {
   delegatedOn: '2026-09-29', stopAt: [], sectionsPerRun: 4, effort: { decompose: 'xhigh', plan: 'low', final: 'medium' },
 }
 const sec = (slug, over = {}) => ({ slug, roadmap: `docs/ROADMAP-${slug}.md`, txt: `docs/roadmap-${slug}.txt`, dependsOn: [], decomposed: false, pending: [], ...over })
-const planArgs = slug => ({ project: '/p', skillDir: '/s', specKit: { specsDir: 'specs', report: 'verification.md' }, statusPath: 'docs/ROADMAP-INDEX.md', mainBranch: 'main', gate: 'make check', barrierGate: null, gateOrder: 'gate-first', mergeGate: 'rerun', verifier: null, selfMutate: null, hardware: null, noVerdict: null, gateExpect: null, lanes: 1, worktreeRoot: '/p.lanes', effort: {}, maxAttempts: { A: 5, B: 4, C: 3 }, features: [{ name: slug + '-a', roadmap: `docs/ROADMAP-${slug}.md` }], roadmap: `docs/ROADMAP-${slug}.md`, mainGate: { command: 'make check', kind: 'gate', sha: 'abc', proved: true } })
+const planArgs = slug => ({ project: '/p', skillDir: '/s', specKit: { specsDir: 'specs', report: 'verification.md' }, statusPath: 'docs/ROADMAP-INDEX.md', mainBranch: 'main', gate: 'make check', barrierGate: null, gateOrder: 'gate-first', mergeGate: 'rerun', verifier: null, selfMutate: null, hardware: null, noVerdict: null, gateExpect: null, spinStop: null, lanes: 1, worktreeRoot: '/p.lanes', effort: {}, maxAttempts: { A: 5, B: 4, C: 3 }, features: [{ name: slug + '-a', roadmap: `docs/ROADMAP-${slug}.md` }], roadmap: `docs/ROADMAP-${slug}.md`, mainGate: { command: 'make check', kind: 'gate', sha: 'abc', proved: true } })
 async function runManager(src, argsOver, child = () => ['x: merged (attempt 1)', 'barrier: green after x'], behave = {}) {
   const calls = [], children = []
   const agent = async (prompt, opts) => {
@@ -1273,7 +1274,7 @@ Object.assign(managerMutants, {
   'P-PD-33 a main gate line is ignored': ['  if (mainGate) { lines.push(', '  if (false) { lines.push('],
   'not-run is not an unfinished feature': ['merge-failed|not-run)\\b/.test(l))', 'merge-failed)\\b/.test(l))'],
   'P-PD-34 a plan without specKit is accepted': ["'skillDir', 'specKit', 'statusPath',", "'skillDir', 'statusPath',"],
-  'a plan that dropped hardware is accepted': ["const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect']", "const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'noVerdict', 'gateExpect']"],
+  'a plan that dropped hardware is accepted': ["const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect', 'spinStop']", "const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'noVerdict', 'gateExpect', 'spinStop']"],
 })
 
 // ---- lane P: the protected clauses, the retired names, the real CLI of every script a prompt calls ----
@@ -2273,6 +2274,135 @@ Object.assign(mutants, {
   'P-F27 the rule allows repairing the gate': ["do not repair the gate, edit docs/process/pipeline.json or relaunch.'", "repair the gate, edit docs/process/pipeline.json or relaunch.'"],
   'P-F27 the rule drops the relaunch ban': ["edit docs/process/pipeline.json or relaunch.'", "edit docs/process/pipeline.json.'"],
   'P-F27 the rule no longer says to stop': ["report this and stop; do not repair", "report this; do not repair"],
+})
+// ---- #4, the spin stop (off unless spinStop is "feature"): a feature refused the same way as an earlier attempt of the same run ends blocked
+const refusedAs = (...notMet) => pass({ verify: (n, att) => att <= notMet.length ? { gateExit: 1, pass: false, notMet: [notMet[att - 1]], issues: [] } : undefined })
+const alwaysAC1 = pass({ verify: () => ({ gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] }) })
+const sigLogs = (r, n = 'a') => r.logs.filter(l => l.startsWith(`${n}: attempt `) && l.includes(' refusal signature '))
+const spinSig = src => {
+  const m = src.match(/\/\/ spin-signature: begin\n([\s\S]*?)\n\/\/ spin-signature: end/)
+  return m ? new Function(m[1] + '\nreturn spinSignature')() : null
+}
+Object.assign(scenarios, {
+  'spin stop off: the same refusal on every attempt still runs to the tier ceiling': async src => {
+    const held = r => !r.error && roleCount(r, 'build') === 3 && line(r.out, 'a').includes('blocked') && !r.out.some(l => /spin stop/.test(l)) &&
+      !r.logs.some(l => /spin stop|refusal signature/.test(l)) && r.logs.includes('a: blocked after 3 attempts')
+    return held(await run(src, { features: [feat('a', 'C')] }, alwaysAC1)) && held(await run(src, { spinStop: false, features: [feat('a', 'C')] }, alwaysAC1))
+  },
+  'spin stop on: the second identical refusal ends the feature blocked, names the refusal and merges nothing': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] }, alwaysAC1)
+    const l = line(r.out, 'a'), sl = sigLogs(r)
+    return !r.error && roleCount(r, 'build') === 2 && l.startsWith('a: blocked') && l.includes('spin stop') && l.includes('not met: ac-1') &&
+      l.includes('attempt 2 was refused the same way as attempt 1') && !r.calls.some(c => c.role === 'merge') &&
+      sl.length === 2 && /refusal signature [0-9a-f]{12}$/.test(sl[0]) && sl[0].split(' ').pop() === sl[1].split(' ').pop() &&
+      r.logs.includes('a: blocked by the spin stop at attempt 2') && !r.logs.some(l => /blocked after/.test(l))
+  },
+  'spin stop on: a different refusal on the second attempt does not end the feature': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] }, refusedAs('AC-1', 'AC-2'))
+    const sl = sigLogs(r)
+    return !r.error && line(r.out, 'a').includes('merged (attempt 3)') && !r.out.some(l => /spin stop/.test(l)) && sl.length === 2 && sl[0].split(' ').pop() !== sl[1].split(' ').pop()
+  },
+  'spin stop on: an infrastructure refusal never counts': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'C')] }, pass({ prove: () => ({ ready: false, notes: '', blockers: ['the gate runner was killed (exit 137)'] }) }))
+    const sl = sigLogs(r)
+    return !r.error && roleCount(r, 'build') === 3 && line(r.out, 'a').includes('blocked') && !r.out.some(l => /spin stop/.test(l)) &&
+      sl.length === 3 && sl.every(l => l.endsWith(' refusal signature none'))
+  },
+  'spin stop on: hashes and line numbers do not make two refusals different': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] },
+      pass({ prove: (n, att) => att === 1 ? { ready: false, notes: '', blockers: ['FAILED tests/t.py:12 at abc1234'] } : att === 2 ? { ready: false, notes: '', blockers: ['FAILED tests/t.py:40 at def5678'] } : undefined }))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 2 && l.includes('spin stop') && l.includes('failed tests/t.py:<line> at <hash>') && !r.calls.some(c => c.role === 'merge')
+  },
+  'spin stop on: the signature vectors hold': async src => {
+    const sig = spinSig(src)
+    if (typeof sig !== 'function') return false
+    const one = sig(['not met: ac-1'])
+    return typeof one === 'string' && one.length > 0 &&
+      sig(['Not Met: AC-1']) === one &&                                                              // case only differs
+      sig(['failed at abc1234']) === sig(['failed at 9f8e7d6c']) &&                                  // hash differs
+      sig(['tests/t.py:12 failed']) === sig(['tests/t.py:40:7 failed']) && sig(['at line 3']) === sig(['at line 90']) &&  // line differs
+      sig(['not met: ac-1']) !== sig(['not met: ac-2']) &&                                           // a different criterion
+      sig(['the gate runner was killed (exit 137)', 'a usage limit was reached', 'the provider answered 503', 'the verifier returned nothing']) === null &&  // all infrastructure
+      sig(['not met: ac-1', 'not met: ac-2']) === sig(['not met: ac-2', 'not met: ac-1']) &&         // item order
+      sig([]) === null && sig(null) === null &&                                                      // empty
+      sig(['not met:  AC-1\n']) === sig(['not met: AC-1']) &&                                       // whitespace
+      sig([{ severity: 'blocker', where: 'criterion', problem: 'not met: AC-1', fix: 'meet it' }]) === sig([{ severity: 'major', where: 'criterion', problem: 'not met: ac-1', fix: 'other' }])
+  },
+  'spin stop on: a no-verdict prover reply never counts': async src => {
+    const held = async over => {
+      const r = await run(src, { spinStop: 'feature', noVerdict: { perFeature: 0, consecutive: 5 }, features: [feat('a', 'C')], ...over },
+        pass({ prove: () => ({ infrastructure: true, ready: false, notes: '', blockers: ['the disk is full'] }) }))
+      const sl = sigLogs(r)
+      return !r.error && roleCount(r, 'build') === 3 && line(r.out, 'a').includes('blocked') && !r.out.some(l => /spin stop/.test(l)) &&
+        sl.length === 3 && sl.every(l => l.endsWith(' refusal signature none'))
+    }
+    return await held({}) && await held({ gateOrder: 'verify-first' })
+  },
+  'spin stop on: a refusal repeating an earlier, not the previous, attempt stops': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] }, refusedAs('AC-1', 'AC-2', 'AC-1'))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 3 && l.startsWith('a: blocked') && l.includes('attempt 3 was refused the same way as attempt 1') && l.includes('not met: ac-1') &&
+      !r.calls.some(c => c.role === 'merge')
+  },
+  'spin stop on: a builder that did not finish for the same reason twice stops': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'B')] }, pass({ build: () => ({ ready: false, summary: '', blockers: ['cannot compile foo'] }) }))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 2 && l.includes('attempt 2 was refused the same way as attempt 1') && l.includes('cannot compile foo')
+  },
+  'spin stop on: verify-first, a gate that refuses a passed feature the same way twice stops': async src => {
+    const r = await run(src, { spinStop: 'feature', gateOrder: 'verify-first', features: [feat('a', 'B')] }, pass({ prove: () => ({ ready: false, notes: '', blockers: ['FAILED tests/t.py::x'] }) }))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 2 && roleCount(r, 'verify') === 2 && l.includes('attempt 2 was refused the same way as attempt 1') &&
+      l.includes('failed tests/t.py::x') && l.includes('; branch feat/a carries a PASS report that the gate refused') && !r.calls.some(c => c.role === 'merge')
+  },
+  'spin stop on: a spared prover is not counted, and each spent attempt is signed once': async src => {
+    let k = 0
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'C')] },
+      pass({ prove: () => (k++ % 2 === 0) ? { infrastructure: true, ready: false, notes: '', blockers: ['FAILED x'] } : { ready: false, notes: '', blockers: ['FAILED x'] } }))
+    const sl = sigLogs(r)
+    return !r.error && roleCount(r, 'build') === 2 && roleCount(r, 'prove') === 4 && sl.length === 2 &&
+      sl[0].startsWith('a: attempt 1 ') && sl[1].startsWith('a: attempt 2 ') && r.logs.includes('a: blocked by the spin stop at attempt 2')
+  },
+  'spin stop on: at tier A, a reviewer\'s major repeated stops': async src => {
+    const r = await run(src, { spinStop: 'feature', features: [feat('a', 'A')] },
+      pass({ review: () => ({ issues: [{ severity: 'major', where: 'src/x.py:10', problem: 'leaks a handle', fix: 'f' }] }) }))
+    const l = line(r.out, 'a')
+    return !r.error && roleCount(r, 'build') === 2 && l.includes('spin stop: attempt 2 was refused the same way as attempt 1') && l.includes('leaks a handle') &&
+      l.includes('; branch feat/a carries a PASS report the tier A reviewer refused in attempt 2') && r.logs.includes('a: blocked by the spin stop at attempt 2') &&
+      !r.calls.some(c => c.role === 'merge')
+  },
+  'spin stop on: in manager mode two features refused the same way once each are not stopped by each other': async src => {
+    const r = await run(src, { spinStop: 'feature', managerMode: true, features: [feat('a', 'B'), feat('b', 'B')] }, refusedAs('AC-1'))
+    return !r.error && line(r.out, 'a').includes('merged (attempt 2)') && line(r.out, 'b').includes('merged (attempt 2)') && !r.out.some(l => /spin stop/.test(l))
+  },
+})
+Object.assign(mutants, {
+  'spin stop never fires': ['if (earlier) { spun = ', 'if (false) { spun = '],
+  'spin stop fires on any second refusal': ['seen.find(s => s.sig === sig)', 'seen.find(s => true)'],
+  'spin signature keeps line numbers': [String.raw`.replace(/(\.[a-z0-9]+):\d+(:\d+)?\b/g, '$1:<line>')`, ''],
+  'spin stop counts infrastructure': ['.filter(t => t && !SPIN_INFRA.some(rx => rx.test(t)))', '.filter(t => t)'],
+  'spin stop is on unless set to false': ["const SPIN = A.spinStop === 'feature'", 'const SPIN = A.spinStop !== false'],
+  'spin stop counts a no-verdict reply': ['const sig = counted ? spinSignature(feedback) : null', 'const sig = spinSignature(feedback)'],
+  'spin stop compares with the previous attempt only': ['seen.find(s => s.sig === sig)', '[seen[seen.length - 1]].find(s => s && s.sig === sig)'],
+  'spin stop never counts a builder that did not finish': ['      if (spinRepeat(attempt)) break\n      continue', '      continue'],
+  'spin stop skips tier A': ["    if (spinRepeat(attempt)) break\n  }", "    if (tier !== 'A' && spinRepeat(attempt)) break\n  }"],
+  'spin stop counts a verify-first no-verdict reply': ['if (gateRefused) { if (spinRepeat(attempt, !proveNV)) break; continue }', 'if (gateRefused) { if (spinRepeat(attempt)) break; continue }'],
+  'spin stop never counts a verify-first gate refusal': ['if (gateRefused) { if (spinRepeat(attempt, !proveNV)) break; continue }', 'if (gateRefused) continue'],
+  'spin stop signs a spared prover too': ['if (!spared && spinRepeat(attempt, !proveNV)) break;', 'if (spinRepeat(attempt, !proveNV)) break;'],
+})
+Object.assign(managerScenarios, {
+  'manager: a plan that dropped spinStop is asked again': async src => {
+    let n = 0
+    const { spinStop, ...dropped } = planArgs('a')
+    const r = await runManager(src, { sections: [sec('a', { decomposed: true, pending: ['a-a'] })] }, undefined,
+      { plan: slug => n++ === 0 ? { exitCode: 0, line: 'ok', argsJson: JSON.stringify(dropped) } : undefined })
+    const plans = r.calls.filter(c => c.role === 'plan')
+    return plans.length === 2 && /it lacks spinStop/.test(plans[1].prompt) && r.children.length === 1
+  },
+})
+Object.assign(managerMutants, {
+  'spinStop dropped from ARGS_ALWAYS is accepted': ["const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect', 'spinStop']", "const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect']"],
 })
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'

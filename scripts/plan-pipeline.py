@@ -610,6 +610,12 @@ def no_verdict_policy(cfg):
     return {k: nv.get(k, NO_VERDICT_DEFAULT[k]) for k in ("perFeature", "consecutive")}
 
 
+def spin_stop_policy(cfg):
+    """`spinStop` as the args carry it, after validate_config accepted it: "feature" when the owner turned the spin stop on, else None
+    (absent and false are both off; printed always, so that the manager can tell a dropped key)."""
+    return "feature" if cfg.get("spinStop") == "feature" else None
+
+
 def plan(root, roadmap_rel, cfg):
     launch = launch_refusals(root, cfg)
     roadmap = os.path.join(root, roadmap_rel)
@@ -676,6 +682,7 @@ def plan(root, roadmap_rel, cfg):
         "maxAttempts": cfg.get("maxAttempts") or DEFAULT_CONFIG["maxAttempts"], "features": feats,
         # always printed, null when unset: a key a planner dropped is detectable (the manager checks them as it checks `verifier`)
         "hardware": cfg.get("hardware"), "noVerdict": no_verdict_policy(cfg), "gateExpect": cfg.get("gateExpect"),
+        "spinStop": spin_stop_policy(cfg),
     }
     if cfg.get("mainGate") is not False:
         # R2: the main branch's gate, proved or not, before the first dispatch. `command` is always the confirmed `gate` and `kind`
@@ -712,7 +719,7 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 # would have dropped it without a word.
 CONFIG_KEYS = ("confirmed", "gate", "barrierGate", "barrierEvery", "gateOrder", "mergeGate", "verifier", "selfMutate", "model", "models",
                "testHint", "setup", "postMerge", "push", "mainBranch", "lanes", "checklist", "effort", "maxAttempts",
-               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate")
+               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate", "spinStop")
 VERIFIER_KEYS = ("sensor", "survivor", "rounds")
 # Keys of `manager` that mean something. A key outside this list was silently ignored before 3.41.0, which
 # is how a setting that does nothing gets trusted: "passes" was a local patch of one project, and is
@@ -852,6 +859,10 @@ def config_problems(cfg):
         out += GF.expect_problems(cfg["gateExpect"])
     if cfg.get("mainGate") is not None and cfg["mainGate"] is not False:
         out.append("mainGate takes false (no gate run on the main branch before the first dispatch) or is left out; not: %r" % (cfg["mainGate"],))
+    # #4, the spin stop: the owner's alone, off unless it says "feature" (absent, null and false are off); any other value is refused, because
+    # a word that reads like "on" and is not would leave it off in silence
+    if cfg.get("spinStop") is not None and cfg["spinStop"] is not False and cfg["spinStop"] != "feature":
+        out.append("spinStop takes false or \"feature\"; not: %r" % (cfg["spinStop"],))
     mgr = cfg.get("manager")
     if mgr is not None and not isinstance(mgr, dict):
         out.append("manager takes an object; not: %r" % (mgr,))
@@ -1179,9 +1190,12 @@ def _contract_cases(tmp, expect, real):
                and "write it only at the person's word" in err)
         rc, out, err = run(d)
         args = json.loads(out) if rc == 0 else {}
+        rc_sp, out_sp, err_sp = run(project("session-spaced", dict(LAUNCH_CONFIG, model=" session ")))
+        args_sp = json.loads(out_sp) if rc_sp == 0 else {}
         expect("\"model\": \"session\" launches and prints a null model",
                rc == 0 and "model" in args and args["model"] is None and "models" not in args
-               and not any(SESSION_MODEL in str(v) for v in [args.get("model")] + list((args.get("models") or {}).values())))
+               and not any(SESSION_MODEL in str(v) for v in [args.get("model")] + list((args.get("models") or {}).values()))
+               and rc_sp == 0 and "model" in args_sp and args_sp["model"] is None)
         rc, out, err = run(project("all-roles", dict(no_model, models=every_role)))
         expect("a models that names every role launches without model",
                rc == 0 and json.loads(out)["models"] == every_role and json.loads(out)["model"] is None)
@@ -2057,6 +2071,25 @@ x
                and good["noVerdict"] == {"perFeature": 1, "consecutive": 3} and good["gateExpect"] == {"format": "unittest"}
                and "mainGate" not in good)
 
+        # #4: the spin stop is the owner's key, off unless it says "feature"
+        spin_ok = [p for v in (False, "feature", None) for p in config_problems(dict(cfgm, spinStop=v)) if p.startswith("spinStop")] \
+            + [p for p in config_problems(cfgm) if p.startswith("spinStop")]
+        spin_bad = {repr(v): [p for p in config_problems(dict(cfgm, spinStop=v)) if "spinStop" in p]
+                    for v in (True, "Feature", "on", "section", 1, 0, "", {"on": True}, ["feature"])}
+        said_spin = refusal({"spinStop": "on"})
+        expect("spinStop is accepted as false or \"feature\" and refused otherwise, by name",
+               not spin_ok and "spinStop" in CONFIG_KEYS
+               and all(len(ps) == 1 and ps[0].startswith("spinStop takes false or \"feature\"; not: ") for ps in spin_bad.values())
+               and "spinStop takes false or \"feature\"; not: 'on'" in said_spin)
+        a_off, a_false, a_on = (plan(root, road, c)[0] for c in (cfgm, dict(cfgm, spinStop=False), dict(cfgm, spinStop="feature")))
+        cc_off, out_off = check_with({})
+        cc_on, out_on = check_with({"spinStop": "feature"})
+        check_with({})
+        expect("spinStop is printed in the args, null when it is not set",
+               "spinStop" in a_off and a_off["spinStop"] is None and "spinStop" in a_false and a_false["spinStop"] is None
+               and a_on["spinStop"] == "feature" and "spinStop" not in DEFAULT_CONFIG
+               and "spinStop: off (the default)" in out_off.splitlines() and "spinStop: feature (yours alone)" in out_on.splitlines())
+
         main_head = git(root, "rev-parse", "master")
         got = {}
         for rc_m in (0, 1, 2):
@@ -2201,6 +2234,7 @@ def check_config(root, cfg_path):
         spec_kit = "preflight could not run (%s)" % e
     print("Spec Kit: %s" % spec_kit)
     print("hardware: %s" % ("confirmed or declined (hardware-probe.py check passes)" if hrc == 0 else "not confirmed (see above)"))
+    print("spinStop: %s" % ("feature (yours alone)" if spin_stop_policy(cfg) else "off (the default)"))
     print("noVerdict: %s" % (no_verdict_policy(cfg) or "not set (the pipeline's defaults: %(perFeature)d per feature, %(consecutive)d in a row)" % NO_VERDICT_DEFAULT))
     print("confirmed: %s%s" % (bool(cfg.get("confirmed")), "" if cfg.get("confirmed") else "  (nothing runs until the person confirms the gate)"))
     print("gateOrder: %s | mergeGate: %s | verifier.rounds: %s | verifier.sensor: %s | verifier.survivor: %s" % (
@@ -2269,7 +2303,7 @@ def main(argv=None):
         print("%s is not confirmed: the gate command decides every PASS the pipeline records, so a "
               "person confirms it (set \"confirmed\": true) before anything runs" % CONFIG, file=sys.stderr)
         return 1
-    # Before anything is checked or spent, on both launch paths: an agent with no model chosen runs on the session's.
+    # Before anything is spent, on both launch paths: an agent with no model chosen runs on the session's.
     no_model = model_refusal(cfg, manager=a.manager)
     if no_model:
         print(no_model, file=sys.stderr)

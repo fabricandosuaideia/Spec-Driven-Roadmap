@@ -115,7 +115,7 @@ none of it is yours to decide unprompted.
 declarations (`bump-version.sh` writes them together, and refuses when they already disagree). In a
 user's project the skill's own equivalents: `## Status` and `docs/roadmap-history.md` are
 `status-block.py`'s, and `docs/process/pipeline.json`'s `"confirmed"`, `"featureStatus"`,
-`"manager.delegation"`, `"manager.autonomy"`, `"mergeGate"`, `"verifier.survivor"`, `"hardware"`, `"noVerdict"`, `"gateExpect"` and `"mainGate"` (`mergeGate` and `verifier.survivor` trade a
+`"manager.delegation"`, `"manager.autonomy"`, `"mergeGate"`, `"verifier.survivor"`, `"hardware"`, `"noVerdict"`, `"gateExpect"`, `"mainGate"` and `"spinStop"` (`mergeGate` and `verifier.survivor` trade a
 guarantee for speed) are the user's alone — the one exception being manager
 mode at level `unblock` writing `featureStatus` under that delegation, recorded as its own decision.
 
