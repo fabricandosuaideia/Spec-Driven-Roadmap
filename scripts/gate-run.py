@@ -39,7 +39,9 @@ failing (`infrastructure`, exit 2) and nothing is recorded, never a red. The cla
 lives as long as the gate does even when gate-run is killed with SIGKILL (a second run is `gate-already-running` until the orphan
 ends); unlocked claim files older than 7 days are pruned. The record phase (history row, stage) holds SIGTERM, SIGHUP and SIGINT back
 for at most RECORD_WAIT_S, so a finished result is not lost to a signal that lands while the history lock is awaited; the summary
-of a signalled run says what was recorded. The cgroup peak is the gate's only when its cgroup is not the caller's (else `floor`).
+of a signalled run says what was recorded. A thread started after the preflight (the check, before the gate runs, that is exit 2 while
+another thread of this process is alive; gate-run's own code starts none) makes the record phase stop loud with exit 2 instead of holding
+nothing. The cgroup peak is the gate's only when its cgroup is not the caller's (else `floor`).
 A SIGINT while the module itself loads (after the interpreter has started and compiled the file) is exit 130 with one line and no traceback; nothing ran and nothing is recorded.
 
 Exit codes: 0 green; 1 red, `red-verdict`, `tree-dirty`, `tip-moved`; 2 cannot decide. The summary line is last (stderr under
@@ -570,6 +572,9 @@ def main(argv=None):
     try:
         if args.workers is not None:
             positive_int(args.workers, "--workers")  # a usage error, before anything is read
+        if not args.status and not args.receipt and not sdrlib.signals_holdable():  # the record phase could not hold a signal: refused before the gate runs
+            raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "gate-run: another thread of this process is alive (%s), so a finished gate's record could not be "
+                                 "protected from a signal; nothing ran" % sdrlib.other_thread_names(), "doubtful")
         return cmd_status(root, args) if args.status else cmd_run(root, args)
     except sdrlib.Terminated as sig:
         if not entry:
@@ -1665,16 +1670,18 @@ def case_main_called_in_process_passes_a_signal_on(w):
     """R2F3: a caller that installed its own handler (the self-test does) and runs main() as a function must still be ended by the signal."""
     fx = w.fix()
     restore = sdrlib.exit_on_signals()
-    timer = threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGTERM))
+    killer = None
     outcome = "returned"
     try:
-        timer.start()
+        killer = subprocess.Popen([sys.executable, "-c", "import os, signal, time; time.sleep(1.0); os.kill(%d, signal.SIGTERM)" % os.getpid()])
         try:
             fx.run(GATE_MODE="sleep")
         except sdrlib.Terminated:
             outcome = "terminated"
     finally:
-        timer.cancel()
+        if killer is not None:
+            killer.kill()
+            killer.wait()
         restore()
         pidfile = fx.log + ".pid"
         if os.path.exists(pidfile):
@@ -1687,16 +1694,18 @@ def case_a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red(w):
     killedAs says (the comment at the reading: "a signal to this process is never a red"). The row reads killed, exit 2, with the signal, and no red is owed."""
     fx = w.fix(hardware={"status": "confirmed", "killedAs": "red"})
     restore = sdrlib.exit_on_signals()
-    timer = threading.Timer(1.0, os.kill, (os.getpid(), signal.SIGTERM))
+    killer = None
     outcome = "returned"
     try:
-        timer.start()
+        killer = subprocess.Popen([sys.executable, "-c", "import os, signal, time; time.sleep(1.0); os.kill(%d, signal.SIGTERM)" % os.getpid()])
         try:
             fx.run(GATE_MODE="sleep")
         except sdrlib.Terminated:
             outcome = "terminated"
     finally:
-        timer.cancel()
+        if killer is not None:
+            killer.kill()
+            killer.wait()
         restore()
         pidfile = fx.log + ".pid"
         if os.path.exists(pidfile):

@@ -172,10 +172,53 @@ def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGINT")):
     return restore
 
 
+def other_thread_names():
+    """The names of the live threads of this process other than the calling one, comma-joined: what a refusal that cannot hold a signal
+    names. A thread the `threading` module does not know (started through `_thread`, or natively by an extension, an agent or a profiler)
+    has no name: when the operating system lists more threads than `threading` names, the text says `a thread not started through threading`."""
+    names = [t.name for t in threading.enumerate() if t is not threading.current_thread()]
+    listed = _os_thread_count()
+    if listed is not None and listed > len(threading.enumerate()):
+        names.append("a thread not started through threading")
+    return ", ".join(names)
+
+
+def _os_thread_count():
+    """The number of threads the operating system lists for this process (`/proc/self/task`), or None where there is no such listing."""
+    if not os.path.isdir("/proc/self/task"):
+        return None
+    return len(os.listdir("/proc/self/task"))
+
+
+def _one_os_thread():
+    """False when the operating system lists more than one thread of this process (`/proc/self/task`); True where it lists one, or where there
+    is no such listing (only the threads `threading` knows are then seen). It also sees a thread whose `join()` has returned and that is still
+    exiting."""
+    listed = _os_thread_count()
+    return listed is None or listed == 1
+
+
+def signals_holdable():
+    """True when `signals_held` can hold a signal: the caller is the main thread, no other thread `threading` knows is alive, and the
+    operating system lists one thread of this process (`/proc/self/task`: a thread started through `_thread` or natively is counted there).
+    A per-thread mask does not hold a process-directed signal while another thread is alive (measured: the handler ran inside the block),
+    so a caller that must not lose a record asks this before it starts the work the record is about. Where the system has no
+    `/proc/self/task`, a thread not started through `threading` is not seen. A `Dummy-<n>` entry of `threading` (a thread started through
+    `_thread` that called `threading.current_thread()`; Python never removes it, even after that thread ended) makes this False for the rest
+    of the process: a refusal, the safe direction."""
+    return threading.current_thread() is threading.main_thread() and threading.active_count() <= 1 and _one_os_thread()
+
+
 @contextlib.contextmanager
 def signals_held(names=("SIGTERM", "SIGHUP", "SIGINT")):
     """Hold the signals `names` back for the duration of the block (they stay pending and are delivered, so the handler runs, when the
-    block ends). For a phase that writes a record and must finish it. Where the mask cannot be set nothing is held."""
+    block ends). For a phase that writes a record and must finish it. Where the mask cannot be set nothing is held. It is a per-thread
+    mask: called outside the main thread or while another thread of this process is alive (`signals_holdable` False) it refuses at entry,
+    before anything is held, with Cannot (exit 2, state `doubtful`) naming the other live threads, instead of holding nothing in silence
+    (where the system has no `/proc/self/task`, a thread not started through `threading` is not seen)."""
+    if not signals_holdable():
+        raise Cannot("signals cannot be held while another thread of this process is alive (%s): a per-thread mask lets the signal through "
+                     "(measured)" % other_thread_names())
     sigs = {getattr(signal, n) for n in names if hasattr(signal, n)}
     try:
         old = signal.pthread_sigmask(signal.SIG_BLOCK, sigs)
@@ -186,6 +229,90 @@ def signals_held(names=("SIGTERM", "SIGHUP", "SIGINT")):
         yield
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
+SPAWN_HELD = ("SIGINT", "SIGTERM", "SIGHUP")   # held by `_SpawnHold` from before a command's fork until its kill guard (#2)
+
+
+class _SpawnHold(object):
+    """Hold the signals `names` from before a child is created until it is bound to the caller's kill-on-exception guard (#2).
+
+    `start()` (the constructor calls it unless `start=False`; the two callers bind the object first and call `start()` as the first
+    statement of the `try` whose except releases, so no raise between the swap and that `try` can leave a recorder behind), in the main
+    thread, swaps every named signal whose `signal.getsignal()` is callable (a Python handler: the default SIGINT handler,
+    `exit_on_signals`' handler) for a recorder; a signal with no Python handler (SIG_DFL, SIG_IGN) is left alone, so an ignored signal
+    stays inherited by the child and a default SIGTERM ends the process at once, as before. A `signal.signal` error (OSError, ValueError)
+    holds nothing for that signal; such an error raised by another signal's handler while the recorders go in (an alarm handler raising
+    TimeoutError) is not swallowed: it propagates and every recorder is released. In any other thread it holds nothing (no signal handler
+    runs there). The signal mask is never touched, so the child starts with the caller's blocked and ignored sets.
+    `release()` puts every swapped handler back (again in a `finally`, for each slot that still holds the recorder: a one-shot handler that
+    ran mid-restore and put back its own previous handlers is not reinstalled), then raises each recorded signal once, in arrival order,
+    de-duplicated. It is idempotent, and a call that was interrupted before every slot was back (at its entry, or in its `finally`) can
+    be made again: the callers' guards call it again before they kill the group. Once `release()` has begun the recorder forwards a signal
+    to the handler it replaced, so a slot that a second signal kept from being restored is never deaf; the replaced handler is stored
+    before the recorder goes in, so a signal handled while the recorders go in cannot leave one installed and unknown. When one handler
+    raises, the call ends with that exception and any other signal recorded in the same window is not raised (the caller is already
+    unwinding through the group kill; a `Terminated(15)` may arrive as the `KeyboardInterrupt` of an earlier SIGINT).
+    What is left: two handlers that raise within a few bytecodes of each other (one ending a `try`, the next landing before the `except`
+    that would release) can still leave a recorder installed; one raising handler cannot (measured on the probes, not proven)."""
+
+    def __init__(self, names=SPAWN_HELD, start=True):
+        self.names = names
+        self.releasing = False                           # release() has begun: the recorder forwards
+        self.done = False                                # every slot is back: release() returns at once
+        self.old = {}
+        self.saved = {}                                  # the replaced handlers, kept after release() for the recorder to forward to
+        self.got = []
+        if start:
+            self.start()
+
+    def start(self):
+        if threading.current_thread() is not threading.main_thread():
+            return
+        try:
+            for name in self.names:
+                sig = getattr(signal, name, None)
+                if sig is None:
+                    continue
+                handler = signal.getsignal(sig)
+                if not callable(handler):
+                    continue
+                self.old[sig] = self.saved[sig] = handler  # stored BEFORE the swap: a handler raising as the swap returns still has it put back
+                try:
+                    signal.signal(sig, self._record)
+                except (OSError, ValueError):
+                    if signal.getsignal(sig) == self._record:
+                        raise                                  # a handler's own error after the swap: the outer except releases every recorder
+                    self.old.pop(sig, None)
+                    self.saved.pop(sig, None)
+        except BaseException:  # a signal handled while the recorders go in: none of them stays installed
+            self.release()
+            raise
+
+    def _record(self, signum, frame):
+        if self.releasing and callable(self.saved.get(signum)):
+            return self.saved[signum](signum, frame)       # release() has begun: the caller's handler, never a dead recorder
+        self.got.append(signum)
+
+    def release(self):
+        if self.done:
+            return
+        self.releasing = True
+        try:
+            for sig, h in self.old.items():          # a real handler restored here may run (and raise) for a signal landing mid-loop
+                signal.signal(sig, h)
+        finally:
+            for sig, h in self.old.items():          # every slot that still holds the recorder restored again, whatever raised above
+                try:
+                    if signal.getsignal(sig) == self._record:
+                        signal.signal(sig, h)
+                except (OSError, ValueError):
+                    pass
+            self.done = True                         # only once every slot is back: a call stopped before this line can be made again
+            self.old = {}
+        got, self.got = list(dict.fromkeys(self.got)), []
+        for sig in got:                              # each recorded signal raised in arrival order; the first whose handler raises ends the call
+            signal.raise_signal(sig)
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +470,11 @@ def project_env(env=None):
 
 
 def _spawn(argv, cwd, env, timeout, lock, shell, input_text):
+    """Start `argv` in its own session and wait for it; on an exception once the child is bound to the guard its process group is killed
+    (a signal outside SIGINT/SIGTERM/SIGHUP whose Python handler raises as Popen returns leaves the child running, as before). SIGINT, SIGTERM and SIGHUP with a
+    Python handler are held (`_SpawnHold`) from before the fork until the kill guard, then delivered inside it, so the group is killed;
+    nothing is held in a thread that is not the main one, nor for a signal with no Python handler (a default SIGTERM ends the process at once
+    and leaves the starting child running, as before)."""
     pass_fds = ()
     env = project_env(env) if shell else dict(env if env is not None else os.environ)
     if lock is not None:
@@ -350,10 +482,17 @@ def _spawn(argv, cwd, env, timeout, lock, shell, input_text):
         pass_fds = (lock.fd,)
     else:
         env.pop(LOCK_ENV, None)  # the number must not name some other file inside a project's own suite
-    proc = subprocess.Popen(argv, cwd=cwd, env=env, shell=shell, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, pass_fds=pass_fds, start_new_session=True)
+    held = _SpawnHold(start=False)  # bound before any swap: the swap runs inside the try whose except releases
+    try:
+        held.start()
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, shell=shell, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, pass_fds=pass_fds, start_new_session=True)
+    except BaseException:
+        held.release()  # not bound to the guard yet: a signal outside SIGINT/SIGTERM/SIGHUP whose Python handler raises as Popen returns leaves the child running, as before
+        raise
     timed_out = abandoned = False
     try:
+        held.release()  # the first statement inside the guard: a signal held since before the fork unwinds through the group kill
         out, err = proc.communicate(input=input_text.encode("utf-8") if input_text else None, timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
@@ -380,9 +519,12 @@ def _spawn(argv, cwd, env, timeout, lock, shell, input_text):
                 pass
     except BaseException:
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
+            held.release()  # idempotent: puts back a slot that a signal at release()'s entry kept from being restored
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
         raise
     return proc.returncode, _decode(out), _decode(err), timed_out, abandoned
 
@@ -623,7 +765,10 @@ def run_capped(cmd, cwd, env, cap, timeout_s, log_path, marker=False, pass_fds=(
     file, which only this process holds open, before it execs the command, so `started` False says the command never began (an
     enforcer that passed its probe and failed the real start, or exited 0 without running anything): the caller reads that as
     infrastructure, never as the command's exit. `pass_fds` are descriptors the command inherits (a lock held for as long as the
-    command lives, even when this process is killed)."""
+    command lives, even when this process is killed).
+    SIGINT, SIGTERM and SIGHUP with a Python handler are held (`_SpawnHold`) from before the fork until the kill guard, then delivered
+    inside it, so the command's process group is killed; nothing is held in a thread that is not the main one, nor for a signal with no
+    Python handler (a default SIGTERM ends the process at once and leaves the starting command running, as before)."""
     argv = ["/bin/sh", "-c", cmd]
     mark = None
     if marker:
@@ -638,9 +783,16 @@ def run_capped(cmd, cwd, env, cap, timeout_s, log_path, marker=False, pass_fds=(
     timed_out = False
     try:
         with (contextlib.nullcontext(log_path) if hasattr(log_path, "fileno") else open(log_path, "wb")) as logfh:
-            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=logfh, stderr=subprocess.STDOUT,
-                                    start_new_session=True, pass_fds=tuple(pass_fds))
+            hold = _SpawnHold(start=False)  # bound before any swap: the swap runs inside the try whose except releases
             try:
+                hold.start()
+                proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=logfh, stderr=subprocess.STDOUT,
+                                        start_new_session=True, pass_fds=tuple(pass_fds))
+            except BaseException:
+                hold.release()  # not bound to the guard yet: a signal outside SIGINT/SIGTERM/SIGHUP whose Python handler raises as Popen returns leaves the child running, as before
+                raise
+            try:
+                hold.release()  # the first statement inside the guard: a signal held since before the fork unwinds through the group kill
                 try:
                     rc, peak = wait_child(proc, timeout_s)
                 except subprocess.TimeoutExpired:
@@ -656,9 +808,12 @@ def run_capped(cmd, cwd, env, cap, timeout_s, log_path, marker=False, pass_fds=(
                     pass
             except BaseException:
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    pass
+                    hold.release()  # idempotent: puts back a slot that a signal at release()'s entry kept from being restored
+                finally:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
                 raise
     except OSError as exc:
         raise Cannot("the command could not start: %s" % exc)

@@ -54,7 +54,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = "check-kernel"
-CASES_DEFINED = 110          # the skip guard's constant: compared with the ast count of the case_* functions below
+CASES_DEFINED = 117         # the skip guard's constant: compared with the ast count of the case_* functions below
 PY = sys.executable
 # A case that asks "did the call return BEFORE the thing it must not wait for ended?" (a killed group's sleeper, a held lock) compares the wall it took with the length
 # of that thing, never with a few seconds of its own: the machine is the owner's daily one and is never quiet (the maintainer's rule for time limits: they come from measured walls, never from a quiet machine; one such case took 5.5 s against
@@ -4144,7 +4144,8 @@ H_CHECKS = (
 H_PLANTS = (
     ("no group kill after a normal exit (H-F1)", [("                try:\n                    os.killpg(proc.pid, signal.SIGKILL)  # no descendant outlives the run, normal exit included\n                except OSError:\n                    pass\n", "")],
      "the whole process group is killed after a normal exit: a background child does not survive (H-F1)"),
-    ("no group kill when the caller raises (H-F1)", [("            except BaseException:\n                try:\n                    os.killpg(proc.pid, signal.SIGKILL)\n                except OSError:\n                    pass\n                raise\n    except OSError as exc:",
+    ("no group kill when the caller raises (H-F1)", [("            except BaseException:\n                try:\n                    hold.release()  # idempotent: puts back a slot that a signal at release()'s entry kept from being restored\n"
+                                                      "                finally:\n                    try:\n                        os.killpg(proc.pid, signal.SIGKILL)\n                    except OSError:\n                        pass\n                raise\n    except OSError as exc:",
                                                      "            except BaseException:\n                raise\n    except OSError as exc:")],
      "the whole process group is killed when the CALLER raises (H-F1)"),
     ("the child inherits stdin (H-F1)", [("stdin=subprocess.DEVNULL, stdout=logfh", "stdin=subprocess.PIPE, stdout=logfh")], "the child's stdin is /dev/null (H-F1)"),
@@ -5383,6 +5384,585 @@ def _signals_held_and_append_wait(L):
 @case(quick=True)
 def case_signals_held_back_and_a_bounded_append():
     run_checks(((HELD_CHECK, _signals_held_and_append_wait),), HELD_PLANTS)
+
+
+# ---------------------------------------------------------------------------
+# #2: a signal that lands between the fork and the kill guard of run_capped, run and run_command is held until the guard
+# ---------------------------------------------------------------------------
+
+# The child: sdrlib loaded in a fresh interpreter (the harness's own handlers are never touched), `subprocess.Popen` (the module object
+# sdrlib uses) replaced by a wrapper that starts the real one, waits up to 5 s for the command's grandchild to write its pid, then sends
+# this process a REAL signal and returns: the signal lands after the child exists and before the guard. Its last line is one JSON object.
+K2_CHILD = r'''import subprocess, threading
+mode, d, send = sys.argv[1], sys.argv[2], [getattr(signal, n) for n in sys.argv[3].split(",") if n]
+pidfile = os.path.join(d, "pid")
+REAL_POPEN, REAL_SIGNAL = subprocess.Popen, signal.signal
+seen = []
+
+
+def popen(*a, **k):
+    p = REAL_POPEN(*a, **k)
+    seen.append(signal.getsignal(signal.SIGINT) is signal.default_int_handler)
+    if mode in ("thread", "mask"):
+        return p
+    deadline = time.monotonic() + 5
+    while not (os.path.exists(pidfile) and open(pidfile).read().strip()):
+        if time.monotonic() > deadline:
+            raise RuntimeError("no pid file after 5 s")
+        time.sleep(0.02)
+    for s in send:
+        os.kill(os.getpid(), s)
+    return p
+
+
+subprocess.Popen = popen
+counts = {}
+
+
+def counter(raises):
+    def h(signum, _frame):
+        counts[signum] = counts.get(signum, 0) + 1
+        if raises:
+            raise KeyboardInterrupt()
+    return h
+
+
+HELD = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+handlers = lambda: [signal.getsignal(s) for s in HELD]
+mask = lambda: sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, []))
+CMD = "sleep 25 & echo $! > %s; wait" % pidfile
+PROBE = ("%s -c \"import signal; print(sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, [])), "
+         "signal.getsignal(signal.SIGINT) == signal.SIG_IGN)\"" % sys.executable)
+out = {"outcome": "returned"}
+pre = handlers()
+if mode == "term":
+    L.exit_on_signals()
+elif mode == "two":
+    signal.signal(signal.SIGHUP, counter(False))
+    signal.signal(signal.SIGINT, counter(True))
+elif mode == "mask":
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
+    L.exit_on_signals(("SIGTERM", "SIGHUP"))
+elif mode in ("restore-term", "restore-int", "init-gap", "init-gap-direct", "finally-abort"):
+    L.exit_on_signals(("SIGTERM", "SIGHUP"))
+elif mode == "alarm-gap":
+    def alarm(_signum, _frame):
+        raise TimeoutError("the alarm handler's own error")
+    signal.signal(signal.SIGALRM, alarm)
+before, mask0 = handlers(), mask()
+if mode in ("restore-term", "restore-int", "init-gap", "init-gap-direct", "finally-abort", "alarm-gap"):
+    calls, fired = {}, []
+
+    def patched(sig, h):
+        calls[sig] = calls.get(sig, 0) + 1
+        if mode == "finally-abort" and sig == signal.SIGTERM and fired and getattr(h, "__name__", "") != "_record":
+            fired.append(2)
+            os.kill(os.getpid(), signal.SIGINT)  # a SIGINT each time SIGTERM is put back (both release() calls, loop and finally): it never is
+        r = REAL_SIGNAL(sig, h)
+        if mode in ("init-gap", "init-gap-direct", "alarm-gap") and sig == signal.SIGINT and calls[sig] == 1 and not fired:
+            fired.append(1)
+            # as the swap of SIGINT returns, a signal whose handler raises: SIGTERM (not swapped yet), or SIGALRM raising TimeoutError (an OSError)
+            os.kill(os.getpid(), signal.SIGALRM if mode == "alarm-gap" else signal.SIGTERM)
+        elif mode not in ("init-gap", "init-gap-direct", "alarm-gap") and sig == signal.SIGINT and calls[sig] == 2 and not fired:  # the second set of SIGINT: release() putting it back
+            fired.append(1)
+            os.kill(os.getpid(), signal.SIGTERM if mode == "restore-term" else signal.SIGINT)
+        return r
+    signal.signal = patched
+try:
+    if mode in ("capped", "term", "two", "restore-term", "restore-int", "init-gap", "finally-abort", "alarm-gap"):
+        L.run_capped(CMD, d, None, None, 5, os.path.join(d, "log"))
+    elif mode == "init-gap-direct":
+        L._SpawnHold()  # a hold constructed with start=True: start()'s own except must release
+    elif mode == "marker":
+        L.run_capped(CMD, d, None, None, 5, os.path.join(d, "log"), marker=True)
+    elif mode == "command":
+        L.run_command(CMD, cwd=d, timeout=5)
+    elif mode == "run":
+        L.run(os.path.join(d, "starter.py"), [pidfile], cwd=d, timeout=5)
+    elif mode == "mask":
+        L.run_capped(PROBE, d, None, None, 30, os.path.join(d, "log"))
+        with open(os.path.join(d, "log")) as fh:
+            out["capped"] = fh.read().strip()
+        out["command"] = L.run_command(PROBE, cwd=d, timeout=30).out.strip()
+        out["run"] = L.run(os.path.join(d, "show.py"), cwd=d, timeout=30).out.strip()
+    elif mode == "thread":
+        res = {}
+
+        def work():
+            try:
+                r1 = L.run_capped("true", d, None, None, 30, os.path.join(d, "tlog"))
+                r2 = L.run(os.path.join(d, "ok.py"), cwd=d, timeout=30)
+                res["ok"] = r1["rc"] == 0 and r2.rc == 0
+            except BaseException as exc:
+                res["ok"] = "raised %r" % (exc,)
+        th = threading.Thread(target=work)
+        th.start()
+        th.join(60)
+        out["thread"] = res.get("ok") is True and seen == [True, True]
+except KeyboardInterrupt:
+    out["outcome"] = "KeyboardInterrupt"
+except L.Terminated as t:
+    out["outcome"], out["signum"] = "Terminated", t.signum
+except TimeoutError:
+    out["outcome"] = "TimeoutError"
+except L.Cannot as exc:  # run_capped reports an OSError raised while the command starts as Cannot `the command could not start: ...`
+    out["outcome"] = "Cannot: %s" % exc.message
+except RuntimeError as exc:
+    out["outcome"] = "crash: %s" % exc
+signal.signal = REAL_SIGNAL
+if mode in ("init-gap", "init-gap-direct", "finally-abort", "alarm-gap"):  # a later signal must reach the caller's handler: no slot is left deaf
+    try:
+        os.kill(os.getpid(), signal.SIGTERM if mode == "finally-abort" else signal.SIGINT)
+        time.sleep(0.3)
+        out["later"] = "nothing"
+    except KeyboardInterrupt:
+        out["later"] = "KeyboardInterrupt"
+    except L.Terminated as t:
+        out["later"] = "Terminated %d" % t.signum
+time.sleep(0.3)  # a second delivery of a held signal would land here
+after = handlers()
+out["callers"] = all(a == b or a == c for a, b, c in zip(after, before, pre))
+out["pre_restored"] = after == pre
+out["same"] = after == before and mask() == mask0
+out["counts"] = {str(int(k)): v for k, v in counts.items()}
+print(json.dumps(out), flush=True)
+'''
+K2_STARTER = ("import os, subprocess, sys\n"
+              "p = subprocess.Popen(['sleep', '25'])\n"
+              "with open(sys.argv[1] + '.tmp', 'w') as fh:\n"
+              "    fh.write(str(p.pid))\n"
+              "os.rename(sys.argv[1] + '.tmp', sys.argv[1])\n"
+              "p.wait()\n")
+K2_SHOW = "import signal\nprint(sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, [])), signal.getsignal(signal.SIGINT) == signal.SIG_IGN)\n"
+
+
+def _k2(L, mode, send=""):
+    """Run the #2 child in `mode` against the library `L` and return its JSON object, plus `rc` and `survived` (the command's grandchild
+    still alive 0.3 s after the child ended: killed here by its pid). A pid file missing after 5 s raises RuntimeError: the signal could
+    not be injected, so `judge` records a crash (None), never a kill."""
+    d = Tmp.new("k2-" + mode)
+    for name, text in (("starter.py", K2_STARTER), ("show.py", K2_SHOW), ("ok.py", "pass\n")):
+        with open(os.path.join(d, name), "w") as fh:
+            fh.write(text)
+    path = write_script(d, "k2.py", K2_CHILD, libdir=os.path.dirname(L.__file__))
+    pidfile = os.path.join(d, "pid")
+    try:
+        p = subprocess.run([PY, path, mode, d, send], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=120)
+    finally:
+        survived = False
+        if os.path.exists(pidfile):
+            pid = int(open(pidfile).read().strip())
+            time.sleep(0.3)
+            survived = alive(pid)
+            if survived:
+                os.kill(pid, signal.SIGKILL)
+    lines = p.stdout.decode("utf-8", "replace").splitlines()
+    try:
+        out = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        out = {"outcome": "no JSON line: %s" % p.stderr.decode("utf-8", "replace")[-300:]}
+    if str(out.get("outcome")).startswith("crash: no pid file"):
+        raise RuntimeError("%s: the pid file was missing after 5 s, the signal could not be injected" % mode)
+    out["rc"], out["survived"] = p.returncode, survived
+    return out
+
+
+def _k2_interrupted(L, mode):
+    o = _k2(L, mode, "SIGINT")
+    return o["rc"] == 0 and o["outcome"] == "KeyboardInterrupt" and not o["survived"]
+
+
+def _k2_term(L):
+    o = _k2(L, "term", "SIGTERM")
+    return o["rc"] == 0 and o["outcome"] == "Terminated" and o.get("signum") == signal.SIGTERM and not o["survived"]
+
+
+def _k2_untouched(L):
+    o = _k2(L, "mask")
+    return (o["rc"] == 0 and o["outcome"] == "returned" and o["same"] and o.get("capped", "").endswith(" True") and o.get("command", "").endswith(" True")
+            and o.get("run") == "%s True" % [int(signal.SIGUSR1)])
+
+
+def _k2_thread(L):
+    o = _k2(L, "thread")
+    return o["rc"] == 0 and o["outcome"] == "returned" and o.get("thread") is True
+
+
+def _k2_two(L):
+    o = _k2(L, "two", "SIGHUP,SIGHUP,SIGINT,SIGINT")
+    return (o["rc"] == 0 and o["outcome"] == "KeyboardInterrupt" and o["counts"] == {str(int(signal.SIGHUP)): 1, str(int(signal.SIGINT)): 1}
+            and not o["survived"])
+
+
+def _k2_restore(L):
+    """Two runs. A SIGTERM sent while release() puts SIGINT's handler back lands on SIGTERM's recorder, which forwards it to the caller's
+    one-shot handler (Terminated reaches the caller), and the finally does not reinstall that spent handler (the slots end as it left them). A SIGINT sent at the same point lands on the restored handler, which raises mid-restore: the `finally` still puts every
+    other handler back (KeyboardInterrupt reaches the caller). Both times no slot keeps a recorder and the command's group is gone."""
+    a, b = _k2(L, "restore-term"), _k2(L, "restore-int")
+    return (a["rc"] == 0 and a["outcome"] == "Terminated" and a.get("signum") == signal.SIGTERM and a["pre_restored"] and not a["survived"]
+            and b["rc"] == 0 and b["outcome"] == "KeyboardInterrupt" and b["callers"] and b["same"] and not b["survived"])
+
+
+K2_1 = "run_capped: a SIGINT that lands after the child exists and before the guard is raised inside the guard: the KeyboardInterrupt reaches the caller and no process of the command's group survives (#2)"
+K2_3 = "run_command: a SIGINT at the same instant is raised inside the guard and the command's group is killed (#2)"
+K2_6 = "with no signal the call leaves every handler and the signal mask as they were, and the command starts with the caller's blocked and ignored sets (#2)"
+K2_8 = "two signals in the window are delivered once, and the exception still reaches the caller (#2)"
+K2_9 = "a signal that lands while the handlers are put back leaves no recorder installed and reaches the caller (#2)"
+K2_CHECKS = (
+    (K2_1, lambda L: _k2_interrupted(L, "capped")),
+    ("run_capped(marker=True): the same under the start marker (#2)", lambda L: _k2_interrupted(L, "marker")),
+    (K2_3, lambda L: _k2_interrupted(L, "command")),
+    ("run: a script started directly is killed by group when a SIGINT lands at the same instant (#2)", lambda L: _k2_interrupted(L, "run")),
+    ("a SIGTERM at the same instant under exit_on_signals ends as Terminated(15), once, after the group is killed (#2)", _k2_term),
+    (K2_6, _k2_untouched),
+    ("run_capped and run called from a thread that is not the main one finish normally and hold nothing (#2)", _k2_thread),
+    (K2_8, _k2_two),
+    (K2_9, _k2_restore),
+)
+K2_PLANTS = (
+    ("run_capped holds nothing (#2)", [("            hold = _SpawnHold(start=False)", "            hold = _SpawnHold((), start=False)")], K2_1),
+    ("_spawn holds nothing (#2)", [("    held = _SpawnHold(start=False)", "    held = _SpawnHold((), start=False)")], K2_3),
+    ("the hold is released before the guard, not inside it (#2)",
+     [("            try:\n                hold.release()  # the first statement inside the guard", "            hold.release()\n            try:\n                pass  # the first statement inside the guard")], K2_1),
+    ("a held signal is dropped, never raised again (#2)", [("            signal.raise_signal(sig)\n", "            pass\n")], K2_8),
+    ("a held signal is raised once per arrival, not de-duplicated (#2)", [("        got, self.got = list(dict.fromkeys(self.got)), []\n", "        got, self.got = list(self.got), []\n")], K2_8),
+    ("an ignored signal is held, so the child gets it at its default (#2)", [("                if not callable(handler):\n", "                if handler is None:\n")], K2_6),
+    ("the finally puts back every slot, a spent one-shot handler included (#2)",
+     [("                    if signal.getsignal(sig) == self._record:\n                        signal.signal(sig, h)\n",
+       "                    if True:\n                        signal.signal(sig, h)\n")], K2_9),
+    ("the restore is not in a finally: a handler that raises mid-restore leaves a recorder installed (#2)",
+     [("        try:\n            for sig, h in self.old.items():          # a real handler restored here may run (and raise) for a signal landing mid-loop\n"
+       "                signal.signal(sig, h)\n        finally:\n",
+       "        for sig, h in self.old.items():\n            signal.signal(sig, h)\n        if True:\n")], K2_9),
+)
+
+
+@case()
+def case_signals_a_signal_between_the_fork_and_the_guard_is_held_until_the_guard():
+    """#2: a SIGINT, SIGTERM or SIGHUP that lands after `Popen` has forked and before the call's kill-on-exception guard used to unwind with no
+    group kill, leaving the command running. The issue's literal test (a patched `Popen` that raises KeyboardInterrupt) is replaced by a REAL
+    signal on purpose: a Python `raise` inside `Popen` cannot be held by any fix (the exception is already raised), while a real signal is what
+    the hold exists for. Each check runs the library in a fresh child interpreter (`K2_CHILD`); a pid file missing after 5 s raises RuntimeError
+    in the check, which `judge` records as a crash (None), never a kill. Full tier: it waits for child pid files."""
+    run_checks(K2_CHECKS, K2_PLANTS)
+
+
+THREADS_HELD_CHECK = ("signals_held refuses with Cannot (exit 2, state doubtful) naming the other live thread while it is alive and holds nothing then; "
+                      "once the thread has ended it holds a SIGTERM for the block as before (#2)")
+THREADS_HELD_PLANTS = (
+    ("signals_held ignores other threads (#2)", [("    return threading.current_thread() is threading.main_thread() and threading.active_count() <= 1 and _one_os_thread()\n", "    return True\n")],
+     THREADS_HELD_CHECK),
+)
+THREADS_HELD_CHILD = r'''import threading
+ev = threading.Event()
+th = threading.Thread(target=ev.wait, args=(30,), name="k2-waiter-thread")
+th.start()
+mask = lambda: sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, []))
+out = {"refused": None}
+mask0 = mask()
+try:
+    with L.signals_held():
+        out["inside"] = mask()
+except L.Cannot as exc:
+    out["refused"] = {"code": exc.code, "state": exc.state, "message": exc.message}
+out["unchanged"] = mask() == mask0
+ev.set()
+th.join()
+deadline = time.monotonic() + 5
+while len(os.listdir("/proc/self/task")) > 1 and time.monotonic() < deadline:  # join() returns before the OS thread has exited
+    time.sleep(0.01)
+out["tasks"] = len(os.listdir("/proc/self/task"))
+L.exit_on_signals()
+try:
+    with L.signals_held():
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(0.3)
+        out["held"] = True
+    out["delivered"] = False
+except L.Terminated as t:
+    out["delivered"] = t.signum
+print(json.dumps(out), flush=True)
+'''
+
+
+def _signals_held_with_a_thread(L):
+    d = Tmp.new("heldthreads")
+    path = write_script(d, "threads.py", THREADS_HELD_CHILD, libdir=os.path.dirname(L.__file__))
+    p = subprocess.run([PY, path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
+    o = json.loads(p.stdout.decode("utf-8", "replace").splitlines()[-1])
+    DETAIL[THREADS_HELD_CHECK] = o
+    ref = o.get("refused") or {}
+    return (p.returncode == 0 and ref.get("code") == 2 and ref.get("state") == "doubtful" and "k2-waiter-thread" in ref.get("message", "")
+            and "inside" not in o and o["unchanged"] and o.get("held") is True and o.get("delivered") == signal.SIGTERM)
+
+
+@case()
+def case_signals_held_refuses_while_another_thread_is_alive():
+    """#2 (the owner's decision): a per-thread mask does not hold a process-directed signal while another thread is alive (measured), so
+    `signals_held` refuses loudly then (exit 2, `doubtful`, the thread named) instead of holding nothing; with the thread gone it holds as before."""
+    run_checks(((THREADS_HELD_CHECK, _signals_held_with_a_thread),), THREADS_HELD_PLANTS)
+
+
+ALARM_GAP_CHECK = ("an OSError that another signal's handler raises as the swap of SIGINT returns (an alarm handler raising TimeoutError) reaches the "
+                   "caller instead of being swallowed (run_capped reports it as Cannot `the command could not start`), and a later SIGINT is a KeyboardInterrupt again: no recorder is left installed and unknown (#2)")
+INIT_GAP_CHECK = ("a signal whose handler raises as the recorders go in (the swap of SIGINT returning) leaves no recorder installed: the exception reaches "
+                  "the caller and a later SIGINT is a KeyboardInterrupt again (#2)")
+INIT_GAP_PLANTS = (
+    ("the replaced handler is stored only after the swap (#2)",
+     [("                self.old[sig] = self.saved[sig] = handler  # stored BEFORE the swap: a handler raising as the swap returns still has it put back\n"
+       "                try:\n                    signal.signal(sig, self._record)\n",
+       "                try:\n                    signal.signal(sig, self._record)\n                    self.old[sig] = self.saved[sig] = handler\n")], INIT_GAP_CHECK),
+    ("a signal while the recorders go in does not release them (#2)",
+     [("        except BaseException:  # a signal handled while the recorders go in: none of them stays installed\n            self.release()\n            raise\n",
+       "        except BaseException:  # a signal handled while the recorders go in: none of them stays installed\n            raise\n")], INIT_GAP_CHECK),
+    ("an OSError raised by another signal's handler after the swap is swallowed and the recorder forgotten (#2)",
+     [("                    if signal.getsignal(sig) == self._record:\n                        raise                                  # a handler's own error",
+       "                    if False:\n                        raise                                  # a handler's own error")], ALARM_GAP_CHECK),
+)
+
+
+def _k2_init_gap(L):
+    """Through run_capped, and on a hold constructed directly (start=True: its own except releases)."""
+    ok = True
+    for mode in ("init-gap", "init-gap-direct"):
+        o = _k2(L, mode)
+        ok = ok and o["rc"] == 0 and o["outcome"] == "Terminated" and o.get("signum") == signal.SIGTERM and o.get("later") == "KeyboardInterrupt"
+    return ok
+
+
+def _k2_alarm_gap(L):
+    o = _k2(L, "alarm-gap")
+    passed_on = o["outcome"] == "TimeoutError" or o["outcome"] == "Cannot: the command could not start: the alarm handler's own error"
+    return o["rc"] == 0 and passed_on and o.get("later") == "KeyboardInterrupt" and not o["survived"]
+
+
+@case()
+def case_signals_a_signal_while_the_recorders_go_in_leaves_none_installed():
+    """#2: the replaced handler is stored before the recorder goes in, a raise while the recorders go in releases them, and an OSError that
+    another signal's handler raises after a swap is passed on, so a handler that raises as `signal.signal` returns cannot leave a recorder that
+    release() does not know (a deaf SIGINT). Deterministic: the child wraps `signal.signal` and sends a real SIGTERM, or a SIGALRM whose handler
+    raises TimeoutError, as the swap of SIGINT returns."""
+    run_checks(((INIT_GAP_CHECK, _k2_init_gap), (ALARM_GAP_CHECK, _k2_alarm_gap)), INIT_GAP_PLANTS)
+
+
+FINALLY_ABORT_CHECK = ("a second signal that stops the finally of release() leaves no slot deaf: the recorders still installed forward a later SIGTERM to "
+                       "the caller's handler (Terminated(15)), and the command's group is gone (#2)")
+FINALLY_ABORT_PLANTS = (
+    ("the recorder does not forward once release began (#2)", [("        if self.releasing and callable(self.saved.get(signum)):\n", "        if False:\n")], FINALLY_ABORT_CHECK),
+)
+
+
+def _k2_finally_abort(L):
+    o = _k2(L, "finally-abort")
+    return o["rc"] == 0 and o["outcome"] == "KeyboardInterrupt" and o.get("later") == "Terminated %d" % signal.SIGTERM and not o["survived"]
+
+
+@case()
+def case_signals_a_restore_interrupted_twice_leaves_no_slot_deaf():
+    """#2: a SIGINT while release() puts SIGINT back raises mid-restore, and a second SIGINT as its finally puts SIGTERM back stops
+    the finally too, so SIGTERM and SIGHUP keep the recorder; once release() has begun the recorder forwards to the handler it replaced, so a later
+    SIGTERM still ends the caller. Deterministic: the child wraps `signal.signal` and sends each SIGINT as the named handler is put back."""
+    run_checks(((FINALLY_ABORT_CHECK, _k2_finally_abort),), FINALLY_ABORT_PLANTS)
+
+
+OS_THREAD_CHECK = ("signals_held refuses with Cannot (exit 2, state doubtful) while a thread started through _thread (unknown to threading) is alive, "
+                   "and the message names `a thread not started through threading` (#2)")
+OS_THREAD_PLANTS = (
+    ("signals_holdable does not look at the operating system's threads (#2)",
+     [("threading.active_count() <= 1 and _one_os_thread()\n", "threading.active_count() <= 1\n")], OS_THREAD_CHECK),
+)
+OS_THREAD_CHILD = r'''import _thread
+gate = _thread.allocate_lock()
+gate.acquire()
+_thread.start_new_thread(gate.acquire, ())
+deadline = time.monotonic() + 5
+while len(os.listdir("/proc/self/task")) < 2 and time.monotonic() < deadline:
+    time.sleep(0.01)
+out = {"tasks": len(os.listdir("/proc/self/task")), "holdable": L.signals_holdable(), "refused": None}
+try:
+    with L.signals_held():
+        out["inside"] = True
+except L.Cannot as exc:
+    out["refused"] = {"code": exc.code, "state": exc.state, "message": exc.message}
+gate.release()
+print(json.dumps(out), flush=True)
+'''
+
+
+def _signals_held_with_an_os_thread(L):
+    d = Tmp.new("heldosthread")
+    path = write_script(d, "osthread.py", OS_THREAD_CHILD, libdir=os.path.dirname(L.__file__))
+    p = subprocess.run([PY, path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
+    o = json.loads(p.stdout.decode("utf-8", "replace").splitlines()[-1])
+    DETAIL[OS_THREAD_CHECK] = o
+    if o["tasks"] < 2:
+        raise RuntimeError("the _thread thread was not listed in /proc/self/task: the case could not set itself up")
+    ref = o.get("refused") or {}
+    return (p.returncode == 0 and o["holdable"] is False and ref.get("code") == 2 and ref.get("state") == "doubtful"
+            and "a thread not started through threading" in ref.get("message", "") and "inside" not in o)
+
+
+@case()
+def case_signals_held_refuses_a_thread_not_started_through_threading():
+    """#2: `threading` does not know a thread started through `_thread` (or natively by an extension, an agent or a profiler); the
+    operating system's list of the process's threads does, so signals_held refuses while one is alive instead of holding nothing."""
+    run_checks(((OS_THREAD_CHECK, _signals_held_with_an_os_thread),), OS_THREAD_PLANTS)
+
+
+# The edges of the hold: a handler of a signal the hold does not hold (an alarm whose handler raises TimeoutError) that raises as `start()`
+# returns, or at the entry of `release()`, must not leave a recorder installed. The child wraps the method and sends a real SIGALRM there,
+# for run_capped and for run_command, then sends a later SIGINT and SIGTERM: each must reach the caller's handler.
+EDGES_CHILD = r"""mode, d = sys.argv[1], sys.argv[2]
+
+
+def alarm(_signum, _frame):
+    raise TimeoutError("the alarm handler's own error")
+
+
+orig_start, orig_release = L._SpawnHold.start, L._SpawnHold.release
+res = {}
+for name, call in (("run_capped", lambda: L.run_capped("true", d, None, None, 10, os.path.join(d, "log"))),
+                   ("run_command", lambda: L.run_command("true", cwd=d, timeout=10))):
+    L.exit_on_signals(("SIGTERM", "SIGHUP"))
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGALRM, alarm)
+    sent = []
+
+    def start(self):
+        orig_start(self)
+        if self.old and not sent:
+            sent.append(1)
+            os.kill(os.getpid(), signal.SIGALRM)  # as start() returns, the recorders in
+
+    def release(self):
+        if self.old and not sent:
+            sent.append(1)
+            os.kill(os.getpid(), signal.SIGALRM)  # at the entry of release(), before its first statement
+        return orig_release(self)
+    if mode == "start-return":
+        L._SpawnHold.start = start
+    else:
+        L._SpawnHold.release = release
+    r = {}
+    try:
+        call()
+        r["outcome"] = "returned"
+    except TimeoutError as exc:
+        r["outcome"] = "TimeoutError"
+    except L.Cannot as exc:
+        r["outcome"] = "Cannot: %s" % exc.message
+    finally:
+        L._SpawnHold.start, L._SpawnHold.release = orig_start, orig_release
+    r["sent"] = bool(sent)
+    for later, sig in (("later_int", signal.SIGINT), ("later_term", signal.SIGTERM)):
+        try:
+            os.kill(os.getpid(), sig)
+            time.sleep(0.2)
+            r[later] = "nothing"
+        except KeyboardInterrupt:
+            r[later] = "KeyboardInterrupt"
+        except L.Terminated as t:
+            r[later] = "Terminated %d" % t.signum
+    res[name] = r
+print(json.dumps(res), flush=True)
+"""
+
+
+def _edges(L, mode):
+    d = Tmp.new("edges-" + mode)
+    path = write_script(d, "edges.py", EDGES_CHILD, libdir=os.path.dirname(L.__file__))
+    p = subprocess.run([PY, path, mode, d], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=120)
+    try:
+        o = json.loads(p.stdout.decode("utf-8", "replace").splitlines()[-1])
+    except (IndexError, ValueError):
+        o = {"error": p.stderr.decode("utf-8", "replace")[-300:]}
+    DETAIL[EDGE_START if mode == "start-return" else EDGE_RELEASE] = o
+    passed_on = ("TimeoutError", "Cannot: the command could not start: the alarm handler's own error")
+    return p.returncode == 0 and all(o.get(k, {}).get("sent") and o[k]["outcome"] in passed_on and o[k]["later_int"] == "KeyboardInterrupt"
+                                     and o[k]["later_term"] == "Terminated %d" % signal.SIGTERM for k in ("run_capped", "run_command"))
+
+
+EDGE_START = ("run_capped and run_command: a handler of a signal outside the hold raising as start() returns (the recorders in) reaches the caller "
+              "and leaves no recorder installed: a later SIGINT and SIGTERM reach the caller's handlers (#2)")
+EDGE_RELEASE = ("run_capped and run_command: a handler of a signal outside the hold raising at the entry of release() reaches the caller and leaves no "
+                "recorder installed: the guard releases again, and a later SIGINT and SIGTERM reach the caller's handlers (#2)")
+EDGE_PLANTS = (
+    ("run_capped swaps the recorders in before the try whose except releases (#2)",
+     [("            hold = _SpawnHold(start=False)  # bound before any swap: the swap runs inside the try whose except releases\n            try:\n                hold.start()\n",
+       "            hold = _SpawnHold()\n            try:\n")], EDGE_START),
+    ("_spawn swaps the recorders in before the try whose except releases (#2)",
+     [("    held = _SpawnHold(start=False)  # bound before any swap: the swap runs inside the try whose except releases\n    try:\n        held.start()\n",
+       "    held = _SpawnHold()\n    try:\n")], EDGE_START),
+    ("run_capped's guard does not release again before the group kill (#2)",
+     [("                try:\n                    hold.release()  # idempotent: puts back a slot that a signal at release()'s entry kept from being restored\n"
+       "                finally:\n                    try:\n                        os.killpg(proc.pid, signal.SIGKILL)\n                    except OSError:\n                        pass\n",
+       "                try:\n                    os.killpg(proc.pid, signal.SIGKILL)\n                except OSError:\n                    pass\n")], EDGE_RELEASE),
+    ("_spawn's guard does not release again before the group kill (#2)",
+     [("        try:\n            held.release()  # idempotent: puts back a slot that a signal at release()'s entry kept from being restored\n"
+       "        finally:\n            try:\n                os.killpg(proc.pid, signal.SIGKILL)\n            except OSError:\n                pass\n",
+       "        try:\n            os.killpg(proc.pid, signal.SIGKILL)\n        except OSError:\n            pass\n")], EDGE_RELEASE),
+)
+
+
+@case()
+def case_signals_a_raising_handler_at_the_edges_of_the_hold_leaves_no_recorder():
+    """#2: the hold is bound before any swap and `start()` is the first statement of the try whose except releases, and the guard calls the
+    idempotent release() again before it kills the group, so a handler of a signal the hold does not hold, raising as the recorders go in or at the
+    entry of release(), cannot leave the process deaf to SIGINT, SIGTERM and SIGHUP. Deterministic: the child wraps the method and sends a real
+    SIGALRM at that point."""
+    run_checks(((EDGE_START, lambda L: _edges(L, "start-return")), (EDGE_RELEASE, lambda L: _edges(L, "release-entry"))), EDGE_PLANTS)
+
+
+PREFLIGHT_CHILD = r'''import threading
+spec = importlib.util.spec_from_file_location("gate_run_preflight", os.path.join(L_DIR, "gate-run.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+ev = threading.Event()
+th = threading.Thread(target=ev.wait, args=(30,), name="preflight-waiter-thread")
+th.start()
+out = {"raised": None}
+try:
+    mod.main(["--root", ROOT])
+    out["raised"] = "returned"
+except L.SdrExit as exc:
+    out["raised"] = {"code": exc.code, "state": exc.state, "message": exc.message}
+finally:
+    ev.set()
+    th.join()
+print(json.dumps(out), flush=True)
+'''
+
+
+def _gate_run_preflight(scripts, tag):
+    """gate-run's main() called in process (as its selftest calls it) from `scripts` while a waiting thread is alive: what it raised."""
+    d = Tmp.new("preflight-" + tag)
+    root = os.path.join(d, "root")
+    os.makedirs(root)
+    path = write_script(d, "pre.py", "L_DIR = %r\nROOT = %r\n" % (scripts, root) + PREFLIGHT_CHILD, libdir=scripts)
+    p = subprocess.run([PY, path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
+    try:
+        return json.loads(p.stdout.decode("utf-8", "replace").splitlines()[-1])["raised"], os.listdir(root)
+    except (IndexError, ValueError, KeyError):
+        return "no JSON line: %s" % p.stderr.decode("utf-8", "replace")[-300:], os.listdir(root)
+
+
+def _preflight_refused(raised, left):
+    return (isinstance(raised, dict) and raised.get("code") == 2 and raised.get("state") == "doubtful" and left == []
+            and raised.get("message", "").startswith("gate-run: another thread of this process is alive (") and "preflight-waiter-thread" in raised.get("message", ""))
+
+
+@case()
+def case_gate_run_refuses_before_the_gate_while_another_thread_is_alive():
+    """#2: gate-run's main(), called in process while another thread of the process is alive, refuses before the gate with exit 2, state `doubtful`,
+    naming the thread, and writes nothing (its record phase could not hold a signal). The planted copy without the check goes on to run (here it
+    stops later, for another reason)."""
+    raised, left = _gate_run_preflight(HERE, "real")
+    verdict("gate-run's main() refuses before the gate with exit 2 `doubtful`, naming the live thread, while another thread is alive (#2)",
+            _preflight_refused(raised, left), "%s left=%s" % (raised, left))
+    planted = mutated_scripts([("gate-run.py", "        if not args.status and not args.receipt and not sdrlib.signals_holdable():", "        if False:")], "preflight")
+    raised2, left2 = _gate_run_preflight(planted, "mut")
+    mutant("gate-run without its preflight goes on with another thread alive (#2)", not _preflight_refused(raised2, left2), "%s" % (raised2,))
 
 
 @case()
