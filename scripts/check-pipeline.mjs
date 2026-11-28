@@ -2521,7 +2521,13 @@ Object.assign(scenarios, {
     const recheck = '0b. COMPLETION RECHECK, before anything else changes the branch: in /p, with feat/a checked out'
     const vf = await run(src, { gateOrder: 'verify-first', features: [feat('a', 'C')] }, pass())
     const vm = vf.calls.find(c => c.role === 'merge')
-    return !r.error && m.includes('that is `before`.\n' + recheck) && m.indexOf(recheck) < m.indexOf('\n1. In /p: ') &&
+    // any exit other than 0 and 2 refuses (3 as well as 1), and warnings beside a refusal never let it through
+    for (const [over, said] of [[{ completionExit: 3 }, '3'], [{ completionExit: 1, warnings: ['faults-waived'] }, '1']]) {
+      const x = await run(src, { features: [feat('a', 'C'), feat('b', 'B', ['a'])] }, pass({ merge: n => (n === 'a' ? { ok: false, before: 'b0', commit: '', notes: REFUSED_NOTES, ...over } : undefined) }))
+      if (x.error || line(x.out, 'a') !== 'a: blocked — the completion gate, run again by the merger before main came in, exited ' + said + ' while the verifier reported 0: ' + REFUSED_NOTES ||
+          roleCount(x, 'merge') !== 1 || roleCount(x, 'build') !== 1 || !/^b: skipped/.test(line(x.out, 'b'))) return false
+    }
+    return !r.error && m.includes('that is `before`.\n' + recheck) && m.includes('When it is 1, change nothing further and bring nothing in: reply ok=false') && m.indexOf(recheck) < m.indexOf('\n1. In /p: ') &&
       m.includes('run the completion gate the verifier ran: python3 .claude/skills/spec-driven-roadmap/scripts/speckit-gate.py check a --root /p --main main — and report its exit code as completionExit') &&
       /reply ok=false with completionExit and the refused: lines it printed/.test(m) && m.includes("notes and guardExit (step 1b's exit code), and completionExit (the exit code of step 0b)") &&
       ['completionExit', 'warnings'].every(k => mc.schema.required.includes(k)) && mc.schema.properties.completionExit.type === 'number' && !!mc.schema.properties.infrastructure &&
@@ -2540,8 +2546,8 @@ Object.assign(scenarios, {
     const blockedOnce = (x, said) => !x.error && roleCount(x, 'build') === 1 && roleCount(x, 'verify') === 1 && roleCount(x, 'prove') === 1 && !x.calls.some(c => c.role === 'merge') &&
       line(x.out, 'a') === 'a: blocked — the completion gate, run again by the prover, exited ' + said + ', so the feature was not merged' && /^b: skipped/.test(line(x.out, 'b')) && completionIssues(x) === 1
     // the unrecoverable direction: a ready reply whose recheck is not exactly 0 never merges (one prove call, blocked)
-    for (const [exit, said] of [[1, '1'], [null, 'null'], ['0', '"0"']]) {
-      const x = await run(src, VF, pass({ prove: n => (n === 'a' ? { ready: true, notes: '', blockers: [], completionExit: exit } : undefined) }))
+    for (const [exit, said, warnings] of [[1, '1', []], [null, 'null', []], ['0', '"0"', []], [1, '1', ['faults-waived']], [undefined, 'nothing (no completionExit was reported)', ['faults-waived']]]) {
+      const x = await run(src, VF, pass({ prove: n => (n === 'a' ? { ready: true, notes: '', blockers: [], completionExit: exit, warnings } : undefined) }))
       if (!blockedOnce(x, said)) return false
     }
     return blockedOnce(r, '1') && blockedOnce(silent, 'nothing (no completionExit was reported)') && recordOf(r).includes('the completion gate, run again by the prover, exited 1: ' + REFUSED_NOTES) &&
@@ -2561,6 +2567,10 @@ Object.assign(scenarios, {
     const warned = await run(src, { barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b', 'B', ['a'])] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 1, warnings: ['faults-waived'] }) }))
     if (warned.error || line(warned.out, 'a') !== 'a: merged (attempt 1) [completion gate not clean] [gate warnings: faults-waived]' || !/^b: held — the completion gate was not clean/.test(line(warned.out, 'b')) ||
         warned.calls.some(c => c.name === 'b') || warned.calls.some(c => c.role === 'barrier')) return false
+    // beside another mark of the account line, the unclean mark is still said, and still holds
+    const pushed = await run(src, { push: true, features: [feat('a'), feat('b', 'B', ['a'])] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', pushed: false, completionExit: 1 }) }))
+    if (pushed.error || line(pushed.out, 'a') !== 'a: merged (attempt 1) [push failed] [completion gate not clean]' || !/^b: held — the completion gate was not clean/.test(line(pushed.out, 'b')) ||
+        pushed.calls.some(c => c.name === 'b')) return false
     // with two lanes a merge already in flight is held too
     const two = await run(src, { lanes: 2, features: [feat('a', 'B', [], 1), feat('b', 'B', [], 2)] }, pass({ merge: n => (n === 'a' ? { ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 1 } : undefined) }))
     return !two.error && /^b: held — the completion gate was not clean when the merger ran it for a/.test(line(two.out, 'b')) && roleCount(two, 'merge') === 1
@@ -2609,7 +2619,12 @@ Object.assign(managerScenarios, {
       "a-b: held — the completion gate was not clean when the merger ran it for a-a, which merged: read that feature's report on main before anything else is built",
       'a-c: blocked — its report cites [gate warnings: x] in a line that is not a merge'])
     return r.children.map(c => c.slug).join() === 'a' && r.out.includes("stopped: the completion gate was not clean when the merger ran it for a-a, in a: read that feature's report on main before anything runs again") &&
-      r.out.includes('  a a-a: merged (attempt 1) [completion gate not clean] [gate warnings: faults-waived]') && !r.out.some(l => /^  a a-c:/.test(l)) && !r.out.some(l => /^b:/.test(l))
+      r.out.includes('  a a-a: merged (attempt 1) [completion gate not clean] [gate warnings: faults-waived]') && !r.out.some(l => /^  a a-c:/.test(l)) && !r.out.some(l => /^b:/.test(l)) &&
+      await (async () => {
+        // the mark need not follow the attempt: another mark before it still stops the manager
+        const p = await runManager(src, { sections: [sec('a'), sec('b')] }, () => ['a-a: merged (attempt 1) [push failed] [completion gate not clean]'])
+        return p.children.map(c => c.slug).join() === 'a' && p.out.includes("stopped: the completion gate was not clean when the merger ran it for a-a, in a: read that feature's report on main before anything runs again") && !p.out.some(l => /^b:/.test(l))
+      })()
   },
 })
 Object.assign(managerMutants, {

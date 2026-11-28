@@ -751,7 +751,7 @@ const runFeature = async f => {
     if (barrierRed || postMergeFailed || configStop) return { held: true }
     if (completionStop) return { held: true }
     const m00 = await agent(MERGE(f), { phase: 'Merge', label: `merge:${f.name}`, schema: VERIFY_FIRST ? MERGE_SCHEMA : MERGE_SCHEMA_RC, effort: effortFor('merge', f), ...modelFor('merge') })
-    // the recheck's exit 2 is no verdict, whatever ok says, read before anything else reads the reply: nothing merged, merge-failed, retried by the next run
+    // the recheck's exit 2 is no verdict, whatever ok says, read before anything else reads the reply: nothing is counted as merged, merge-failed, retried by the next run
     const m0 = !VERIFY_FIRST && completionNoVerdict(m00) ? { ...m00, infrastructure: true } : m00  // a verify-first merger is never asked for the field
     spare(m0)  // counted for the run-wide breaker; a merge is never retried here
     const m = noVerdict(m0) ? { ok: false, notes: 'the merger returned no verdict (infrastructure): no verdict; verify main before retrying (it may or may not have moved)' } : m0
