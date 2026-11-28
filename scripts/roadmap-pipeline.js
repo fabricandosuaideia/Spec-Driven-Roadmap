@@ -149,6 +149,9 @@ const effortFor = (role, f) => {
 const HASH = f => `python3 ${SKILL}/scripts/speckit-gate.py hash ${f.name} --root ${wt(f)}`
 // The completion gate, as the verifier runs it. `check` is mandatory: the mode comes from the branch, there is no flag for it.
 const GATE_CMD = f => `python3 ${SKILL}/scripts/speckit-gate.py check ${f.name} --root ${wt(f)} --main ${MAIN}${VP.survivor === 'minor' ? ' --survivors minor' : ''}`
+// #9 point 5: the verifier's gateExit is its own word. A second agent runs the same completion gate on the verified tree, before main comes in
+// (after a merge of main the branch-mode check would answer for another tree), and the script reads its exit, never the verifier's.
+const COMPLETION_RECHECK = (f, reply) => `COMPLETION RECHECK, before anything else changes the branch: in ${wt(f)}, with feat/${f.name} checked out (check it out if it is not), run the completion gate the verifier ran: ${GATE_CMD(f)} — and report its exit code as completionExit, as the script returned it, never through a pipe. Also report warnings: the word after WARNING on each line it printed that begins WARNING (for example faults-waived, self-verified, tier-unknown), an empty list when there is none; the owner reads them in the run's account. Exit 2 means the gate could not decide: reply infrastructure=true with the line it printed, as NO VERDICT above says, never a failure. When it is 1, change nothing further and bring nothing in: reply ${reply}=false with completionExit and the refused: lines it printed (at most 10) in notes — the verifier reported that the gate passed, and a gate that says otherwise is for the person to read, never for you to fix.`
 const FEATURE_DIR = f => `specs/${f.name}`
 
 const WORKTREE = f => LANES > 1
@@ -323,11 +326,11 @@ ${MANAGED ? TEST_EDIT_GUARD(f) + '\n' : ''}Reply ready=true once every change is
 const PROVE = f => `${COMMON(f, true)}
 
 ROLE: PROVER, on a fresh context. A builder already committed this feature on feat/${f.name}${VERIFY_FIRST ? ' and an independent verifier has passed it' : ''}; you did not write it. Do not re-implement and do not widen scope${VERIFY_FIRST ? ', and do not verify again: you are the last step before the merge' : ''}.
-1. In the feature's working tree, ${BRING_MAIN(f, VERIFY_FIRST)}${A.setup ? ` (if dependency manifests changed, run: ${A.setup})` : ''}. ${NO_HALF_DONE('ready')}
+${VERIFY_FIRST ? '0. ' + COMPLETION_RECHECK(f, 'ready') + '\n' : ''}1. In the feature's working tree, ${BRING_MAIN(f, VERIFY_FIRST)}${A.setup ? ` (if dependency manifests changed, run: ${A.setup})` : ''}. ${NO_HALF_DONE('ready')}
 2. Run the GATE once on this exact tree (the confirmed gate: ${A.gate}) — and ${RUN_GATE('gate', rawWt(f), 'gate', `prove-${f.name}`)}
    A failure is a defect, never "environmental": reply ready=false naming the failing test or file, and fix nothing.${KILLED_INFRA ? ' One exit is not a failure of the code: 137 means the gate was killed by signal 9 (an out-of-memory kill or a resource cap) and gave no verdict: reply infrastructure=true with the exit code, never ready=false.' : ''}${VERIFY_FIRST ? ` Because a verifier already passed this feature, first leave a note for the next builder: write ${FEATURE_DIR(f)}/gate-failure.md (the failing tests and the command, at most 10 lines) and commit only that file.` : ''}${A.gateExpect ? '\n' + COMPARE(wt(f), 'ready') : ''}
 3. ${VERIFY_FIRST ? `The verifier's report already names its Head, and a receipt for a later commit would disagree with it and be refused by the gate: write no receipt. If ${FEATURE_DIR(f)}/gate-failure.md exists, delete it and commit that deletion alone (the gate it described now passes).` : `Only after the gate exited 0, write the receipt with the runner, never by hand: python3 ${SKILL}/scripts/gate-run.py --root ${wt(f)} --receipt ${f.name} — it writes ${FEATURE_DIR(f)}/gate-receipt.json from the stored green verdict, and exits 1 without one or with an empty code hash (then reply ready=false with the line it printed). Never write or edit that file yourself. Its codeHash must equal the output of ${HASH(f)}: if it does not, reply ready=false. Commit that file alone; if ${FEATURE_DIR(f)}/gate-failure.md exists, delete it in that commit (the gate it described now passes).`}
-Reply ready=true only when ${MAIN} is in the branch without a conflict, the gate finished and passed${VERIFY_FIRST ? '' : ', and the receipt is committed'}.`
+${VERIFY_FIRST ? 'Report completionExit (the exit code of step 0). ' : ''}Reply ready=true only when ${MAIN} is in the branch without a conflict, the gate finished and passed${VERIFY_FIRST ? '' : ', and the receipt is committed'}.`
 
 const VERIFY_RECEIPT = f => `GATES BY RECEIPT (the receipt is evidence, never the verdict: the completion gate below decides): recompute the code hash (${HASH(f)}); if it equals ${FEATURE_DIR(f)}/gate-receipt.json's codeHash and the receipt says pass, do NOT re-run the full gate — run only this feature's tests and the sensor of references/verifier.md. If it differs or is missing, report that as a minor issue and run the gate yourself (the confirmed gate: ${A.gate}) — ${RUN_GATE('gate', rawWt(f), 'gate', `verify-${f.name}`)}`
 // verify-first: no receipt exists yet, and the full gate belongs to the prover who follows a PASS.
@@ -385,12 +388,12 @@ const POST_MERGE = A.postMerge ? `3b. Then, once, on ${MAIN} in ${P}, run the pr
 const MERGE = f => `You are the MERGER for feature ${f.name} in the project at ${P}. Verification passed, on this branch's exact commits: you never rebase and never squash it (step 1 says how ${MAIN} comes in), so that the verified commits stay in ${MAIN}'s history and the completion gate accepts the feature there. Nothing reaches ${MAIN} without the gate below${BY_RECEIPT ? ', or a receipt that proves this exact tree' : ''}. Stop with ok=false at the first failure and change nothing further — until step 3 has moved ${MAIN}: from then on the merge has happened, and a failure after it (${A.push ? 'the push, ' : ''}${LANES > 1 ? 'removing the worktree, ' : ''}deleting the branch) is reported in notes with ok=true, never as ok=false.
 ${LAUNCHED}
 0. Note the commit ${MAIN} points at now (git -C ${P} rev-parse ${MAIN}): that is \`before\`.
-1. In ${wt(f)}: ${BRING_MAIN(f, true)}${A.setup ? ` (if dependency manifests changed, run: ${A.setup})` : ''}. ${NO_HALF_DONE('ok')}
+${VERIFY_FIRST ? '' : '0b. ' + COMPLETION_RECHECK(f, 'ok') + '\n'}1. In ${wt(f)}: ${BRING_MAIN(f, true)}${A.setup ? ` (if dependency manifests changed, run: ${A.setup})` : ''}. ${NO_HALF_DONE('ok')}
 1b. ${CONFIG_GUARD_MERGE(`feat/${f.name}`)}
 2. ${BY_RECEIPT ? MERGE_RECEIPT(f) : ''}Run the GATE once on that exact tree (the confirmed gate: ${A.gate}) — and ${RUN_GATE('gate', rawWt(f), 'gate', `merge-${f.name}`)}${A.gateExpect ? '\n' + COMPARE(wt(f), 'ok', true) : ''}
 3. Fast-forward ${MAIN} to feat/${f.name}${LANES > 1 ? ` (git -C ${P} checkout ${MAIN} && git -C ${P} merge --ff-only feat/${f.name})` : ` (git checkout ${MAIN} && git merge --ff-only feat/${f.name})`}.${A.push ? ` Then git push origin ${MAIN}.` : ' Do not push: pushing is the owner\'s call.'}${A.mainGate ? '\n3a. ' + MAIN_RECORD : ''}
 ${POST_MERGE}4. ${LANES > 1 ? `git -C ${P} worktree remove ${wt(f)}; ` : ''}git branch -d feat/${f.name}.
-Reply with ok, before, the new ${MAIN} commit, notes and guardExit (step 1b's exit code)${A.postMerge ? ', and postMerge (true only if the post-merge command exited 0)' : ''}${A.push ? ', and pushed (true only if the push succeeded)' : ''}.`
+Reply with ok, before, the new ${MAIN} commit, notes and guardExit (step 1b's exit code)${VERIFY_FIRST ? '' : ', and completionExit (the exit code of step 0b)'}${A.postMerge ? ', and postMerge (true only if the post-merge command exited 0)' : ''}${A.push ? ', and pushed (true only if the push succeeded)' : ''}.`
 
 // ---- triage (level unblock only): classify by script, repair without loosening, check, merge ----
 const TRIAGE = (merged, failures, base, specs, cycle) => `You are the TRIAGE of a build pipeline for the project at ${P}, manager mode at level unblock, cycle ${cycle}. The batch barrier (${A.barrierGate}) failed after these features merged into ${MAIN}: ${merged.join(', ')}. You change nothing.
@@ -468,6 +471,9 @@ const REPAIR_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'b
 const CHECK_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ok: { type: 'boolean' }, issues: ISSUES }, required: ['ok', 'issues'] }
 const BARRIER_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ok: { type: 'boolean' }, exitCode: { type: 'number' }, failures: { type: 'array', items: { type: 'string' } } }, required: ['ok', 'exitCode', 'failures'] }
 const RECORD_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, recorded: { type: 'boolean' } }, required: ['recorded'] }
+// #9 point 5: the role that runs the completion gate again (the prover with verify-first, the feature merger otherwise) also reports its exit and its warning words
+const PROVE_SCHEMA_RC = { ...PROVE_SCHEMA, properties: { ...PROVE_SCHEMA.properties, completionExit: { type: 'number' }, warnings: { type: 'array', items: { type: 'string' } } }, required: [...PROVE_SCHEMA.required, 'completionExit', 'warnings'] }
+const MERGE_SCHEMA_RC = { ...MERGE_SCHEMA, properties: { ...MERGE_SCHEMA.properties, completionExit: { type: 'number' }, warnings: { type: 'array', items: { type: 'string' } } }, required: [...MERGE_SCHEMA.required, 'completionExit', 'warnings'] }
 
 // ---- scheduling: one queue per lane, a feature waits for its dependencies, merges serialized ----
 const names = new Set(FEATURES.map(f => f.name))
@@ -508,6 +514,15 @@ let configStop = null  // the feature the merger merged without a clean config-g
 // config-guard.py's exit as the merger reported it: a whole number, never defaulted (a reply that does not say is not clean). 0 is the only clean one.
 const guardClean = m => !!m && m.guardExit === 0
 const guardRefused = m => !!m && Number.isInteger(m.guardExit) && m.guardExit !== 0
+// #9 point 5: the completion gate's exit as the role that ran it again reported it (never the verifier's). 0 is the only clean one; 2 is no verdict, never a refusal.
+let completionStop = null  // the feature the merger merged with a completion recheck that was not clean: nothing more is built or merged after it
+const completionClean = r => !!r && r.completionExit === 0
+const completionNoVerdict = r => !!r && r.completionExit === 2
+const completionRefused = r => !!r && Number.isInteger(r.completionExit) && r.completionExit !== 0 && r.completionExit !== 2
+// the recheck's WARNING words, for the account and the record: a word of the gate's shape only, printed plain
+const gateWarnings = r => (r && Array.isArray(r.warnings) ? r.warnings : []).filter(w => typeof w === 'string' && /^[a-z][a-z-]{1,40}$/.test(w)).map(plain)
+// the first refused: line of a reply's notes, for the next reader
+const firstRefused = notes => { const l = String(notes || '').split('\n').find(s => s.includes('refused:')); return l ? plain(l.slice(l.indexOf('refused:'))).slice(0, 300) : '' }
 const mergedAt = {}
 // A run paused inside its barrier leaves merges no green barrier proved; the next run owes it, and the
 // triage reads its base from the commit recorded as last proved.
@@ -572,6 +587,7 @@ const barrierKind = b => (!b || b.infrastructure === true || !Number.isInteger(b
 let barrierNotRun = null
 let mainGateStop = null  // set when the main branch is red or unproven before the first dispatch: nothing is built
 const runBarrier = async () => {
+  if (completionStop) return  // a feature merged with a completion recheck that was not clean: nothing runs on main after it, the barrier included (as configStop)
   if (!A.barrierGate || !sinceBarrier.length || postMergeFailed || configStop || barrierRed || mainGateStop) return  // main is not in step with its environment, or may carry another gate: a barrier now proves nothing
   const merged = sinceBarrier
   sinceBarrier = []
@@ -589,7 +605,7 @@ const runBarrier = async () => {
   if (!green) barrierRed = merged
 }
 const hold = f => {
-  const why = barrierNotRun ? 'the barrier could not run' : barrierRed ? 'the barrier is red' : configStop ? `config-guard did not pass for ${configStop}, which merged: read docs/process/pipeline.json on ${MAIN} before anything else is built` : `the post-merge command failed after ${postMergeFailed}`
+  const why = barrierNotRun ? 'the barrier could not run' : barrierRed ? 'the barrier is red' : configStop ? `config-guard did not pass for ${configStop}, which merged: read docs/process/pipeline.json on ${MAIN} before anything else is built` : completionStop ? `the completion gate was not clean when the merger ran it for ${completionStop}, which merged: read that feature's report on ${MAIN} before anything else is built` : `the post-merge command failed after ${postMergeFailed}`
   blocked.add(f.name); outcomes.push({ name: f.name, result: 'held', because: why }); log(`${f.name}: held (${why})`)
 }
 
@@ -627,6 +643,9 @@ const runFeature = async f => {
   }
   let passedAt = 0
   let staleReport = false
+  // #9 point 5, verify-first: the prover's completion recheck refused the feature, or a ready reply did not say 0: blocked, never another attempt
+  let completionBlock = null
+  let readyProve = null  // verify-first: the last ready prover reply, whose warning words go on the merged outcome
   let reviewerIssues = []  // the last attempt's serious reviewer findings: in no committed file, so they head the recorded copy
   let reviewRefusedAt = 0  // the attempt whose PASS report the tier A reviewer refused, while the branch still carries it
   // R1: a role that gave no verdict is run again ALONE: what the others already said about this tree stands (the builder, a green prover, a
@@ -634,6 +653,7 @@ const runFeature = async f => {
   let carry = null
   for (let attempt = f.startAttempt || 1; attempt <= MAX[tier] && !passedAt; attempt++) {
     if (barrierRed || postMergeFailed || configStop) { hold(f); return }
+    if (completionStop) { hold(f); return }
     if (runStopped) { notRun(f); return }
     const had = carry
     carry = null
@@ -656,10 +676,14 @@ const runFeature = async f => {
     let spared = false
     let proveNV = false  // #4: the prover's reply was no verdict: its blockers are never signed
     const proveStep = async () => {
-      const proved = await agent(PROVE(f), { phase: 'Build', label: `prove:${f.name}:${attempt}`, schema: PROVE_SCHEMA, effort: effortFor('prove', f), ...modelFor('prove') })
+      const proved0 = await agent(PROVE(f), { phase: 'Build', label: `prove:${f.name}:${attempt}`, schema: VERIFY_FIRST ? PROVE_SCHEMA_RC : PROVE_SCHEMA, effort: effortFor('prove', f), ...modelFor('prove') })
+      // the recheck's exit 2 is no verdict, read before anything else reads the reply: asked again alone, no attempt spent
+      const proved = completionNoVerdict(proved0) ? { ...proved0, infrastructure: true } : proved0
       spared = spare(proved)
       proveNV = noVerdict(proved)
       proverNotes = (proved && proved.notes) || ''
+      if (VERIFY_FIRST && !noVerdict(proved) && (completionRefused(proved) || (proved.ready && !completionClean(proved)))) completionBlock = proved
+      if (VERIFY_FIRST && proved && proved.ready && !noVerdict(proved)) readyProve = proved
       if (proved && proved.ready && !noVerdict(proved)) return true
       feedback = ((proved && proved.blockers && proved.blockers.length) ? proved.blockers : ['the prover did not finish, or the gate failed'])
         .map(b => ({ severity: 'blocker', where: 'prove', problem: b, fix: 'make the gate pass on the tree with the main branch brought in' }))
@@ -693,6 +717,7 @@ const runFeature = async f => {
     if (pass && VERIFY_FIRST) {
       pass = await proveStep(); gateRefused = !pass
       if (spared) { attempt--; carry = { built, proveOk: false, proverNotes, ver: ver0, rev: tier === 'A' ? rev0 : null }; continue }
+      if (completionBlock) { feedback = [{ severity: 'blocker', where: 'completion gate', problem: `the completion gate, run again by the prover, exited ${completionBlock.completionExit === undefined ? 'nothing (no completionExit was reported)' : plain(String(completionBlock.completionExit))}${firstRefused(completionBlock.notes) ? ': ' + firstRefused(completionBlock.notes) : ''}`, fix: 'read the gate\'s refused: lines; the feature was not merged' }]; reviewerIssues = []; break }
     }
     if (ver) staleReport = gateRefused
     log(`${f.name}: attempt ${attempt} ${pass ? 'passed' : gateRefused ? 'passed verification, refused by the gate' : 'refused'}`)
@@ -713,6 +738,7 @@ const runFeature = async f => {
     const out = { name: f.name, result: 'blocked', lastIssues: [...reviewerIssues, ...(feedback || []).filter(i => !reviewerIssues.includes(i))].slice(0, 5),
       ...(staleReport ? { because: `branch feat/${f.name} carries a PASS report that the gate refused` }
         : reviewRefusedAt ? { because: `branch feat/${f.name} carries a PASS report the tier A reviewer refused in attempt ${reviewRefusedAt}${reviewRefusedAt === MAX[tier] ? ' (its findings are lastIssues in docs/roadmap-history.md)' : ''}` } : {}) }
+    if (completionBlock) out.because = `the completion gate, run again by the prover, exited ${completionBlock.completionExit === undefined ? 'nothing (no completionExit was reported)' : plain(String(completionBlock.completionExit))}, so the feature was not merged`
     // #4: stopped by the spin stop, the reason comes first and the other reasons that still hold follow it; the result stays blocked, never done
     if (spun) out.because = `spin stop: attempt ${spun.a} was refused the same way as attempt ${spun.k}: ` + plain(spun.sig).slice(0, 200) + (out.because ? '; ' + out.because : '')
     outcomes.push(out)
@@ -721,21 +747,29 @@ const runFeature = async f => {
   }
   const doMerge = async () => {
     if (barrierRed || postMergeFailed || configStop) return { held: true }
-    const m0 = await agent(MERGE(f), { phase: 'Merge', label: `merge:${f.name}`, schema: MERGE_SCHEMA, effort: effortFor('merge', f), ...modelFor('merge') })
+    if (completionStop) return { held: true }
+    const m00 = await agent(MERGE(f), { phase: 'Merge', label: `merge:${f.name}`, schema: VERIFY_FIRST ? MERGE_SCHEMA : MERGE_SCHEMA_RC, effort: effortFor('merge', f), ...modelFor('merge') })
+    // the recheck's exit 2 is no verdict, whatever ok says, read before anything else reads the reply: nothing merged, merge-failed, retried by the next run
+    const m0 = completionNoVerdict(m00) ? { ...m00, infrastructure: true } : m00
     spare(m0)  // counted for the run-wide breaker; a merge is never retried here
     const m = noVerdict(m0) ? { ok: false, notes: 'the merger returned no verdict (infrastructure): no verdict; verify main before retrying (it may or may not have moved)' } : m0
     // the merger ran config-guard.py before it merged and a key of docs/process/pipeline.json had changed (or it could not read the file): nothing was merged
     if (m && !m.ok && guardRefused(m)) return { ok: false, configEdited: true, guardExit: m.guardExit, notes: m.notes }
+    // the merger ran the completion gate again before main came in and it refused the feature: nothing was merged, and nothing retries it
+    if (m && !m.ok && completionRefused(m)) return { ok: false, completionRefused: true, completionExit: m.completionExit, notes: m.notes }
     if (m && m.ok) {
       const configUnclean = !guardClean(m)  // it says it merged, without a guard that exited 0: the merge cannot be undone here, so it is said and nothing more is merged
+      const completionUnclean = !VERIFY_FIRST && m.ok && !completionClean(m)  // gate-first: it says it merged, without a recheck that exited 0 (verify-first merge replies carry none)
+      const warned = gateWarnings(VERIFY_FIRST ? readyProve : m)
       const postFailed = !!A.postMerge && m.postMerge !== true  // anything but an explicit true is a failure: it is the safe reading
       // a failed push leaves the merge in place (the next push carries it) but must not vanish from the account
       const pushFailed = !!A.push && m.pushed !== true
-      outcomes.push({ name: f.name, result: 'merged', attempt: passedAt, commit: m.commit, ...(/gate skipped/i.test(m.notes || '') ? { gateSkipped: true } : {}), ...(postFailed ? { postMergeFailed: true } : {}), ...(pushFailed ? { pushFailed: true } : {}), ...(configUnclean ? { configUnclean: true } : {}) })
+      outcomes.push({ name: f.name, result: 'merged', attempt: passedAt, commit: m.commit, ...(/gate skipped/i.test(m.notes || '') ? { gateSkipped: true } : {}), ...(postFailed ? { postMergeFailed: true } : {}), ...(pushFailed ? { pushFailed: true } : {}), ...(completionUnclean ? { completionUnclean: true } : {}), ...(warned.length ? { gateWarnings: warned } : {}), ...(configUnclean ? { configUnclean: true } : {}) })
       mergedAt[f.name] = { before: m.before, after: m.commit }
       log(`${f.name}: merged`)
       sinceBarrier.push(f.name)
       if (configUnclean) { configStop = f.name; log(`${f.name}: merged, but config-guard did not exit 0 (${m.guardExit === undefined ? 'no exit code was reported' : 'exit ' + plain(m.guardExit)})`) }
+      if (completionUnclean) { completionStop = f.name; log(`${f.name}: merged, but the completion recheck did not exit 0 (${m.completionExit === undefined ? 'no exit code was reported' : 'exit ' + plain(m.completionExit)})`) }
       if (postFailed) { postMergeFailed = f.name; log(`${f.name}: merged, but the post-merge command did not exit 0`) }
       else if (configUnclean) { /* nothing more runs on a main branch that may carry another gate */ }
       else if (BARRIER_EVERY && sinceBarrier.length >= BARRIER_EVERY) await runBarrier()
@@ -751,6 +785,13 @@ const runFeature = async f => {
     const why = `its branch changed docs/process/pipeline.json (config-guard.py exit ${m.guardExit}): ${plain(m.notes || '').slice(0, 600)}`
     outcomes.push({ name: f.name, result: 'blocked', because: why, lastIssues: [{ severity: 'blocker', where: 'docs/process/pipeline.json', problem: why, fix: `restore the file as ${MAIN} has it, or change it yourself on ${MAIN}; the feature was not merged` }] })
     log(`${f.name}: blocked (config-guard refused the merge)`)
+    return
+  }
+  if (m && m.completionRefused) {
+    // the verifier reported that the gate passed and the gate, run again, says otherwise: for the person to read, never for the next builder
+    const why = `the completion gate, run again by the merger before ${MAIN} came in, exited ${plain(m.completionExit)} while the verifier reported 0: ${plain(String(m.notes || '')).slice(0, 600)}`
+    outcomes.push({ name: f.name, result: 'blocked', lastIssues: [{ severity: 'blocker', where: 'completion gate', problem: why, fix: 'read the gate\'s refused: lines; the feature was not merged' }], because: why })
+    log(`${f.name}: blocked (the completion recheck refused the merge)`)
     return
   }
   outcomes.push({ name: f.name, result: 'merge-failed', notes: m ? m.notes : 'no result' })
@@ -791,7 +832,7 @@ const account = outcomes.map(o => o.stash
   ? `barrier: ${o.result} after ${o.after.join(', ')}${o.result === 'red' ? ' — ' + (o.failures || []).slice(0, 5).join('; ') : o.result === 'not-run' ? ' — ' + ((o.failures || []).slice(0, 5).join('; ') || 'the barrier returned nothing') : ''}`
   : o.kind === 'triage'
   ? `triage: ${o.result} (cycle ${o.cycle})${o.pushFailed ? ' [push failed]' : ''}${o.items ? ' — ' + o.items.join('; ') : ''}${o.because ? ' — ' + o.because : ''}`
-  : `${o.name}: ${o.result}${o.attempt ? ' (attempt ' + o.attempt + ')' : ''}${o.gateSkipped ? ' [gate skipped: receipt]' : ''}${o.postMergeFailed ? ' [post-merge command failed]' : ''}${o.pushFailed ? ' [push failed]' : ''}${o.configUnclean ? ' [config-guard not clean]' : ''}${o.result === 'skipped' ? ' — depends on ' + o.because : o.because ? ' — ' + o.because : ''}`)
+  : `${o.name}: ${o.result}${o.attempt ? ' (attempt ' + o.attempt + ')' : ''}${o.gateSkipped ? ' [gate skipped: receipt]' : ''}${o.postMergeFailed ? ' [post-merge command failed]' : ''}${o.pushFailed ? ' [push failed]' : ''}${o.configUnclean ? ' [config-guard not clean]' : ''}${o.completionUnclean ? ' [completion gate not clean]' : ''}${o.gateWarnings && o.gateWarnings.length ? ' [gate warnings: ' + o.gateWarnings.join(', ') + ']' : ''}${o.result === 'skipped' ? ' — depends on ' + o.because : o.because ? ' — ' + o.because : ''}`)
 // RECORD's reply was discarded, so a record that did not happen (main not checked out, an uncommitted change in the way) left the account
 // in nowhere: the returned lines carry no findings. Said, with what the owner would otherwise lose (review of 3.49.0).
 if (runStopped) account.push(`infrastructure: stopped after ${runStopped.split(" ")[0]} roles ended with no verdict - ${[...new Set(noVerdictCauses)].slice(0, 3).join('; ') || 'no cause was given'}; nothing was refused`)
