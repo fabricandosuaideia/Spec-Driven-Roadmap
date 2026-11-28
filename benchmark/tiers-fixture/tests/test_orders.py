@@ -43,6 +43,14 @@ class OrderFlowTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             orders.advance("new", "refund")
 
+    def test_every_other_move_is_refused(self):
+        allowed = {("new", "pay"), ("paid", "ship"), ("new", "cancel"), ("paid", "cancel")}
+        for state in ("new", "paid", "shipped", "cancelled"):
+            for event in ("pay", "ship", "cancel", "refund"):
+                if (state, event) not in allowed:
+                    with self.assertRaises(ValueError, msg=(state, event)):
+                        orders.advance(state, event)
+
 
 if __name__ == "__main__":
     unittest.main()
