@@ -11,7 +11,8 @@ script about the section's roadmap and the plans and task lists of its pending f
 that section for the owner.
 
 What it reads. Only text inside code: fenced blocks (``` or ~~~, until the closing fence or the end of the file) and inline code spans
-(`...`, on one line). Prose is never matched. Each code line is matched against five kinds of step, and no other (ids are the words a
+(`...`, on one line). A backtick line whose info string holds a backtick (```js```) opens no fence: it is read for inline spans, as
+Markdown reads it. Prose is never matched. Each code line is matched against five kinds of step, and no other (ids are the words a
 delegation line `destructive: <kind>` uses):
 
   rm-recursive                   rm with -r, -f (any combined short flag holding r or f), --recursive or --force
@@ -30,10 +31,12 @@ missing --if-present path, and last `destructive-scan: <n> hit(s) in <m> file(s)
 `--json` prints one JSON object on stdout, {"hits": [{"path", "line", "class", "text", "covered"}], "absent": [...], "scanned": [...],
 "uncovered": k}, and the summary line on stderr.
 
-What it does NOT do. It warns; it is not a guard. A step written any other way (in prose, in an indented block, split over lines,
-composed at run time, `find -delete`, `git clean`, a combined short flag after `down` such as `-vt 0`) is not seen, and a quoted
-example (`never run rm -rf /`) or `git rm -r --cached` is a hit: the known false positives. A task list a builder writes during a
-build exists only after it.
+What it does NOT do. It warns; it is not a guard. A step written any other way (in prose, in an indented block, in a fence inside a
+blockquote, split over lines, composed at run time, an option after the operand such as `rm build -rf`, `find -delete`, `git clean`,
+a combined short flag after `down` such as `-vt 0`, a doubled one such as `docker compose down -vv`) is not seen, and a quoted example
+(`never run rm -rf /`), `git rm -r --cached` or another tool's `rm` subcommand such as `npm rm -f pkg` is a hit: the known false
+positives. A task list a builder writes during a build exists only after it. `--delegation` reads the main branch of the repository
+git finds from --root: an enclosing repository when --root is not one.
 
 Exit codes: 0 scanned (hits or none: it warns, never refuses); 1 only with --strict and at least one hit not covered; 2 could not
 scan: no path at all, a positional PATH missing, unreadable or not UTF-8, an --if-present PATH that exists and cannot be read, a path
@@ -64,7 +67,7 @@ import tempfile
 NAME = "destructive-scan"
 # The five kinds, in the order they are reported. One line of code at a time, case-insensitive.
 CLASSES = (
-    ("rm-recursive", re.compile(r"\brm\b(?:\s+(?:-[a-z]+|--[a-z-]+))*?\s+(?:-[a-z]*[rf][a-z]*|--recursive|--force)\b", re.I)),
+    ("rm-recursive", re.compile(r"(?<![\w-])rm\b(?:\s+(?:-[a-z]+|--[a-z-]+))*?\s+(?:-[a-z]*[rf][a-z]*|--recursive|--force)\b", re.I)),
     ("docker-volume-rm", re.compile(r"\bdocker\s+volume\s+(?:rm|remove)\b", re.I)),
     ("docker-system-prune", re.compile(r"\bdocker\s+system\s+prune\b", re.I)),
     ("docker-image-or-volume-prune", re.compile(r"\bdocker\s+(?:image|volume)\s+prune\b", re.I)),
@@ -137,7 +140,8 @@ def code_segments(text):
     for n, line in enumerate(text.split("\n"), 1):
         m = FENCE.match(line)
         if fence is None:
-            if m:
+            # a backtick run whose info string holds a backtick is no fence (```js``` is an inline span): it falls through
+            if m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
                 fence = m.group(1)
                 continue
             out.extend((n, span) for span in inline_spans(line))
@@ -409,6 +413,27 @@ def selftest():
         p = project({"plan.md": "```\ndocker compose down -vt 0\n```\n"})
         c, o, e = call(p, "plan.md")
         expect("docker compose down -vt 0 is not matched: a declared miss", c == 0 and classes(o) == [], o + e)
+
+        p = project({"plan.md": "```rm -rf x```\n\nthen rm -rf y in prose\n`docker volume rm v`\n"})
+        c, o, e = call(p, "plan.md")
+        expect("a one-line backtick span that looks like a fence opens no fence",
+               c == 0 and classes(o) == ["rm-recursive", "docker-volume-rm"] and "plan.md:1: rm-recursive: rm -rf" in o
+               and "plan.md:4: docker-volume-rm" in o and "plan.md:3:" not in o, o + e)
+
+        p = project({"plan.md": "~~~\n```\nrm -rf a\n```\nrm -rf b\n~~~\nthen rm -rf c in prose\n"})
+        c, o, e = call(p, "plan.md")
+        expect("a backtick fence inside a tilde fence does not close it",
+               c == 0 and classes(o) == ["rm-recursive", "rm-recursive"] and "plan.md:3: rm-recursive" in o and "plan.md:5: rm-recursive" in o, o + e)
+
+        p = project({"plan.md": "Run ``rm -rf `pwd`/x`` now.\n"})
+        c, o, e = call(p, "plan.md")
+        expect("a double-backtick span holding a backtick is read", c == 0 and classes(o) == ["rm-recursive"] and "plan.md:1: rm-recursive: rm -rf" in o, o + e)
+
+        p = project({"plan.md": "```\ndocker build --rm -f Dockerfile .\ndocker run --rm --force-recreate x\n```\n", "npm.md": "`npm rm -f pkg`\n"})
+        c1, o1, e1 = call(p, "plan.md")
+        c2, o2, e2 = call(p, "npm.md")
+        expect("--rm as another tool's option does not warn",
+               c1 == 0 and classes(o1) == [] and c2 == 0 and classes(o2) == ["rm-recursive"], o1 + e1 + o2 + e2)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d failed" % len(failures))

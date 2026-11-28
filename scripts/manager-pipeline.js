@@ -147,7 +147,7 @@ const SCAN = (s, label, paths) => `You are a RECORDER in a manager run, for sect
 ${LAUNCHED}
 ROLE: run python3 ${SKILL}/scripts/destructive-scan.py --root ${P} --delegation --json ${Q(s.roadmap)} ${paths.map(x => '--if-present ' + Q(x)).join(' ')} — and reply exitCode: its exit code, as the script returned it, never through a pipe, and json: what it printed on stdout, verbatim (one JSON object; empty when it printed nothing). You run that one command, you change nothing and you decide nothing.`
 const SCAN_SCHEMA = { type: 'object', properties: { exitCode: { type: 'integer' }, json: { type: 'string' } }, required: ['exitCode', 'json'] }
-// [which, parsed]: `which` is '' only when every shape check holds (R2 M3: a skipped command or a cheap forgery is refused).
+// [which, parsed]: `which` is '' only when every shape check holds (a skipped command or a cheap forgery is refused).
 const scanRead = (r, s, paths) => {
   if (!r || typeof r !== 'object') return ['no reply', null]
   if (r.exitCode !== 0) return [`destructive-scan.py exit ${plain(r.exitCode)}`, null]
