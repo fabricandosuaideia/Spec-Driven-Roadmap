@@ -197,3 +197,6 @@ tier-a-waived-beside-killed	1	fault-survived	-	--tier A	a waived row beside anot
 tier-a-waived-no-reason	1	fault-survived	-	--tier A	a waived row must say why
 tier-c-waived-alone	0	-	faults-waived	-	the waiver is the same at every tier
 require-faults-waived-alone	0	-	faults-waived	--require-faults	the flag accepts the waiver too
+tier-a-self-verified	1	verifier-not-independent	self-verified	--tier A	tier A refuses the degraded path
+tier-b-self-verified	0	-	self-verified	--tier B	tier B keeps the warning
+tier-c-self-verified	0	-	self-verified	--tier C	tier C keeps the warning

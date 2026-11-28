@@ -103,6 +103,7 @@ REFUSALS = {
     "verdict-fail": ("always", "the Verdict is FAIL"),
     "verifier-missing": ("always", "the report has no Verifier line"),
     "verifier-invalid": ("always", "the Verifier is neither independent nor self-verified"),
+    "verifier-not-independent": ("always", "risk tier A (branch mode or --parse-only) and the Verifier is self-verified"),
     "commits-missing": ("always", "Base or Head is absent or not 7 to 40 lowercase hex"),
     "hash-malformed": ("always", "Code hash is absent or not sha256: followed by 64 lowercase hex"),
     "no-requirements": ("always", "spec.md has no FR-### requirement line"),
@@ -150,6 +151,7 @@ WARNING_WORDS = {
 # main has committed and the checkout has, and takes the highest of those and of `--tier`: a branch can raise its tier, never lower it. It is read
 # in branch mode and under --parse-only only: frozen mode reads no tier, so a report merged under 4.0.1 keeps the verdict it was merged with.
 FAULT_TIERS = ("A", "B")            # the tiers at which a Faults table with a row is required
+INDEPENDENT_TIERS = ("A",)          # the tiers at which a self-verified report is refused (verifier-not-independent); the warning self-verified still prints
 TIER_MODES = ("branch", "parse-only")  # the modes in which the tier is read and its rules apply
 TIER_RANK = {"C": 0, "B": 1, "A": 2}
 ROADMAP_SECTIONS = "ROADMAP-*.md"   # with docs/ROADMAP.md, the roadmap files feature-brief.py reads; docs/ROADMAP-INDEX.md is not one
@@ -954,12 +956,14 @@ def placeholder(cell):
     return cell.lower() in PLACEHOLDER_TESTS or bool(PLACEHOLDER_HEAD_RE.match(cell))
 
 
-def survivor_detail(r):
-    """The refusal detail of a survivor: its Fault and Killed cells; for a `waived` row whose Fault says nothing, what is missing."""
-    if r["killed"] == "waived" and placeholder(r["fault"]):
+def survivor_detail(r, lone):
+    """The refusal detail of a survivor: its Fault and Killed cells; for a `waived` row whose Fault says nothing and that is the table's only row (`lone`),
+    what is missing. A `waived` row beside another row is a survivor whatever its Fault says, so it gets the plain detail. The word detail is short enough
+    that the `--survivors minor` hint after it survives clean()'s 200 characters."""
+    if lone and r["killed"] == "waived" and placeholder(r["fault"]):
         m = PLACEHOLDER_HEAD_RE.match(r["fault"])
         if m:
-            return "a waived row's Fault must say why nothing could be mutated, and it opens with a placeholder word (%s)" % m.group(0)
+            return "a waived row's Fault gives no reason: it opens with a placeholder word (%s)" % m.group(0)
         return "a waived row's Fault must say why nothing could be mutated, and the Fault cell is empty (%s)" % (r["fault"] or "nothing")
     return "%s (Killed %r)" % (r["fault"], r["killed"])
 
@@ -977,7 +981,7 @@ def fault_findings(rep, opts, raw, res):
             if opts.survivors == "minor" and fault_named_by_minor(r, rep.findings):
                 warn(res, "fault-survived", "%s (Killed %r)" % (r["fault"], r["killed"]))
             else:
-                raw.append(("fault-survived", "%s%s" % (survivor_detail(r), "; --survivors minor needs a minor finding whose What quotes the Fault cell or cites its first path:NN" if opts.survivors == "minor" else "")))
+                raw.append(("fault-survived", "%s%s" % (survivor_detail(r, len(rows) == 1), "; --survivors minor needs a minor finding whose What quotes the Fault cell or cites its first path:NN" if opts.survivors == "minor" else "")))
 
 
 def finding_findings(rep, raw, res):
@@ -1425,7 +1429,8 @@ def read_tier(root, feature, res):
 
 def tier_findings(root, feature, rep, opts, raw, res):
     """The rules of the risk tier, after git_findings (the mode is known only there). A Faults row is required when --require-faults is passed (every
-    mode, as in 4.0.1) or when the tier is A or B in branch mode or --parse-only. The tier is the highest of the roadmap's and --tier's; a feature no
+    mode, as in 4.0.1) or when the tier is A or B in branch mode or --parse-only; at tier A in those modes a report whose Verifier is self-verified is
+    refused (verifier-not-independent; the warning self-verified still prints). The tier is the highest of the roadmap's and --tier's; a feature no
     roadmap names has none (no tier rule) and, when a roadmap file exists, WARNING tier-unknown. Frozen mode reads nothing here."""
     rows = rep.faults or []
     tier, origin = None, None
@@ -1444,6 +1449,10 @@ def tier_findings(root, feature, rep, opts, raw, res):
             raw.append(("faults-missing", "tier %s (%s): no Faults row; run V5 (references/verifier.md, section 3) and write the rows it gave" % (tier, origin)))
         else:
             raw.append(("faults-missing", "--require-faults and the report has no Faults table"))
+    ver = rep.values("Verifier")
+    word = VERIFIER_RE.fullmatch(ver[0]) if len(ver) == 1 else None
+    if tier in INDEPENDENT_TIERS and res.mode in TIER_MODES and word and word.group(1) == "self-verified":
+        raw.append(("verifier-not-independent", "tier %s: the Verifier is self-verified, so a separate agent or a person verifies the feature again (references/verifier.md, section 1); the tier is from %s" % (tier, origin)))
 
 
 def check_feature(root, feature, opts=None):
@@ -2039,6 +2048,11 @@ scenario("tier_a_waived_placeholder_word_minor", 0, warns="fault-survived findin
          findings=[("F-1", "minor", "nothing at src/notes.py:42 could be mutated", "-")]), tier="A", survivors="minor")
 scenario("tier_c_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED))
 scenario("require_faults_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED), require_faults=True)
+# #16: at risk tier A a self-verified report is refused (verifier-not-independent, the warning still prints); at tier B and C it keeps the warning only
+SELF_VERIFIED = "self-verified (degraded - no sub-agent)"
+scenario("tier_a_self_verified", 1, "verifier-not-independent", warns="self-verified", report=report_text(verifier=SELF_VERIFIED, faults=FAULT_KILLED), tier="A")
+scenario("tier_b_self_verified", 0, warns="self-verified", report=report_text(verifier=SELF_VERIFIED, faults=FAULT_KILLED), tier="B")
+scenario("tier_c_self_verified", 0, warns="self-verified", report=report_text(verifier=SELF_VERIFIED, faults=FAULT_KILLED), tier="C")
 scenario("receipt_agrees", 0, files={"gate-receipt.json": json.dumps(T_RECEIPT)})
 scenario("receipt_command", 1, "receipt-disagrees", files={"gate-receipt.json": json.dumps(dict(T_RECEIPT, command="make"))})
 scenario("receipt_hash", 1, "receipt-disagrees", files={"gate-receipt.json": json.dumps(dict(T_RECEIPT, codeHash="sha256:" + "1" * 64))})
@@ -4089,6 +4103,32 @@ def case_matrix_tier_status_unreadable_roadmap_is_exit_2_never_done():
     with_world(go, roadmap={"docs/ROADMAP.md": UNCLOSED_ROADMAP})
 
 
+def case_matrix_tier_a_self_verified_refused_in_branch_mode():
+    def go(w):
+        w.report("verification, self-verified", verifier=SELF_VERIFIED, faults=[("status 201 -> 200", "yes", "src/notes.py:42")])
+        res = w.check()
+        detail = dict(res.refusals).get("verifier-not-independent", "")
+        expect(res.exit == 1 and res.mode == "branch" and res.keys == ["verifier-not-independent"] and "self-verified" in res.warning_words,
+               "a tier A feature verified self-verified on its branch gave exit %d %r %r mode %s" % (res.exit, res.refusals, res.warnings, res.mode))
+        expect(detail.startswith("tier A: the Verifier is self-verified") and "main's docs/ROADMAP.md" in detail, "the refusal does not name the tier and where it was read: %r" % detail)
+        expect(status_of(w.root, "sample", Opts(False))["state"] == "refused", "status of a self-verified tier A feature on its branch is not refused")
+        w.report("verification, independent", faults=[("status 201 -> 200", "yes", "src/notes.py:42")])
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "self-verified" not in res.warning_words, "the same feature verified independent gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE)})
+
+
+def case_matrix_tier_a_self_verified_frozen_keeps_its_verdict():
+    def go(w):
+        w.report("verification, self-verified", verifier=SELF_VERIFIED, faults=[("status 201 -> 200", "yes", "src/notes.py:42")])
+        merge_to_main(w)
+        res = w.check()
+        expect(res.exit == 0 and res.mode == "frozen" and res.keys == [] and "self-verified" in res.warning_words,
+               "a tier A feature merged self-verified gave exit %d %r %r mode %s (frozen mode reads no tier)" % (res.exit, res.refusals, res.warnings, res.mode))
+        expect(status_of(w.root, "sample", Opts(False))["state"] == "done", "status on main of a merged self-verified feature is not done")
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE)})
+
+
 def case_a_placeholder_waived_row_says_why():
     def detail(fault, **opts):
         res = judged(None, report_text(faults=[(fault, "waived", "src/notes.py:42")]), tier="A", **opts)
@@ -4097,6 +4137,13 @@ def case_a_placeholder_waived_row_says_why():
     expect("placeholder word (None)" in word, "a waived row opening with a placeholder word said %r" % word)
     expect("the Fault cell is empty (-)" in mark and "placeholder word" not in mark, "a waived row whose Fault is only a mark said %r" % mark)
     expect("placeholder word (N/A)" in hint and "--survivors minor needs a minor finding" in hint, "under --survivors minor with no finding the detail was %r" % hint)
+    expect(hint.endswith("cites its first path:NN"), "the --survivors minor hint after the placeholder-word detail was cut: %r" % hint)
+
+
+def case_a_placeholder_waived_row_beside_another_row_gets_the_plain_detail():
+    res = judged(None, report_text(faults=FAULT_KILLED + [("-", "waived", "src/notes.py:42")]), tier="A")
+    detail = dict(res.refusals).get("fault-survived", "")
+    expect(res.keys == ["fault-survived"] and detail == "- (Killed 'waived')", "a placeholder waived row beside a killed row gave %r" % res.refusals)
 
 
 def case_cli_tier_flag_reaches_check():
@@ -4152,7 +4199,7 @@ PLANTS = [
      ("scenario_tier_a_no_faults", "scenario_tier_b_no_faults")),
     ("G-T-2", "tier B owes no Faults table", 'FAULT_TIERS = ("A", "B")', 'FAULT_TIERS = ("A",)', ("scenario_tier_b_no_faults",)),
     ("G-T-3", "the lowest tier of the sources wins", "max(found, key=", "min(found, key=", ("matrix_tier_branch_cannot_lower",)),
-    ("G-T-4", "frozen mode reads the tier", 'TIER_MODES = ("branch", "parse-only")', 'TIER_MODES = ("branch", "parse-only", "frozen")', ("matrix_tier_frozen_keeps_its_verdict",)),
+    ("G-T-4", "frozen mode reads the tier", 'TIER_MODES = ("branch", "parse-only")', 'TIER_MODES = ("branch", "parse-only", "frozen")', ("matrix_tier_frozen_keeps_its_verdict", "matrix_tier_a_self_verified_frozen_keeps_its_verdict")),
     ("G-T-5", "a waived row beside a killed row passes", 'if r["killed"] == "waived" and len(rows) == 1 and not placeholder(r["fault"]):', 'if r["killed"] == "waived" and not placeholder(r["fault"]):', ("scenario_tier_a_waived_beside_killed",)),
     ("G-T-6", "a lone waived row is a survivor", 'if r["killed"] == "waived" and len(rows) == 1 and not placeholder(r["fault"]):', "if False:", ("scenario_tier_a_waived_alone",)),
     ("G-T-7", "--tier overrides the roadmap's tier instead of raising it", '            found.append((opts.tier, "--tier %s" % opts.tier))\n', '            found = [(opts.tier, "--tier %s" % opts.tier)]\n', ("matrix_tier_flag_cannot_lower",)),
@@ -4163,8 +4210,12 @@ PLANTS = [
     ("G-T-9", "a waived row with no reason passes", 'len(rows) == 1 and not placeholder(r["fault"]):', "len(rows) == 1:", ("scenario_tier_a_waived_no_reason",)),
     ("G-T-9b", "a placeholder-word waived row skips --survivors minor", '            if opts.survivors == "minor" and fault_named_by_minor(r, rep.findings):\n',
      '            if opts.survivors == "minor" and fault_named_by_minor(r, rep.findings) and not (r["killed"] == "waived" and placeholder(r["fault"])):\n', ("scenario_tier_a_waived_placeholder_word_minor",)),
-    ("G-T-9c", "a placeholder waived row's detail says nothing of why", '    if r["killed"] == "waived" and placeholder(r["fault"]):\n        m = PLACEHOLDER_HEAD_RE', '    if False:\n        m = PLACEHOLDER_HEAD_RE',
+    ("G-T-9c", "a placeholder waived row's detail says nothing of why", '    if lone and r["killed"] == "waived" and placeholder(r["fault"]):\n        m = PLACEHOLDER_HEAD_RE', '    if False:\n        m = PLACEHOLDER_HEAD_RE',
      ("a_placeholder_waived_row_says_why",)),
+    ("G-T-16", "a placeholder waived row beside another row gets the lone row's detail", '    if lone and r["killed"] == "waived" and placeholder(r["fault"]):\n', '    if r["killed"] == "waived" and placeholder(r["fault"]):\n',
+     ("a_placeholder_waived_row_beside_another_row_gets_the_plain_detail",)),
+    ("G-T-17", "the placeholder-word detail is so long that clean() cuts the --survivors minor hint after it", '"a waived row\'s Fault gives no reason: it opens with a placeholder word (%s)"',
+     '"a waived row\'s Fault must say why nothing could be mutated, and it opens with a placeholder word (%s)"', ("a_placeholder_waived_row_says_why",)),
     ("G-T-10", "an unreadable roadmap reads as no tier", '        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier', '        return [], False\n        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier',
      ("matrix_tier_roadmap_unreadable_is_exit_2",)),
     ("G-T-13", "the tier-unknown warning never prints", "        if any_file and not named:\n", "        if False:\n", ("matrix_tier_unknown_warns",)),
@@ -4172,6 +4223,9 @@ PLANTS = [
      ("cli_tier_flag_reaches_check",)),
     ("G-T-15", "a tier-read failure is raised as sdrlib.Cannot, which status_of does not catch", '        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier', '        raise sdrlib.Cannot("cannot gate: the risk tier',
      ("matrix_tier_status_unreadable_roadmap_is_exit_2_never_done",)),
+    ("G-T-11", "a self-verified report is accepted at tier A", 'INDEPENDENT_TIERS = ("A",)', "INDEPENDENT_TIERS = ()",
+     ("scenario_tier_a_self_verified", "matrix_tier_a_self_verified_refused_in_branch_mode")),
+    ("G-T-12", "a self-verified report is refused at tier B", 'INDEPENDENT_TIERS = ("A",)', 'INDEPENDENT_TIERS = ("A", "B")', ("scenario_tier_b_self_verified",)),
     ("G-PD-2", "zero task lines passes", "        if res.tasks_total == 0:\n", "        if False:\n", ("scenario_tasks_empty",)),
     ("G-PD-3a", "the marker regex is case-sensitive", 'MARKER_RE = re.compile(r"\\[NEEDS\\s+CLARIFICATION", re.I)', 'MARKER_RE = re.compile(r"\\[NEEDS\\s+CLARIFICATION")', ("scenario_markers_plan",)),
     ("G-PD-3b", "markers are looked for in spec.md only", 'for n, t in (("spec.md", f.spec), ("plan.md", f.plan)) if t is not None for m in find_markers(t)]',
@@ -4202,7 +4256,7 @@ PLANTS = [
     ("G-PD-23", "a docs-only commit makes the report stale", "rep.head if rep else None, opts.main)", "rep.head if rep else None, opts.main, ())", ("matrix_3_docs_only_commit_is_free",)),
     ("G-PD-24", "frozen mode is judged as branch mode (evidence and dirty tree on main)", '    branch = b.mode == "branch"\n', "    branch = True\n",
      ("matrix_6_a_later_feature_edits_the_same_file_on_main_passes", "matrix_12_dirty_tree_is_refused_on_the_branch_and_ignored_on_main")),
-    ("G-PD-25", "a rebase-merged record is refused", '            warn(res, "binding", w)\n', '            raw.append(("stale", w))\n', ("matrix_5_rebased_then_merged_passes_with_the_warning",)),
+    ("G-PD-25", "a rebase-merged record is refused", '            warn(res, "binding", w)\n', '            raw.append(("stale", w))\n', ("matrix_5_rebased_then_merged_is_refused_on_main_and_on_the_branch_until_it_is_verified_again",)),
     ("G-PD-26", "a tampered hash on main passes", '    elif b.code == "frozen-mismatch":\n', "    elif False:\n", ("matrix_8_tampered_hash_on_main_is_hash_mismatch",)),
     ("G-PD-27a", "a Closed sha that is not an ancestor passes", "        if anc is False:\n", "        if False:\n", ("matrix_9_closed_sha_not_an_ancestor",)),
     ("G-PD-27b", "a Closed word that looks hex counts", '            if head is not None:\n                raw.append(("closed-unknown"', '            if False:\n                raw.append(("closed-unknown"', ("matrix_10_closed_word_that_looks_hex_is_unknown",)),
@@ -4283,7 +4337,7 @@ PLANTS = [
      ("scenario_hidden_open_row_checklist", "scenario_hidden_open_row_spec", "scenario_task_in_closed_comment")),
     ("G-PD-120", "a Findings row in a comment is silent", "        elif report and piece.strip().startswith(\"|\")", "        elif False and piece.strip().startswith(\"|\")", ("scenario_hidden_open_row_findings",)),
     ("G-PD-121", "a head that is not an ancestor of main passes in frozen mode", "        if on_main is False:\n", "        if False:\n",
-     ("matrix_5_rebased_then_merged_is_refused_on_main_and_passes_on_the_branch", "matrix_26_an_unmerged_branchs_report_on_main_is_refused", "matrix_27_unrelated_commits_with_a_matching_hash_are_refused")),
+     ("matrix_5_rebased_then_merged_is_refused_on_main_and_on_the_branch_until_it_is_verified_again", "matrix_26_an_unmerged_branchs_report_on_main_is_refused", "matrix_27_unrelated_commits_with_a_matching_hash_are_refused")),
     ("G-PD-122", "evidence is only checked in branch mode", "    if head is not None:\n        for d in dangling_citations", "    if branch and head is not None:\n        for d in dangling_citations", ("matrix_27_unrelated_commits_with_a_matching_hash_are_refused",)),
     ("G-PD-123", "a receipt with two keys of one name is read", "json.loads(text, object_pairs_hook=_no_duplicates)", "json.loads(text)", ("scenario_receipt_duplicate_keys",)),
     ("G-PD-124", "a receipt with other keys agrees", "        if set(rec) != RECEIPT_KEYS:\n", "        if False:\n", ("scenario_receipt_extra_key", "scenario_receipt_missing_key", "scenario_receipt_three_keys_copied_from_the_report")),

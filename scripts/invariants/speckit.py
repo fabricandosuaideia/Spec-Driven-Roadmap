@@ -488,6 +488,7 @@ RULE_SENTENCES = {
         "on the exact tip that will be merged (branch mode, where code committed after `Head` is `stale`)",
         "`git add .specify .claude/skills .gitignore && git commit -m \"Spec Kit install and constitution\"`",
         "the completion gate requires a `## Faults` table at tier A and B",
+        "warned by the gate at tier B and C and refused at tier A",
     ),
     VERIFIER: (
         "a branch can raise its tier, never lower it",
@@ -499,6 +500,9 @@ RULE_SENTENCES = {
         "there is nothing to carry forward, so this round runs V5 in full",
         "the gate says so with `WARNING tier-unknown`",
         "removes the `waived` row in the same rewrite",
+        "At tier A it refuses it",
+        "`verifier-not-independent` is neither yours to correct nor the builder's: stop and report it, and never change the Verifier word to get past it.",
+        "and at risk tier A it is refused.",
         "The code hash ignores ARTIFACTS only",
         "Everything else is code and is in the hash",
         "a Spec Kit install or upgrade after the verification makes every verified feature `stale` on purpose",
@@ -574,7 +578,7 @@ SECTION_PINS = {
         '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'c3129746ef8076dcf1115235fe4a98b698e9560f4e3c2177990b92e6c98ae4ea',
         '## 2. The cycle for feature `F`': '63591dbd0cb6a864732d0a83a3a8db92f8d292f8a2e6e6433d004f798d6e0c74',
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '253101c17c74e907b1a340811e4f2a5fee6dfbcb42f3b23d6601c1f1a4485702',
-        '### 2b. One feature': 'ac26b8d74a4ff36f2378ddeccfc4f7baf5e559f472bfc01d7fd050b9b7731217',
+        '### 2b. One feature': '3b08b38d70e342bbc1cd37c02ca71560ad7075eb6e585dc59d2da20102560112',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
         '## 3. The stop table': 'b85c46e6e6efe6a2e03b9ee202efcab69393c85a2f12bea610134bbfc0e3afce',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
@@ -584,19 +588,19 @@ SECTION_PINS = {
     },
     'references/verifier.md': {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',
-        '## 1. Who you are and what you must not do': '5875428ca8eee724ca62be97297cd58fbab2392b5cb18f376dbcc28c27102df4',
+        '## 1. Who you are and what you must not do': '857ca94bae9b689a7b41dc72b661b3184a8182e993bff93d54b6f3da97fd6645',
         '## 2. Inputs': 'f973785f01518ddd52ab41fef09c36dc638d68c3bed27af5d2b1e770129774b2',
-        '## 3. The procedure (do V1 to V9 in order)': 'c1844fd61f6f66076a56524ebb667ac7e5da7057caff179c4b6316eb56fcf9fe',
+        '## 3. The procedure (do V1 to V9 in order)': '088df0b326dd2756cdbd21199e732c53c05e7f4aed890f5435f50dc0cc95ced5',
         '### The mutation step (V5)': '4749fcaf8df6ee4850fa86123d9865703135ed3df5ffd3ce9d4b4fce33534738',
-        '## 4. The report': '9c8ca2e1da164a023980d871a87155ef2ad1cc658595acbb639bc6298be42b1a',
-        "## 5. The gate's verdicts, exit codes and every refusal": '2a6ba8d4a469ffa7766c34f5a21e78574fd5ce1bb8cf83e8349e76854efef695',
-        '## 6. The honest limit': 'dd7387575416b89c879cd57740e6ceb9b4d761013e3c23a345deaa2ffd6cf91d',
+        '## 4. The report': '02fe4eb0de12b90d884ac094249855b65d78b7673074a740054b56f3fbbc3e45',
+        "## 5. The gate's verdicts, exit codes and every refusal": 'dd57af80b3be3f48f6df721e21abe663c8da704cf063eedf13e51e37b1e0a688',
+        '## 6. The honest limit': '4f26046c19fe4a0b938f38379d17f4360c495a4413e57f569a16190fed759ea0',
     },
 }
 # what no text may say: the contradictions of the rules that a refuter wrote in (a lowercase substring of the text with its whitespace squashed)
 DENY_PHRASES = ("the receipt is the pass", "builder saying so", "edit the report until it passes", "re-run it until", "an agent may write `confirmed`", "a receipt makes the report pass",
                 "the verifier's opinion is the definition of done", "the tiers that owe a sensor pass it", "turns a minor one into a printed note",
-                "a branch can lower its tier", "frozen mode reads the tier")
+                "a branch can lower its tier", "frozen mode reads the tier", "self-verified is accepted at every tier", "at tier a it accepts it")
 SETUP_TITLES = ("Install check.", "The cache of the gate's language in `.gitignore`", "The gate.", "The constitution.", "Commit it all", "Preflight again.")
 # the residuals of verifier.md's honest limit and the words that name each (a lowercase substring of that section)
 RESIDUAL_WORDS = (("a forger with real old commits", "real old commits"), ("a forgeable receipt", "forgeable receipt"), ("a self-ticked checklist", "self-ticked checklist"),
@@ -1057,6 +1061,9 @@ def plants(ctx):
         ("the honest limit loses the table-is-not-a-mutant residual", _edit(VERIFIER, "- A table is not a mutant:", "- A table:"), True, "honest limit names"),
         ("a tier corpus case is flipped", _edit(exp, "tier-a-no-faults\t1\tfaults-missing", "tier-a-no-faults\t0\t-"), True, "the corpus gives"),
         ("the tier-unknown warning word is left out of verifier.md's block", _edit(VERIFIER, "\nfaults-waived\ntier-unknown\n", "\nfaults-waived\n"), True, "every warning word"),
+        ("verifier.md accepts self-verified at tier A", _edit(VERIFIER, "At tier A it refuses it", "At tier A it accepts it"), True, "rules the texts rest on"),
+        ("the new refusal key is left out of the block", _edit(VERIFIER, "\nverifier-invalid\nverifier-not-independent\n", "\nverifier-invalid\n"), True, "same set"),
+        ("the tier A self-verified corpus case is flipped", _edit(exp, "tier-a-self-verified\t1\tverifier-not-independent", "tier-a-self-verified\t0\t-"), True, "the corpus gives"),
         ("a stop wording changed by one word (G-F6)", _edit(CYCLE, "(at most 5)", "(at most 9)"), True, "pinned ones"),
         ("the sentence that a config edit is refused at the merge is dropped from the honest limit (R4-1)", _edit(VERIFIER, "is REFUSED at the merge by `scripts/config-guard.py`", "is read by the verifier"), True, "rules the texts rest on"),
         ("the honest limit claims a forged docs payload is refused by the guard (R4-1)", _edit(VERIFIER, "a forged markdown payload under `docs/` or in the constitution is still the verifier's reading", "a forged markdown payload under `docs/` is refused by the guard too"), True, "rules the texts rest on"),

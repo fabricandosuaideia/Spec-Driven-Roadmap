@@ -72,7 +72,7 @@ CONTRACT_RE = re.compile(r"`([\w-]+)`\s*(?:→|->)\s*`([\w-]+)`")
 # NOT MEASURED.
 TIER_MEANING = {
     "A": ("Spec Kit depth: `specify`, `plan`, `tasks`, `implement`; with a person present add `clarify` before `plan`, `analyze` after `tasks` and `checklist` after `plan`.",
-          "an independent verifier AND an independent reviewer; a Faults table is required; at most 5 attempts in a pipeline; never batched"),
+          "an independent verifier (a self-verified report is refused) AND an independent reviewer; a Faults table is required; at most 5 attempts in a pipeline; never batched"),
     "B": ("Spec Kit depth: `specify`, `plan`, `tasks`, `implement`; with a person present add `clarify` before `plan` and `analyze` after `tasks`.",
           "an independent verifier; a Faults table is required; at most 4 attempts in a pipeline; never batched"),
     "C": ("Spec Kit depth: `specify`, `plan`, `tasks`, `implement`.",
@@ -601,7 +601,7 @@ DEPTH_A = "Spec Kit depth: `specify`, `plan`, `tasks`, `implement`; with a perso
 DEPTH_B = "Spec Kit depth: `specify`, `plan`, `tasks`, `implement`; with a person present add `clarify` before `plan` and `analyze` after `tasks`."
 DEPTH_C = "Spec Kit depth: `specify`, `plan`, `tasks`, `implement`."
 CONSTITUTION_SENTENCE = "Obey `.specify/memory/constitution.md`: its managed region holds the decisions the roadmap settled and the principles every plan is checked against."
-ATT_A = "an independent verifier AND an independent reviewer; a Faults table is required; at most 5 attempts in a pipeline; never batched"
+ATT_A = "an independent verifier (a self-verified report is refused) AND an independent reviewer; a Faults table is required; at most 5 attempts in a pipeline; never batched"
 ATT_B = "an independent verifier; a Faults table is required; at most 4 attempts in a pipeline; never batched"
 ATT_C = "one independent verifier; at most 3 attempts in a pipeline; may share one gate with up to 2 other independent C features"
 

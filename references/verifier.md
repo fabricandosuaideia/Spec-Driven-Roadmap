@@ -8,7 +8,9 @@ The gate reads your report; this file says what the report must contain and how 
 ## 1. Who you are and what you must not do
 
 - You did not build this. If you cannot be a separate agent (no sub-agent is available), write `**Verifier**: self-verified`: the gate
-  accepts it, prints `WARNING self-verified`, and the owner reads that warning. Never write `independent` when it is not true.
+  accepts it, prints `WARNING self-verified`, and the owner reads that warning, at risk tier B and C. At tier A it refuses it
+  (`verifier-not-independent`, in branch mode and under `--parse-only`): the highest-risk tier is never graded by its own builder, so the feature waits for a separate
+  agent or a person. Never write `independent` when it is not true.
 - You write `verification.md` and nothing else that is tracked. You do not edit code, tests, `spec.md`, `plan.md` or `tasks.md`. A defect you
   find is a finding in the report, not a fix.
 - You never run `git stash`, `git reset`, `git checkout -- .` or `git clean` in the real tree, and you leave it as you found it.
@@ -66,7 +68,7 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    before the merge; the main checkout after it: see `nothing-to-verify` in section 5). Report its exit code as returned, never through a pipe (a pipe replaces it with the last
    command's). 0 is done. 1 lists every reason: a reason about the FORM of your report (a missing key, a hash or commit you mistyped, a Closed commit, and `faults-missing`, which you answer by running V5 now and writing the rows it gave) you correct and run it again; a
    reason about the CODE (a row `no`, a surviving mutant, an open task) is the builder's: set `**Verdict**: FAIL` and return it, and **never edit the report to satisfy the gate**
-   (a row turned `yes` without the test, a finding deleted, a mutant struck out). At most as many rounds as the tier's attempts (`feature-brief.py` prints them: A 5, B 4, C 3); at the ceiling
+   (a row turned `yes` without the test, a finding deleted, a mutant struck out). `verifier-not-independent` is neither yours to correct nor the builder's: stop and report it, and never change the Verifier word to get past it. At most as many rounds as the tier's attempts (`feature-brief.py` prints them: A 5, B 4, C 3); at the ceiling
    stop and report the reasons. 2 is section 5. Round 1 ends here.
 9. **V9 A later round is scoped, and the report stays one file.** A later round is V1 to V8 again on the builder's new code, with this scope.
    *One report, rewritten in place:* the gate reads the single `specs/<feature>/verification.md` and refuses a second `## Criteria`, `## Faults` or `## Findings` section, or a second table inside one (`section-duplicate`), so edit that file and never
@@ -180,7 +182,7 @@ whether that line still holds the code you mean. After a round that moved code, 
 Rules the gate enforces: exactly one `**Verdict**:` line (`PASS` or `FAIL`; both words, or the brackets of the template, is unfilled); every `FR-###` of
 `spec.md` has a row; every row has `Holds` = `yes`, a `Test` that names a real test (not `-`, `none`, `n/a`, `tbd`, `todo`, `manual`), and an `Evidence` cell
 with at least one `path.ext:NN`; a row `no` must be named by a finding; an open `blocker` or `major` finding refuses (an open `minor` is a warning); a
-`Closed` commit must exist and be an ancestor of `**Head**`; a survived fault refuses; in branch mode a feature of risk tier A or B needs a Faults table with a row (`faults-missing`); the `**Gate**` line must exist with exit 0; the title names the
+`Closed` commit must exist and be an ancestor of `**Head**`; a survived fault refuses; in branch mode a feature of risk tier A or B needs a Faults table with a row (`faults-missing`), and a tier A report written `self-verified` refuses (`verifier-not-independent`); the `**Gate**` line must exist with exit 0; the title names the
 feature. Anything inside a fenced block or an HTML comment is not data. The code hash ignores ARTIFACTS only: `specs/<feature>/*.md`, `specs/<feature>/checklists/*.md`, `specs/<feature>/gate-receipt.json`, the markdown under `docs/`, the json of `docs/process/`, the constitution (`.specify/memory/*.md`) and `.specify/feature.json`.
 Everything else is code and is in the hash: every script, template, extension and skill under `.specify/` and `.claude/` and any file that is not markdown under `specs/` or `docs/` (a script, a Makefile, a `conftest.py`), because an unattended pipeline runs those.
 So the report's commit, the receipt's and the constitution's leave the hash unchanged, a commit that changes any code after the verification makes it `stale`, and a Spec Kit install or upgrade after the verification makes every verified feature `stale` on purpose: verify it again. A file your tests read that is one of the artifacts is outside the binding.
@@ -198,7 +200,7 @@ Faults table is `faults-missing` at every tier and in every mode; the project's 
 **The risk tier.** In branch mode the gate reads the feature's risk tier itself, by the rule `feature-brief.py` prints (the floor from the
 entry's size and dimensions, raised by a stated tier), from the roadmap files as the main branch has them committed and as the checkout has them, and takes the highest
 of those and of `--tier`: a branch can raise its tier, never lower it. Under `--parse-only`, which asks git nothing, it reads the checkout's roadmap files and `--tier`
-only. At tier A and B an absent or empty Faults table is `faults-missing`. At tier C, and for a feature
+only. At tier A and B an absent or empty Faults table is `faults-missing`. At tier A a `self-verified` report is `verifier-not-independent`; at tier B and C it is accepted with `WARNING self-verified`. At tier C, and for a feature
 no roadmap names, a missing Faults table does not block, and the sensor's survivors still block (`fault-survived`) whenever a table exists; when a roadmap file
 exists and names no such entry, the gate says so with `WARNING tier-unknown`. Frozen mode reads no tier: a
 report already in main's history keeps the verdict it was merged with, so `check` runs in branch mode before the merge (section 6).
@@ -238,6 +240,7 @@ verdict-invalid
 verdict-fail
 verifier-missing
 verifier-invalid
+verifier-not-independent
 commits-missing
 hash-malformed
 no-requirements
@@ -279,6 +282,7 @@ symlink-refused
 | `section-duplicate` | a second Criteria, Faults or Findings section, or a second table inside one |
 | `verdict-missing` `verdict-duplicate` `verdict-unfilled` `verdict-invalid` `verdict-fail` | no Verdict line; two Verdict lines; both words or the template's brackets; a value that is neither PASS nor FAIL (a translated word is invalid); the verdict is FAIL (the report is still read for the other keys) |
 | `verifier-missing` `verifier-invalid` | no Verifier line; the value is not exactly `independent` or `self-verified`, with at most a remark in parentheses after it (`independent (a second agent)`); `independent-not-really`, `independent.` and `independent but the builder helped` are invalid |
+| `verifier-not-independent` | branch mode or `--parse-only`, risk tier A: the Verifier is `self-verified`. Neither the verifier nor the builder corrects it: a separate agent, or a person, verifies the feature again (section 1) |
 | `commits-missing` `hash-malformed` | Base or Head absent, not 7 to 40 lowercase hex, or (in branch mode) not a commit here; the Code hash is not `sha256:` plus 64 lowercase hex |
 | `no-requirements` `requirement-unreadable` | `spec.md` has no `- **FR-###**` line. A requirement line is a list item (`-` or `*`, a space, then the id in bold: `**FR-` three or more digits `**`) and nothing else is one. A list item, a heading (`### FR-003 x`, one to six marks) or a table row (`| FR-003 | x |`) that BEGINS with an FR-looking id in any other form (`- FR-002: x`, `- **FR-002:** x`, `1. **FR-002**`, `- **FR-02**`, `- *FR-002*`, a quoted item, an id written with a non-breaking hyphen or another Unicode dash, or with fullwidth letters or digits, or any other Unicode decimal digits) is `requirement-unreadable` rather than a requirement that silently needs no row: write it as `- **FR-002**: x`, or word the item so that it does not begin with the id. A plain paragraph that mentions or begins with an id (`FR-002 is covered`), a heading or table row that does not begin with one (`### Functional requirements`, `| ID | Requirement |`) and a table row whose id is in a later cell are not refused and are not requirements (a paragraph that begins with a bold `**FR-003**: x` is the exception: it is read as a list item, because `*` is a list marker, and is refused as before). Not refused, because the gate reads only a line that begins with the id: a setext heading (`FR-003 x` then `===` or `---`), a table row with no leading pipe, a heading or row nested in a list (`- ### FR-003`), an id containing zero-width characters, and small-caps or ligature spellings. |
 | `criteria-missing` `criteria-not-holding` `test-missing` `evidence-missing` | a requirement with no row; a row whose `Holds` is not `yes`; a row naming no real test; a row citing no `path.ext:NN`. The `Test` cell is the verifier's claim, and the gate does NOT check it against the repository: it refuses only a placeholder, a cell that is empty or opens with `-`, `none`, `n/a`, `na`, `tbd`, `todo`, `manual` or `manually` (so `manual test` and `TODO: write it` are placeholders and `manual/test_x.py::t` is a path), and never looks for the named file or test. Whether that test exists and would fail if the claim were false is V3, which only the verifier's own reading can settle (a cell may name a test that does not exist and pass the gate) |
@@ -345,4 +349,4 @@ tests or judged them well. The residuals, named so nobody reads a green exit as 
 - The tier is the roadmap's: the gate reads it from the entry's size, dimensions and stated tier, so an entry that understates the feature gives a lower tier, and only
   the roadmap's author catches it. A report merged without the branch-mode `check` (by hand) keeps its verdict on main, because frozen mode reads no tier.
 
-A self-verified PASS is disclosed in the report and by the gate's warning, never silent.
+A self-verified PASS is disclosed in the report and by the gate's warning, never silent, and at risk tier A it is refused.

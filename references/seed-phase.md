@@ -245,9 +245,9 @@ took.
 
 **A self-verified PASS is a PASS — a disclosed one.** When the report's `**Verifier**:` line reads
 `self-verified`, the verifier worked on its own documented path for a session that cannot spawn a sub-agent: the
-gate prints `WARNING self-verified` and still exits `0`. The feature counts as done, and Step 7 must name it and
-say that its PASS was read by the builder's own session. Refusing these would leave every unattended run on a
-CLI without sub-agents unable to finish a roadmap — but the acceptance is *visible*, never silent.
+gate prints `WARNING self-verified` and still exits `0` (in branch mode at risk tier A it refuses the report, `verifier-not-independent`, and the feature is not done). The feature counts as done, and Step 7 must name it and
+say that its PASS was read by the builder's own session. Refusing these at every tier would leave every unattended run on a
+CLI without sub-agents unable to finish a roadmap; at tier A they are refused, because the highest-risk tier is never graded by its builder — but the acceptance is *visible*, never silent.
 
 **A feature with no `specs/<feature>/` directory is not done — even when an internal version of this skill
 built it without Spec Kit.** The gate has nothing to read for it. Name every such feature in Step 7 and say that

@@ -176,7 +176,7 @@ section against the code as the previous ones left it.
    (`{"format": "unittest"|"node-test"|"pytest"}` or a `ran` and a `skipped` pattern), so that a green with fewer tests than the last proved run is noticed;
    `plan-pipeline.py` prints it as it is (`null` or the object) and refuses a malformed one. The completion gate (`speckit-gate.py check`) reads each feature's risk tier itself, from the roadmap: at tier A and B an absent or empty `## Faults` table is refused
    (`faults-missing`, which the verifier answers by running its mutation step, never the builder); at tier C it does not block `done`, and
-   `speckit-gate.py check <feature> --root <R> --require-faults` asks for it at every tier.
+   `speckit-gate.py check <feature> --root <R> --require-faults` asks for it at every tier. At tier A a `self-verified` report is refused too; in manager mode the verifier is always a separate agent, so this never stops a run.
 6. **The level.** `manager.autonomy`: `decide` (the default) or `unblock` — ask, with the price of each
    as "Two levels — how much permission the owner gives" above states it, and write the owner's answer; never raise it yourself.
 7. **Optionally, a stronger model for the decisions.** `manager.decomposeModel` sets the model of the
