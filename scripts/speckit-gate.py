@@ -954,6 +954,16 @@ def placeholder(cell):
     return cell.lower() in PLACEHOLDER_TESTS or bool(PLACEHOLDER_HEAD_RE.match(cell))
 
 
+def survivor_detail(r):
+    """The refusal detail of a survivor: its Fault and Killed cells; for a `waived` row whose Fault says nothing, what is missing."""
+    if r["killed"] == "waived" and placeholder(r["fault"]):
+        m = PLACEHOLDER_HEAD_RE.match(r["fault"])
+        if m:
+            return "a waived row's Fault must say why nothing could be mutated, and it opens with a placeholder word (%s)" % m.group(0)
+        return "a waived row's Fault must say why nothing could be mutated, and the Fault cell is empty (%s)" % (r["fault"] or "nothing")
+    return "%s (Killed %r)" % (r["fault"], r["killed"])
+
+
 def fault_findings(rep, opts, raw, res):
     """Every row whose Killed is not `yes` is a survivor, with one exception: a LONE row whose Killed is `waived` and whose Fault says why nothing
     could be mutated is accepted with WARNING faults-waived. A `waived` row beside any other row, or one with no reason, is a survivor. Whether a
@@ -963,15 +973,11 @@ def fault_findings(rep, opts, raw, res):
         if r["killed"] == "waived" and len(rows) == 1 and not placeholder(r["fault"]):
             warn(res, "faults-waived", "the Faults table's only row is waived: %s" % r["fault"])
             continue
-        if r["killed"] == "waived" and placeholder(r["fault"]):
-            m = PLACEHOLDER_HEAD_RE.match(r["fault"])
-            raw.append(("fault-survived", "a waived row's Fault must say why nothing could be mutated, and it opens with a placeholder word (%s)" % (m.group(0) if m else r["fault"] or "empty")))
-            continue
         if r["killed"] != "yes":
             if opts.survivors == "minor" and fault_named_by_minor(r, rep.findings):
                 warn(res, "fault-survived", "%s (Killed %r)" % (r["fault"], r["killed"]))
             else:
-                raw.append(("fault-survived", "%s (Killed %r)%s" % (r["fault"], r["killed"], "; --survivors minor needs a minor finding whose What quotes the Fault cell or cites its first path:NN" if opts.survivors == "minor" else "")))
+                raw.append(("fault-survived", "%s%s" % (survivor_detail(r), "; --survivors minor needs a minor finding whose What quotes the Fault cell or cites its first path:NN" if opts.survivors == "minor" else "")))
 
 
 def finding_findings(rep, raw, res):
@@ -2029,6 +2035,8 @@ scenario("tier_a_waived_alone", 0, warns="faults-waived", report=report_text(fau
 scenario("tier_a_waived_beside_killed", 1, "fault-survived", report=report_text(faults=FAULT_KILLED + FAULT_WAIVED), tier="A")
 scenario("tier_a_waived_no_reason", 1, "fault-survived", report=report_text(faults=[("-", "waived", "src/notes.py:42")]), tier="A")
 scenario("tier_a_waived_placeholder_word", 1, "fault-survived", report=report_text(faults=[("None of the changed lines carries logic", "waived", "src/notes.py:42")]), tier="A")
+scenario("tier_a_waived_placeholder_word_minor", 0, warns="fault-survived finding-open-minor", report=report_text(faults=[("None of the changed lines carries logic", "waived", "src/notes.py:42")],
+         findings=[("F-1", "minor", "nothing at src/notes.py:42 could be mutated", "-")]), tier="A", survivors="minor")
 scenario("tier_c_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED))
 scenario("require_faults_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED), require_faults=True)
 scenario("receipt_agrees", 0, files={"gate-receipt.json": json.dumps(T_RECEIPT)})
@@ -4081,6 +4089,16 @@ def case_matrix_tier_status_unreadable_roadmap_is_exit_2_never_done():
     with_world(go, roadmap={"docs/ROADMAP.md": UNCLOSED_ROADMAP})
 
 
+def case_a_placeholder_waived_row_says_why():
+    def detail(fault, **opts):
+        res = judged(None, report_text(faults=[(fault, "waived", "src/notes.py:42")]), tier="A", **opts)
+        return dict(res.refusals).get("fault-survived", "")
+    word, mark, hint = detail("None of the changed lines carries logic"), detail("-"), detail("N/A: config only", survivors="minor")
+    expect("placeholder word (None)" in word, "a waived row opening with a placeholder word said %r" % word)
+    expect("the Fault cell is empty (-)" in mark and "placeholder word" not in mark, "a waived row whose Fault is only a mark said %r" % mark)
+    expect("placeholder word (N/A)" in hint and "--survivors minor needs a minor finding" in hint, "under --survivors minor with no finding the detail was %r" % hint)
+
+
 def case_cli_tier_flag_reaches_check():
     with Tmp() as tmp:
         root = parse_project(tmp)
@@ -4143,6 +4161,10 @@ PLANTS = [
     ("G-T-8c", "a main roadmap entry that is not a file is skipped", '        if kind != "blob" or mode not in ("100644", "100755"):\n            raise sdrlib.Cannot(', '        if kind != "blob" or mode not in ("100644", "100755"):\n            continue\n            raise sdrlib.Cannot(',
      ("matrix_tier_main_roadmap_not_a_file_is_exit_2",)),
     ("G-T-9", "a waived row with no reason passes", 'len(rows) == 1 and not placeholder(r["fault"]):', "len(rows) == 1:", ("scenario_tier_a_waived_no_reason",)),
+    ("G-T-9b", "a placeholder-word waived row skips --survivors minor", '            if opts.survivors == "minor" and fault_named_by_minor(r, rep.findings):\n',
+     '            if opts.survivors == "minor" and fault_named_by_minor(r, rep.findings) and not (r["killed"] == "waived" and placeholder(r["fault"])):\n', ("scenario_tier_a_waived_placeholder_word_minor",)),
+    ("G-T-9c", "a placeholder waived row's detail says nothing of why", '    if r["killed"] == "waived" and placeholder(r["fault"]):\n        m = PLACEHOLDER_HEAD_RE', '    if False:\n        m = PLACEHOLDER_HEAD_RE',
+     ("a_placeholder_waived_row_says_why",)),
     ("G-T-10", "an unreadable roadmap reads as no tier", '        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier', '        return [], False\n        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier',
      ("matrix_tier_roadmap_unreadable_is_exit_2",)),
     ("G-T-13", "the tier-unknown warning never prints", "        if any_file and not named:\n", "        if False:\n", ("matrix_tier_unknown_warns",)),
