@@ -126,7 +126,17 @@
    "mutant caught: spin stop signs a spared prover too",
    "mutant caught: spin stop counts a verify-first no-verdict reply",
    "spin stop on: at tier A, a reviewer's major repeated stops",
-   "mutant caught: spin stop skips tier A"
+   "mutant caught: spin stop skips tier A",
+   "M14 a section with a destructive step the delegation does not name needs the owner and is not built",
+   "M14 a destructive step the delegation names is built",
+   "M14 a scan that could not run holds the section, never builds it",
+   "M14 a section with no destructive step is built and scanned once before",
+   "M14 a hit after the build is reported and stops nothing",
+   "M14 a scan reply that does not list the roadmap as scanned holds the section",
+   "manager mutant caught: M14 an uncovered hit is ignored",
+   "manager mutant caught: M14 a scan that exits 2 builds the section",
+   "manager mutant caught: M14 the scan is never asked",
+   "manager mutant caught: M14 a reply with no scanned roadmap builds"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
@@ -903,6 +913,7 @@
    "record-barrier: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "triage-probe: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "test-edit-guard: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
+   "destructive-scan: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "check-conversion-guards: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "check-clauses: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "kernel-contract: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",

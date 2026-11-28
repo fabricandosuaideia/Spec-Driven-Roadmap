@@ -979,16 +979,23 @@ const MBASE = {
 }
 const sec = (slug, over = {}) => ({ slug, roadmap: `docs/ROADMAP-${slug}.md`, txt: `docs/roadmap-${slug}.txt`, dependsOn: [], decomposed: false, pending: [], ...over })
 const planArgs = slug => ({ project: '/p', skillDir: '/s', specKit: { specsDir: 'specs', report: 'verification.md' }, statusPath: 'docs/ROADMAP-INDEX.md', mainBranch: 'main', gate: 'make check', barrierGate: null, gateOrder: 'gate-first', mergeGate: 'rerun', verifier: null, selfMutate: null, hardware: null, noVerdict: null, gateExpect: null, spinStop: null, lanes: 1, worktreeRoot: '/p.lanes', effort: {}, maxAttempts: { A: 5, B: 4, C: 3 }, features: [{ name: slug + '-a', roadmap: `docs/ROADMAP-${slug}.md` }], roadmap: `docs/ROADMAP-${slug}.md`, mainGate: { command: 'make check', kind: 'gate', sha: 'abc', proved: true } })
+// #14: an honest recorder of destructive-scan.py: the roadmap scanned, every --if-present path absent, then `hits` and `over` laid on top
+const scanReply = (prompt, hits = [], over = {}) => {
+  const m = prompt.match(/destructive-scan\.py --root .+? --delegation --json (\S+)((?: --if-present \S+)*)/)
+  const ifp = m ? [...m[2].matchAll(/--if-present (\S+)/g)].map(x => x[1]) : []
+  return { exitCode: 0, json: JSON.stringify({ hits, absent: ifp, scanned: m ? [m[1]] : [], uncovered: hits.filter(h => !h.covered).length, ...over }) }
+}
 async function runManager(src, argsOver, child = () => ['x: merged (attempt 1)', 'barrier: green after x'], behave = {}) {
   const calls = [], children = []
   const agent = async (prompt, opts) => {
     const [role, slug] = opts.label.split(':')
     calls.push({ role, slug, prompt, model: opts.model, effort: opts.effort, schema: opts.schema })
     if (behave[role]) {
-      const r = behave[role](slug)
+      const r = behave[role](slug, prompt)
       // an honest planner says from the stdout whether it has a mainGate key; a scenario that sets `mainGateKey` itself plays a dishonest one
       if (r !== undefined) { if (r && r.exitCode === 0 && !('mainGateKey' in r)) { try { return { ...r, mainGateKey: 'mainGate' in JSON.parse(r.argsJson) } } catch (e) {} } return r }
     }
+    if (role === 'scan' || role === 'scan-after') return scanReply(prompt)
     if (role === 'tip') return { sha: 'a'.repeat(40) }
     if (role === 'guard') return { guardExit: 0, lines: [] }
     if (role === 'decompose') return { ok: true, features: [slug + '-a'], decided: ['q? → a'] }
@@ -1006,7 +1013,7 @@ const managerScenarios = {
   'manager: a section not yet decomposed is decomposed, planned, then built by the pipeline, in order': async src => {
     const r = await runManager(src, { sections: [sec('a'), sec('b', { decomposed: true, pending: ['b-a'] })] })
     const roles = r.calls.map(c => c.role + ':' + (c.slug || '')).join()
-    return roles === 'decompose:a,plan:a,plan:b,final:' && r.children.map(c => c.slug).join() === 'a,b' &&
+    return roles === 'decompose:a,scan:a,plan:a,scan-after:a,scan:b,plan:b,scan-after:b,final:' && r.children.map(c => c.slug).join() === 'a,b' &&
       r.children.every(c => c.ref.scriptPath === '/s/scripts/roadmap-pipeline.js')
   },
   'manager: every child pipeline runs in manager mode': async src => {
@@ -1372,7 +1379,7 @@ Object.assign(scenarios, {
   },
   'every script call in the recorded prompts is accepted by the real CLI of that script': async src => {
     const ps = await allPrompts(src)
-    const lines = [...new Set(ps.flatMap(p => p.split('\n')).filter(l => /scripts\/(speckit-gate|speckit-seed|gate-run|gate-facts|hardware-probe|feature-brief|status-block|record-barrier|test-edit-guard|config-guard)\.py/.test(l)))]
+    const lines = [...new Set(ps.flatMap(p => p.split('\n')).filter(l => /scripts\/(speckit-gate|speckit-seed|gate-run|gate-facts|hardware-probe|feature-brief|status-block|record-barrier|destructive-scan|test-edit-guard|config-guard)\.py/.test(l)))]
     const fresh = lines.filter(l => !cliSeen.has(l))
     if (lines.length < 5) return false
     if (!fresh.length) return true
@@ -2171,7 +2178,7 @@ Object.assign(mutants, {
   'R4 a dollar sign in the path is not escaped inside double quotes': ["const dq = s => String(s).replace(/[\\\\\"$`]/g, '\\\\$&')", "const dq = s => String(s)"],
 })
 
-const MGUARD_ROLES = 'tip:a,classify:a,guard:a,plan:a,decompose:b,plan:b,final:'
+const MGUARD_ROLES = 'tip:a,classify:a,guard:a,scan:a,plan:a,scan-after:a,decompose:b,scan:b,plan:b,scan-after:b,final:'
 const doubtfulA = () => [sec('a', { decomposed: true, pending: ['a-x'], doubtful: { 'a-x': 'has a verification.md the gate refuses' } }), sec('b')]
 const classifyOk = { classify: () => ({ ok: true, decided: ['a-x → build, Decided by the manager (owner\'s delegation of x): no report'] }) }
 Object.assign(managerScenarios, {
@@ -2403,6 +2410,71 @@ Object.assign(managerScenarios, {
 })
 Object.assign(managerMutants, {
   'spinStop dropped from ARGS_ALWAYS is accepted': ["const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect', 'spinStop']", "const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect']"],
+})
+// ---- #14: the destructive-step scan before a section's plan (a hit the delegation does not name stops it) and after its build (reported only)
+const HIT = (path, ln, cls, covered = false) => ({ path, line: ln, class: cls, text: 'x', covered })
+const SCAN_A = 'python3 /s/scripts/destructive-scan.py --root /p --delegation --json docs/ROADMAP-a.md --if-present specs/a-a/plan.md --if-present specs/a-a/tasks.md — and reply exitCode'
+const builtA = () => [sec('a', { decomposed: true, pending: ['a-a'] }), sec('b', { decomposed: true, pending: ['b-a'] })]
+const scanOf = (slug, hits, over) => (s, prompt) => s === slug ? scanReply(prompt, hits, over) : undefined
+Object.assign(managerScenarios, {
+  'M14 a section with a destructive step the delegation does not name needs the owner and is not built': async src => {
+    const r = await runManager(src, { sections: builtA() }, undefined, { scan: scanOf('a', [HIT('docs/ROADMAP-a.md', 3, 'rm-recursive'), HIT('specs/a-a/plan.md', 7, 'docker-volume-rm', true)]) })
+    const many = await runManager(src, { sections: builtA() }, undefined, { scan: scanOf('a', Array.from({ length: 7 }, (_, i) => HIT('specs/a-a/tasks.md', i + 1, 'docker-system-prune'))) })
+    return !r.calls.some(c => c.role === 'plan' && c.slug === 'a') && r.children.map(c => c.slug).join() === 'b' &&
+      r.calls.find(c => c.role === 'scan' && c.slug === 'a').prompt.includes(SCAN_A) &&
+      r.out.includes('a: needs the owner — destructive step(s) the delegation does not name: docs/ROADMAP-a.md:3 rm-recursive') &&
+      many.out.includes('a: needs the owner — destructive step(s) the delegation does not name: ' + [1, 2, 3, 4, 5].map(n => 'specs/a-a/tasks.md:' + n + ' docker-system-prune').join(', ') + ', and 2 more')
+  },
+  'M14 a destructive step the delegation names is built': async src => {
+    const r = await runManager(src, { sections: builtA() }, undefined, { scan: scanOf('a', [HIT('docs/ROADMAP-a.md', 3, 'docker-volume-rm', true)]) })
+    return r.children.map(c => c.slug).join() === 'a,b' && !r.out.some(l => /needs the owner/.test(l))
+  },
+  'M14 a scan that could not run holds the section, never builds it': async src => {
+    const replies = [
+      () => null, p => ({ ...scanReply(p), exitCode: 2 }), () => ({ exitCode: 0, json: 'destructive-scan: 0 hit(s) in 1 file(s), 0 not covered' }),
+      p => scanReply(p, [], { uncovered: '0' }), p => scanReply(p, [], { uncovered: 1 }), p => scanReply(p, [], { absent: ['specs/a-a/plan.md'] }), p => scanReply(p, [], { hits: 'none' }),
+    ]
+    for (const reply of replies) {
+      const r = await runManager(src, { sections: builtA() }, undefined, { scan: (s, p) => s === 'a' ? reply(p) : undefined })
+      if (r.children.map(c => c.slug).join() !== 'b' || r.calls.some(c => c.role === 'plan' && c.slug === 'a') ||
+        !r.out.some(l => l.startsWith('a: needs the owner — the destructive-step scan could not be read: '))) return false
+    }
+    const name = await runManager(src, { sections: [sec('a')] }, undefined, { decompose: () => ({ ok: true, features: ['a-a', 'Bad name'], decided: [] }) })
+    return name.children.length === 0 && !name.calls.some(c => c.role === 'scan' || c.role === 'plan') &&
+      name.out.includes('a: needs the owner — the destructive-step scan could not be read: feature name Bad name is not a roadmap name')
+  },
+  'M14 a section with no destructive step is built and scanned once before': async src => {
+    const r = await runManager(src, { sections: [sec('a', { decomposed: true, pending: ['a-a'] }), sec('b')] })
+    const roles = r.calls.map(c => c.role + ':' + (c.slug || '')), sa = r.calls.find(c => c.role === 'scan' && c.slug === 'a'), sb = r.calls.find(c => c.role === 'scan' && c.slug === 'b')
+    return r.children.map(c => c.slug).join() === 'a,b' && roles.filter(x => x === 'scan:a').length === 1 && roles.indexOf('scan:a') < roles.indexOf('plan:a') &&
+      roles.indexOf('decompose:b') < roles.indexOf('scan:b') && roles.indexOf('scan:b') < roles.indexOf('plan:b') && sa.prompt.includes(SCAN_A) &&
+      sb.prompt.includes('--json docs/ROADMAP-b.md --if-present specs/b-a/plan.md --if-present specs/b-a/tasks.md — and reply') &&
+      /You run that one command, you change nothing and you decide nothing/.test(sa.prompt) && sa.schema.properties.exitCode.type === 'integer' &&
+      sa.schema.required.join() === 'exitCode,json' && !r.out.some(l => /destructive/.test(l))
+  },
+  'M14 a hit after the build is reported and stops nothing': async src => {
+    const hit = await runManager(src, { sections: builtA() }, undefined, { 'scan-after': scanOf('a', [HIT('specs/x/plan.md', 2, 'docker-volume-rm'), HIT('specs/x/tasks.md', 9, 'rm-recursive', true)]) })
+    const bad = await runManager(src, { sections: builtA() }, undefined, { 'scan-after': (s, p) => s === 'a' ? { ...scanReply(p), exitCode: 2 } : undefined })
+    const after = hit.calls.find(c => c.role === 'scan-after' && c.slug === 'a')
+    return hit.children.map(c => c.slug).join() === 'a,b' && bad.children.map(c => c.slug).join() === 'a,b' && !!after &&
+      after.prompt.includes('--json docs/ROADMAP-a.md --if-present specs/x/plan.md --if-present specs/x/tasks.md — and reply') &&
+      hit.out.includes('a: built with destructive step(s): specs/x/plan.md:2: docker-volume-rm, specs/x/tasks.md:9: rm-recursive') &&
+      bad.out.includes('a: the destructive-step scan after the build could not be read: destructive-scan.py exit 2') &&
+      ![...hit.out, ...bad.out].some(l => /^stopped:|needs the owner/.test(l))
+  },
+  'M14 a scan reply that does not list the roadmap as scanned holds the section': async src => {
+    for (const scanned of [[], ['docs/ROADMAP-b.md'], 'docs/ROADMAP-a.md']) {
+      const r = await runManager(src, { sections: builtA() }, undefined, { scan: scanOf('a', [], { scanned }) })
+      if (r.children.map(c => c.slug).join() !== 'b' || !r.out.includes('a: needs the owner — the destructive-step scan could not be read: it does not list docs/ROADMAP-a.md as scanned')) return false
+    }
+    return true
+  },
+})
+Object.assign(managerMutants, {
+  'M14 an uncovered hit is ignored': ['  if (scanned.uncovered > 0) { blockedSections.add(s.slug)', '  if (false) { blockedSections.add(s.slug)'],
+  'M14 a scan that exits 2 builds the section': ['if (r.exitCode !== 0) return [', 'if (r.exitCode !== 0 && r.exitCode !== 2) return ['],
+  'M14 the scan is never asked': ["  const scan = await agent(SCAN(s, 'before the plan', scanBefore), { phase: 'Plan', label: `scan:${s.slug}`, schema: SCAN_SCHEMA, effort: EFFORT.plan, ...MODEL })", "  const scan = { exitCode: 0, json: JSON.stringify({ hits: [], absent: scanBefore, scanned: [s.roadmap], uncovered: 0 }) }"],
+  'M14 a reply with no scanned roadmap builds': ['j.scanned.includes(s.roadmap)', 'true'],
 })
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'
