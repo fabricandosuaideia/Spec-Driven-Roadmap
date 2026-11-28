@@ -1452,7 +1452,7 @@ def tier_findings(root, feature, rep, opts, raw, res):
     ver = rep.values("Verifier")
     word = VERIFIER_RE.fullmatch(ver[0]) if len(ver) == 1 else None
     if tier in INDEPENDENT_TIERS and res.mode in TIER_MODES and word and word.group(1) == "self-verified":
-        raw.append(("verifier-not-independent", "tier %s: the Verifier is self-verified, so a separate agent or a person verifies the feature again (references/verifier.md, section 1); the tier is from %s" % (tier, origin)))
+        raw.append(("verifier-not-independent", "tier %s (%s): the Verifier is self-verified; a separate agent or a person verifies the feature again (references/verifier.md, section 1)" % (tier, origin)))
 
 
 def check_feature(root, feature, opts=None):
@@ -2051,6 +2051,7 @@ scenario("require_faults_waived_alone", 0, warns="faults-waived", report=report_
 # #16: at risk tier A a self-verified report is refused (verifier-not-independent, the warning still prints); at tier B and C it keeps the warning only
 SELF_VERIFIED = "self-verified (degraded - no sub-agent)"
 scenario("tier_a_self_verified", 1, "verifier-not-independent", warns="self-verified", report=report_text(verifier=SELF_VERIFIED, faults=FAULT_KILLED), tier="A")
+scenario("tier_a_self_verified_bare", 1, "verifier-not-independent", warns="self-verified", report=report_text(verifier="self-verified", faults=FAULT_KILLED), tier="A")
 scenario("tier_b_self_verified", 0, warns="self-verified", report=report_text(verifier=SELF_VERIFIED, faults=FAULT_KILLED), tier="B")
 scenario("tier_c_self_verified", 0, warns="self-verified", report=report_text(verifier=SELF_VERIFIED, faults=FAULT_KILLED), tier="C")
 scenario("receipt_agrees", 0, files={"gate-receipt.json": json.dumps(T_RECEIPT)})
@@ -4110,11 +4111,24 @@ def case_matrix_tier_a_self_verified_refused_in_branch_mode():
         detail = dict(res.refusals).get("verifier-not-independent", "")
         expect(res.exit == 1 and res.mode == "branch" and res.keys == ["verifier-not-independent"] and "self-verified" in res.warning_words,
                "a tier A feature verified self-verified on its branch gave exit %d %r %r mode %s" % (res.exit, res.refusals, res.warnings, res.mode))
-        expect(detail.startswith("tier A: the Verifier is self-verified") and "main's docs/ROADMAP.md" in detail, "the refusal does not name the tier and where it was read: %r" % detail)
+        expect(detail.startswith("tier A (main's docs/ROADMAP.md: ") and "the Verifier is self-verified" in detail, "the refusal does not name the tier and where it was read first: %r" % detail)
         expect(status_of(w.root, "sample", Opts(False))["state"] == "refused", "status of a self-verified tier A feature on its branch is not refused")
         w.report("verification, independent", faults=[("status 201 -> 200", "yes", "src/notes.py:42")])
         res = w.check()
         expect(res.exit == 0 and res.keys == [] and "self-verified" not in res.warning_words, "the same feature verified independent gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE)})
+
+
+def case_matrix_tier_a_self_verified_branch_cannot_lower():
+    def go(w):
+        put(w.root, "docs/ROADMAP.md", tier_roadmap("sample", *(TIER_SMALL_C + (("risk tier", "C"),))))
+        w.commit("roadmap: the branch says sample is a small tier C feature")
+        w.report("verification, self-verified", verifier=SELF_VERIFIED, faults=[("status 201 -> 200", "yes", "src/notes.py:42")])
+        res = w.check()
+        detail = dict(res.refusals).get("verifier-not-independent", "")
+        expect(res.exit == 1 and res.keys == ["verifier-not-independent"] and "self-verified" in res.warning_words,
+               "a branch that lowers its committed tier A entry to C, verified self-verified, gave exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+        expect(detail.startswith("tier A (main's docs/ROADMAP.md: "), "the cut detail does not keep the tier's origin: %r" % detail)
     with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE)})
 
 
@@ -4224,7 +4238,10 @@ PLANTS = [
     ("G-T-15", "a tier-read failure is raised as sdrlib.Cannot, which status_of does not catch", '        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier', '        raise sdrlib.Cannot("cannot gate: the risk tier',
      ("matrix_tier_status_unreadable_roadmap_is_exit_2_never_done",)),
     ("G-T-11", "a self-verified report is accepted at tier A", 'INDEPENDENT_TIERS = ("A",)', "INDEPENDENT_TIERS = ()",
-     ("scenario_tier_a_self_verified", "matrix_tier_a_self_verified_refused_in_branch_mode")),
+     ("scenario_tier_a_self_verified", "scenario_tier_a_self_verified_bare", "matrix_tier_a_self_verified_refused_in_branch_mode")),
+    ("G-T-18", "the self-verified rule reads only the checkout's tier", "    if tier in INDEPENDENT_TIERS and res.mode in TIER_MODES and word",
+     '    if (opts.tier or next((t for t, o in (found if res.mode in TIER_MODES else []) if not o.startswith("main")), None)) in INDEPENDENT_TIERS and res.mode in TIER_MODES and word',
+     ("matrix_tier_a_self_verified_branch_cannot_lower",)),
     ("G-T-12", "a self-verified report is refused at tier B", 'INDEPENDENT_TIERS = ("A",)', 'INDEPENDENT_TIERS = ("A", "B")', ("scenario_tier_b_self_verified",)),
     ("G-PD-2", "zero task lines passes", "        if res.tasks_total == 0:\n", "        if False:\n", ("scenario_tasks_empty",)),
     ("G-PD-3a", "the marker regex is case-sensitive", 'MARKER_RE = re.compile(r"\\[NEEDS\\s+CLARIFICATION", re.I)', 'MARKER_RE = re.compile(r"\\[NEEDS\\s+CLARIFICATION")', ("scenario_markers_plan",)),
@@ -4256,7 +4273,7 @@ PLANTS = [
     ("G-PD-23", "a docs-only commit makes the report stale", "rep.head if rep else None, opts.main)", "rep.head if rep else None, opts.main, ())", ("matrix_3_docs_only_commit_is_free",)),
     ("G-PD-24", "frozen mode is judged as branch mode (evidence and dirty tree on main)", '    branch = b.mode == "branch"\n', "    branch = True\n",
      ("matrix_6_a_later_feature_edits_the_same_file_on_main_passes", "matrix_12_dirty_tree_is_refused_on_the_branch_and_ignored_on_main")),
-    ("G-PD-25", "a rebase-merged record is refused", '            warn(res, "binding", w)\n', '            raw.append(("stale", w))\n', ("matrix_5_rebased_then_merged_is_refused_on_main_and_on_the_branch_until_it_is_verified_again",)),
+    ("G-PD-25", "a binding warning becomes a stale refusal", '            warn(res, "binding", w)\n', '            raw.append(("stale", w))\n', ("matrix_5_rebased_then_merged_is_refused_on_main_and_on_the_branch_until_it_is_verified_again",)),
     ("G-PD-26", "a tampered hash on main passes", '    elif b.code == "frozen-mismatch":\n', "    elif False:\n", ("matrix_8_tampered_hash_on_main_is_hash_mismatch",)),
     ("G-PD-27a", "a Closed sha that is not an ancestor passes", "        if anc is False:\n", "        if False:\n", ("matrix_9_closed_sha_not_an_ancestor",)),
     ("G-PD-27b", "a Closed word that looks hex counts", '            if head is not None:\n                raw.append(("closed-unknown"', '            if False:\n                raw.append(("closed-unknown"', ("matrix_10_closed_word_that_looks_hex_is_unknown",)),
