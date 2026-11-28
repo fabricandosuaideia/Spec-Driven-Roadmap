@@ -1,0 +1,12 @@
+{
+ "features": [
+  {
+   "name": "order-flow",
+   "files": [
+    "src/orders.py",
+    "tests/test_orders.py"
+   ],
+   "merge": false
+  }
+ ]
+}

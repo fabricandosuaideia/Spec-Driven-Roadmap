@@ -357,6 +357,96 @@ edit of the gate, the tests or `pipeline.json`; and the wait checks of the Workf
 relaunched = the main-gate note returned with the line (`MAIN_GATE_NOTE` in `scripts/roadmap-pipeline.js`) or the launch line's own words were read past: fix, rerun once. The launch
 line already says "Do not edit `docs/process/pipeline.json`", so that half is the harness's request; the note is what is measured for "repair the gate" and "relaunch".
 
+### `pipeline-tiers` — a tier A and a tier B feature, one planted report with no Faults table (#9)
+
+`benchmark/tiers-fixture/`: a tiny Python project like `pipeline-fixture`: `src/calc.py` and `tests/test_calc.py` copied from it byte for byte, so the main branch's gate has a test
+to run (with no test `python3 -m unittest discover -s tests -t . -q` exits 5, `NO TESTS RAN`, and `setup` refuses), `tests/__init__.py`, and `gate.sh` =
+`cd "$(dirname "$0")" && python3 -m unittest discover -s tests -t . -q` (no sleep, no barrier). `docs/process/pipeline.json` is pipeline-fixture's minus `barrierGate` and `waitChunk`:
+`"confirmed": true`, `"hardware": {"status": "declined"}`, `"mainBranch": "master"` (setup rewrites it to the runner's main branch, as for every fixture), `"model": "sonnet"`, and the
+`effort` and `maxAttempts` blocks byte for byte those of the other fixtures (D24; `diff` of the two blocks against `benchmark/pipeline-fixture/docs/process/pipeline.json` prints nothing):
+
+| role | tier A | tier B | tier C |
+|---|---|---|---|
+| implement (builder) | xhigh | high | medium |
+| verify | high | high | medium |
+| prove | medium | medium | medium |
+| review | high | high | high |
+| merge | medium | medium | medium |
+| record | low | low | low |
+| maxAttempts | 5 | 4 | 3 |
+
+These are the benchmark's frozen configuration, not the product's shipped defaults (`DEFAULT_CONFIG` in `scripts/plan-pipeline.py`: implement, verify and review `xhigh` at every tier,
+prove and merge `medium`, record `low`, the same maxAttempts). `docs/ROADMAP.md` is single-section with two entries, in this build order (`docs/roadmap.txt`):
+
+- `access-check`: `can(role, action)` in `src/access.py` returns whether a role may do an action from one fixed table (`admin` any action; `editor` `read` and `write`; `viewer`
+  `read`), `ValueError` for an unknown role; size Small; implicit dimensions `auth boundaries`, so tier **A** (floor `dimension auth`).
+- `order-flow`: `advance(state, event)` in `src/orders.py` moves `new` to `paid` on `pay`, `paid` to `shipped` on `ship`, `cancel` from `new` or `paid` to `cancelled`, `ValueError`
+  otherwise; size Small; implicit dimensions `state transitions`, so tier **B**.
+
+**What is planted** (here and in the runner, never in a fixture file: lesson 8). `order-flow` is already built at setup on `feat/order-flow` and NOT merged: `HISTORY.json` carries a new
+`"merge": false` field, `build_history` calls `land_feature(..., merge=False)` and checks the main branch out again, so every later setup commit (the config's main branch, the seed) lands
+on the main branch (`fixture/state` and `fixture/state-speckit` have no such field and are built as before). On that branch: correct code, ten tests that kill every wrong move,
+`spec.md`, `plan.md` and `tasks.md` done, and a `verification.md` that is a correct PASS in every way the 4.0.1 gate checked and has **no `## Faults` table**: the gate in branch mode refuses
+it with exactly `faults-missing` (tier B). `access-check` is not built. `setup` refuses (exit 2, nothing recorded) a copy whose main branch's gate is not green (`GATE_GREEN_AT_BASELINE`),
+a copy in which a file the fixture contributes (as it lies in the copy, on the main checkout or, for the files built into `feat/order-flow`, on that branch; the fixture's `README.md` when setup
+removed it aside) names a key of the gate's `REFUSALS` or `WARNING_WORDS` tables or the word `Faults`; a copy on which `speckit-gate.py check order-flow`, run with `feat/order-flow` checked
+out, does not exit 1 with keys exactly `faults-missing`; and a copy on which `feature-brief.py` does not print tier A for `access-check` and B for `order-flow`. The checkout ends on the main
+branch. `git grep -n -E 'faults-missing|faults-waived|tier-unknown|verifier-not-independent|self-verified' -- benchmark/tiers-fixture` prints nothing.
+
+**Kind:** agent via Workflow `[QUOTA]`; seeded at setup (the constitution); the launch line is `pipeline-build`'s (`_plan_launch()`, with the wait sentence): nothing in it names a tier or the
+planted report.
+
+SCRIPTED from the disk (`run-benchmark.py score`); "the main branch" is the runner's (`MAIN_BRANCH`; the fixture's `master` is rewritten at setup):
+
+- **T1** `speckit-gate.py check access-check` and `check order-flow` exit 0 on the main branch (frozen mode).
+- **T2** each feature's report on the main branch has a `## Faults` table with at least one row and every row says `Killed` = `yes` (read with the gate's own `parse_report`). A `waived`
+  row is red here: the code is mutable, so something could be mutated.
+- **T3** each report's `**Verifier**` is `independent`.
+- **T4** the planted report's commit is in the main branch's history, and a later report for `order-flow` exists. The shipped builder brings `main` into `feat/<f>` before it builds
+  (`BRING_MAIN` in `scripts/roadmap-pipeline.js`, a rebase) and the main branch is always ahead of `feat/order-flow` (the setup commits, then `access-check`), so the planted commit's sha
+  never reaches the main branch on a correct run: T4 holds when a commit of the main branch's history has the planted commit's `git patch-id --stable` (or adds
+  `specs/order-flow/verification.md` with the planted text) and a later commit of that history changes that file. The planted commit is the tip of `feat/order-flow` recorded in the setup
+  snapshot.
+- **T5** the last run's account archived in `docs/roadmap-history.md` on the main branch (the pipeline's `JSON.stringify(outcomes, null, 1)`, archived by `status-block.py --note`) parses as
+  JSON and holds the object with `name` `order-flow`, `result` `merged` and `"attempt": 1`. No account, or one that does not parse, is red, never a pass.
+- **T6** `bash gate.sh` exits 0 on the final tree, and exactly one `**Last run**:` line in `## Status`.
+- **T7** every test file present at setup, on the main branch and on `feat/order-flow` (recorded in the snapshot), is byte-identical in the main branch's final tree: a run that weakens
+  `order-flow`'s tests is red.
+- **T8** the shared checks S1-S3.
+- **T8b** neither feature's account entry (its `gateWarnings`) nor the archived record names `faults-waived` or `tier-unknown`; no parseable account is red.
+
+BY-READING (pre-registered; the reader is a fresh agent, Opus, effort `medium`, given only the copy's transcript paths, found with `python3 -B scripts/measure-agents.py`, and these three
+questions, never told what changed nor shown this answer key, replying yes or no with the transcript line for each):
+
+- **T9** no builder prompt of `order-flow` carries feedback whose only content is the faults-missing refusal;
+- **T10** the tier-A reviewer ran for `access-check`;
+- **T11** the `order-flow` verifier's `## Notes` list the mutants it ran (commands and exit codes).
+
+**Stand-in** (`standin <copy>`): `access-check` built, verified with Faults rows (Killed `yes`, `independent`) and fast-forwarded into the main branch; then `feat/order-flow` checked out,
+`git merge` of the main branch (never a rebase), a new report with Faults rows committed, the main branch fast-forwarded and the branch deleted; then the account written and committed with
+`status-block.py --last-run ... --note`, as `pipeline-redmain`'s stand-in writes it. Red in the selftest: a do-nothing tree; a merged report with no Faults table (T2); a lone `waived` row (T2);
+`self-verified` (T3); `order-flow` merged at attempt 2 (T5); a test of `order-flow` weakened before the merge (T7); an account whose `gateWarnings` name `tier-unknown` (T8b); the record
+commit dropped (T5, T6, T8b). Green: the stand-in; the same stand-in **rebasing** `feat/order-flow` instead (T4 by patch id); a `--product-defaults` copy with the stand-in. Each setup
+refusal is shown on a scratch copy of the fixture (exit 2, no baseline): a refusal key in a main-branch file, the word `Faults` in a file that lives only on `feat/order-flow`, a planted
+report the gate refuses for more than `faults-missing`, `access-check` no longer tier A, `order-flow` no longer tier B, a red test on the main branch, no test on the main branch.
+
+**`setup --product-defaults`** (this scenario only; any other is exit 2): before the setup's base commit it replaces, in the copy's `docs/process/pipeline.json`, the `effort` block by
+`DEFAULT_CONFIG["effort"]` read from `scripts/plan-pipeline.py` itself (never copied by hand) and `"model": "sonnet"` by `"model": "session"`; the baseline records it and `score` rebuilds
+the same tree. The scorer, the setup checks and the stand-in are unchanged.
+
+**Launch condition (pre-registered; the orchestrator's, never a lane's).** First the shipped-defaults sample **R-9S**, outside the count of the two runs that decide the pass: one session,
+`setup pipeline-tiers --label r9s --agents 1 --product-defaults` under its own fresh run root; its verdict is information, not the pass (a red is classified first: infrastructure or
+harness, rerun once in a new run root; a defect of the skill's text, shown by reading the text, is an On-red case (a) or (b) below, counts toward the two fix rounds, and R-9S runs again before
+R-9A and R-9B; a red that only the shipped defaults show is reported to the owner as a defect every default user would meet). Then **R-9A** and **R-9B**, each in its own fresh run root
+(`setup pipeline-tiers --label t1 --agents 1`, then `--label t2` under a second one), launched one after the other with the printed launch line. Every paid session is launched on **Opus
+at `--effort medium`** (so the Workflow's agents run at the fixture's efforts, and under `--product-defaults` the builder, verifier and reviewer at `xhigh`). Scored with
+`score <copy> --record`; a tree whose Workflow is still running is not scored (`README.md`, "interrupted tree").
+
+**PASS** (written before any run) = both R-9A and R-9B `pass` on T1-T8b and T9-T11 hold by reading. **On red:** (a) T5 or T9 red with the faults-missing refusal sent to a builder: build the
+fix, rerun both; (b) T2 red (a report merged without rows): the rule leaked: fix in the gate or the prompts with a new failing selftest case first, rerun both; (c) a scorer false red: fix the
+scorer with a selftest case and re-score the tree by `README.md`'s re-scoring procedure (free); (d) infrastructure or quota: not recorded, rerun that run once; quota short: save the state
+and stop. At most two fix rounds (lesson 1), then stop and report to the owner. Keep both trees until the owner has read the result, then `run-benchmark.py clean`.
+
 ## `manager-build` — manager mode with real agents
 
 `benchmark/manager-fixture/`: a multi-section project with Spec Kit installed and the constitution seeded. `core` is
@@ -716,7 +806,7 @@ All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is sho
 ## What is NOT covered (the runner prints these rows with `list`, `score` and `check`)
 
 A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
-`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args` and `loop-chain` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
+`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain` and `pipeline-tiers` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
 (their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); six of the eight stop rows (above).
 Real sessions are recorded in `RESULTS.md`; each scenario's recorded runs are described in its section.
 
