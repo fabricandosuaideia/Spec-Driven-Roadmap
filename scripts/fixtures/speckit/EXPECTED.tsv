@@ -187,3 +187,13 @@ requirement-not-a-list-item	0	-	-	-	a heading and a paragraph that mention an id
 requirement-unreadable-heading	1	requirement-unreadable	criteria-extra	-	a heading that begins with an FR id is a declaration the gate does not read: refused, never skipped
 requirement-unreadable-table-row	1	requirement-unreadable	criteria-extra	-	a table row that begins with an FR id is refused the same way
 requirement-unreadable-nb-hyphen	1	requirement-unreadable	criteria-extra	-	a non-breaking hyphen in the id is not the form: refused like the plain-hyphen shapes
+tier-a-no-faults	1	faults-missing	-	--tier A	tier A: the table is required
+tier-b-no-faults	1	faults-missing	-	--tier B	tier B: the table is required
+tier-c-no-faults	0	-	-	--tier C	tier C: 4.0.1 behaviour
+tier-a-faults-killed	0	-	-	--tier A	a killed row satisfies tier A
+tier-a-faults-header-only	1	faults-missing	-	--tier A	a header with no row is no table
+tier-a-waived-alone	0	-	faults-waived	--tier A	a lone waived row, disclosed
+tier-a-waived-beside-killed	1	fault-survived	-	--tier A	a waived row beside another is a survivor
+tier-a-waived-no-reason	1	fault-survived	-	--tier A	a waived row must say why
+tier-c-waived-alone	0	-	faults-waived	-	the waiver is the same at every tier
+require-faults-waived-alone	0	-	faults-waived	--require-faults	the flag accepts the waiver too

@@ -260,7 +260,7 @@ The risk tier of a feature (`feature-brief.py` prints it with its reason) sets h
 | C | Spec Kit depth: `specify`, `plan`, `tasks`, `implement`. |
 
 For loop, pipeline and manager every tier runs `specify`, `plan`, `tasks`, `implement` and nothing waits for a person; the tiers differ by attempts,
-verifier, reviewer, sensor and batching, as `feature-brief.py` prints them. The attempt ceilings are the second line of each tier in `TIER_MEANING` (A 5, B 4, C 3: the
+verifier, reviewer, sensor and batching, as `feature-brief.py` prints them, and the completion gate requires a `## Faults` table at tier A and B (`references/verifier.md`, section 5). The attempt ceilings are the second line of each tier in `TIER_MEANING` (A 5, B 4, C 3: the
 numbers of a real project's pipeline, carried over as a starting point, not measured as optimal); step 9's send-back and the verifier's V8 rounds stop there.
 
 ## 5. The tests-required clause

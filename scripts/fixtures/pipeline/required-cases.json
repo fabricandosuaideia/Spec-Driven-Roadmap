@@ -138,7 +138,9 @@
    "manager mutant caught: M14 the scan is never asked",
    "manager mutant caught: M14 a reply with no scanned roadmap builds",
    "M7 an answered question the decomposer writes is one feature-brief reads",
-   "manager mutant caught: M7 the decomposer prompt drops the answered-question form"
+   "manager mutant caught: M7 the decomposer prompt drops the answered-question form",
+   "a later round whose report has no Faults row runs the mutation step in full",
+   "the verifier corrects a faults-missing refusal itself before it replies"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"

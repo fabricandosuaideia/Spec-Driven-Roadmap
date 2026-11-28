@@ -487,9 +487,18 @@ RULE_SENTENCES = {
         "and just before it `check` runs once more in `<R>` on the exact tip that is about to be merged",
         "on the exact tip that will be merged (branch mode, where code committed after `Head` is `stale`)",
         "`git add .specify .claude/skills .gitignore && git commit -m \"Spec Kit install and constitution\"`",
+        "the completion gate requires a `## Faults` table at tier A and B",
     ),
     VERIFIER: (
-        "by default it is NOT passed, so a missing Faults table does not block; the project's gate command may add it; the sensor's survivors still block (`fault-survived`) whenever a table exists",
+        "a branch can raise its tier, never lower it",
+        "At tier A and B an absent or empty Faults table is `faults-missing`.",
+        "a missing Faults table does not block, and the sensor's survivors still block (`fault-survived`) whenever a table exists",
+        "Frozen mode reads no tier",
+        "row beside any other row is a survivor (`fault-survived`)",
+        "which you answer by running V5 now and writing the rows it gave",
+        "there is nothing to carry forward, so this round runs V5 in full",
+        "the gate says so with `WARNING tier-unknown`",
+        "removes the `waived` row in the same rewrite",
         "The code hash ignores ARTIFACTS only",
         "Everything else is code and is in the hash",
         "a Spec Kit install or upgrade after the verification makes every verified feature `stale` on purpose",
@@ -569,7 +578,7 @@ SECTION_PINS = {
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
         '## 3. The stop table': 'b85c46e6e6efe6a2e03b9ee202efcab69393c85a2f12bea610134bbfc0e3afce',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
-        '## 4. Tier to depth': 'e33b0e9a3350f5a9a66d834e2721777a17267a8555066344fb90f2cb716d4b3e',
+        '## 4. Tier to depth': '0d8e2eff5419497bf1dac057da751ef59556d0e49323beb47890c60daebedf4b',
         '## 5. The tests-required clause': 'b3cc81238b0830f22ce8fd724d4622e647a6095b9ebe64d2a25ba5408c398caf',
         '## 6. What this cycle does not prove, and what is not in this file': '25d5376df9ac1a7c7280f12d9dfa49354dd116baad84a9beadba964847bcc51b',
     },
@@ -577,20 +586,22 @@ SECTION_PINS = {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',
         '## 1. Who you are and what you must not do': '5875428ca8eee724ca62be97297cd58fbab2392b5cb18f376dbcc28c27102df4',
         '## 2. Inputs': 'f973785f01518ddd52ab41fef09c36dc638d68c3bed27af5d2b1e770129774b2',
-        '## 3. The procedure (do V1 to V9 in order)': 'b984e83d8a192478b282b85a3d781ad87856b76717ffc7a70ee1135f8f58cef8',
-        '### The mutation step (V5)': '80c76642c1e4361319b783737cbf6983c5d21198c80f661d37b545a6407b9971',
-        '## 4. The report': 'a2f79f5d75b3c86e6d6486993306bb6bb47d9cfa1ee8b67c9f2f70ee32dcb172',
-        "## 5. The gate's verdicts, exit codes and every refusal": 'b1a1a101f987fd2fd0e3adbf0747a83e07741e4d83da3e17caad1b98a040dbe2',
-        '## 6. The honest limit': '46fce991eaa0eed6b725a3dd8aa32197ff448e748a9d4a4907b8ad3fb0c8330a',
+        '## 3. The procedure (do V1 to V9 in order)': 'c1844fd61f6f66076a56524ebb667ac7e5da7057caff179c4b6316eb56fcf9fe',
+        '### The mutation step (V5)': '4749fcaf8df6ee4850fa86123d9865703135ed3df5ffd3ce9d4b4fce33534738',
+        '## 4. The report': '9c8ca2e1da164a023980d871a87155ef2ad1cc658595acbb639bc6298be42b1a',
+        "## 5. The gate's verdicts, exit codes and every refusal": '2a6ba8d4a469ffa7766c34f5a21e78574fd5ce1bb8cf83e8349e76854efef695',
+        '## 6. The honest limit': 'dd7387575416b89c879cd57740e6ceb9b4d761013e3c23a345deaa2ffd6cf91d',
     },
 }
 # what no text may say: the contradictions of the rules that a refuter wrote in (a lowercase substring of the text with its whitespace squashed)
 DENY_PHRASES = ("the receipt is the pass", "builder saying so", "edit the report until it passes", "re-run it until", "an agent may write `confirmed`", "a receipt makes the report pass",
-                "the verifier's opinion is the definition of done", "the tiers that owe a sensor pass it", "turns a minor one into a printed note")
+                "the verifier's opinion is the definition of done", "the tiers that owe a sensor pass it", "turns a minor one into a printed note",
+                "a branch can lower its tier", "frozen mode reads the tier")
 SETUP_TITLES = ("Install check.", "The cache of the gate's language in `.gitignore`", "The gate.", "The constitution.", "Commit it all", "Preflight again.")
 # the residuals of verifier.md's honest limit and the words that name each (a lowercase substring of that section)
 RESIDUAL_WORDS = (("a forger with real old commits", "real old commits"), ("a forgeable receipt", "forgeable receipt"), ("a self-ticked checklist", "self-ticked checklist"),
-                  ("a by-hand PASS", "by-hand pass"), ("text an agent reads and obeys sits outside the hash", "text an agent reads and obeys"), ("a frozen done certifies the recorded range only", "recorded range"), ("a later deletion or revert on main leaves the feature done (G-F12)", "later deletion or revert"), ("a hand-rewritten report with a correct hash", "hand-rewritten report"), ("role separation as the control", "role separation"))
+                  ("a by-hand PASS", "by-hand pass"), ("text an agent reads and obeys sits outside the hash", "text an agent reads and obeys"), ("a frozen done certifies the recorded range only", "recorded range"), ("a later deletion or revert on main leaves the feature done (G-F12)", "later deletion or revert"), ("a hand-rewritten report with a correct hash", "hand-rewritten report"), ("role separation as the control", "role separation"),
+                  ("a Faults row is the verifier's claim", "a table is not a mutant"), ("the tier is read from the roadmap", "the tier is the roadmap's"))
 _HELP = {}
 
 
@@ -1039,8 +1050,13 @@ def plants(ctx):
         ctx.vocab_plant("a removed word is put into verifier.md (G-PD-56)", _removed_word_in(VERIFIER), True, "verifier.md names no removed downstream"),
         ("a warning word removed from its block", _edit(VERIFIER, "\nbinding\nhidden-open-row\n", "\nhidden-open-row\n"), True, "warning word"),
         ("a refusal key dropped from the prose tables only", _edit(VERIFIER, "| `nothing-to-verify` |", "| `nothing-to-verfy` |"), True, "documents every refusal key"),
-        ("the false claim that the tiers owe a sensor and pass --require-faults returns (G-F10)", _edit(VERIFIER, "by default it is NOT passed, so a missing Faults table does not block; the project's gate command may add it; the sensor's survivors still block (`fault-survived`) whenever a table exists", "the tiers that owe a sensor pass it"), True, "pinned one"),
-        ("the truth about --require-faults is reworded (G-F10)", _edit(VERIFIER, "so a missing Faults table does not block", "so a missing Faults table blocks"), True, "pinned one"),
+        ("the false claim that the tiers owe a sensor and pass --require-faults returns (G-F10)", _edit(VERIFIER, "a missing Faults table does not block, and the sensor's survivors still block", "the tiers that owe a sensor pass it"), True, "pinned one"),
+        ("the truth about --require-faults is reworded (G-F10)", _edit(VERIFIER, "a missing Faults table does not block, and the sensor's survivors", "a missing Faults table blocks, and the sensor's survivors"), True, "pinned one"),
+        ("verifier.md lets a branch lower its tier", _edit(VERIFIER, "a branch can raise its tier, never lower it", "a branch can lower its tier"), True, "rules the texts rest on"),
+        ("verifier.md says frozen mode reads the tier", _edit(VERIFIER, "Frozen mode reads no tier", "Frozen mode reads the tier"), True, "what a rule forbids"),
+        ("the honest limit loses the table-is-not-a-mutant residual", _edit(VERIFIER, "- A table is not a mutant:", "- A table:"), True, "honest limit names"),
+        ("a tier corpus case is flipped", _edit(exp, "tier-a-no-faults\t1\tfaults-missing", "tier-a-no-faults\t0\t-"), True, "the corpus gives"),
+        ("the tier-unknown warning word is left out of verifier.md's block", _edit(VERIFIER, "\nfaults-waived\ntier-unknown\n", "\nfaults-waived\n"), True, "every warning word"),
         ("a stop wording changed by one word (G-F6)", _edit(CYCLE, "(at most 5)", "(at most 9)"), True, "pinned ones"),
         ("the sentence that a config edit is refused at the merge is dropped from the honest limit (R4-1)", _edit(VERIFIER, "is REFUSED at the merge by `scripts/config-guard.py`", "is read by the verifier"), True, "rules the texts rest on"),
         ("the honest limit claims a forged docs payload is refused by the guard (R4-1)", _edit(VERIFIER, "a forged markdown payload under `docs/` or in the constitution is still the verifier's reading", "a forged markdown payload under `docs/` is refused by the guard too"), True, "rules the texts rest on"),

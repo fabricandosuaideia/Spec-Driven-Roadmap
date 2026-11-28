@@ -2,7 +2,7 @@
 """speckit-gate: the completion gate for a feature built with GitHub Spec Kit. It is a read-only script: "done" is its
 verdict, never an agent's own word.
 
-    speckit-gate.py check  <feature> --root R [--main B] [--survivors blocker|minor] [--require-faults] [--parse-only] [--json]
+    speckit-gate.py check  <feature> --root R [--main B] [--survivors blocker|minor] [--require-faults] [--tier A|B|C] [--parse-only] [--json]
     speckit-gate.py status <feature> --root R [--parse-only] [--json]
     speckit-gate.py hash   <feature> --root R
     speckit-gate.py corpus <fixtures-dir>        (maintainer: runs scripts/fixtures/speckit in process)
@@ -55,7 +55,9 @@ except Exception as _exc:
 
 import argparse
 import contextlib
+import fnmatch
 import functools
+import importlib.util
 import io
 import json
 import os
@@ -112,7 +114,7 @@ REFUSALS = {
     "finding-missing": ("always", "a row with Holds = no is named by no finding"),
     "finding-open": ("always", "a blocker or major finding is still open"),
     "fault-survived": ("always", "a fault the tests did not kill"),
-    "faults-missing": ("always", "--require-faults and the Faults table is absent or empty"),
+    "faults-missing": ("always", "no Faults row where one is required: risk tier A or B (branch mode or --parse-only), or --require-faults in any mode"),
     "gate-not-recorded": ("always", "the Gate line is absent or its exit is not 0"),
     "receipt-disagrees": ("always", "a gate-receipt.json that exists does not read or does not agree with the report (it is optional evidence, never a pass)"),
     "closed-unknown": ("git", "a finding's Closed is not a commit of this repository"),
@@ -140,7 +142,18 @@ WARNING_WORDS = {
     "fault-survived": "a fault survived and --survivors minor made it a note",
     "binding": "the kernel's note about the verified commits",
     "hidden-open-row": "a closed HTML comment hides an open box or a Findings row (the contract hides comments)",
+    "faults-waived": "the Faults table's only row says nothing could be mutated (waived)",
+    "tier-unknown": "a roadmap exists but names no entry for this feature: no risk tier was read, so the tier rules did not apply",
 }
+
+# The risk tier (references/verifier.md, section 5, "The risk tier"). The gate reads it itself, by feature-brief.py's rule, from the roadmap files
+# main has committed and the checkout has, and takes the highest of those and of `--tier`: a branch can raise its tier, never lower it. It is read
+# in branch mode and under --parse-only only: frozen mode reads no tier, so a report merged under 4.0.1 keeps the verdict it was merged with.
+FAULT_TIERS = ("A", "B")            # the tiers at which a Faults table with a row is required
+TIER_MODES = ("branch", "parse-only")  # the modes in which the tier is read and its rules apply
+TIER_RANK = {"C": 0, "B": 1, "A": 2}
+ROADMAP_SECTIONS = "ROADMAP-*.md"   # with docs/ROADMAP.md, the roadmap files feature-brief.py reads; docs/ROADMAP-INDEX.md is not one
+ROADMAP_INDEX = "ROADMAP-INDEX.md"
 
 HEX_RE = re.compile(r"[0-9a-f]{7,40}")
 HASH_RE = re.compile(r"sha256:[0-9a-f]{64}")
@@ -193,6 +206,12 @@ CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]") 
 
 class Unreadable(sdrlib.SdrExit):
     """A file the gate must read cannot be read (not UTF-8, binary, a directory): exit 2, never a refusal."""
+
+
+class TierUnreadable(Unreadable):
+    """A roadmap file the risk tier is read from cannot be read or parsed (not UTF-8, an open fence or comment, one entry twice, feature-brief.py that
+    does not load, git unable to list or read main's copy): exit 2, never "no tier". An Unreadable, so `status` reports `exit: 2` and a state that is not
+    `done` instead of crashing; never an sdrlib.Cannot, which status_of does not catch."""
 
 
 def gate_cannot(message):
@@ -666,11 +685,12 @@ def verdict_state(values):
 
 
 class Opts(object):
-    def __init__(self, parse_only=False, main=None, survivors="blocker", require_faults=False):
+    def __init__(self, parse_only=False, main=None, survivors="blocker", require_faults=False, tier=None):
         self.parse_only = parse_only
         self.main = main
         self.survivors = survivors
         self.require_faults = require_faults
+        self.tier = tier  # --tier: it RAISES the tier the gate reads, never lowers it
 
 
 def resolve_feature_dir(root, feature):
@@ -929,11 +949,20 @@ def fault_named_by_minor(fault, findings):
     return False
 
 
+def placeholder(cell):
+    """True when a cell says nothing: empty, `-`, or one of the placeholder words a Test cell may not open with."""
+    return cell.lower() in PLACEHOLDER_TESTS or bool(PLACEHOLDER_HEAD_RE.match(cell))
+
+
 def fault_findings(rep, opts, raw, res):
+    """Every row whose Killed is not `yes` is a survivor, with one exception: a LONE row whose Killed is `waived` and whose Fault says why nothing
+    could be mutated is accepted with WARNING faults-waived. A `waived` row beside any other row, or one with no reason, is a survivor. Whether a
+    table is required is tier_findings'."""
     rows = rep.faults or []
-    if opts.require_faults and not rows:
-        raw.append(("faults-missing", "--require-faults and the report has no Faults table"))
     for r in rows:
+        if r["killed"] == "waived" and len(rows) == 1 and not placeholder(r["fault"]):
+            warn(res, "faults-waived", "the Faults table's only row is waived: %s" % r["fault"])
+            continue
         if r["killed"] != "yes":
             if opts.survivors == "minor" and fault_named_by_minor(r, rep.findings):
                 warn(res, "fault-survived", "%s (Killed %r)" % (r["fault"], r["killed"]))
@@ -1197,7 +1226,7 @@ def git_findings(root, rep, opts, raw, res):
         named = opts.main[len("refs/heads/"):] if opts.main.startswith("refs/heads/") else opts.main
         if named != configured:
             raw.append(("main-not-configured", "--main %s is not the configured main branch (%s): the gate judged against %s instead" % (clean(opts.main), configured, configured)))
-            opts = Opts(opts.parse_only, None, opts.survivors, opts.require_faults)
+            opts = Opts(opts.parse_only, None, opts.survivors, opts.require_faults, opts.tier)
     b = kernel(sdrlib.binding_status, root, rep.code_hash if rep else None, rep.base if rep else None, rep.head if rep else None, opts.main)
     res.mode = b.mode
     if b.code != "malformed":
@@ -1287,6 +1316,125 @@ def git_findings(root, rep, opts, raw, res):
                 raw.append(("closed-not-ancestor", "%s: Closed %s is Base %s or older, so it is no commit of Base..Head (a finding is closed by a commit of this change)" % (r["id"], r["closed"], b.base[:12])))
 
 
+def is_roadmap_name(name):
+    """True for the file names under docs/ that feature-brief.py reads as the roadmap: ROADMAP.md and ROADMAP-*.md, never ROADMAP-INDEX.md."""
+    return name == "ROADMAP.md" or (fnmatch.fnmatchcase(name, ROADMAP_SECTIONS) and name != ROADMAP_INDEX)
+
+
+def roadmap_order(names):
+    """docs/ROADMAP.md first, then the section files sorted, as feature-brief.py lists them."""
+    return sorted(names, key=lambda n: (n != "ROADMAP.md", n))
+
+
+def roadmap_on_disk(root):
+    """[(path relative to root, text)] of the roadmap files the checkout has, read like every file the gate reads (a link, a file that is not UTF-8,
+    one over MAX_BYTES or not a regular file cannot be read)."""
+    docs = os.path.join(root, "docs")
+    if not os.path.isdir(docs):
+        return []
+    names = roadmap_order(n for n in os.listdir(docs) if is_roadmap_name(n))
+    return [("docs/" + n, read_if(os.path.join(docs, n))) for n in names]
+
+
+def roadmap_at_main(root):
+    """[(path, text)] of the roadmap files the tip of the configured main branch has committed, read through git (`ls-tree`, then `cat-file`), never from
+    the working tree: a branch cannot rewrite them. A main that does not resolve, a listing or a blob git cannot give, a file that is not a regular file,
+    is over MAX_BYTES or is not UTF-8 cannot be read."""
+    mref = "refs/heads/" + sdrlib.main_branch(root)
+    tip = sdrlib.resolve(root, mref)
+    if not tip:
+        raise sdrlib.Cannot("the main branch %s does not name a commit" % mref)
+    r = sdrlib.git(root, "ls-tree", "-z", tip, "--", "docs/", literal=True)
+    if r.rc != 0:
+        raise sdrlib.Cannot("git could not list docs/ at %s: %s" % (mref, clean(r.err)))
+    found = {}
+    for rec in r.out.split(b"\0"):
+        if not rec:
+            continue
+        meta, _tab, path = rec.partition(b"\t")
+        mode, kind, blob = (meta.decode("ascii", "replace").split() + ["", "", ""])[:3]
+        rel = path.decode("utf-8", "surrogateescape")
+        if not rel.startswith("docs/") or not is_roadmap_name(rel[len("docs/"):]):
+            continue
+        if kind != "blob" or mode not in ("100644", "100755"):
+            raise sdrlib.Cannot("%s at %s is not a regular file (git mode %s, a %s)" % (clean(rel), mref, clean(mode), clean(kind)))
+        size = sdrlib.gitq(root, "cat-file", "-s", blob)
+        if not size or not size.isdigit():
+            raise sdrlib.Cannot("git could not size %s at %s" % (clean(rel), mref))
+        if int(size) > MAX_BYTES:
+            raise sdrlib.Cannot("%s at %s is larger than %d bytes" % (clean(rel), mref, MAX_BYTES))
+        body = sdrlib.git(root, "cat-file", "blob", blob)
+        if body.rc != 0:
+            raise sdrlib.Cannot("git could not read %s at %s: %s" % (clean(rel), mref, clean(body.err)))
+        text = body.out.decode("utf-8")
+        if "\x00" in text:
+            raise sdrlib.Cannot("%s at %s is binary (it holds a NUL byte)" % (clean(rel), mref))
+        found[rel[len("docs/"):]] = text
+    return [("docs/" + n, found[n]) for n in roadmap_order(found)]
+
+
+@functools.lru_cache(maxsize=4)
+def feature_brief(path):
+    """feature-brief.py loaded from `path` (beside THIS file, never through sdrlib.load_sibling, which resolves beside sdrlib: a planted copy of the gate
+    must read its own tree's feature-brief) under a private name. It reconfigures the streams it finds when it loads, so it is shown two that are not
+    the gate's."""
+    spec = importlib.util.spec_from_file_location("speckit_gate_feature_brief", path)
+    if spec is None or spec.loader is None:
+        raise sdrlib.Cannot("%s cannot be loaded" % path)
+    mod = importlib.util.module_from_spec(spec)
+    saved = sys.stdout, sys.stderr
+    try:
+        sys.stdout = sys.stderr = io.StringIO()
+        spec.loader.exec_module(mod)
+    finally:
+        sys.stdout, sys.stderr = saved
+    return mod
+
+
+def read_tier(root, feature, res):
+    """([(tier, origin)] read from the roadmap, True when at least one roadmap file exists in a source read). The sources: main's committed copy (branch
+    mode only: --parse-only asks git nothing) and the checkout's. Every failure to read or parse one of them is TierUnreadable, raised HERE and nowhere else."""
+    try:
+        sources = [("the checkout's", roadmap_on_disk(root))]
+        if res.mode == "branch":
+            sources.insert(0, ("main's", roadmap_at_main(root)))
+        found, any_file = [], False
+        for label, texts in sources:
+            if not texts:
+                continue
+            any_file = True
+            tier, origin = feature_brief(os.path.join(os.path.dirname(os.path.abspath(__file__)), "feature-brief.py")).tier_in_texts(texts, feature)
+            if tier is not None:
+                found.append((tier, "%s %s" % (label, origin)))
+        return found, any_file
+    except (sdrlib.SdrExit, SystemExit, OSError, ValueError, ImportError, SyntaxError) as exc:
+        why = getattr(exc, "message", None) or (("feature-brief.py exited %s" % exc.code) if isinstance(exc, SystemExit) else str(exc))
+        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier cannot be read from the roadmap: %s" % " ".join(clean(why, 400).splitlines()))
+
+
+def tier_findings(root, feature, rep, opts, raw, res):
+    """The rules of the risk tier, after git_findings (the mode is known only there). A Faults row is required when --require-faults is passed (every
+    mode, as in 4.0.1) or when the tier is A or B in branch mode or --parse-only. The tier is the highest of the roadmap's and --tier's; a feature no
+    roadmap names has none (no tier rule) and, when a roadmap file exists, WARNING tier-unknown. Frozen mode reads nothing here."""
+    rows = rep.faults or []
+    tier, origin = None, None
+    if res.mode in TIER_MODES:
+        found, any_file = read_tier(root, feature, res)
+        named = bool(found)
+        if opts.tier:
+            found.append((opts.tier, "--tier %s" % opts.tier))
+        if found:
+            tier, origin = max(found, key=lambda s: TIER_RANK[s[0]])
+        if any_file and not named:
+            warn(res, "tier-unknown", "a roadmap file exists and no `### %s` entry is in it: no risk tier was read from the roadmap" % feature)
+    required = opts.require_faults or (tier in FAULT_TIERS and res.mode in TIER_MODES)
+    if required and not rows:
+        if tier in FAULT_TIERS and res.mode in TIER_MODES:
+            raw.append(("faults-missing", "tier %s (%s): no Faults row; run V5 (references/verifier.md, section 3) and write the rows it gave" % (tier, origin)))
+        else:
+            raw.append(("faults-missing", "--require-faults and the report has no Faults table"))
+
+
 def check_feature(root, feature, opts=None):
     """Judge one feature: a Result whose refusals are EVERY reason, in the order of REFUSALS. Raises SdrExit(2) when the gate
     cannot decide. Under `opts.parse_only` (asked for explicitly) nothing that needs git is checked and the first line says so; a
@@ -1336,6 +1484,8 @@ def check_feature(root, feature, opts=None):
         res.receipt = receipt_findings(fdir, feature, rep, raw)
     if use_git:
         git_findings(root, rep, opts, raw, res)
+    if rep is not None:
+        tier_findings(root, feature, rep, opts, raw, res)
     settle(res, raw)
     return res
 
@@ -1408,7 +1558,7 @@ def build_case(fixtures_dir, cid, dest):
 def corpus_opts(flags):
     """The Opts a row's flags column names, read by the real parser so a flag spelled wrong fails the row."""
     args = build_parser().parse_args(["check", CORPUS_FEATURE, "--root", ".", "--parse-only"] + (shlex.split(flags) if flags != "-" else []))
-    return Opts(True, args.main, args.survivors, args.require_faults)
+    return Opts(True, args.main, args.survivors, args.require_faults, args.tier)
 
 
 def run_corpus(fixtures_dir):
@@ -1551,7 +1701,7 @@ def status_of(root, feature, opts=None):
             # No repository: `check` would exit 2 (nothing binds the report to code). status still reads the files, but its state
             # can never be `done`, and its exit says what check would say.
             unbound = True
-            res = check_feature(root, feature, Opts(True, opts.main, opts.survivors, opts.require_faults))
+            res = check_feature(root, feature, Opts(True, opts.main, opts.survivors, opts.require_faults, opts.tier))
         else:
             res = check_feature(root, feature, opts)
     except Unreadable:
@@ -1628,7 +1778,7 @@ def render_check(res, as_json):
 
 
 def cmd_check(args):
-    res = check_feature(args.root, args.feature, Opts(args.parse_only, args.main, args.survivors, args.require_faults))
+    res = check_feature(args.root, args.feature, Opts(args.parse_only, args.main, args.survivors, args.require_faults, args.tier))
     out, err = render_check(res, args.json)
     for ln in out:
         say(ln)
@@ -1675,6 +1825,7 @@ def build_parser():
             p.add_argument("--main", default=None)
             p.add_argument("--survivors", choices=SURVIVORS, default="blocker")
             p.add_argument("--require-faults", action="store_true")
+            p.add_argument("--tier", choices=("A", "B", "C"), default=None)
     p = sub.add_parser("corpus", help="maintainer: run the report corpus in process")
     p.add_argument("fixtures_dir")
     return ap
@@ -1861,6 +2012,19 @@ scenario("fault_survived_minor_quote_ignores_case_and_spacing", 0, warns="fault-
 scenario("fault_survived_default_ignores_a_minor_finding", 1, "fault-survived", warns="finding-open-minor", report=report_text(faults=FAULT_NO, findings=MINOR_NAMES_IT))
 scenario("faults_killed", 0, report=report_text(faults=[("201 -> 200", "yes", "src/notes.py:42")]))
 scenario("faults_missing_required", 1, "faults-missing", require_faults=True)
+# #9: the risk tier (here given by --tier, as the corpus gives it; the matrix reads it from a committed roadmap) requires a Faults row at A and B; a LONE waived row with a reason satisfies it
+FAULT_KILLED = [("status 201 -> 200", "yes", "src/notes.py:42; tests/test_notes.py:10")]
+FAULT_WAIVED = [("only a constant moved; no line carries a requirement", "waived", "src/notes.py:42")]
+scenario("tier_a_no_faults", 1, "faults-missing", tier="A")
+scenario("tier_b_no_faults", 1, "faults-missing", tier="B")
+scenario("tier_c_no_faults", 0, tier="C")
+scenario("tier_a_faults_killed", 0, report=report_text(faults=FAULT_KILLED), tier="A")
+scenario("tier_a_faults_header_only", 1, "faults-missing", report=report_text(faults=[]), tier="A")
+scenario("tier_a_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED), tier="A")
+scenario("tier_a_waived_beside_killed", 1, "fault-survived", report=report_text(faults=FAULT_KILLED + FAULT_WAIVED), tier="A")
+scenario("tier_a_waived_no_reason", 1, "fault-survived", report=report_text(faults=[("-", "waived", "src/notes.py:42")]), tier="A")
+scenario("tier_c_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED))
+scenario("require_faults_waived_alone", 0, warns="faults-waived", report=report_text(faults=FAULT_WAIVED), require_faults=True)
 scenario("receipt_agrees", 0, files={"gate-receipt.json": json.dumps(T_RECEIPT)})
 scenario("receipt_command", 1, "receipt-disagrees", files={"gate-receipt.json": json.dumps(dict(T_RECEIPT, command="make"))})
 scenario("receipt_hash", 1, "receipt-disagrees", files={"gate-receipt.json": json.dumps(dict(T_RECEIPT, codeHash="sha256:" + "1" * 64))})
@@ -2108,7 +2272,7 @@ def case_exit_2_cases():
         root = parse_project(os.path.join(tmp, "badreceipt"), {"gate-receipt.json": "{not json"})
         code, _o, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
         expect(code == 2, "an unparseable receipt gave %d" % code)
-        for argv in ([], ["check"], ["check", "sample", "--survivors", "bad"], ["check", "../x", "--root", root, "--parse-only"], ["check", "sample", "--nosuchflag"]):
+        for argv in ([], ["check"], ["check", "sample", "--survivors", "bad"], ["check", "../x", "--root", root, "--parse-only"], ["check", "sample", "--nosuchflag"], ["check", "sample", "--tier", "D"]):
             code, out, _e = run_main(argv)
             expect(code == 2 and out.splitlines()[-1].startswith("speckit-gate: cannot gate"), "usage %r gave %d %r" % (argv, code, out))
 
@@ -2415,12 +2579,14 @@ class World(object):
     """A real repository in tmp: main with a code base, a feature branch with the spec files, a code commit, then a verification.md
     whose Code hash is the kernel's own, in a docs-only commit."""
 
-    def __init__(self, tmp, install=True, code_change=True, branch="main", at_head=("spec.md", "plan.md", "tasks.md"), open_task_at_head=False, reported=True):
+    def __init__(self, tmp, install=True, code_change=True, branch="main", at_head=("spec.md", "plan.md", "tasks.md"), open_task_at_head=False, reported=True, roadmap=None):
         self.root = os.path.join(tmp, "proj")
         os.makedirs(self.root)
         self.g("init", "-q", "-b", branch)
         if install:
             put(self.root, ".specify/memory/constitution.md", "# Constitution\n")
+        for rel, text in sorted((roadmap or {}).items()):  # #9: the roadmap files main has committed at the base commit ({rel: text})
+            put(self.root, rel, text)
         put(self.root, "src/notes.py", "".join("line %d\n" % i for i in range(1, 71)))
         put(self.root, "tests/test_notes.py", "".join("t %d\n" % i for i in range(1, 41)))
         put(self.root, "README.md", "readme\n")
@@ -3759,6 +3925,137 @@ def with_answers(replace, fn):
         return fn()
 
 
+# ----- #9: the risk tier, read from the roadmap main has committed and the checkout has ------------------------------------------------
+
+TIER_LARGE = (("size", "Large"), ("implicit dimensions present", "none"), ("external contract consumed", "none"))
+TIER_SMALL_C = (("size", "Small"), ("implicit dimensions present", "none"), ("external contract consumed", "none"))
+
+
+def tier_roadmap(name, *fields):
+    """A roadmap file with one entry `### <name>` and the given (label, value) fields."""
+    return "# Roadmap\n\n## Execution Order\n\n### %s\n\n- **objective** \u2014 notes.\n" % name + "".join("- **%s** \u2014 %s\n" % f for f in fields)
+
+
+UNCLOSED_ROADMAP = tier_roadmap("sample", *TIER_LARGE) + "\n```\nan example never closed\n"
+
+
+def case_matrix_tier_main_roadmap_a_needs_faults():
+    def go(w):
+        res = w.check()
+        detail = dict(res.refusals).get("faults-missing", "")
+        expect(res.exit == 1 and res.mode == "branch" and res.keys == ["faults-missing"], "a tier A feature with no Faults table gave exit %d %r mode %s" % (res.exit, res.refusals, res.mode))
+        expect(detail.startswith("tier A (main's docs/ROADMAP.md: ") and "run V5" in detail, "the refusal does not name the tier, where it was read and what to do: %r" % detail)
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE)})
+
+
+def case_matrix_tier_main_roadmap_a_with_faults_passes():
+    def go(w):
+        w.report("verification with a Faults row", faults=[("status 201 -> 200", "yes", "src/notes.py:42")])
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tier-unknown" not in res.warning_words, "a tier A feature with a killed Faults row gave exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE)})
+
+
+def case_matrix_tier_branch_cannot_lower():
+    def go(w):
+        put(w.root, "docs/ROADMAP.md", tier_roadmap("sample", *(TIER_SMALL_C + (("risk tier", "C"),))))
+        w.commit("roadmap: the branch says sample is a small tier C feature")
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["faults-missing"] and "main's docs/ROADMAP.md" in dict(res.refusals).get("faults-missing", ""),
+               "a branch that lowers its committed entry to C gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE)})
+
+
+def case_matrix_tier_branch_can_raise():
+    def go(w):
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tier-unknown" not in res.warning_words, "a tier C feature with no Faults table gave exit %d %r" % (res.exit, res.refusals))
+        put(w.root, "docs/ROADMAP.md", tier_roadmap("sample", *(TIER_SMALL_C + (("risk tier", "A \u2014 raised: it moves money"),))))
+        w.commit("roadmap: the branch raises sample to A")
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["faults-missing"] and "the checkout's docs/ROADMAP.md" in dict(res.refusals).get("faults-missing", ""),
+               "a branch that raises its entry to A gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_SMALL_C)})
+
+
+def case_matrix_tier_flag_cannot_lower():
+    def go(w):
+        res = w.check(tier="C")
+        expect(res.exit == 1 and res.keys == ["faults-missing"], "--tier C on a tier A entry gave exit %d %r" % (res.exit, res.refusals))
+        res = w.check(tier="A")
+        expect(res.exit == 1 and res.keys == ["faults-missing"], "--tier A on a tier A entry gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE)})
+
+
+def case_matrix_tier_frozen_keeps_its_verdict():
+    def go(w):
+        merge_to_main(w)
+        res = w.check()
+        expect(res.exit == 0 and res.mode == "frozen" and res.keys == [] and "tier-unknown" not in res.warning_words,
+               "a tier A feature merged without a Faults table gave exit %d %r mode %s (frozen mode reads no tier)" % (res.exit, res.refusals, res.mode))
+        expect(status_of(w.root, "sample", Opts(False))["state"] == "done", "status on main is not done")
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE)})
+
+
+def case_matrix_tier_no_roadmap_is_4_0_1():
+    def go(w):
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tier-unknown" not in res.warning_words, "a project with no roadmap gave exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+    with_world(go)
+
+
+def case_matrix_tier_roadmap_unreadable_is_exit_2():
+    def go(w):
+        said = could_not_gate("main's roadmap with an unclosed fence", w.check)
+        expect("risk tier" in said and "docs/ROADMAP.md" in said, "the exit 2 does not say what could not be read: %r" % said)
+        put(w.root, "docs/ROADMAP.md", tier_roadmap("sample", *TIER_LARGE))
+        w.commit("roadmap: the branch closes the fence")
+        said = could_not_gate("main's committed roadmap with an unclosed fence, the checkout's fixed", w.check)
+        expect("docs/ROADMAP.md" in said, "the exit 2 does not name the file: %r" % said)
+    with_world(go, roadmap={"docs/ROADMAP.md": UNCLOSED_ROADMAP})
+
+
+def case_matrix_tier_sections_roadmap():
+    def go(w):
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["faults-missing"] and "docs/ROADMAP-notes.md" in dict(res.refusals).get("faults-missing", ""),
+               "an entry only in a section file gave exit %d %r (ROADMAP-INDEX.md is not a roadmap file)" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/ROADMAP-notes.md": tier_roadmap("sample", *TIER_LARGE), "docs/ROADMAP-INDEX.md": tier_roadmap("sample", *TIER_SMALL_C)})
+
+
+def case_matrix_tier_duplicate_entry_is_exit_2():
+    def go(w):
+        said = could_not_gate("one entry twice", w.check)
+        expect("2 `### sample` entries" in said, "the exit 2 does not say the entry is there twice: %r" % said)
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("sample", *TIER_LARGE) + "\n### sample\n\n- **size** \u2014 Small\n"})
+
+
+def case_matrix_tier_unknown_warns():
+    def go(w):
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tier-unknown" in res.warning_words, "a roadmap that names only another feature gave exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+    with_world(go, roadmap={"docs/ROADMAP.md": tier_roadmap("other", *TIER_LARGE)})
+
+
+def case_matrix_tier_status_unreadable_roadmap_is_exit_2_never_done():
+    def go(w):
+        try:
+            st = status_of(w.root, "sample", Opts(False))
+        except Exception as exc:  # noqa: status must answer, never crash
+            expect(False, "status on a branch whose committed roadmap does not parse raised %s: %s" % (type(exc).__name__, getattr(exc, "message", exc)))
+        expect(st["exit"] == 2 and st["state"] != "done", "status on a branch whose committed roadmap does not parse was %r" % st)
+    with_world(go, roadmap={"docs/ROADMAP.md": UNCLOSED_ROADMAP})
+
+
+def case_cli_tier_flag_reaches_check():
+    with Tmp() as tmp:
+        root = parse_project(tmp)
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only", "--tier", "A"])
+        plain, _o, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "refused: faults-missing" in out, "--tier A on the command line gave exit %d %r" % (code, out[-200:]))
+    expect(plain == 0, "the same project with no --tier gave exit %d" % plain)
+
+
 # ----- the plants ---------------------------------------------------------------------------------------------------
 
 # (id, what is broken, text that occurs once above the marker, its replacement, the cases that must fail)
@@ -3798,7 +4095,24 @@ PLANTS = [
     ("G-PD-155", "an ancestor test of the merge base is dropped", "        if not inside or not from_base or full == mb:\n", "        if not inside or full == mb:\n", ("matrix_35_the_reports_head_must_be_the_branchs_own_code_commit",)),
     ("G-PD-156", "a Head that is not an ancestor of the tip is accepted", "        if not inside or not from_base or full == mb:\n", "        if not from_base or full == mb:\n", ("matrix_35_the_reports_head_must_be_the_branchs_own_code_commit",)),
     ("G-PD-157", "--main is not compared with the configured main", "        if named != configured:\n            raw.append((\"main-not-configured\"", "        if named == configured + \"\\0\":\n            raw.append((\"main-not-configured\"", ("matrix_24_main_may_only_restate_the_configured_main_branch",)),
-    ("G-PD-158", "the guarded main is kept after the refusal", "            opts = Opts(opts.parse_only, None, opts.survivors, opts.require_faults)\n", "            pass\n", ("matrix_24_main_may_only_restate_the_configured_main_branch",)),
+    ("G-PD-158", "the guarded main is kept after the refusal", "            opts = Opts(opts.parse_only, None, opts.survivors, opts.require_faults, opts.tier)\n", "            pass\n", ("matrix_24_main_may_only_restate_the_configured_main_branch",)),
+    ("G-T-1", "the tier is never read (a Faults row is required only by --require-faults)", "    required = opts.require_faults or (tier in FAULT_TIERS and res.mode in TIER_MODES)\n", "    required = opts.require_faults\n",
+     ("scenario_tier_a_no_faults", "scenario_tier_b_no_faults")),
+    ("G-T-2", "tier B owes no Faults table", 'FAULT_TIERS = ("A", "B")', 'FAULT_TIERS = ("A",)', ("scenario_tier_b_no_faults",)),
+    ("G-T-3", "the lowest tier of the sources wins", "max(found, key=", "min(found, key=", ("matrix_tier_branch_cannot_lower",)),
+    ("G-T-4", "frozen mode reads the tier", 'TIER_MODES = ("branch", "parse-only")', 'TIER_MODES = ("branch", "parse-only", "frozen")', ("matrix_tier_frozen_keeps_its_verdict",)),
+    ("G-T-5", "a waived row beside a killed row passes", 'if r["killed"] == "waived" and len(rows) == 1 and not placeholder(r["fault"]):', 'if r["killed"] == "waived" and not placeholder(r["fault"]):', ("scenario_tier_a_waived_beside_killed",)),
+    ("G-T-6", "a lone waived row is a survivor", 'if r["killed"] == "waived" and len(rows) == 1 and not placeholder(r["fault"]):', "if False:", ("scenario_tier_a_waived_alone",)),
+    ("G-T-7", "--tier overrides the roadmap's tier instead of raising it", '            found.append((opts.tier, "--tier %s" % opts.tier))\n', '            found = [(opts.tier, "--tier %s" % opts.tier)]\n', ("matrix_tier_flag_cannot_lower",)),
+    ("G-T-8", "main's committed roadmap is not read", '            sources.insert(0, ("main\'s", roadmap_at_main(root)))\n', "            pass\n", ("matrix_tier_branch_cannot_lower",)),
+    ("G-T-9", "a waived row with no reason passes", 'len(rows) == 1 and not placeholder(r["fault"]):', "len(rows) == 1:", ("scenario_tier_a_waived_no_reason",)),
+    ("G-T-10", "an unreadable roadmap reads as no tier", '        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier', '        return [], False\n        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier',
+     ("matrix_tier_roadmap_unreadable_is_exit_2",)),
+    ("G-T-13", "the tier-unknown warning never prints", "        if any_file and not named:\n", "        if False:\n", ("matrix_tier_unknown_warns",)),
+    ("G-T-14", "cmd_check drops --tier", "Opts(args.parse_only, args.main, args.survivors, args.require_faults, args.tier))\n    out, err", "Opts(args.parse_only, args.main, args.survivors, args.require_faults))\n    out, err",
+     ("cli_tier_flag_reaches_check",)),
+    ("G-T-15", "a tier-read failure is raised as sdrlib.Cannot, which status_of does not catch", '        raise TierUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: the risk tier', '        raise sdrlib.Cannot("cannot gate: the risk tier',
+     ("matrix_tier_status_unreadable_roadmap_is_exit_2_never_done",)),
     ("G-PD-2", "zero task lines passes", "        if res.tasks_total == 0:\n", "        if False:\n", ("scenario_tasks_empty",)),
     ("G-PD-3a", "the marker regex is case-sensitive", 'MARKER_RE = re.compile(r"\\[NEEDS\\s+CLARIFICATION", re.I)', 'MARKER_RE = re.compile(r"\\[NEEDS\\s+CLARIFICATION")', ("scenario_markers_plan",)),
     ("G-PD-3b", "markers are looked for in spec.md only", 'for n, t in (("spec.md", f.spec), ("plan.md", f.plan)) if t is not None for m in find_markers(t)]',

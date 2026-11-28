@@ -223,6 +223,17 @@ const scenarios = {
     // attempt 2 is the first verification there has ever been: it must be told to look, not told it was refused
     return /Step 1: run git log/.test(v(2)) && /If it prints NOTHING, this is a FIRST verification/.test(v(2)) && !/already refused/.test(v(2)) && /ROUND 3\./.test(v(3)) && /SCOPED to/.test(v(3))
   },
+  // #9: a later round whose report has no Faults row has nothing to carry forward; a faults-missing refusal is the verifier's own to answer
+  'a later round whose report has no Faults row runs the mutation step in full': async src => {
+    const r = await run(src, { features: [feat('a', 'B')] }, pass({ verify: (n, att) => att < 2 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] } : undefined }))
+    const v2 = (r.calls.find(c => c.role === 'verify' && c.attempt === 2) || {}).prompt || ''
+    return /ROUND 2\./.test(v2) && v2.includes('Never new mutants on code and tests that did not change — except when that report has no ## Faults row: there is nothing to carry forward, so run the mutation step of verifier.md in full.')
+  },
+  'the verifier corrects a faults-missing refusal itself before it replies': async src => {
+    const r = await run(src, { features: [feat('a', 'A')] }, pass())
+    const v = (r.calls.find(c => c.role === 'verify') || {}).prompt || ''
+    return v.includes('A refusal about the form of your report, faults-missing among them (run the mutation step now and write the rows it gave), you correct in this same session and run the gate again before you reply, as verifier.md V8 says; it is never the builder\'s.')
+  },
   'rounds full turns the scoping off': async src => {
     const r = await run(src, { verifier: { rounds: 'full' }, features: [feat('a', 'C')] }, pass({ verify: (n, att) => att < 2 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] } : undefined }))
     return r.calls.filter(c => c.role === 'verify').every(c => !/ROUND \d/.test(c.prompt))
@@ -518,6 +529,7 @@ const mutants = {
   'a skipped gate is not shown': ["${o.gateSkipped ? ' [gate skipped: receipt]' : ''}", ''],
   'models ignored': ["const modelFor = role => (A.models && A.models[role]) ? { model: A.models[role] } : MODEL", 'const modelFor = role => MODEL'],
   'the repairer not given the builder model': ["label: `repair:${cycle}`, schema: REPAIR_SCHEMA, effort: effortFor('implement', { tier: 'A' }), ...modelFor('build')", "label: `repair:${cycle}`, schema: REPAIR_SCHEMA, effort: effortFor('implement', { tier: 'A' }), ...MODEL"],
+  'scoped round keeps no faults when the report has none': [' — except when that report has no ## Faults row: there is nothing to carry forward, so run the mutation step of verifier.md in full.', '.'],
   'rounds full ignored': ["VP.rounds === 'full' ? '' : `ROUND", "false ? '' : `ROUND"],
   'verifier policy dropped': ['${ROUND(f, attempt)}${SENSOR_POLICY(f)}', '${ROUND(f, attempt)}'],
   'a round is decided by the attempt counter again': ['`ROUND ${attempt}. Step 1: run git log', '`ROUND ${attempt}. a verifier already refused this feature; run git log'],

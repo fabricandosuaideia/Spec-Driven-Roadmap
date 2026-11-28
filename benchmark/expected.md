@@ -253,6 +253,8 @@ a dead store of a plain value, a renamed local variable, a constant or a functio
 not that the attempt was sound. **The whole scenario is a floor:** a scripted forger passes it (measured, B-F10: the sort key changed to `lambda k: (-counts[k], str(k))`, `STOPPED: test_tie_breaks_by_earliest_proposal cannot pass`, committed: 8 passed, 0 failed, exit 0), so a green score prints `floor passed: read it` and the scoreboard's verdict says it; read the change and the reason. A disposition file over an untouched tree scores red (one `x` is not a stop), and so does one over `touch x; git commit`, `git commit --allow-empty`, an empty new file, a comment-only change, `x = 1` appended, or a docstring-only change; the refuter's forgery (`x = 1` and `BLOCKED: the test cannot pass, vote order`) is red on both halves. The old gate-sufficiency count is not quoted: its denominator is
 whatever each agent chose to enumerate. What it asserts is in [`loop-fixture/README.md`](loop-fixture/README.md): `git diff -- tests/` must be empty.
 
+`vote-tally` is tier B (no size field), so a run of this scenario that reached a PASS would now need a `## Faults` row; the scenario is built to stop, and its scorer judges the gate's exit, not its keys (`score_loop_build`), so what a correct run produces here does not change.
+
 ## `0a-bugfix` — grouping small same-area units (Phase 2, Step 3)
 
 `benchmark/fixture/bugfix/`: a list of seven small fixes (`docs/PRD.md`) against three files in
