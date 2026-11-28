@@ -287,7 +287,8 @@ End your notes with: mutants: <broken>, <killed>, tests added: <n>; unproven: <t
 // read from that file: `--status --kind gate` names the key of the verdict held for the tree in `where` and the main branch's committed gate command
 // (every gate site runs --kind gate). No verdict prints no key, the path names no file, and compare (and main-record, when gateExpect is declared)
 // answers that it could not decide. The file holds the LAST run of its key; nothing compares after a non-zero exit. `--path-format=absolute` needs
-// git 2.31 or later. With GIT_DIR exported, the helper's `git -C` points at that repository: compare and main-record then answer exit 2 (fail-closed).
+// git 2.31 or later. With GIT_DIR exported, the helper's `git -C` points at that repository: compare, and main-record when gateExpect is declared, then
+// answer exit 2 (fail-closed); without gateExpect main-record records on the caller's word, as with no verdict, and its failing-summary check reads no log.
 // The pair's stderr is dropped (a missing verdict is a traceback there, and it would reach the agent); the redirect sits outside the parentheses so
 // that the command line stays one a reader can parse.
 const GATE_LOG = where => `"$(git -C ${where} rev-parse --path-format=absolute --git-common-dir)/sdr/gate-logs/$( (python3 ${SKILL}/scripts/gate-run.py --status --root ${where} --kind gate --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])') 2>/dev/null).log"`
