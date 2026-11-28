@@ -1519,13 +1519,15 @@ Object.assign(mutants, {
 // (the merger never rewrites a verified branch).
 const MG = (over = {}) => ({ command: 'make check', kind: 'gate', sha: 'abc', proved: false, ...over })
 const NOGATE = [{ ok: false, exitCode: -1, failures: ['M scripts/x'] }, null, { infrastructure: true, ok: false, exitCode: 0, failures: [] }]
+// GL: the --log a count-reading command gives: the gate's own log, which gate-run.py --status names (the skill directory of BASE)
+const GLOG = where => `"$(git -C ${where} rev-parse --path-format=absolute --git-common-dir)/sdr/gate-logs/$( (python3 .claude/skills/spec-driven-roadmap/scripts/gate-run.py --status --root ${where} --kind gate --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])') 2>/dev/null).log"`
 Object.assign(scenarios, {
   'a main gate that is not proved runs once, before anything is built, and a red one dispatches nothing': async src => {
     const g = await run(src, { mainGate: MG(), features: [feat('a'), feat('b')] }, pass(), { maxCalls: 60 })
     const roles = g.calls.map(c => c.role + ':' + c.name)
     const mg = g.calls.filter(c => c.name === 'main-gate')
     if (g.error || mg.length !== 1 || roles[0] !== 'barrier:main-gate' || !/--kind gate --label main-gate/.test(mg[0].prompt) || !/make check/.test(mg[0].prompt) ||
-        !/gate-facts\.py main-record --root \/p --sha <that commit> --log \$D\/log/.test(mg[0].prompt) || !mg[0].prompt.includes("status --porcelain -- . ':(exclude).claude' ':(exclude).specify' ':(exclude)docs' ':(exclude)specs'") || !mg[0].prompt.includes('status --porcelain --untracked-files=no') || !roles.includes('merge:b')) return false
+        !mg[0].prompt.includes('gate-facts.py main-record --root /p --sha <that commit> --log ' + GLOG('/p')) || !mg[0].prompt.includes("status --porcelain -- . ':(exclude).claude' ':(exclude).specify' ':(exclude)docs' ':(exclude)specs'") || !mg[0].prompt.includes('status --porcelain --untracked-files=no') || !roles.includes('merge:b')) return false
     const red = await run(src, { mainGate: MG(), features: [feat('a'), feat('b')] }, pass({ barrier: () => ({ ok: false, exitCode: 1, failures: ['tests/test_x.py::test_y'] }) }), { maxCalls: 60 })
     if (red.error || red.calls.some(c => ['build', 'prove', 'verify', 'merge'].includes(c.role)) || red.calls[red.calls.length - 1].role !== 'record' ||
         !red.out.some(l => /^main gate: red before the first dispatch — tests\/test_x\.py::test_y \| The owner decides: report this and stop; do not repair the gate, edit docs\/process\/pipeline\.json or relaunch\.$/.test(l))) return false
@@ -1570,9 +1572,9 @@ Object.assign(scenarios, {
     const on = await run(src, { gateExpect: { format: 'unittest' }, features: [feat('a')] }, pass())
     const off = await run(src, { features: [feat('a')] }, pass())
     const rc = await run(src, { gateExpect: { format: 'unittest' }, mergeGate: 'receipt', barrierGate: 'make all', features: [feat('a')] }, pass())
-    const cmp = /gate-facts\.py compare --root \/p --log \$D\/log and read its line that begins "gate-facts: counts"/
+    const cmp = t => t.includes('gate-facts.py compare --root /p --log ' + GLOG('/p') + ' and read its line that begins "gate-facts: counts"')
     const pr = on.calls.find(c => c.role === 'prove').prompt, mg = on.calls.find(c => c.role === 'merge').prompt
-    return cmp.test(pr) && cmp.test(mg) && /counts refused <reason>" - reply ready=false/.test(pr) && /counts refused <reason>" - reply ok=false/.test(mg) &&
+    return cmp(pr) && cmp(mg) && /counts refused <reason>" - reply ready=false/.test(pr) && /counts refused <reason>" - reply ok=false/.test(mg) &&
       mg.indexOf('gate-facts.py compare') < mg.indexOf('3. Fast-forward') && pr.indexOf('gate-facts.py compare') < pr.indexOf('\n3. ') &&
       /Only if you ran the gate yourself in step 2 \(when the receipt stood in there is no \$D and no log: skip this step\)/.test(rc.calls.find(c => c.role === 'merge').prompt) &&
       off.calls.filter(c => c.role === 'prove' || c.role === 'merge').every(c => !/gate-facts/.test(c.prompt))
@@ -1582,7 +1584,7 @@ Object.assign(scenarios, {
     const off = await run(src, { features: [feat('a')] }, pass())
     const m = on.calls.find(c => c.role === 'merge').prompt
     return m.indexOf('3a. Then, only if you ran the gate yourself in step 2 (when the receipt stood in there is no $D and no log: skip this), record the new main commit as proved') > m.indexOf('3. Fast-forward') &&
-      /gate-facts\.py main-record --root \/p --sha <the new main commit> --log \$D\/log/.test(m) && m.indexOf('3a.') < m.indexOf('4. ') && !/main-record/.test(off.calls.find(c => c.role === 'merge').prompt)
+      m.includes('gate-facts.py main-record --root /p --sha <the new main commit> --log ' + GLOG('/p')) && m.indexOf('3a.') < m.indexOf('4. ') && !/main-record/.test(off.calls.find(c => c.role === 'merge').prompt)
   },
   'the prover writes the receipt with gate-run.py --receipt and never by hand': async src => {
     const r = await run(src, { features: [feat('a')] }, pass())
@@ -1623,6 +1625,106 @@ Object.assign(mutants, {
   'the merger is not told that it never rebases or squashes': ['you never rebase and never squash it (step 1 says how ${MAIN} comes in), so that', 'step 1 says how ${MAIN} comes in, so that'],
 })
 
+// ---- GL, from a real run with gateExpect declared: every green gate was refused, because the prompts counted the tests in $D/log, which holds only
+// gate-run.py's summary, while the gate's own output is in <git common dir>/sdr/gate-logs/<key>.log. Every test above checked one side of that seam (the
+// prompt's text, or a script fed a log by hand); this one EXECUTES the prompt's own command lines with the real gate-run.py and gate-facts.py, on a
+// throwaway git project with a tiny unittest suite and a confirmed pipeline.json. Only the placeholders the agent fills are substituted (the commit, $D).
+// A mutant leaves these lines alone more often than not: the verdict is kept per text of the lines (as cliSeen does), and a changed line runs again.
+const GL_GATE = 'python3 -B -m unittest discover -s tests'
+const GL_SKILL = path.join(HERE, '..')
+const glSeen = new Map()
+const glPrompts = async (src, P, W) => {
+  const r = await run(src, { project: P, skillDir: GL_SKILL, worktreeRoot: W, lanes: 2, gate: GL_GATE, gateExpect: { format: 'unittest' }, mainGate: MG({ command: GL_GATE }), features: [feat('a')] }, pass())
+  const of = (role, name) => (r.calls.find(c => c.role === role && c.name === name) || { prompt: '' }).prompt
+  return { mg: of('barrier', 'main-gate'), pr: of('prove', 'a'), m: of('merge', 'a') }
+}
+// the command a prompt gives, from `python3 <skill>/scripts/gate-facts.py <sub>` to the first ". ", " and read its line" or the end of its line
+const glFacts = (text, sub) => (text.match(new RegExp("python3 (?:'(?:[^']|'\\\\'')*'|\\S+)/scripts/gate-facts\\.py " + sub + " [^\\n]*?(?=\\. | and read its line|\\.?\\n|\\.?$)")) || [])[0] || null
+const glLines = ({ mg, pr, m }) => {
+  const gate = t => ((t.split('\n').find(l => /^   a\) D=/.test(l))) || '').replace(/^   a\) /, '') || null
+  const ff = (m.match(/^3\. Fast-forward main to feat\/a \((git [^\n]*?)\)\./m) || [])[1] || null
+  return { mgGate: gate(mg), mgRecord: glFacts(mg, 'main-record'), prGate: gate(pr), prCompare: glFacts(pr, 'compare'), mGate: gate(m), mCompare: glFacts(m, 'compare'), ff, mRecord: glFacts(m, 'main-record') }
+}
+const glExecute = async (src) => {
+  const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sdr-gl-')))
+  try {
+    const P = path.join(top, 'proj'), W = path.join(top, 'lanes'), wtA = path.join(W, 'lane1', 'a')
+    for (const d of ['home', 'tmp', path.join('proj', 'tests'), path.join('proj', 'docs', 'process')]) fs.mkdirSync(path.join(top, d), { recursive: true })
+    // git isolated as the suite's other spawns are: none of the caller's repository variables, no system or global config, no discovery above `top`
+    const env = { ...process.env }
+    for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX']) delete env[k]
+    Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CEILING_DIRECTORIES: top, HOME: path.join(top, 'home'), TMPDIR: path.join(top, 'tmp'), PYTHONDONTWRITEBYTECODE: '1',
+      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' })
+    const sh = (cmd, cwd = top) => { const r = spawnSync('bash', ['-c', cmd], { cwd, env, encoding: 'utf8', timeout: 120000 }); return { rc: r.status, out: (r.stdout || '').trim(), err: r.stderr || '' } }
+    fs.writeFileSync(path.join(P, 'tests', 'test_a.py'), "import unittest\nclass T(unittest.TestCase):\n    def test_1(self): pass\n    def test_2(self): pass\n    @unittest.skip('s')\n    def test_3(self): pass\n")
+    fs.writeFileSync(path.join(P, 'docs', 'process', 'pipeline.json'), JSON.stringify({ gate: GL_GATE, confirmed: true, gateExpect: { format: 'unittest' } }))
+    fs.writeFileSync(path.join(P, '.gitignore'), '__pycache__/\n')
+    if (sh('git init -q -b main && git add -A && git commit -q -m base', P).rc !== 0) return 'the throwaway project could not be built'
+    const L = glLines(await glPrompts(src, P, W))
+    if (Object.values(L).some(v => !v)) return 'a command line was not found in the prompts'
+    const gateRun = async line => {
+      const o = sh(line).out.split(/\s+/)
+      const D = o[0]
+      for (let i = 0; i < 2400 && !fs.existsSync(path.join(D, 'exit')); i++) await new Promise(res => setTimeout(res, 50))
+      let exit = ''
+      try { exit = fs.readFileSync(path.join(D, 'exit'), 'utf8').trim() } catch (e) {}
+      return { D, exit }
+    }
+    const fill = (cmd, D, sha) => cmd.split('$D').join(D).split('<that commit>').join(sha).split('<the new main commit>').join(sha)
+    const last = o => o.out.split('\n').pop()
+    const said = []
+    // 1. the main gate: its gate on main, then its main-record
+    const g1 = await gateRun(L.mgGate)
+    if (g1.exit !== '0') return 'the main gate did not exit 0: ' + g1.exit
+    const sha0 = sh('git rev-parse main', P).out
+    const r1 = sh(fill(L.mgRecord, g1.D, sha0), P)
+    said.push('main gate main-record: ' + last(r1))
+    if (r1.rc !== 0 || !last(r1).startsWith('gate-facts: main-record recorded')) return said.join(' | ')
+    // the builder's work, outside any prompt: a branch in its lane's worktree with one test more
+    if (sh('git worktree add -q -b feat/a ' + "'" + wtA.replace(/'/g, "'\\''") + "'" + ' main', P).rc !== 0) return 'the worktree could not be added'
+    fs.writeFileSync(path.join(wtA, 'tests', 'test_b.py'), "import unittest\nclass U(unittest.TestCase):\n    def test_x(self): pass\n")
+    if (sh('git add -A && git commit -q -m feat', wtA).rc !== 0) return 'the feature could not be committed'
+    // 2. the prover: before its gate there is no verdict for this tree, and its compare can only say it could not decide (exit 2, no traceback); after it, the counts hold
+    const c0 = sh(L.prCompare, wtA)
+    said.push('prover compare with no verdict: ' + last(c0))
+    if (c0.rc !== 2 || !last(c0).startsWith('gate-facts: counts could not decide: ') || /Traceback/.test(c0.out + c0.err)) return said.join(' | ')
+    const g2 = await gateRun(L.prGate)
+    if (g2.exit !== '0') return 'the prover gate did not exit 0: ' + g2.exit
+    const c2 = sh(fill(L.prCompare, g2.D, ''), wtA)
+    said.push('prover compare: ' + last(c2))
+    if (c2.rc !== 0 || !/^gate-facts: counts (holds|unchecked no-baseline)$/.test(last(c2))) return said.join(' | ')
+    // 3. the merger: its gate and compare on the same tree, its own fast-forward, then main-record of the new main commit
+    const g3 = await gateRun(L.mGate)
+    if (g3.exit !== '0') return 'the merger gate did not exit 0: ' + g3.exit
+    const c3 = sh(fill(L.mCompare, g3.D, ''), wtA)
+    said.push('merger compare: ' + last(c3))
+    if (c3.rc !== 0 || !/^gate-facts: counts (holds|unchecked no-baseline)$/.test(last(c3))) return said.join(' | ')
+    if (sh(L.ff, P).rc !== 0) return 'the merger\'s fast-forward failed'
+    const sha1 = sh('git rev-parse main', P).out
+    const r3 = sh(fill(L.mRecord, g3.D, sha1), P)
+    said.push('merger main-record: ' + last(r3))
+    if (r3.rc !== 0 || last(r3) !== 'gate-facts: main-record recorded ' + sha1.slice(0, 8)) return said.join(' | ')
+    return true
+  } finally { fs.rmSync(top, { recursive: true, force: true }) }
+}
+Object.assign(scenarios, {
+  'with gateExpect declared, the prompts\' own gate, compare and main-record lines, run with the real scripts, record main and hold the counts': async src => {
+    const fake = await glPrompts(src, '/sdr-gl/proj', '/sdr-gl/lanes')
+    // the answers that are not executed below: the fourth answer of compare is a refusal, and a main-record that did not record changes no reply
+    if (!fake.pr.includes('"gate-facts: counts could not decide: <reason>" - reply ready=false naming that line and fix nothing, never infrastructure=true') ||
+        !fake.m.includes('"gate-facts: counts could not decide: <reason>" - reply ok=false naming that line and fix nothing, never infrastructure=true') ||
+        !fake.m.includes('If main-record does not print `gate-facts: main-record recorded`, copy its line into notes; the merge stands (ok=true).') ||
+        !fake.mg.includes('If main-record does not print `gate-facts: main-record recorded`, your reply does not change: ok and exitCode follow the gate\'s exit.')) return false
+    const key = JSON.stringify(glLines(fake))
+    if (!glSeen.has(key)) {
+      const v = await glExecute(src)
+      if (v !== true && src === SOURCE) console.log('  gl: ' + v)  // why, on the source only (a mutant that breaks these lines is expected to)
+      glSeen.set(key, v === true)
+    }
+    return glSeen.get(key)
+  },
+})
+
 // ---- lane P, round P2-F1 (refuter P2-RF1..RF4): the main gate is always kind gate, a no-verdict is asked again ALONE and is counted wherever it comes
 // from, an exit 2 or 137 is not-run in the code, and the wordings that a mutant used to change in silence are held by scenarios.
 const roleCount = (r, role) => r.calls.filter(c => c.role === role).length
@@ -1641,7 +1743,7 @@ Object.assign(scenarios, {
     const mg = r.calls.find(c => c.name === 'main-gate').prompt
     const bar = r.calls.find(c => c.role === 'barrier' && c.name !== 'main-gate').prompt
     return /--kind gate --label main-gate/.test(mg) && !/--kind barrier/.test(mg) && !/make all/.test(mg) && /the confirmed command: make check/.test(mg) &&
-      /gate-facts\.py main-record --root \/p --sha <that commit> --log \$D\/log/.test(mg) && !/main-record/.test(bar) && /--kind barrier --label barrier/.test(bar)
+      mg.includes('gate-facts.py main-record --root /p --sha <that commit> --log ' + GLOG('/p')) && !/main-record/.test(bar) && /--kind barrier --label barrier/.test(bar)
   },
   'the main gate records main only if the gate exited 0, and a dirty tree is a refusal to run': async src => {
     const mg = (await run(src, { mainGate: MG(), features: [feat('a')] }, pass(), { maxCalls: 60 })).calls[0].prompt
@@ -1745,7 +1847,7 @@ Object.assign(mutants, {
   'P-F1 a main gate of another kind is not refused': ["if (A.mainGate && A.mainGate.kind !== 'gate') throw", "if (false) throw"],
   'P-F1 the main gate guard refuses a gate': ["if (A.mainGate && A.mainGate.kind !== 'gate') throw", "if (A.mainGate && A.mainGate.kind === 'gate') throw"],
   'P-F1 main is recorded even for a red gate': ['Recording the proof is part of your task: only if the gate exited 0, run python3 ${SKILL}/scripts/gate-facts.py main-record', 'Recording the proof is part of your task: run python3 ${SKILL}/scripts/gate-facts.py main-record'],
-  'P-F1 the main gate is not told never to record a red one': [' --log $D/log. Never for a red or unfinished gate.\nReply with ok (true only if the gate finished', ' --log $D/log.\nReply with ok (true only if the gate finished'],
+  'P-F1 the main gate is not told never to record a red one': [' --log ${GATE_LOG(P)}. Never for a red or unfinished gate. If main-record does not print \\`gate-facts: main-record recorded\\`, your reply does not change: ok and exitCode follow the gate\'s exit.\nReply with ok (true only if the gate finished', ' --log ${GATE_LOG(P)}.\nReply with ok (true only if the gate finished'],
   'P-F1 the main gate may run on a dirty tree': ['run no gate and reply ok=false with exitCode -1 and that output as the failure, and name every file in that output: a gate that ran', 'run the gate anyway and reply ok=true: a gate that ran'],
   'P-F1 the main gate is not told to check out main': ['(git checkout ${MAIN} first), note the commit ${MAIN} points at (git -C ${P} rev-parse ${MAIN}), then run the gate', '(no checkout), note the commit ${MAIN} points at (git -C ${P} rev-parse ${MAIN}), then run the gate'],
   'P-F1 the reviewer reply is not counted': ["const sparedRoles = [...replies.filter(r => !noVerdict(r)), ...replies.filter(noVerdict)].map(spare)", "const sparedRoles = [spare(ver0)]"],

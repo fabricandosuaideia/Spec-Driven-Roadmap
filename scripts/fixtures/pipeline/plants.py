@@ -215,7 +215,7 @@ PLANTS = [
      [PY, "-B", "scripts/fixtures/pipeline/require_cases.py", "--selftest"], "a timeout below the default, a string or a boolean is ignored"),
     ("P17-6", "scripts/fixtures/pipeline/js_calls.py", sub("                if fl not in full and fl not in top:", "                if False:"),
      [PY, "-B", "scripts/fixtures/pipeline/js_calls.py", "--selftest"], None),
-    ("P17-7", "scripts/roadmap-pipeline.js", sub("scripts/gate-facts.py compare --root ${where} --log $D/log", "scripts/gate-facts.py compare --root ${where} --logg $D/log"),
+    ("P17-7", "scripts/roadmap-pipeline.js", sub("scripts/gate-facts.py compare --root ${where} --log ${GATE_LOG(where)}", "scripts/gate-facts.py compare --root ${where} --logg ${GATE_LOG(where)}"),
      [PY, "-B", "scripts/fixtures/pipeline/js_calls.py"], None),
     ("P17-8", "scripts/manager-pipeline.js", sub("scripts/speckit-gate.py status <name>", "scripts/speckit-gate.py statuz <name>"),
      [PY, "-B", "scripts/fixtures/pipeline/js_calls.py"], None),
