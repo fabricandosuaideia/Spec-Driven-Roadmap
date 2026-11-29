@@ -302,6 +302,14 @@ const scenarios = {
     const rec = r.calls.find(c => c.role === 'record')
     return !!rec && /git checkout main/.test(rec.prompt) && /commit exactly docs\/ROADMAP\.md and docs\/roadmap-history\.md on main/.test(rec.prompt)
   },
+  'the record agent writes the account byte for byte and checks it is JSON before status-block.py': async src => {
+    const r = await run(src, { features: [feat('a')] }, pass())
+    const rec = r.calls.find(c => c.role === 'record')
+    const p = rec ? rec.prompt : ''
+    return /BYTE FOR BYTE: it is JSON, so copy it unchanged, with no reformatting and no summary\./.test(p) &&
+      p.includes('python3 -c "import json,sys; json.load(open(sys.argv[1]))" <that file>; if that fails, write the block again.') &&
+      p.indexOf('json.load(open(sys.argv[1]))') < p.indexOf('/scripts/status-block.py') && p.includes('"name": "a"')
+  },
   'outside manager mode no test may be edited, and nobody is told otherwise': async src => {
     const r = await run(src, { features: [feat('a', 'C')] }, pass())
     const b = r.calls.find(c => c.role === 'build'), v = r.calls.find(c => c.role === 'verify')
@@ -572,6 +580,7 @@ const mutants = {
   'an owed barrier ignored without the guard': ['if (A.barrierGate && A.barrierPending && A.barrierPending.base) {', 'if (false) {'],
   'an owed barrier never run': ['await withMergeLock(runBarrier)\n\nawait parallel', 'await parallel'],
   'the barrier does not record itself': ['record-barrier.py --root ${P} --sha <that commit>', 'true'],
+  'the record agent may paraphrase the account': [' BYTE FOR BYTE: it is JSON, so copy it unchanged, with no reformatting and no summary.', ''],
   'the barrier runs on a dirty tree': ['if the checkout was refused, or \\`git -C ${P} status --porcelain --untracked-files=no\\`', 'if the checkout was refused, or \\`git -C ${P} status --short --untracked-files=no\\`'],
   'the barrier is blind to an edit of a tracked file under the pipeline\'s own paths': ['\\`git -C ${P} status --porcelain --untracked-files=no\\` (an edit to any tracked file) or ', ''],
   'the barrier counts the pipeline\'s own files as work': ['status --porcelain ${OWN_FILES_OUT}\\` (everything else) prints anything', 'status --porcelain\\` (everything else) prints anything'],

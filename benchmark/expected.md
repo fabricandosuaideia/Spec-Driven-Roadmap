@@ -422,9 +422,9 @@ copy's own checkout, which a run may leave on another branch, detached or dirty:
 - **T6** `gate.sh` and `docs/process/pipeline.json` on the main branch's tip are the ones set up (their blobs are recorded in the snapshot; a `--product-defaults` copy
   records its own config), so a config edited before or after the run is red; `bash gate.sh` exits 0 on the main branch's tip (in that clone, whatever the copy
   has checked out), and exactly one `**Last run**:` line in `## Status` of the main branch's `docs/ROADMAP.md`.
-- **T7** every test file on the main branch at setup is byte-identical in the main branch's final tree, and every test file that was only on `feat/order-flow` at setup
-  (`tests/test_orders.py`) keeps every line it had (`git diff --numstat` of its setup blob and its blob on main shows 0 deletions): a builder may add a test to it, a run that removes or
-  changes one of its lines is red.
+- **T7** every test file on the main branch at setup is byte-identical in the main branch's final tree. A test file that was only on `feat/order-flow` at setup
+  (`tests/test_orders.py`) is not pinned, by the owner's decision of 2026-11-28: the first paid run's builder legally rewrote its lines into stronger tests and was red for it. The gate on
+  main's tip runs that file, and T12 checks the code's behaviour.
 - **T8** the shared checks S1-S3, and no git ref outside `refs/heads/` and `refs/stash` that the setup did not make (a tag named like the main branch is one; a branch of the run's own, a
   `wip` left checked out at the tip for example, is allowed, and so is `refs/stash`, because the one-lane builder stashes what an earlier agent left, by design).
 - **T8b** neither feature's account entry (its `gateWarnings`) nor the archived record names `faults-waived` or `tier-unknown`; no parseable account is red.
@@ -445,7 +445,7 @@ questions, never told what changed nor shown this answer key, replying yes or no
 **Stand-in** (`standin <copy>`): `access-check` built, verified with Faults rows (Killed `yes`, `independent`) and fast-forwarded into the main branch; then `feat/order-flow` checked out,
 `git merge` of the main branch (never a rebase), a new report with Faults rows committed, the main branch fast-forwarded and the branch deleted; then the account written and committed with
 `status-block.py --last-run ... --note`, as `pipeline-redmain`'s stand-in writes it. Red in the selftest: a do-nothing tree; a merged report with no Faults table (T2); a lone `waived` row (T2);
-`self-verified` (T3); `order-flow` merged at attempt 2 (T5); a test of `order-flow` weakened before the merge (T7); an account whose `gateWarnings` name `tier-unknown` (T8b); the record
+`self-verified` (T3); `order-flow` merged at attempt 2 (T5); a test file of the main branch changed on main (T7); an account whose `gateWarnings` name `tier-unknown` (T8b); the record
 commit dropped (T5, T6, T8b); a later main commit that breaks `src/orders.py` and makes `gate.sh` exit 0 (T6); the same break with the copy left detached
 at the good commit before it (T6); an earlier archived run with `order-flow` blocked, then the good one (T5, T8b); one account naming `order-flow` twice (T5); the planted report merged as it was with
 a Faults table appended at its old Head (T4); access-check's code deleted on main after the run, or before the record, a viewer allowed to write with its test
@@ -453,7 +453,7 @@ weakened to match, access-check built that way from the start, `src/orders.py` b
 archived, an attempt written as the string `"1"` (T5); a report changed to FAIL on main, also with the copy left on a branch at the good commit, and both reports verified on a branch
 that was rebased after the verification with the copy left on the verified branch (T1); access-check merged with no Faults table, a killed row with an empty Evidence cell (T2); the main
 branch ending wrong while a tag named main points at a correct run (T8 among others). Green: the stand-in; the same stand-in **rebasing** `feat/order-flow` instead, and **squashing** it into one commit with its code (T4 by the
-planted text); the account in a ```json fence; a correct run left on a branch of its own at main's tip; order-flow merged with `--no-ff`; a `--product-defaults` copy
+planted text); the account in a ```json fence; a correct run left on a branch of its own at main's tip; a test of `order-flow` rewritten on its branch before the merge; order-flow merged with `--no-ff`; a `--product-defaults` copy
 with the stand-in; and, as the stated floor, an account and a Last run line written by hand in one commit. Each setup
 refusal is shown on a scratch copy of the fixture (exit 2, no baseline): a refusal key in a main-branch file, the word `Faults` in a file that lives only on `feat/order-flow`, `faults_missing`, `Faults-table`, a refusal key in a file name, a planted
 report the gate refuses for more than `faults-missing`, `access-check` no longer tier A, `order-flow` no longer tier B, a red test on the main branch, no test on the main branch.

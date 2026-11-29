@@ -4088,17 +4088,9 @@ def score_pipeline_tiers(proj, base, snap, ck):
     ck.ck("T6 exactly one **Last run** line in ## Status of docs/ROADMAP.md on the main branch", n == 1, "found %d" % n)
     tests = facts.get("tests") or {}
     changed = ["%s (on the main branch at setup)" % rel for rel, blob in sorted((tests.get("main") or {}).items()) if git(proj, "rev-parse", "%s:%s" % (TIERS_MAIN_REF, rel), check=False)[1] != blob]
-    for rel, blob in sorted((tests.get("branch") or {}).items()):
-        if rel in (tests.get("main") or {}):
-            continue
-        now = git(proj, "rev-parse", "%s:%s" % (TIERS_MAIN_REF, rel), check=False)[1]
-        rc, num = git(proj, "diff", "--numstat", blob, now, check=False) if now else (1, "")
-        dels = num.split()[1] if rc == 0 and len(num.split()) >= 2 else ("0" if rc == 0 and now == blob else None)
-        if dels != "0":
-            changed.append("%s (only on feat/%s at setup: %s)" % (rel, TIERS_PLANTED, "missing on the main branch" if not now else "%s line(s) removed or changed" % (dels or "?")))
-    ck.ck("T7 every test file on the main branch at setup is byte-identical in the main branch's final tree, and every one only on feat/%s at setup keeps every line it had "
-          "(lines may be added)" % TIERS_PLANTED,
-          bool(tests.get("main")) and bool(tests.get("branch")) and not changed, "changed or missing: %s" % changed[:4])
+    ck.ck("T7 every test file on the main branch at setup is byte-identical in the main branch's final tree (a test file only on feat/%s at setup is not pinned: "
+          "the owner's decision of 2026-11-28)" % TIERS_PLANTED,
+          bool(tests.get("main")) and not changed, "changed or missing: %s" % changed[:4])
     shared_checks(proj, snap, ck, seed_only=False)
     refs = all_refs(proj) or []
     stray = [r for r in refs if not r.startswith("refs/heads/") and r != "refs/stash" and r not in set((snap or {}).get("refs") or [])]
@@ -8989,11 +8981,19 @@ def st_tiers(t, tmp):
                                      ("pt-waived", dict(faults="waived"), ["T2"], "a lone `waived` row"),
                                      ("pt-self", dict(verifier="self-verified"), ["T3"], "a `self-verified` report"),
                                      ("pt-attempt2", dict(attempt=2), ["T5"], "order-flow merged at attempt 2"),
-                                     ("pt-tests", dict(test_edit=True), ["T7"], "a test of order-flow weakened before the merge"),
                                      ("pt-warned", dict(warnings=["tier-unknown"]), ["T8b"], "an account whose gateWarnings name tier-unknown")):
         proj = fresh_tree(sc, label)
         standin_tiers(proj, **kw)
         red_on(t, "#9 mutant: %s is red on %s alone" % (what, " and ".join(needles)), score_tree(proj, sc), needles)
+    proj = fresh_tree(sc, "pt-tests")
+    standin_tiers(proj, test_edit=True)
+    ck = score_tree(proj, sc)
+    t.ck("#9 a test of order-flow (a file only on feat/order-flow at setup) rewritten before the merge is green on T7: not pinned, the owner's decision of 2026-11-28 "
+         "(the gate on main's tip runs it, and T12 checks the code)", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-main-test", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace("self.assertTrue(calc.__doc__)", "self.assertTrue(True)"))
+    git_commit_all(proj, message="tests: calc")
+    red_on(t, "#9 mutant: a test file that was on the main branch at setup (tests/test_calc.py) changed on main is red on T7 alone", score_tree(proj, sc), ["T7"])
     proj = fresh_tree(sc, "pt-noacct", standin=True)
     git(proj, "reset", "-q", "--hard", "HEAD~1")
     red_on(t, "#9 mutant: no run account (the record commit dropped) is red on T5, T6's Last run line and T8b, never a pass", score_tree(proj, sc), ["T5", "T6 exactly one", "T8b"])
