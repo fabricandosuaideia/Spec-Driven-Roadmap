@@ -147,7 +147,8 @@
    "a completion recheck that exits 2 is no verdict: the prover is asked again without an attempt, the merger merges nothing, and no feature is blocked for it",
    "the warning words of the completion recheck reach the feature's account line and the record",
    "a section whose child merged a feature with [completion gate not clean] stops the manager before the next section",
-   "with gateExpect declared, the prompts' own gate, compare and main-record lines, run with the real scripts, record main and hold the counts"
+   "with gateExpect declared, the prompts' own gate, compare and main-record lines, run with the real scripts, record main and hold the counts",
+   "the record agent writes the account byte for byte and checks it is JSON before status-block.py"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
