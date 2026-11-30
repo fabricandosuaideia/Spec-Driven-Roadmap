@@ -376,12 +376,18 @@ def bullet(lesson):
     return "- %s [%s] %s (seen in: %s)" % (lesson["id"], lesson["signal"], lesson["text"].strip(), ", ".join(names))
 
 
-def brief_lines(root, feature=None, today=None, limit=LIMIT):
-    """The lesson block of a brief (the header line, then at most `limit` bullets), read from main's commit; [] when main holds no
+def block_lines(store, feature=None, today=None, limit=LIMIT):
+    """The lesson block of a brief from a store already read (the header line, then at most `limit` bullets); [] when there is no
     store or nothing is printable. `feature` is the feature the brief is for: every confirmed lesson of the project is printed
-    whatever it is. sdrlib.Cannot (exit 2) when the store on main cannot be read."""
-    rows = printable(read_main(root), today or sdrlib.today())[:limit]
+    whatever it is."""
+    rows = printable(store, today or sdrlib.today())[:limit]
     return [HEADER] + [bullet(l) for l in rows] if rows else []
+
+
+def brief_lines(root, feature=None, today=None, limit=LIMIT):
+    """The lesson block of a brief, read from main's commit (feature-brief.py calls read_main and block_lines itself, the same two
+    steps). sdrlib.Cannot (exit 2) when the store on main cannot be read."""
+    return block_lines(read_main(root), feature, today, limit)
 
 
 def render(store):
@@ -700,10 +706,10 @@ PLANTS = (
      '        write_store(root, store)\n        if refused:\n            refuse(refused)\n    return store, len(store["lessons"]) - before\n',
      "record is all or nothing: one refused item writes nothing and every reason is printed"),
     ("L-PD-9", "brief prints more than the limit",
-     '    rows = printable(read_main(root), today or sdrlib.today())[:limit]\n', '    rows = printable(read_main(root), today or sdrlib.today())\n',
+     '    rows = printable(store, today or sdrlib.today())[:limit]\n', '    rows = printable(store, today or sdrlib.today())\n',
      "brief prints at most 5 bullets, each `- <id> [<signal>] `"),
     ("L-PD-10", "brief reads the working tree",
-     '    rows = printable(read_main(root), today or sdrlib.today())[:limit]\n', '    rows = printable(read_tree(root), today or sdrlib.today())[:limit]\n',
+     '    return block_lines(read_main(root), feature, today, limit)\n', '    return block_lines(read_tree(root), feature, today, limit)\n',
      "a lesson committed only on a feature branch is not printed by its worktree's brief; after a fast-forward of main it is"),
     ("L-PD-11", "a sixth lesson for one feature is accepted",
      '    if len(cited) >= LIMIT:\n', '    if False:\n',

@@ -24,7 +24,13 @@ that bind it:
 `--for specify` prints the WHAT of the feature for Spec Kit's `specify` command (the objective, its scope-units, what it
 depends on, the answered questions as `## Clarifications`, what is not here, the tests-required clause); `--for plan` prints
 what `plan`, `tasks` and `implement` need and `specify` must not see (contracts consumed, the tier, the gate, gray areas).
-Both end with a pointer to the constitution. Neither reads a file outside the roadmap and main's `pipeline.json`.
+Both end with a pointer to the constitution. Neither reads a file outside the roadmap, main's `pipeline.json` and `docs/process/lessons.json`.
+
+The whole brief and the `--for plan` slice end with `## Lessons from earlier features (confirmed)`: the project's confirmed, non-stale
+lessons, read by the sibling lessons.py from the MAIN branch's commit (never the working tree), at most five. The `--for specify` slice
+never carries them: what it prints becomes requirements, and a lesson there could become one nobody can later remove. No store on main
+prints nothing; a store that cannot be read prints one visible line and the brief still exits 0; no lessons.py beside this script (an
+older install) prints nothing.
 
 Exit codes: 0 printed, 1 --selftest failed, 2 the feature is in no roadmap
 (names close to it are listed — a drifted name is a finding, never a guess), or a usage error.
@@ -84,6 +90,8 @@ TIER_MEANING = {
 TESTS_REQUIRED = "Tests are required for every acceptance scenario."
 
 CONSTITUTION_PATH = ".specify/memory/constitution.md"
+LESSONS_HEADING = "## Lessons from earlier features (confirmed)"
+LESSONS_UNREADABLE = "_Lessons from earlier features: none printed, because the store on the main branch cannot be read (%s)._"
 
 
 def _load_checker():
@@ -340,6 +348,20 @@ def ledger_text(root):
     return sp, raw_block(status_text, "## Cross-Cutting Decisions"), status_text
 
 
+def lessons_block(root, name):
+    """The lesson lines a brief ends with: [] when lessons.py is not beside this script, when `root` is not a git repository (the
+    store is read from the main branch's commit), when main holds no store or nothing is printable; the heading and the block
+    otherwise; ONE visible line when the store cannot be read (the brief still exits 0)."""
+    if not os.path.isfile(os.path.join(HERE, "lessons.py")) or sdrlib.gitq(root, "rev-parse", "--git-dir") is None:
+        return []
+    try:
+        lessons = sdrlib.load_sibling("lessons.py", "lessons")
+        lines = lessons.block_lines(lessons.read_main(root), name)
+    except sdrlib.SdrExit as exc:
+        return ["", LESSONS_UNREADABLE % re.sub(r"\s+", " ", exc.message).strip()[:300]]
+    return ["", LESSONS_HEADING, ""] + lines if lines else []
+
+
 def constitution_lines():
     """The pointer only: the file is not read here."""
     return ["", "## Constitution", "",
@@ -527,6 +549,7 @@ def plan_brief(root, name, path, text, fields):
     parts += ["", "## Open questions still open naming it (informational: there should be none by now)", ""] + (still or ["None."])
     parts += ["", "## Cross-Cutting Decisions (settled for every feature — obey, never re-decide)", ""]
     parts += [ledger if ledger else "None — this roadmap has no such block."]
+    parts += lessons_block(root, name)
     parts += constitution_lines()
     return "\n".join(parts).rstrip() + "\n"
 
@@ -570,6 +593,7 @@ def brief(root, name, mode=None):
                                 % (consumed, rel(sp))]
     parts += ["", "## Cross-Cutting Decisions (settled for every feature — obey, never re-decide)", ""]
     parts += [ledger if ledger else "None — this roadmap has no such block."]
+    parts += lessons_block(root, name)
     return "\n".join(parts).rstrip() + "\n", path
 
 def print_result(out, for_, feature):
@@ -775,6 +799,30 @@ PLANTS = (
      '    return tier, "%s: %s" % (path, origin)\n',
      '    return (CR.stated_tier(fields)[0] or tier), "%s: %s" % (path, origin)\n',
      "tier_in_texts keeps the floor over a stated tier below it"),
+    ("G-PD-201", "`--for plan` drops the lessons",
+     '    parts += lessons_block(root, name)\n    parts += constitution_lines()\n',
+     '    parts += constitution_lines()\n',
+     "a confirmed lesson on main is printed in the whole brief and in the plan slice"),
+    ("G-PD-202", "the whole brief drops the lessons",
+     '    parts += lessons_block(root, name)\n    return "\\n".join(parts).rstrip() + "\\n", path\n',
+     '    return "\\n".join(parts).rstrip() + "\\n", path\n',
+     "a confirmed lesson on main is printed in the whole brief and in the plan slice"),
+    ("G-PD-203", "`--for specify` prints the lessons",
+     '    parts += ["## Tests", "", TESTS_REQUIRED]\n    parts += constitution_lines()\n',
+     '    parts += ["## Tests", "", TESTS_REQUIRED]\n    parts += lessons_block(root, name)\n    parts += constitution_lines()\n',
+     "the specify slice carries no lesson"),
+    ("G-PD-204", "an unreadable store ends the brief",
+     '    except sdrlib.SdrExit as exc:\n        return ["", LESSONS_UNREADABLE',
+     '    except ZeroDivisionError as exc:\n        return ["", LESSONS_UNREADABLE',
+     "an unreadable store on main prints one visible line and the brief exits 0"),
+    ("G-PD-205", "every lesson of the store is printed, whatever its status",
+     '        lines = lessons.block_lines(lessons.read_main(root), name)\n',
+     '        store = lessons.read_main(root)\n        lines = [lessons.HEADER] + [lessons.bullet(x) for x in (store or lessons.empty_store())["lessons"]]\n',
+     "a candidate, a quarantined and a stale lesson are not printed"),
+    ("G-PD-206", "the not-a-repository guard of the lessons block is gone",
+     '    if not os.path.isfile(os.path.join(HERE, "lessons.py")) or sdrlib.gitq(root, "rev-parse", "--git-dir") is None:\n        return []\n',
+     '',
+     "outside a git repository the whole brief prints no lesson section and exits 0"),
     ("G-PD-100", "a tier's attempt ceiling is changed",
      "at most 5 attempts in a pipeline; never batched",
      "at most 7 attempts in a pipeline; never batched",
@@ -895,6 +943,61 @@ def fixture_tree(tmp):
     sdrlib.git(tmp, "init", "-q", "-b", "main")
     sdrlib.git(tmp, "add", "-A")
     sdrlib.git(tmp, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture")
+
+
+LESSON_TEXTS = ("Assert the exact value, not only its type.", "Name the criterion id in each test name.",
+                "Keep the parser and the printer in two functions.", "Read the contract before you add a field.")
+
+
+def lesson_store():
+    """A store as lessons.py writes it: L-001 confirmed, L-002 candidate, L-003 quarantined, L-004 confirmed and stale on 2031-02-03."""
+    row = lambda f, at: {"feature": f, "source": "docs/ROADMAP-app.md:1", "at": at}
+    mk = lambda lid, text, sightings, harms, status: dict({"id": lid, "signal": "weak_test", "text": text, "status": status, "sightings": sightings,
+                                                           "created": min(r["at"] for r in sightings), "lastSeen": max(r["at"] for r in sightings)},
+                                                          **({"harms": harms} if harms else {}))
+    return {"version": 1, "lessons": [
+        mk("L-001", LESSON_TEXTS[0], [row("app-list", "2031-01-20"), row("app-semi", "2031-01-21")], [], "confirmed"),
+        mk("L-002", LESSON_TEXTS[1], [row("app-list", "2031-01-20")], [], "candidate"),
+        mk("L-003", LESSON_TEXTS[2], [row("app-list", "2031-01-20"), row("app-semi", "2031-01-21")], [row("x", "2031-01-22"), row("y", "2031-01-23")], "quarantined"),
+        mk("L-004", LESSON_TEXTS[3], [row("app-list", "2030-01-01"), row("app-semi", "2030-01-02")], [], "confirmed")]}
+
+
+def lessons_project(base, label, raw=None):
+    """The fixture, plus docs/process/lessons.json committed on main (`raw` replaces the store's bytes)."""
+    import json
+    import tempfile
+    root = tempfile.mkdtemp(prefix=label + "-", dir=base)  # each run of the checks (a plant's included) builds its own
+    fixture_tree(root)
+    path = os.path.join(root, "docs", "process", "lessons.json")
+    with open(path, "wb") as fh:
+        fh.write(raw if raw is not None else (json.dumps(lesson_store(), sort_keys=True) + "\n").encode("utf-8"))
+    sdrlib.git(root, "add", "-A")
+    sdrlib.git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "store")
+    return root
+
+
+def lesson_checks(tmp):
+    """The lessons block: printed in the whole brief and the plan slice, from main only, confirmed and current only; never in specify."""
+    base = os.path.dirname(tmp)
+    root = lessons_project(base, "lessons")
+    whole, plan, spec = call(["app-tag", "--root", root]), call(["app-tag", "--root", root, "--for", "plan"]), call(["app-tag", "--root", root, "--for", "specify"])
+    bad = lessons_project(base, "lessons-bad", raw=b'{"version": 1, "lessons": [')
+    bad_whole, bad_plan = call(["app-tag", "--root", bad]), call(["app-tag", "--root", bad, "--for", "plan"])
+    nogit = write_tree(base, "lessons-nogit", {"docs/ROADMAP.md": HEAD + ENTRY})
+    out_nogit = call(["app-tag", "--root", nogit])
+    printed = lambda out: LESSONS_HEADING in out and "- L-001 [weak_test] " + LESSON_TEXTS[0] + " (seen in: app-list, app-semi)" in out
+    tail = lambda out: out.split("## Cross-Cutting Decisions", 1)[-1]
+    unreadable = lambda r: r[0] == 0 and sum(1 for ln in r[1].splitlines() if ln.startswith("_Lessons from earlier features: none printed")) == 1 and LESSONS_HEADING not in r[1] and "Traceback" not in r[2]
+    return [
+        ("a confirmed lesson on main is printed in the whole brief and in the plan slice", whole[0] == 0 and plan[0] == 0 and printed(tail(whole[1])) and printed(tail(plan[1]))
+         and plan[1].index(LESSONS_HEADING) < plan[1].index("## Constitution")),
+        ("a candidate, a quarantined and a stale lesson are not printed", whole[0] == 0 and plan[0] == 0
+         and not any(t in whole[1] + plan[1] for t in LESSON_TEXTS[1:]) and "L-002" not in plan[1] and "L-003" not in plan[1] and "L-004" not in plan[1]),
+        ("the specify slice carries no lesson", spec[0] == 0 and "L-001" not in spec[1] and LESSONS_HEADING not in spec[1] and LESSON_TEXTS[0] not in spec[1]),
+        ("an unreadable store on main prints one visible line and the brief exits 0", unreadable(bad_whole) and unreadable(bad_plan)),
+        ("outside a git repository the whole brief prints no lesson section and exits 0", out_nogit[0] == 0 and "Lessons" not in out_nogit[1]),
+        ("a project with no store on main prints no lesson section", "Lessons" not in (brief(tmp, "app-tag")[0] or "x Lessons") and "Lessons" not in (brief(tmp, "app-tag", "plan")[0] or "x Lessons")),
+    ]
 
 
 def call(argv):
@@ -1067,7 +1170,7 @@ def _checks(tmp):
     f_ext = {"size": "Medium", "implicit dimensions present": "external calls", "external contract consumed": "none"}
     f_contract = {"size": "Small", "implicit dimensions present": "none", "external contract consumed": "`a` -> `b`"}
     qa_lines = [ln for ln in spec_list.splitlines() if ln.startswith("- Q:")]
-    return format_checks(tmp) + tier_checks() + [
+    return format_checks(tmp) + tier_checks() + lesson_checks(tmp) + [
         ("the entry is printed", "attach tags" in out),
         ("a fenced '### ' line stays inside the entry", "### not-a-heading" in out),
         ("a neighbouring feature's entry is not printed", "tag many notes" not in out),

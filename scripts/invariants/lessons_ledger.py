@@ -25,10 +25,13 @@ import sys
 import tempfile
 
 COPY = ("scripts", "references/lessons.md")
+ROADMAP = "# R\n\n## Execution Order\n\n### app-one\n\n- **objective** — print one thing.\n- **size** — Small\n- **implicit dimensions present** — none\n- **external contract consumed** — none\n"
+PROBE_TEXT = "Probe lesson: assert the exact value a rule returns."
 
 NAME = "lessons ledger"
 LESSONS = "scripts/lessons.py"
 REF = "references/lessons.md"
+BRIEF = "scripts/feature-brief.py"
 REF_LIMIT = re.compile(r"At most (\d+) lessons per feature")
 
 
@@ -75,6 +78,52 @@ def run(ctx):
     ctx.check("%s: LIMIT of lessons.py equals the number of lessons per feature the reference states" % NAME,
               isinstance(consts.get("LIMIT"), int) and len(stated) == 1 and int(stated[0]) == consts["LIMIT"],
               why or "LIMIT %r, the reference states %r (exactly one `At most N lessons per feature` is required)" % (consts.get("LIMIT"), stated))
+    if os.path.isfile(os.path.join(ctx.root, *BRIEF.split("/"))) and os.path.isfile(os.path.join(ctx.root, *LESSONS.split("/"))):
+        plan, spec, why = slices(ctx.root)
+        bullet = "- L-001 [weak_test] " + PROBE_TEXT
+        ctx.check("%s: feature-brief.py --for plan prints a confirmed lesson of main's store and --for specify does not" % NAME,
+                  plan is not None and bullet in plan and "L-001" not in spec and PROBE_TEXT not in spec,
+                  why or "plan slice has the bullet: %s; specify slice names L-001: %s" % (bullet in (plan or ""), "L-001" in (spec or "")))
+
+
+def _git(cwd, *args):
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=os.path.dirname(cwd), SDR_TODAY="2031-02-03")
+    return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"] + list(args),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=60)
+
+
+def _py(root, rel, *args):
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=os.path.dirname(args[args.index("--root") + 1]) if "--root" in args else "", SDR_TODAY="2031-02-03",
+               PYTHONDONTWRITEBYTECODE="1")
+    p = subprocess.run([sys.executable, "-B", os.path.join(root, *rel.split("/"))] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=120)
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+
+def slices(root):
+    """(plan stdout, specify stdout, why) of the tree's feature-brief.py on a scratch project whose main branch holds one confirmed lesson,
+    written by the tree's own lessons.py."""
+    tmp = tempfile.mkdtemp(prefix="lessons-ledger-")
+    try:
+        proj = os.path.join(tmp, "p")
+        os.makedirs(os.path.join(proj, "docs"))
+        with open(os.path.join(proj, "docs", "ROADMAP.md"), "w", encoding="utf-8") as fh:
+            fh.write(ROADMAP)
+        if _git(proj, "init", "-q", "-b", "main").returncode != 0:
+            return None, None, "git init failed"
+        for feature in ("one", "two"):
+            rc, out, err = _py(root, LESSONS, "add", "--root", proj, "--feature", feature, "--signal", "weak_test", "--source", "docs/ROADMAP.md:1", "--text", PROBE_TEXT)
+            if rc != 0:
+                return None, None, "lessons.py add exit %d: %s" % (rc, (out + err).strip()[-200:])
+        _git(proj, "add", "-A")
+        if _git(proj, "commit", "-q", "-m", "store").returncode != 0:
+            return None, None, "git commit failed"
+        plan = _py(root, BRIEF, "app-one", "--root", proj, "--for", "plan")
+        spec = _py(root, BRIEF, "app-one", "--root", proj, "--for", "specify")
+        if plan[0] != 0 or spec[0] != 0:
+            return None, None, "feature-brief.py exit %d / %d: %s" % (plan[0], spec[0], (plan[2] + spec[2]).strip()[-200:])
+        return plan[1], spec[1], ""
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _sub(rel, old, new):
@@ -94,4 +143,6 @@ def plants(ctx):
         ("a seventh signal added to SIGNALS only", _sub(LESSONS, '"contract_drift", "gate_failure")', '"contract_drift", "gate_failure", "flaky")'), True, "the signals table"),
         ("LIMIT raised in the script only", _sub(LESSONS, "LIMIT = 5 ", "LIMIT = 6 "), True, "LIMIT of lessons.py"),
         ("the limit sentence changed in the reference only", _sub(REF, "At most 5 lessons per feature", "At most 8 lessons per feature"), True, "LIMIT of lessons.py"),
+        ("the plan slice drops the lessons", _sub(BRIEF, "    parts += lessons_block(root, name)\n    parts += constitution_lines()\n", "    parts += constitution_lines()\n"), True, "--for plan prints"),
+        ("the specify slice prints the lessons", _sub(BRIEF, '    parts += ["## Tests", "", TESTS_REQUIRED]\n', '    parts += ["## Tests", "", TESTS_REQUIRED]\n    parts += lessons_block(root, name)\n'), True, "--for plan prints"),
     ]
