@@ -219,6 +219,10 @@ run the seed.
   are confirmed by the user, never by this skill; so are manager mode's delegation and `featureStatus`,
   the user's word on a feature the completion gate cannot decide — except that manager mode at level `unblock`
   writes `featureStatus` under that delegation, recorded as its own decision (manager-mode.md).
+- `docs/process/lessons.json` and `docs/LESSONS.md` — the lessons ledger, through `scripts/lessons.py` only
+  ([references/lessons.md](references/lessons.md)): the pipeline's RECORD agent writes it on the main branch when the owner set
+  `"lessons": true` in `docs/process/pipeline.json`, or a person runs it by hand; never edited by hand, and `config-guard.py` refuses a
+  feature branch that changes it. A builder's brief prints its confirmed lessons, read from the main branch.
 - `docs/roadmap-history.md` — append-only, through `scripts/status-block.py`: every `## Status` body the seed
   replaces and each loop run's account. A log for people; no prompt points an agent at it.
   That is what keeps `## Status` small, and `## Status` is what every handoff points agents at.

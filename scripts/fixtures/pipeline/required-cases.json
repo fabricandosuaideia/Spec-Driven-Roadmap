@@ -980,6 +980,7 @@
    "triage-probe: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "test-edit-guard: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "destructive-scan: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
+   "lessons: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "check-conversion-guards: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "check-clauses: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",
    "kernel-contract: started inside another repository with GIT_DIR and TMPDIR pointing at it, it passes and the host is byte for byte unchanged",

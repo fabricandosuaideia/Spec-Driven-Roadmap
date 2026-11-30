@@ -51,6 +51,7 @@ FAST = (
     ("triage-probe", ["scripts/triage-probe.py", "--selftest"]),
     ("test-edit-guard", ["scripts/test-edit-guard.py", "--selftest"]),
     ("destructive-scan", ["scripts/destructive-scan.py", "--selftest"]),
+    ("lessons", ["scripts/lessons.py", "--selftest"]),
     ("check-conversion-guards", ["scripts/check-conversion-guards.py"]),
     ("check-clauses", ["scripts/clauses/check-clauses.py", "--selftest"]),
     ("kernel-contract", ["scripts/fixtures/hardware/kernel-contract.py"]),
