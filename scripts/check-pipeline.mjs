@@ -701,9 +701,9 @@ const CLAUSES = [
   ['build (manager): the first line of the commit', 'build', 'whose FIRST LINE is REVOKED-TEST', { args: { managerMode: true } }],
   ['build (manager): red for another reason is the builder\'s defect', 'build', 'A test red for any other reason is a defect in your change', { args: { managerMode: true } }],
   ['build: a weak-test finding is fixed for its whole class, never by weakening', 'build', 'is fixed for its whole named class across this feature\'s own new tests', { round2: true }],
-  ['build: the class fix is not widening scope', 'build', 'strengthen them or add tests beside them, never weaken, skip or delete one. This is not widening scope.', { round2: true }],
-  ['verify: a fault found by reading is run beyond the sensor\'s cap', 'verify', 'a fault you found by reading (verifier.md V5) is run beyond this cap', { args: { verifier: { sensor: { B: 2 } } } }],
-  ['verify: a survivor\'s issue names the class and the FR-###', 'verify', 'A survivor\'s issue names the class and the FR-### as its Findings row does.', {}],
+  ['build: the class fix is not widening scope', 'build', 'strengthen them or add tests beside them (a stricter assertion is not an edit to reach a pass), never weaken, skip or delete one. This is not widening scope.', { round2: true }],
+  ['verify: a fault found by reading is run beyond the sensor\'s cap', 'verify', 'a fault you found by reading (verifier.md V5) is run beyond this cap (in a later round, inside its scope only)', { args: { verifier: { sensor: { B: 2 } } } }],
+  ['verify: a survivor\'s issue names the class and the FR-###', 'verify', 'A survivor\'s issue, and that of a read-found fault you could not run, names the class and the FR-### as its Findings row does.', {}],
   ['repair: only the narrow exception, and a timing fix at its cause', 'repair', 'never raise a timeout, never add a retry. A test that is wrong about timing', { unblock: true }],
   ['repair: the correction carries the first line', 'repair', 'lets that assertion be corrected, in a commit of its own whose first line is REVOKED-TEST', { unblock: true }],
   ['repair: waits for what it starts', 'repair', 'LONG COMMANDS', { unblock: true }],
@@ -2810,7 +2810,7 @@ Object.assign(scenarios, {
 Object.assign(mutants, {
   'OR3-2: only the first attempt\'s builder is told the scratch line': ['${BREAK_BUILD(f)}', "${attempt === 1 ? BREAK_BUILD(f) : ''}"],
 })
-const OR3_JUDGE = 'First judge each previous finding: closed, still open (quote the line) or wrong (why). Then review the whole diff again as above; do not report a closed finding again.'
+const OR3_JUDGE = 'First judge each previous finding: closed, still open (quote the line) or wrong (why). Then review the whole diff again as above; do not report a closed finding again. Judge a finding closed only after reading the code at the line it names.'
 const or3Issue = (severity, tag) => ({ severity, where: `src/${tag}.py:1`, problem: tag, fix: 'f' })
 Object.assign(scenarios, {
   'OR3-3: the tier A reviewer of round 2 is given its own round-1 findings, minors included; round 1 is given none': async src => {
