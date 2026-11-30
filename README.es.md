@@ -171,7 +171,10 @@ Tres puntos de entrada, según lo que ya tengas:
 La salida queda en `docs/` — un `ROADMAP.md` más un `roadmap.txt` legible por máquina con el orden de
 build (o un `ROADMAP-INDEX.md` con un roadmap por sección, si eliges el modo multi-sección). Cada
 feature lleva un nivel de riesgo — A, B o C, derivado de su tamaño y de lo que toca — que fija
-cuánta verificación y cuántos intentos recibe. La posición en el backlog vive en un bloque `## Status`
+cuánta verificación y cuántos intentos recibe. En los niveles A y B el verificador debe registrar los
+fallos que plantó en el código, y en el nivel A debe ser un agente distinto del constructor: una
+sesión que no puede iniciar uno marca su informe como `self-verified`, que el gate acepta con un aviso
+en los niveles B y C y rechaza en el nivel A. La posición en el backlog vive en un bloque `## Status`
 que la skill reescribe en cada seed y mantiene pequeño: lo que las ejecuciones anteriores escribieron
 ahí pasa, textual, a `docs/roadmap-history.md`. El seed también escribe dos cosas que Spec Kit lee: la región gestionada de `.specify/memory/constitution.md` (tus decisiones ya cerradas para todo el proyecto, el comando de prueba, las reglas de proceso fijas) y `.specify/feature.json` (la feature a construir a continuación). El texto que escribiste en la constitution fuera de la región nunca se toca.
 

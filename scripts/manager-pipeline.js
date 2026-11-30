@@ -260,6 +260,8 @@ for (const s of SECTIONS) {
   const postMergeFailed = out.find(l => /^[^\s:]+: merged\b.*\[post-merge command failed\]/.test(l))
   // the child merged a feature without a config-guard.py that exited 0: main may carry another gate, and the next section would be built and judged by it
   const configUnclean = out.find(l => /^[^\s:]+: merged\b.*\[config-guard not clean\]/.test(l))
+  // #9 point 5: the child merged a feature whose completion recheck was not clean: the next section must not be built on it
+  const completionUnclean = out.find(l => /^[^\s:]+: merged\b.*\[completion gate not clean\]/.test(l))
   // The last barrier line decides: at level unblock a red barrier can be repaired and run again
   // green, and a real run stopped on the first, red line after its triage had fixed the cause.
   const red = lastBarrier
@@ -284,7 +286,7 @@ for (const s of SECTIONS) {
   }
   for (const t of triaged) lines.push(`  ${s.slug} ${t}`)
   // what a builder stashed and a push that failed are the owner's to know; the child says them, the manager passes them on
-  for (const l of out.filter(l => l.startsWith('stashed: before ') || /^[^\s:]+: merged\b.*\[push failed\]/.test(l))) lines.push(`  ${s.slug} ${l}`)
+  for (const l of out.filter(l => l.startsWith('stashed: before ') || /^[^\s:]+: merged\b.*(\[push failed\]|\[gate warnings:)/.test(l))) lines.push(`  ${s.slug} ${l}`)
   // and a record that was not written takes its blocked features' last issues with it: the child lists them under its line
   const rec = out.findIndex(l => l.startsWith('record: not written'))
   if (rec >= 0) for (const l of [out[rec], ...out.slice(rec + 1).filter(l => l.startsWith('  '))]) lines.push(`  ${s.slug} ${l.trim()}`)
@@ -298,6 +300,7 @@ for (const s of SECTIONS) {
   // The child held what followed a failed post-merge command and ran no barrier; the next section would be built on an
   // environment out of step with the code (handover-prompt.md Step 10 says nothing runs after it).
   if (configUnclean) { stopped = `config-guard did not pass after ${configUnclean.split(':')[0]}, in ${s.slug}: read docs/process/pipeline.json on ${A.mainBranch} before anything runs again`; break }
+  if (completionUnclean) { stopped = `the completion gate was not clean when the merger ran it for ${completionUnclean.split(':')[0]}, in ${s.slug}: read that feature's report on ${A.mainBranch} before anything runs again`; break }
   if (postMergeFailed) { stopped = `the post-merge command failed after ${postMergeFailed.split(':')[0]}, in ${s.slug}`; break }
 }
 

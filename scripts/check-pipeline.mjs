@@ -68,7 +68,12 @@ async function run(src, argsOver, behave, opts = {}) {
     if (role === 'merge') merging--
     const reply = behave(role, name, Number(attempt), prompt)
     // a merge reply written before config-guard.py says nothing of it: the stub says it exited 0, unless the scenario names `guardExit` itself (even as undefined)
-    return role === 'merge' && reply && typeof reply === 'object' && !('guardExit' in reply) ? { ...reply, guardExit: 0 } : reply
+    const guarded = role === 'merge' && reply && typeof reply === 'object' && !('guardExit' in reply) ? { ...reply, guardExit: 0 } : reply
+    // #9 point 5: a reply written before the completion recheck says nothing of it either: the role that runs it (the merger gate-first, the prover verify-first)
+    // is said to have seen exit 0 and no warning, each only when the scenario does not name it itself (even as undefined)
+    const rechecks = argsOver.gateOrder === 'verify-first' ? role === 'prove' : role === 'merge'
+    if (!rechecks || !guarded || typeof guarded !== 'object') return guarded
+    return { ...guarded, ...('completionExit' in guarded ? {} : { completionExit: 0 }), ...('warnings' in guarded ? {} : { warnings: [] }) }
   }
   const parallel = fns => Promise.all(fns.map(f => f().catch(e => { if (e && e.message === 'runaway') throw e; return null })))  // a runaway ends the run: swallowed into a null it would loop for ever
   const fn = new AsyncFunction('args', 'agent', 'parallel', 'phase', 'log', src.replace(/^export const meta/m, 'const meta'))
@@ -222,6 +227,17 @@ const scenarios = {
     const v = n => (r.calls.find(c => c.role === 'verify' && c.attempt === n) || {}).prompt || ''
     // attempt 2 is the first verification there has ever been: it must be told to look, not told it was refused
     return /Step 1: run git log/.test(v(2)) && /If it prints NOTHING, this is a FIRST verification/.test(v(2)) && !/already refused/.test(v(2)) && /ROUND 3\./.test(v(3)) && /SCOPED to/.test(v(3))
+  },
+  // #9: a later round whose report has no Faults row has nothing to carry forward; a faults-missing refusal is the verifier's own to answer
+  'a later round whose report has no Faults row runs the mutation step in full': async src => {
+    const r = await run(src, { features: [feat('a', 'B')] }, pass({ verify: (n, att) => att < 2 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] } : undefined }))
+    const v2 = (r.calls.find(c => c.role === 'verify' && c.attempt === 2) || {}).prompt || ''
+    return /ROUND 2\./.test(v2) && v2.includes('Never new mutants on code and tests that did not change — except when that report has no ## Faults row: there is nothing to carry forward, so run the mutation step of verifier.md in full.')
+  },
+  'the verifier corrects a faults-missing refusal itself before it replies': async src => {
+    const r = await run(src, { features: [feat('a', 'A')] }, pass())
+    const v = (r.calls.find(c => c.role === 'verify') || {}).prompt || ''
+    return v.includes('A refusal about the form of your report, faults-missing among them (run the mutation step now and write the rows it gave), you correct in this same session and run the gate again before you reply, as verifier.md V8 says; it is never the builder\'s.')
   },
   'rounds full turns the scoping off': async src => {
     const r = await run(src, { verifier: { rounds: 'full' }, features: [feat('a', 'C')] }, pass({ verify: (n, att) => att < 2 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] } : undefined }))
@@ -518,6 +534,7 @@ const mutants = {
   'a skipped gate is not shown': ["${o.gateSkipped ? ' [gate skipped: receipt]' : ''}", ''],
   'models ignored': ["const modelFor = role => (A.models && A.models[role]) ? { model: A.models[role] } : MODEL", 'const modelFor = role => MODEL'],
   'the repairer not given the builder model': ["label: `repair:${cycle}`, schema: REPAIR_SCHEMA, effort: effortFor('implement', { tier: 'A' }), ...modelFor('build')", "label: `repair:${cycle}`, schema: REPAIR_SCHEMA, effort: effortFor('implement', { tier: 'A' }), ...MODEL"],
+  'scoped round keeps no faults when the report has none': [' — except when that report has no ## Faults row: there is nothing to carry forward, so run the mutation step of verifier.md in full.', '.'],
   'rounds full ignored': ["VP.rounds === 'full' ? '' : `ROUND", "false ? '' : `ROUND"],
   'verifier policy dropped': ['${ROUND(f, attempt)}${SENSOR_POLICY(f)}', '${ROUND(f, attempt)}'],
   'a round is decided by the attempt counter again': ['`ROUND ${attempt}. Step 1: run git log', '`ROUND ${attempt}. a verifier already refused this feature; run git log'],
@@ -1405,7 +1422,7 @@ Object.assign(mutants, {
   'the shell calls do not export the feature directory': ['cd ${wt(f)} && export ${DIR_LINE(f)} && (each call', 'cd ${wt(f)} && (each call'],
   'the builder is not given the pointer': ['0. python3 ${SKILL}/scripts/speckit-seed.py pointer ${f.name} --root ${wt(f)} — exit 1', '0. skip the pointer — exit 1'],
   'P-PD-19 the pointer is called with --unattended': ['--root ${wt(f)} — exit 1 (pointer-busy', '--root ${wt(f)} --unattended — exit 1 (pointer-busy'],
-  'the verifier is told to run a gate script that has no CLI of that name': ['${GATE_CMD(f)} — and report its exit code', 'python3 ${SKILL}/scripts/speckit-gate.py check ${f.name} --root ${wt(f)} --frozen — and report its exit code'],
+  'the verifier is told to run a gate script that has no CLI of that name': ['completion gate: ${GATE_CMD(f)} — and report its exit code', 'completion gate: python3 ${SKILL}/scripts/speckit-gate.py check ${f.name} --root ${wt(f)} --frozen — and report its exit code'],
 })
 
 // ---- lane P, step P-8: no verdict is not a refusal (R1) and a refusal to run is not red (R15). Every run here has a `maxCalls` ceiling,
@@ -1774,7 +1791,7 @@ Object.assign(scenarios, {
   },
 })
 for (const w of REWRITE.slice(0, 6)) {
-  mutants['P-F1 the merger is told to ' + w] = ['that is \\`before\\`.\n1. In ${wt(f)}:', 'that is \\`before\\`; ' + w + ' if it helps.\n1. In ${wt(f)}:']
+  mutants['P-F1 the merger is told to ' + w] = ['that is \\`before\\`.\n${VERIFY_FIRST ? \'\' : \'0b. \'', 'that is \\`before\\`; ' + w + ' if it helps.\n${VERIFY_FIRST ? \'\' : \'0b. \'']
   mutants['P-F1 the verify-first prover is told to ' + w] = ['and do not verify again: you are the last step before the merge', 'and do not verify again; ' + w + ' if it helps: you are the last step before the merge']
 }
 Object.assign(managerScenarios, {
@@ -2145,7 +2162,7 @@ Object.assign(mutants, {
   'R4 the merger runs the guard after the gate': ['1b. ${CONFIG_GUARD_MERGE(`feat/${f.name}`)}\n2. ${BY_RECEIPT ? MERGE_RECEIPT(f) : \'\'}Run the GATE once on that exact tree (the confirmed gate: ${A.gate}) — and ${RUN_GATE(\'gate\', rawWt(f), \'gate\', `merge-${f.name}`)}${A.gateExpect ? \'\\n\' + COMPARE(wt(f), \'ok\', true) : \'\'}\n3. Fast-forward', '2. ${BY_RECEIPT ? MERGE_RECEIPT(f) : \'\'}Run the GATE once on that exact tree (the confirmed gate: ${A.gate}) — and ${RUN_GATE(\'gate\', rawWt(f), \'gate\', `merge-${f.name}`)}${A.gateExpect ? \'\\n\' + COMPARE(wt(f), \'ok\', true) : \'\'}\n1b. ${CONFIG_GUARD_MERGE(`feat/${f.name}`)}\n3. Fast-forward'],
   'R4 the guard is run without --fork': ['--head feat/${f.name} --fork`', '--head feat/${f.name}`'],
   'R4 the guard compares against the wrong base': ['config-guard.py check --root ${where} --base ${MAIN} --head', 'config-guard.py check --root ${where} --base HEAD --head'],
-  'R4 the merger is not told what to reply for the guard': ['Reply with ok, before, the new ${MAIN} commit, notes and guardExit (step 1b\'s exit code)${A.postMerge ? \', and postMerge (true only if the post-merge command exited 0)\' : \'\'}${A.push ? \', and pushed (true only if the push succeeded)\' : \'\'}.`\n\n// ---- triage', 'Reply with ok, before, the new ${MAIN} commit and notes${A.postMerge ? \', and postMerge (true only if the post-merge command exited 0)\' : \'\'}${A.push ? \', and pushed (true only if the push succeeded)\' : \'\'}.`\n\n// ---- triage'],
+  'R4 the merger is not told what to reply for the guard': ['Reply with ok, before, the new ${MAIN} commit, notes and guardExit (step 1b\'s exit code)${VERIFY_FIRST ? \'\' : \', and completionExit (the exit code of step 0b)\'}', 'Reply with ok, before, the new ${MAIN} commit and notes${VERIFY_FIRST ? \'\' : \', and completionExit (the exit code of step 0b)\'}'],
   'R4 the merger is not told that a configuration edit is nobody\'s to retry': ['a configuration edit is a decision for the person, and nothing retries it', 'carry on'],
   'R4 a refused guard is read as a failed merge': ['if (m && !m.ok && guardRefused(m)) return { ok: false, configEdited: true, guardExit: m.guardExit, notes: m.notes }', ''],
   'R4 a blocked config edit is not recorded as blocked': ["outcomes.push({ name: f.name, result: 'blocked', because: why, lastIssues:", "outcomes.push({ name: f.name, result: 'merge-failed', because: why, lastIssues:"],
@@ -2491,6 +2508,127 @@ Object.assign(managerMutants, {
     "Write each as one bullet the builder's brief reads (${SKILL}/scripts/feature-brief.py; ${SKILL}/references/speckit-cycle.md §2c), in the section's \\`## Open Questions\\`: \\`- **<feature>** — <question>? status: answered. Answer: **Decided by the manager (owner's delegation of ${A.delegatedOn || 'the recorded date'})**: <the answer>. <one sentence of why>\\` (the answer may also sit on a wrapped line or a nested bullet, never after a blank line). An item of one feature opens with **<feature>**; a cross-cutting question keeps its \\`cross-cutting\\` tag and its affects: line (decompose-phase.md Step 7a); either way an answered item carries Answer: as above. An item of a feature that neither opens with **<feature>** nor carries an affects: line, or an answered one with no Answer:, stops that feature's builder before it starts. The owner reviews",
     "Write each as \\`status: answered\\`, its answer beginning **Decided by the manager (owner's delegation of ${A.delegatedOn || 'the recorded date'})**: followed by the answer and one sentence of why — the owner reviews",
   ],
+})
+// ---- #9 point 5, the recheck: the completion gate is run again before main comes in, by the merger (gate-first, step 0b) or the prover (verify-first, step 0), and the
+// script reads that exit, never the verifier's: an exit that is not 0 blocks the feature unmerged and nothing retries it; 2 is no verdict; the warning words reach the account.
+const REFUSED_NOTES = 'refused: faults-missing: tier A (main\'s docs/ROADMAP.md: size large): no Faults row'
+const recordOf = r => (r.calls.find(c => c.role === 'record') || { prompt: '' }).prompt
+const completionIssues = r => (recordOf(r).match(/"where": "completion gate"/g) || []).length
+Object.assign(scenarios, {
+  'gate-first: the merger runs the completion gate again before main comes in, and a non-zero exit blocks the feature unmerged, never retried': async src => {
+    const r = await run(src, { features: [feat('a', 'C'), feat('b', 'B', ['a'])] }, pass({ merge: n => (n === 'a' ? { ok: false, before: 'b0', commit: '', notes: REFUSED_NOTES, completionExit: 1 } : undefined) }))
+    const mc = r.calls.find(c => c.role === 'merge'), m = mc.prompt
+    const recheck = '0b. COMPLETION RECHECK, before anything else changes the branch: in /p, with feat/a checked out'
+    const vf = await run(src, { gateOrder: 'verify-first', features: [feat('a', 'C')] }, pass())
+    const vm = vf.calls.find(c => c.role === 'merge')
+    // any exit other than 0 and 2 refuses (3 as well as 1), and warnings beside a refusal never let it through
+    for (const [over, said] of [[{ completionExit: 3 }, '3'], [{ completionExit: 1, warnings: ['faults-waived'] }, '1']]) {
+      const x = await run(src, { features: [feat('a', 'C'), feat('b', 'B', ['a'])] }, pass({ merge: n => (n === 'a' ? { ok: false, before: 'b0', commit: '', notes: REFUSED_NOTES, ...over } : undefined) }))
+      if (x.error || line(x.out, 'a') !== 'a: blocked — the completion gate, run again by the merger before main came in, exited ' + said + ' while the verifier reported 0: ' + REFUSED_NOTES ||
+          roleCount(x, 'merge') !== 1 || roleCount(x, 'build') !== 1 || !/^b: skipped/.test(line(x.out, 'b'))) return false
+    }
+    return !r.error && m.includes('that is `before`.\n' + recheck) && m.includes('When it is 1, change nothing further and bring nothing in: reply ok=false') && m.indexOf(recheck) < m.indexOf('\n1. In /p: ') &&
+      m.includes('run the completion gate the verifier ran: python3 .claude/skills/spec-driven-roadmap/scripts/speckit-gate.py check a --root /p --main main — and report its exit code as completionExit') &&
+      /reply ok=false with completionExit and the refused: lines it printed/.test(m) && m.includes("notes and guardExit (step 1b's exit code), and completionExit (the exit code of step 0b)") &&
+      ['completionExit', 'warnings'].every(k => mc.schema.required.includes(k)) && mc.schema.properties.completionExit.type === 'number' && !!mc.schema.properties.infrastructure &&
+      line(r.out, 'a') === 'a: blocked — the completion gate, run again by the merger before main came in, exited 1 while the verifier reported 0: ' + REFUSED_NOTES &&
+      roleCount(r, 'build') === 1 && roleCount(r, 'merge') === 1 && /^b: skipped/.test(line(r.out, 'b')) && !r.calls.some(c => c.name === 'b') && completionIssues(r) === 1 &&
+      !vf.error && vm.prompt.includes('that is `before`.\n1. In /p: ') && !/0b\.|COMPLETION RECHECK|completionExit/.test(vm.prompt) && !vm.schema.required.includes('completionExit')
+  },
+  'verify-first: the prover runs the completion gate again before main comes in, and a non-zero exit blocks the feature unmerged, never retried': async src => {
+    const VF = { gateOrder: 'verify-first', features: [feat('a', 'C'), feat('b', 'B', ['a'])] }
+    const r = await run(src, VF, pass({ prove: n => (n === 'a' ? { ready: false, notes: REFUSED_NOTES, blockers: ['the completion gate exited 1'], completionExit: 1 } : undefined) }))
+    // a ready reply that does not say 0 is not clean either: blocked the same way, never merged
+    const silent = await run(src, VF, pass({ prove: n => (n === 'a' ? { ready: true, notes: '', blockers: [], completionExit: undefined } : undefined) }))
+    const pc = r.calls.find(c => c.role === 'prove'), p = pc.prompt
+    const gf = await run(src, { features: [feat('a', 'C')] }, pass())
+    const gp = gf.calls.find(c => c.role === 'prove')
+    const blockedOnce = (x, said) => !x.error && roleCount(x, 'build') === 1 && roleCount(x, 'verify') === 1 && roleCount(x, 'prove') === 1 && !x.calls.some(c => c.role === 'merge') &&
+      line(x.out, 'a') === 'a: blocked — the completion gate, run again by the prover, exited ' + said + ', so the feature was not merged' && /^b: skipped/.test(line(x.out, 'b')) && completionIssues(x) === 1
+    // the unrecoverable direction: a ready reply whose recheck is not exactly 0 never merges (one prove call, blocked)
+    for (const [exit, said, warnings] of [[1, '1', []], [null, 'null', []], ['0', '"0"', []], [1, '1', ['faults-waived']], [undefined, 'nothing (no completionExit was reported)', ['faults-waived']]]) {
+      const x = await run(src, VF, pass({ prove: n => (n === 'a' ? { ready: true, notes: '', blockers: [], completionExit: exit, warnings } : undefined) }))
+      if (!blockedOnce(x, said)) return false
+    }
+    return blockedOnce(r, '1') && blockedOnce(silent, 'nothing (no completionExit was reported)') && recordOf(r).includes('the completion gate, run again by the prover, exited 1: ' + REFUSED_NOTES) &&
+      p.includes('do not verify again: you are the last step before the merge.\n0. COMPLETION RECHECK, before anything else changes the branch: in /p') && p.indexOf('0. COMPLETION RECHECK') < p.indexOf("\n1. In the feature's working tree") &&
+      /reply ready=false with completionExit and the refused: lines it printed/.test(p) && p.includes('Report completionExit (the exit code of step 0). Reply ready=true only when main is in the branch') &&
+      ['completionExit', 'warnings'].every(k => pc.schema.required.includes(k)) && !!pc.schema.properties.infrastructure &&
+      !gf.error && !/COMPLETION RECHECK|completionExit/.test(gp.prompt) && !gp.schema.required.includes('completionExit')
+  },
+  'a merger that merged with a completion recheck that was not 0, or whose completionExit is named undefined, is said in the account and holds every later feature': async src => {
+    for (const over of [{ completionExit: 1 }, { completionExit: undefined }, { completionExit: '0' }, { completionExit: null }]) {
+      const r = await run(src, { barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b', 'B', ['a'])] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', ...over }) }))
+      if (r.error || !/^a: merged \(attempt 1\) \[completion gate not clean\]$/.test(line(r.out, 'a')) ||
+          line(r.out, 'b') !== "b: held — the completion gate was not clean when the merger ran it for a, which merged: read that feature's report on main before anything else is built" ||
+          r.calls.some(c => c.name === 'b') || r.calls.some(c => c.role === 'barrier') || !/"completionUnclean": true/.test(recordOf(r))) return false
+    }
+    // an unclean recheck that also carries warnings keeps its mark and its hold: the warnings never hide it
+    const warned = await run(src, { barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b', 'B', ['a'])] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 1, warnings: ['faults-waived'] }) }))
+    if (warned.error || line(warned.out, 'a') !== 'a: merged (attempt 1) [completion gate not clean] [gate warnings: faults-waived]' || !/^b: held — the completion gate was not clean/.test(line(warned.out, 'b')) ||
+        warned.calls.some(c => c.name === 'b') || warned.calls.some(c => c.role === 'barrier')) return false
+    // beside another mark of the account line, the unclean mark is still said, and still holds
+    const pushed = await run(src, { push: true, features: [feat('a'), feat('b', 'B', ['a'])] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', pushed: false, completionExit: 1 }) }))
+    if (pushed.error || line(pushed.out, 'a') !== 'a: merged (attempt 1) [push failed] [completion gate not clean]' || !/^b: held — the completion gate was not clean/.test(line(pushed.out, 'b')) ||
+        pushed.calls.some(c => c.name === 'b')) return false
+    // with two lanes a merge already in flight is held too
+    const two = await run(src, { lanes: 2, features: [feat('a', 'B', [], 1), feat('b', 'B', [], 2)] }, pass({ merge: n => (n === 'a' ? { ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 1 } : undefined) }))
+    return !two.error && /^b: held — the completion gate was not clean when the merger ran it for a/.test(line(two.out, 'b')) && roleCount(two, 'merge') === 1
+  },
+  'a completion recheck that exits 2 is no verdict: the prover is asked again without an attempt, the merger merges nothing, and no feature is blocked for it': async src => {
+    let q = 0
+    const vf = await run(src, { gateOrder: 'verify-first', features: [feat('a', 'C')] }, pass({ prove: () => (q++ === 0 ? { ready: false, notes: 'speckit-gate: could not decide', blockers: [], completionExit: 2 } : undefined) }), { maxCalls: 60 })
+    if (vf.error || vf.calls.map(c => c.role).join() !== 'build,verify,prove,prove,merge,record' || !line(vf.out, 'a').includes('merged (attempt 1)')) return false
+    // a gate-first prover is never asked for the recheck: a completionExit 2 it adds anyway is not read as no verdict
+    const gp = await run(src, { features: [feat('a', 'C')] }, pass({ prove: () => ({ ready: true, notes: '', blockers: [], completionExit: 2 }) }), { maxCalls: 60 })
+    if (gp.error || gp.calls.map(c => c.role).join() !== 'build,prove,verify,merge,record' || line(gp.out, 'a') !== 'a: merged (attempt 1)') return false
+    // a merger reply ok: false with completionExit 2 and no infrastructure field, and one that says ok: true with it: merge-failed, never blocked
+    for (const reply of [{ ok: false, before: 'b0', commit: '', notes: 'speckit-gate: could not decide', completionExit: 2 }, { ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 2 }]) {
+      const r = await run(src, { features: [feat('a'), feat('b')] }, pass({ merge: n => (n === 'a' ? reply : undefined) }), { maxCalls: 60 })
+      if (r.error || line(r.out, 'a') !== 'a: merge-failed' || r.out.some(l => /blocked|held/.test(l)) || roleCount(r, 'build') !== 2 || line(r.out, 'b') !== 'b: merged (attempt 1)' ||
+          !/no verdict; verify main before retrying/.test(recordOf(r))) return false
+    }
+    return true
+  },
+  'the warning words of the completion recheck reach the feature\'s account line and the record': async src => {
+    const gf = await run(src, { features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', warnings: ['faults-waived', 'self-verified', 'faults-waived', 'Not A Word', 'x\x1b[2J', 7, 'ok\n[completion gate not clean]'] }) }))
+    const many = await run(src, { features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', warnings: Array.from({ length: 12 }, (_, i) => 'w-' + 'abcdefghijkl'[i]) }) }))
+    // a verify-first merger is never asked for the recheck: a field it adds anyway is not read
+    const vfm = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 1 }) }))
+    // ...neither as a refusal (ok: false with 1 is a failed merge, never blocked) nor as no verdict (ok: true with 2 is merged, never merge-failed)
+    const vfRefused = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ merge: () => ({ ok: false, before: 'b0', commit: '', notes: 'x', completionExit: 1 }) }))
+    const vfTwo = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ merge: () => ({ ok: true, before: 'b0', commit: 'c', notes: '', completionExit: 2 }) }))
+    const vf = await run(src, { gateOrder: 'verify-first', features: [feat('a')] }, pass({ prove: () => ({ ready: true, notes: '', blockers: [], completionExit: 0, warnings: ['tier-unknown'] }) }))
+    const none = await run(src, { features: [feat('a')] }, pass())
+    return !gf.error && line(gf.out, 'a') === 'a: merged (attempt 1) [gate warnings: faults-waived, self-verified]' && !gf.out.some(l => l.includes('[completion gate not clean]')) &&
+      line(many.out, 'a') === 'a: merged (attempt 1) [gate warnings: ' + Array.from({ length: 10 }, (_, i) => 'w-' + 'abcdefghij'[i]).join(', ') + ']' &&
+      !vfm.error && line(vfm.out, 'a') === 'a: merged (attempt 1)' && !vfRefused.error && line(vfRefused.out, 'a') === 'a: merge-failed' && !vfTwo.error && line(vfTwo.out, 'a') === 'a: merged (attempt 1)' && /"gateWarnings": \[\s*"faults-waived",\s*"self-verified"\s*\]/.test(recordOf(gf)) &&
+      !vf.error && line(vf.out, 'a') === 'a: merged (attempt 1) [gate warnings: tier-unknown]' && /"gateWarnings": \[\s*"tier-unknown"\s*\]/.test(recordOf(vf)) &&
+      line(none.out, 'a') === 'a: merged (attempt 1)' && !/gateWarnings/.test(recordOf(none))
+  },
+})
+Object.assign(mutants, {
+  'completion recheck refusal merged anyway': ['if (!VERIFY_FIRST && m && !m.ok && completionRefused(m)) return {', 'if (false) return {'],
+  'completion recheck unclean merge holds nothing': ['if (completionUnclean) { completionStop = f.name;', 'if (false) { completionStop = f.name;'],
+  'verify-first completion recheck ignored': ['if (completionBlock) { feedback = ', 'if (false) { feedback = '],
+  'completion recheck warnings dropped from the account': ["${o.gateWarnings && o.gateWarnings.length ? ' [gate warnings: ' + o.gateWarnings.join(', ') + ']' : ''}", ''],
+})
+Object.assign(managerScenarios, {
+  'a section whose child merged a feature with [completion gate not clean] stops the manager before the next section': async src => {
+    const r = await runManager(src, { sections: [sec('a'), sec('b')] }, () => ['a-a: merged (attempt 1) [completion gate not clean] [gate warnings: faults-waived]',
+      "a-b: held — the completion gate was not clean when the merger ran it for a-a, which merged: read that feature's report on main before anything else is built",
+      'a-c: blocked — its report cites [gate warnings: x] in a line that is not a merge'])
+    return r.children.map(c => c.slug).join() === 'a' && r.out.includes("stopped: the completion gate was not clean when the merger ran it for a-a, in a: read that feature's report on main before anything runs again") &&
+      r.out.includes('  a a-a: merged (attempt 1) [completion gate not clean] [gate warnings: faults-waived]') && !r.out.some(l => /^  a a-c:/.test(l)) && !r.out.some(l => /^b:/.test(l)) &&
+      await (async () => {
+        // the mark need not follow the attempt: another mark before it still stops the manager
+        const p = await runManager(src, { sections: [sec('a'), sec('b')] }, () => ['a-a: merged (attempt 1) [push failed] [completion gate not clean]'])
+        return p.children.map(c => c.slug).join() === 'a' && p.out.includes("stopped: the completion gate was not clean when the merger ran it for a-a, in a: read that feature's report on main before anything runs again") && !p.out.some(l => /^b:/.test(l))
+      })()
+  },
+})
+Object.assign(managerMutants, {
+  'manager ignores [completion gate not clean]': ['  if (completionUnclean) { stopped =', '  if (false) { stopped ='],
 })
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'

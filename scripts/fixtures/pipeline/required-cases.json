@@ -138,7 +138,15 @@
    "manager mutant caught: M14 the scan is never asked",
    "manager mutant caught: M14 a reply with no scanned roadmap builds",
    "M7 an answered question the decomposer writes is one feature-brief reads",
-   "manager mutant caught: M7 the decomposer prompt drops the answered-question form"
+   "manager mutant caught: M7 the decomposer prompt drops the answered-question form",
+   "a later round whose report has no Faults row runs the mutation step in full",
+   "the verifier corrects a faults-missing refusal itself before it replies",
+   "gate-first: the merger runs the completion gate again before main comes in, and a non-zero exit blocks the feature unmerged, never retried",
+   "verify-first: the prover runs the completion gate again before main comes in, and a non-zero exit blocks the feature unmerged, never retried",
+   "a merger that merged with a completion recheck that was not 0, or whose completionExit is named undefined, is said in the account and holds every later feature",
+   "a completion recheck that exits 2 is no verdict: the prover is asked again without an attempt, the merger merges nothing, and no feature is blocked for it",
+   "the warning words of the completion recheck reach the feature's account line and the record",
+   "a section whose child merged a feature with [completion gate not clean] stops the manager before the next section"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"

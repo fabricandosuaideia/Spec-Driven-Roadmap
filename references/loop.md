@@ -48,7 +48,8 @@ and a limit, filter a command's output to the lines that matter, never paste a w
 re-read a finished feature's files, and keep one verdict line per feature. Do not attempt to spawn
 anything, and
 write each verification through the degraded path of `<ROADMAP-SKILL-DIR>/references/verifier.md`, `Verifier: self-verified (degraded - no
-sub-agent)`.
+sub-agent)`. At risk tier A the gate refuses a self-verified report: stop the run there, as the paragraph on a loop that cannot terminate says (that
+feature is not done; it needs a separate verifier), and never write `independent` to get past it.
 ```
 
 **The template.** Same scope rule, same `<current-feature>` discipline, same placeholders. The cycle it drives is

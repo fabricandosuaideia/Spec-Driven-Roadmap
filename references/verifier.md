@@ -8,7 +8,9 @@ The gate reads your report; this file says what the report must contain and how 
 ## 1. Who you are and what you must not do
 
 - You did not build this. If you cannot be a separate agent (no sub-agent is available), write `**Verifier**: self-verified`: the gate
-  accepts it, prints `WARNING self-verified`, and the owner reads that warning. Never write `independent` when it is not true.
+  accepts it, prints `WARNING self-verified`, and the owner reads that warning, at risk tier B and C. At tier A it refuses it
+  (`verifier-not-independent`, in branch mode and under `--parse-only`): the highest-risk tier is never graded by its own builder, so the feature waits for a separate
+  agent or a person. Never write `independent` when it is not true.
 - You write `verification.md` and nothing else that is tracked. You do not edit code, tests, `spec.md`, `plan.md` or `tasks.md`. A defect you
   find is a finding in the report, not a fix.
 - You never run `git stash`, `git reset`, `git checkout -- .` or `git clean` in the real tree, and you leave it as you found it.
@@ -64,16 +66,16 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    `git add specs/<feature>/verification.md && git commit -m "verification: <feature>"`. Commit it alone.
 8. **V8 Run the gate.** `python3 <skill>/scripts/speckit-gate.py check <feature> --root <R>`, from the checkout that holds the code you verified (the feature branch's worktree
    before the merge; the main checkout after it: see `nothing-to-verify` in section 5). Report its exit code as returned, never through a pipe (a pipe replaces it with the last
-   command's). 0 is done. 1 lists every reason: a reason about the FORM of your report (a missing key, a hash or commit you mistyped, a Closed commit) you correct and run it again; a
+   command's). 0 is done. 1 lists every reason: a reason about the FORM of your report (a missing key, a hash or commit you mistyped, a Closed commit, and `faults-missing`, which you answer by running V5 now and writing the rows it gave) you correct and run it again; a
    reason about the CODE (a row `no`, a surviving mutant, an open task) is the builder's: set `**Verdict**: FAIL` and return it, and **never edit the report to satisfy the gate**
-   (a row turned `yes` without the test, a finding deleted, a mutant struck out). At most as many rounds as the tier's attempts (`feature-brief.py` prints them: A 5, B 4, C 3); at the ceiling
+   (a row turned `yes` without the test, a finding deleted, a mutant struck out). `verifier-not-independent` is neither yours to correct nor the builder's: stop and report it, and never change the Verifier word to get past it. At most as many rounds as the tier's attempts (`feature-brief.py` prints them: A 5, B 4, C 3); at the ceiling
    stop and report the reasons. 2 is section 5. Round 1 ends here.
 9. **V9 A later round is scoped, and the report stays one file.** A later round is V1 to V8 again on the builder's new code, with this scope.
    *One report, rewritten in place:* the gate reads the single `specs/<feature>/verification.md` and refuses a second `## Criteria`, `## Faults` or `## Findings` section, or a second table inside one (`section-duplicate`), so edit that file and never
    write a second one or append a section. Set `**Round**: <n>` (the gate reads it and never judges it), and move `**Head**` and `**Code hash**` to the new tree (the builder's PROVE step ran again: V2 and V7 give both). Keep every Findings
    row, a closed one too, and add a line per round to `## Notes` (the commands, their exit codes, what changed). Commit it alone, `verification: <feature> round <n>`: the history is the record of the earlier rounds.
    *Which rows are judged again:* every row that was not `yes`, and every `yes` row whose test file or cited source file appears in `git diff <previous Head>..<Head>` (ask V3 again). A `yes` row the diff did not touch is not re-run
-   one by one: the V2 run of the feature's tests on the new Head covers it, and the row stays. Surviving mutants are injected again; a killed mutant of lines that did not change is kept; no new mutants for code and tests that did not change.
+   one by one: the V2 run of the feature's tests on the new Head covers it, and the row stays. Surviving mutants are injected again; a killed mutant of lines that did not change is kept; no new mutants for code and tests that did not change, except when the earlier report has no `## Faults` row: there is nothing to carry forward, so this round runs V5 in full.
    *The cells:* see the section "Two cells you fill by hand" below for `Closed` and `Evidence`. Scope limits what you re-run, never what you may refuse. A row you doubt is run again.
 
 ### The mutation step (V5)
@@ -92,6 +94,11 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
 7. A survivor is a row `no` in `## Faults` and a finding. `--survivors minor` (the owner's `verifier.survivor` lever) lists a survivor of
    severity `minor` and does not refuse, when the minor finding names it (its `What` quotes the fault's `Fault` cell or cites the fault's first `path:NN`); the default refuses any survivor.
 8. At the end the real tree is untouched: `git status --porcelain` prints nothing.
+9. **At risk tier A and B the table is required** (the gate reads the tier itself, section 5, and refuses `faults-missing` in branch mode when the table has no row).
+   When the change has no line a mutant can break (it only moves a file, or edits configuration that no code reads), write ONE row: `Fault` says why nothing could be
+   mutated, `Killed` is `waived`, `Evidence` cites the file (`path.ext:NN`). The gate accepts it with `WARNING faults-waived`, and the owner reads that warning. A `waived`
+   row beside any other row is a survivor (`fault-survived`), and a row you did not run is never written. A later round (V9) that writes any mutant row removes
+   the `waived` row in the same rewrite: the new row shows that a line could be broken. Left beside it, the `waived` row is a survivor and the gate refuses.
 
 ## 4. The report
 
@@ -119,7 +126,7 @@ the gate passes (copy the template, never the example's values):
 
 | Fault | Killed | Evidence |
 |---|---|---|
-| <the mutant, in words> | <yes | no> | <path.ext:NN; the test that failed> |
+| <the mutant, in words; or why nothing could be mutated> | <yes | no | waived> | <path.ext:NN; the test that failed> |
 
 ## Findings
 
@@ -175,7 +182,7 @@ whether that line still holds the code you mean. After a round that moved code, 
 Rules the gate enforces: exactly one `**Verdict**:` line (`PASS` or `FAIL`; both words, or the brackets of the template, is unfilled); every `FR-###` of
 `spec.md` has a row; every row has `Holds` = `yes`, a `Test` that names a real test (not `-`, `none`, `n/a`, `tbd`, `todo`, `manual`), and an `Evidence` cell
 with at least one `path.ext:NN`; a row `no` must be named by a finding; an open `blocker` or `major` finding refuses (an open `minor` is a warning); a
-`Closed` commit must exist and be an ancestor of `**Head**`; a survived fault refuses; the `**Gate**` line must exist with exit 0; the title names the
+`Closed` commit must exist and be an ancestor of `**Head**`; a survived fault refuses; in branch mode a feature of risk tier A or B needs a Faults table with a row (`faults-missing`), and a tier A report written `self-verified` refuses (`verifier-not-independent`); the `**Gate**` line must exist with exit 0; the title names the
 feature. Anything inside a fenced block or an HTML comment is not data. The code hash ignores ARTIFACTS only: `specs/<feature>/*.md`, `specs/<feature>/checklists/*.md`, `specs/<feature>/gate-receipt.json`, the markdown under `docs/`, the json of `docs/process/`, the constitution (`.specify/memory/*.md`) and `.specify/feature.json`.
 Everything else is code and is in the hash: every script, template, extension and skill under `.specify/` and `.claude/` and any file that is not markdown under `specs/` or `docs/` (a script, a Makefile, a `conftest.py`), because an unattended pipeline runs those.
 So the report's commit, the receipt's and the constitution's leave the hash unchanged, a commit that changes any code after the verification makes it `stale`, and a Spec Kit install or upgrade after the verification makes every verified feature `stale` on purpose: verify it again. A file your tests read that is one of the artifacts is outside the binding.
@@ -184,11 +191,19 @@ So the report's commit, the receipt's and the constitution's leave the hash unch
 
 `speckit-gate.py check` exits **0** done, **1** not done (one `refused: <key>: <detail>` line for EVERY reason, never only the first), **2** could not
 gate (not a git repository without `--parse-only`, no `specs/` directory, no feature directory, no `.specify/`, a file that is unreadable, binary,
-not UTF-8, larger than 4 MiB or not a regular file, git unable to answer, usage). 2 is never a pass. The
+not UTF-8, larger than 4 MiB or not a regular file, git unable to answer, a roadmap file the risk tier is read from that is unreadable or malformed, usage). 2 is never a pass. The
 last line is `speckit-gate: <feature> done (...)` or `speckit-gate: <feature> not done (<k> refusals)`; `--json` prints one object. `--parse-only`
 skips what needs git and the install check, and says so on its first line; it is an offline reading of the files, so `status --parse-only` calls a passing report `built-unverified`, never `done`, and the last line of `check --parse-only` says the same (`speckit-gate: <feature> built-unverified (parse-only mode: ...)`, exit 0 on a clean reading)
 (only a gate that bound the report to the code, `check` without the flag, or `status` without it in a repository, can say `done`). Flags: `--survivors blocker|minor`, `--require-faults` (an absent or empty
-Faults table is `faults-missing`; by default it is NOT passed, so a missing Faults table does not block; the project's gate command may add it; the sensor's survivors still block (`fault-survived`) whenever a table exists), `--main`.
+Faults table is `faults-missing` at every tier and in every mode; the project's gate command may add it), `--tier A|B|C` (raises the tier the gate reads; it never lowers it), `--main`.
+
+**The risk tier.** In branch mode the gate reads the feature's risk tier itself, by the rule `feature-brief.py` prints (the floor from the
+entry's size and dimensions, raised by a stated tier), from the roadmap files as the main branch has them committed and as the checkout has them, and takes the highest
+of those and of `--tier`: a branch can raise its tier, never lower it. Under `--parse-only`, which asks git nothing, it reads the checkout's roadmap files and `--tier`
+only. At tier A and B an absent or empty Faults table is `faults-missing`. At tier A a `self-verified` report is `verifier-not-independent`; at tier B and C it is accepted with `WARNING self-verified`. At tier C, and for a feature
+no roadmap names, a missing Faults table does not block, and the sensor's survivors still block (`fault-survived`) whenever a table exists; when a roadmap file
+exists and names no such entry, the gate says so with `WARNING tier-unknown`. Frozen mode reads no tier: a
+report already in main's history keeps the verdict it was merged with, so `check` runs in branch mode before the merge (section 6).
 
 The branch decides the mode. On the main branch (or a detached HEAD that is an ancestor of main) the gate is in **frozen mode**: the recorded
 `Base..Head` is recomputed and must hash to the recorded `Code hash` (`hash-mismatch` otherwise), `Head` must be in main's history, `spec.md` and
@@ -225,6 +240,7 @@ verdict-invalid
 verdict-fail
 verifier-missing
 verifier-invalid
+verifier-not-independent
 commits-missing
 hash-malformed
 no-requirements
@@ -266,11 +282,13 @@ symlink-refused
 | `section-duplicate` | a second Criteria, Faults or Findings section, or a second table inside one |
 | `verdict-missing` `verdict-duplicate` `verdict-unfilled` `verdict-invalid` `verdict-fail` | no Verdict line; two Verdict lines; both words or the template's brackets; a value that is neither PASS nor FAIL (a translated word is invalid); the verdict is FAIL (the report is still read for the other keys) |
 | `verifier-missing` `verifier-invalid` | no Verifier line; the value is not exactly `independent` or `self-verified`, with at most a remark in parentheses after it (`independent (a second agent)`); `independent-not-really`, `independent.` and `independent but the builder helped` are invalid |
+| `verifier-not-independent` | branch mode or `--parse-only`, risk tier A: the Verifier is `self-verified`. Neither the verifier nor the builder corrects it: a separate agent, or a person, verifies the feature again (section 1) |
 | `commits-missing` `hash-malformed` | Base or Head absent, not 7 to 40 lowercase hex, or (in branch mode) not a commit here; the Code hash is not `sha256:` plus 64 lowercase hex |
 | `no-requirements` `requirement-unreadable` | `spec.md` has no `- **FR-###**` line. A requirement line is a list item (`-` or `*`, a space, then the id in bold: `**FR-` three or more digits `**`) and nothing else is one. A list item, a heading (`### FR-003 x`, one to six marks) or a table row (`| FR-003 | x |`) that BEGINS with an FR-looking id in any other form (`- FR-002: x`, `- **FR-002:** x`, `1. **FR-002**`, `- **FR-02**`, `- *FR-002*`, a quoted item, an id written with a non-breaking hyphen or another Unicode dash, or with fullwidth letters or digits, or any other Unicode decimal digits) is `requirement-unreadable` rather than a requirement that silently needs no row: write it as `- **FR-002**: x`, or word the item so that it does not begin with the id. A plain paragraph that mentions or begins with an id (`FR-002 is covered`), a heading or table row that does not begin with one (`### Functional requirements`, `| ID | Requirement |`) and a table row whose id is in a later cell are not refused and are not requirements (a paragraph that begins with a bold `**FR-003**: x` is the exception: it is read as a list item, because `*` is a list marker, and is refused as before). Not refused, because the gate reads only a line that begins with the id: a setext heading (`FR-003 x` then `===` or `---`), a table row with no leading pipe, a heading or row nested in a list (`- ### FR-003`), an id containing zero-width characters, and small-caps or ligature spellings. |
 | `criteria-missing` `criteria-not-holding` `test-missing` `evidence-missing` | a requirement with no row; a row whose `Holds` is not `yes`; a row naming no real test; a row citing no `path.ext:NN`. The `Test` cell is the verifier's claim, and the gate does NOT check it against the repository: it refuses only a placeholder, a cell that is empty or opens with `-`, `none`, `n/a`, `na`, `tbd`, `todo`, `manual` or `manually` (so `manual test` and `TODO: write it` are placeholders and `manual/test_x.py::t` is a path), and never looks for the named file or test. Whether that test exists and would fail if the claim were false is V3, which only the verifier's own reading can settle (a cell may name a test that does not exist and pass the gate) |
 | `finding-missing` `finding-open` | a row `no` that no finding names; a `blocker` or `major` finding whose `Closed` is `-` |
-| `fault-survived` `faults-missing` | a fault whose `Killed` is `no`; `--survivors minor` turns it into a printed note ONLY when a finding of severity `minor` names it (that finding's `What` quotes the fault's `Fault` cell, or cites the fault's first `path:NN`): a survivor that no minor finding names, however many unrelated minor findings there are, and one that only a `major` or `blocker` finding names, stays `fault-survived`; `--require-faults` and no Faults table |
+| `fault-survived` | a fault whose `Killed` is not `yes` (a `waived` row is the one exception, when it is the table's only row: V5, item 9); `--survivors minor` turns it into a printed note ONLY when a finding of severity `minor` names it (that finding's `What` quotes the fault's `Fault` cell, or cites the fault's first `path:NN`): a survivor that no minor finding names, however many unrelated minor findings there are, and one that only a `major` or `blocker` finding names, stays `fault-survived` |
+| `faults-missing` | no Faults table, or one with no row, where one is required: risk tier A or B in branch mode or under `--parse-only` (section 5, "The risk tier"), or `--require-faults` in any mode. A reason about the FORM of the report: the verifier runs V5 and writes the rows it got (V8), never a row nobody ran; a table whose only row is `waived` satisfies it |
 | `gate-not-recorded` | the `**Gate**` line is absent, is not `` `<command>` exit <n> ``, or its exit is not 0. The grammar: the command in backticks, `exit`, a number with no leading zero (`exit 0`; `exit 00` is not it), and after it nothing, or one parenthesis that opens with a digit, as `(5 passed)` or `(123 passed in 4.2s)`; a parenthesis that counts a failure or an error (`(2 passed, 1 failed)`) and any other text after the exit (`(but actually failed)`) is refused. Put prose in `## Notes` |
 | `receipt-disagrees` | a `gate-receipt.json` exists and does not parse, has not exactly the 11 keys, or disagrees with the report; an absent receipt is fine |
 | `closed-unknown` `closed-not-ancestor` | a `Closed` token that is not a commit of this repository (a hex-looking tag or branch name too); a Closed commit that is not an ancestor of Head, or (branch mode) is Base itself or older: a finding is closed by a commit of this change, `Base..Head` (Head itself is fine; frozen mode reports the same condition as `frozen-unverifiable`) |
@@ -296,12 +314,16 @@ checklist-review-open
 fault-survived
 binding
 hidden-open-row
+faults-waived
+tier-unknown
 ```
 
 `self-verified` is the disclosed path of section 1; `tasks-no-tests` says no task line writes a test (a task that only runs the existing suite does not
 count); `criteria-extra` is a row for an id `spec.md` does not have; `finding-open-minor` a minor finding still open; `checklist-review-open` an open
 item of a reviewer-owned checklist; `fault-survived` a survivor that `--survivors minor` made a note; `binding` the kernel's note about the verified
-commits (for example the base moved after a rebase); `hidden-open-row` a closed HTML comment hides an open box or a Findings row. A pass also prints
+commits (for example the base moved after a rebase); `hidden-open-row` a closed HTML comment hides an open box or a Findings row; `faults-waived` a Faults table whose only row says nothing could be mutated (V5, item 9);
+`tier-unknown` a roadmap file exists but names no `### <feature>` entry for this feature, so no risk tier was read and the tier rules of section 5 did not apply (a renamed or
+deleted entry, or a feature built outside the roadmap); rename the entry or the feature directory when that is wrong. A pass also prints
 `Auto-decided: N`, the count of assumptions the builder decided alone, a list for the owner and never a refusal.
 
 ## 6. The honest limit
@@ -322,5 +344,9 @@ tests or judged them well. The residuals, named so nobody reads a green exit as 
 - A self-ticked checklist: W1 has the builder fill and tick `checklists/requirements.md` itself, and the gate cannot tell a ticked box from a true one.
 - A by-hand PASS: a verifier who writes "verified by hand", with mutants run in a scratch copy that nobody can inspect, passes the gate the same as one who ran them. The control is the
   verifier's own execution, which V2 to V5 require with the command and its output in `## Notes`; the gate cannot check that they are there.
+- A table is not a mutant: at tier A and B the gate checks that a Faults row exists, not that anyone ran it. A `yes` row and a `waived` row are the verifier's claims,
+  and the `faults-waived` warning is there for the owner to read.
+- The tier is the roadmap's: the gate reads it from the entry's size, dimensions and stated tier, so an entry that understates the feature gives a lower tier, and only
+  the roadmap's author catches it. A report merged without the branch-mode `check` (by hand) keeps its verdict on main, because frozen mode reads no tier.
 
-A self-verified PASS is disclosed in the report and by the gate's warning, never silent.
+A self-verified PASS is disclosed in the report and by the gate's warning, never silent, and at risk tier A it is refused.

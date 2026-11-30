@@ -166,8 +166,11 @@ Three entry points, depending on what you already have:
 Output lands in `docs/` — a `ROADMAP.md` plus a machine-readable `roadmap.txt` build order (or a
 `ROADMAP-INDEX.md` with one roadmap per section, if you pick multi-section mode). Every feature carries
 a risk tier — A, B or C, derived from its size and what it touches — that sets how much verification
-and how many attempts it gets. Backlog position lives in a `## Status` block the skill rewrites on
-every seed and keeps small: whatever earlier runs wrote into it moves, verbatim, to
+and how many attempts it gets. At tier A and B the verifier must record the faults it planted in the
+code, and at tier A it must be an agent other than the builder: a session that cannot start one marks
+its report `self-verified`, which the gate accepts with a warning at tier B and C and refuses at tier
+A. Backlog position lives in a `## Status` block the skill rewrites on every seed and keeps small:
+whatever earlier runs wrote into it moves, verbatim, to
 `docs/roadmap-history.md`. The seed also writes two things Spec Kit reads: the managed region of `.specify/memory/constitution.md` (your settled project-wide decisions, the test command, fixed process rules) and `.specify/feature.json` (the feature to build next). Text you wrote in the constitution outside the region is never touched.
 
 **What needs Claude Code.** A "yes" below was read in the file the row names. "not tested" means that nobody ran that part in another tool: it is neither a promise that it runs there nor a statement that it fails there.

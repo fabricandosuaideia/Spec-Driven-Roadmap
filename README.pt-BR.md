@@ -168,8 +168,11 @@ Três pontos de entrada, dependendo do que você já tem:
 A saída fica em `docs/` — um `ROADMAP.md` mais um `roadmap.txt` legível por máquina com a ordem de
 build (ou um `ROADMAP-INDEX.md` com um roadmap por seção, se você escolher o modo multi-seção). Toda feature
 carrega um nível de risco — A, B ou C, derivado do tamanho dela e do que ela toca — que define quanta
-verificação e quantas tentativas ela recebe. A posição no backlog fica em um bloco `## Status` que a
-skill reescreve a cada seed e mantém pequeno: o que execuções anteriores escreveram nele vai, literal,
+verificação e quantas tentativas ela recebe. Nos níveis A e B o verificador precisa registrar as falhas que
+plantou no código, e no nível A ele precisa ser um agente diferente do construtor: uma sessão que não
+consegue iniciar um marca o relatório como `self-verified`, que o gate aceita com um aviso nos níveis B e C
+e recusa no nível A. A posição no backlog fica em um bloco `## Status` que a skill reescreve a cada seed e
+mantém pequeno: o que execuções anteriores escreveram nele vai, literal,
 para `docs/roadmap-history.md`. O seed também escreve duas coisas que o Spec Kit lê: a região gerenciada de `.specify/memory/constitution.md` (as suas decisões já fechadas para o projeto inteiro, o comando de teste, as regras de processo fixas) e `.specify/feature.json` (a feature a construir em seguida). O texto que você escreveu na constitution fora da região nunca é tocado.
 
 **O que precisa do Claude Code.** Um "sim" abaixo foi lido no arquivo que a linha indica. "não testado" significa que ninguém rodou essa parte em outra ferramenta: não é promessa de que roda lá nem afirmação de que falha lá.

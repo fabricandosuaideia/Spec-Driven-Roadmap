@@ -131,7 +131,7 @@ are used by the steps; every line ends with the directory line):
 
    The receipt records `head` = the commit of (a) and the report that the verifier writes must carry that same commit as `**Head**` (`grep -o '"head":"[0-9a-f]*"'
    specs/<F>/gate-receipt.json` prints it), never the receipt commit of (d): the gate refuses that as `receipt-disagrees`. Stop here: you do not write `verification.md`.
-9. **Verify and decide.** A different agent follows `references/verifier.md` and commits `verification.md`. **A fresh agent is a NEW call for every round:** start one new Agent-tool call (or Workflow agent) per verification round, its prompt carrying the whole brief (the path of `references/verifier.md`, `<F>`, `<R>`, `<skill>`); never `SendMessage` to, continue or resume the verifier of an earlier round, and never give the round to the builder's own subagent, because an agent that is resumed remembers its own earlier verdict and its second verdict is no longer independent. A session that cannot start any agent is the one case of `**Verifier**: self-verified` of section 1: disclosed in the report, warned by the gate, never written as `independent`. Then anyone runs
+9. **Verify and decide.** A different agent follows `references/verifier.md` and commits `verification.md`. **A fresh agent is a NEW call for every round:** start one new Agent-tool call (or Workflow agent) per verification round, its prompt carrying the whole brief (the path of `references/verifier.md`, `<F>`, `<R>`, `<skill>`); never `SendMessage` to, continue or resume the verifier of an earlier round, and never give the round to the builder's own subagent, because an agent that is resumed remembers its own earlier verdict and its second verdict is no longer independent. A session that cannot start any agent is the one case of `**Verifier**: self-verified` of section 1: disclosed in the report, warned by the gate at tier B and C and refused at tier A, never written as `independent`. Then anyone runs
    `python3 <skill>/scripts/speckit-gate.py check <F> --root <R>`: exit 0 is done, exit 1 sends the listed reasons back (a reason about the code to the builder, about the
    report to the verifier) **at most as many times as the tier's attempts** (section 4: A 5, B 4, C 3; at the ceiling stop and report it blocked with the reasons, never a
    further round), exit 2 is a problem of the setup (never read as done). `python3 <skill>/scripts/speckit-gate.py status <F> --root <R>` says how far a feature has got.
@@ -260,7 +260,7 @@ The risk tier of a feature (`feature-brief.py` prints it with its reason) sets h
 | C | Spec Kit depth: `specify`, `plan`, `tasks`, `implement`. |
 
 For loop, pipeline and manager every tier runs `specify`, `plan`, `tasks`, `implement` and nothing waits for a person; the tiers differ by attempts,
-verifier, reviewer, sensor and batching, as `feature-brief.py` prints them. The attempt ceilings are the second line of each tier in `TIER_MEANING` (A 5, B 4, C 3: the
+verifier, reviewer, sensor and batching, as `feature-brief.py` prints them, and the completion gate requires a `## Faults` table at tier A and B (`references/verifier.md`, section 5). The attempt ceilings are the second line of each tier in `TIER_MEANING` (A 5, B 4, C 3: the
 numbers of a real project's pipeline, carried over as a starting point, not measured as optimal); step 9's send-back and the verifier's V8 rounds stop there.
 
 ## 5. The tests-required clause

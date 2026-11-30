@@ -72,9 +72,9 @@ CONTRACT_RE = re.compile(r"`([\w-]+)`\s*(?:→|->)\s*`([\w-]+)`")
 # NOT MEASURED.
 TIER_MEANING = {
     "A": ("Spec Kit depth: `specify`, `plan`, `tasks`, `implement`; with a person present add `clarify` before `plan`, `analyze` after `tasks` and `checklist` after `plan`.",
-          "an independent verifier AND an independent reviewer; at most 5 attempts in a pipeline; never batched"),
+          "an independent verifier (a self-verified report is refused) AND an independent reviewer; a Faults table is required; at most 5 attempts in a pipeline; never batched"),
     "B": ("Spec Kit depth: `specify`, `plan`, `tasks`, `implement`; with a person present add `clarify` before `plan` and `analyze` after `tasks`.",
-          "an independent verifier; at most 4 attempts in a pipeline; never batched"),
+          "an independent verifier; a Faults table is required; at most 4 attempts in a pipeline; never batched"),
     "C": ("Spec Kit depth: `specify`, `plan`, `tasks`, `implement`.",
           "one independent verifier; at most 3 attempts in a pipeline; may share one gate with up to 2 other independent C features"),
 }
@@ -166,11 +166,15 @@ def read_roadmap(path):
         raise sdrlib.Cannot("%s is not UTF-8 text (%s): the roadmap is read as UTF-8 and nothing was guessed" % (path, exc.reason))
     except OSError as exc:
         raise sdrlib.Cannot("cannot read %s: %s" % (path, exc.strerror or exc))
+    return raw, visible_text(raw, path)
+
+
+def visible_text(raw, label):
+    """The text with every hidden line blanked. A fence or a comment that is never closed is exit 2 (`label` names the file)."""
     mask, opened = hidden_mask(raw)
     if opened:
-        raise sdrlib.Cannot("%s: the %s opened at line %d is never closed, so the rest of the file would be hidden" % (path, opened[0], opened[1]))
-    vis = "\n".join("" if h else ln for h, ln in zip(mask, raw.splitlines()))
-    return raw, vis
+        raise sdrlib.Cannot("%s: the %s opened at line %d is never closed, so the rest of the file would be hidden" % (label, opened[0], opened[1]))
+    return "\n".join("" if h else ln for h, ln in zip(mask, raw.splitlines()))
 
 
 def raw_entry(text, name):
@@ -306,6 +310,26 @@ def tier_of(fields):
     else:
         origin = "the entry states %s, below its floor — the floor wins: %s" % (got, why)
     return tier, origin
+
+
+def tier_in_texts(texts, name):
+    """(tier, origin) of the entry `### <name>` among the roadmap texts [(path, raw text)] of ONE source, or (None, None) when none of them names it.
+    The same parser and the same rule as the brief (hidden_mask, check-roadmap's parse_features, tier_of): the completion gate reads the tier through
+    this, from main's committed roadmap and from the checkout's. A text that never closes a fence or a comment, and the same slug twice, in one text or in
+    two, is sdrlib.Cannot, as `locate` says it."""
+    homes = []
+    for path, raw in texts:
+        vis = visible_text(raw, path)
+        homes += [(path, f) for n, f, _b in CR.parse_features(vis) if n == name]
+    if homes[1:]:
+        where = sorted(set(h[0] for h in homes))
+        raise sdrlib.Cannot("`%s` has %d `### %s` entries (%s): a feature name must be unique across the roadmap"
+                            % (name, len(homes), name, ", ".join(where) if len(where) > 1 else "all in " + where[0]))
+    if not homes:
+        return None, None
+    path, fields = homes[0]
+    tier, origin = tier_of(fields)
+    return tier, "%s: %s" % (path, origin)
 
 
 def ledger_text(root):
@@ -577,8 +601,8 @@ DEPTH_A = "Spec Kit depth: `specify`, `plan`, `tasks`, `implement`; with a perso
 DEPTH_B = "Spec Kit depth: `specify`, `plan`, `tasks`, `implement`; with a person present add `clarify` before `plan` and `analyze` after `tasks`."
 DEPTH_C = "Spec Kit depth: `specify`, `plan`, `tasks`, `implement`."
 CONSTITUTION_SENTENCE = "Obey `.specify/memory/constitution.md`: its managed region holds the decisions the roadmap settled and the principles every plan is checked against."
-ATT_A = "an independent verifier AND an independent reviewer; at most 5 attempts in a pipeline; never batched"
-ATT_B = "an independent verifier; at most 4 attempts in a pipeline; never batched"
+ATT_A = "an independent verifier (a self-verified report is refused) AND an independent reviewer; a Faults table is required; at most 5 attempts in a pipeline; never batched"
+ATT_B = "an independent verifier; a Faults table is required; at most 4 attempts in a pipeline; never batched"
 ATT_C = "one independent verifier; at most 3 attempts in a pipeline; may share one gate with up to 2 other independent C features"
 
 # The roadmap formats the brief must refuse to misread: (label, roadmap text, feature, exit code, what the message must carry).
@@ -747,6 +771,10 @@ PLANTS = (
      'or s.lower().startswith("uncovered:")',
      'or False',
      "the `uncovered:` line is not a coverage row"),
+    ("G-T-FB-1", "tier_in_texts takes the stated tier below its floor",
+     '    return tier, "%s: %s" % (path, origin)\n',
+     '    return (CR.stated_tier(fields)[0] or tier), "%s: %s" % (path, origin)\n',
+     "tier_in_texts keeps the floor over a stated tier below it"),
     ("G-PD-100", "a tier's attempt ceiling is changed",
      "at most 5 attempts in a pipeline; never batched",
      "at most 7 attempts in a pipeline; never batched",
@@ -972,6 +1000,42 @@ def format_checks(tmp):
     return got
 
 
+def raises_cannot(fn):
+    """True when fn() ends in sdrlib.Cannot (exit 2), False when it answers or fails any other way."""
+    try:
+        fn()
+    except sdrlib.Cannot:
+        return True
+    except Exception:  # noqa: any other failure is not the refusal asked for
+        return False
+    return False
+
+
+def tier_checks():
+    """The text-level reading the completion gate uses (tier_in_texts): the brief's own parser and rule, over texts it was handed."""
+    def entry(*fields):
+        return "# R\n\n## Execution Order\n\n### sample\n\n- **objective** — x.\n" + "".join("- **%s** — %s\n" % f for f in fields)
+    small_c = (("size", "Small"), ("implicit dimensions present", "none"), ("external contract consumed", "none"))
+    large = entry(("size", "Large"), ("implicit dimensions present", "none"), ("external contract consumed", "none"))
+    got = tier_in_texts([("docs/ROADMAP.md", large)], "sample")
+    lowered = tier_in_texts([("docs/ROADMAP.md", entry(("size", "Large"), ("implicit dimensions present", "none"), ("external contract consumed", "none"), ("risk tier", "C")))], "sample")
+    raised = tier_in_texts([("docs/ROADMAP-x.md", entry(*(small_c + (("risk tier", "A — raised: it moves money"),))))], "sample")
+    plain_c = tier_in_texts([("docs/ROADMAP.md", entry(*small_c))], "sample")
+    no_size = tier_in_texts([("docs/ROADMAP.md", entry(("implicit dimensions present", "none"), ("external contract consumed", "none")))], "sample")
+    hidden = "# R\n\n<!--\n### sample\n\n- **size** — Large\n-->\n\n```\n### sample\n- **size** — Large\n```\n\n### other\n\n- **objective** — y.\n"
+    return [
+        ("tier_in_texts reads the entry's tier and names the file it is in", got[0] == "A" and got[1].startswith("docs/ROADMAP.md: ") and "size large" in got[1]),
+        ("tier_in_texts gives no tier for a feature no text names", tier_in_texts([("docs/ROADMAP.md", large)], "other") == (None, None) and tier_in_texts([], "sample") == (None, None)),
+        ("tier_in_texts keeps the floor over a stated tier below it", lowered[0] == "A" and "floor wins" in lowered[1]),
+        ("tier_in_texts lets a stated tier raise the floor, and reads C only with positive evidence", raised[0] == "A" and raised[1].startswith("docs/ROADMAP-x.md: ") and plain_c[0] == "C" and no_size[0] == "B"),
+        ("tier_in_texts refuses one slug in two texts, and twice in one", raises_cannot(lambda: tier_in_texts([("docs/ROADMAP.md", large), ("docs/ROADMAP-x.md", large)], "sample"))
+         and raises_cannot(lambda: tier_in_texts([("docs/ROADMAP.md", large + "\n### sample\n\n- **size** — Small\n")], "sample"))),
+        ("tier_in_texts refuses a text whose fence or comment is never closed", raises_cannot(lambda: tier_in_texts([("docs/ROADMAP.md", large + "\n```\nopen\n")], "sample"))
+         and raises_cannot(lambda: tier_in_texts([("docs/ROADMAP.md", large + "\n<!--\nopen\n")], "sample"))),
+        ("tier_in_texts reads no entry inside a fence or a comment", tier_in_texts([("docs/ROADMAP.md", hidden)], "sample") == (None, None)),
+    ]
+
+
 def checks(tmp):
     """[(name, passed)] of every check on the brief this module's `brief` prints for the fixture in `tmp`."""
     had = os.environ.get("SDR_TODAY")
@@ -1003,7 +1067,7 @@ def _checks(tmp):
     f_ext = {"size": "Medium", "implicit dimensions present": "external calls", "external contract consumed": "none"}
     f_contract = {"size": "Small", "implicit dimensions present": "none", "external contract consumed": "`a` -> `b`"}
     qa_lines = [ln for ln in spec_list.splitlines() if ln.startswith("- Q:")]
-    return format_checks(tmp) + [
+    return format_checks(tmp) + tier_checks() + [
         ("the entry is printed", "attach tags" in out),
         ("a fenced '### ' line stays inside the entry", "### not-a-heading" in out),
         ("a neighbouring feature's entry is not printed", "tag many notes" not in out),
