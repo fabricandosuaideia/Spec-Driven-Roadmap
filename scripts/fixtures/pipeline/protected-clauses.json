@@ -115,8 +115,8 @@
   {
    "id": "loop-failing-test",
    "file": "references/loop.md",
-   "text": "- A failing test — never edit, weaken, skip or delete a test to reach a PASS, **and never add one\n  either**. A new test asserting the opposite of the failing one leaves the suite holding two\n  contradictory claims about the same input and manufactures the look of coverage; the prohibition\n  covers adding for the same reason it covers editing. Never record a feature as done while its\n  suite is red. If a test is genuinely wrong, leave it failing and write\n  down why. This is the one stop where continuing costs more than halting: a verified PASS is the\n  only evidence this run produces, and a test bent to produce it destroys the evidence rather than\n  the defect.\n",
-   "sha256": "a64e48ed3308e2d2cd267fbbb3da338ee557deea0c606cee833322ebe7a520de"
+   "text": "- A failing test — never edit, weaken, skip or delete a test to reach a PASS, **and never add one\n  either**. A new test asserting the opposite of the failing one leaves the suite holding two\n  contradictory claims about the same input and manufactures the look of coverage; the prohibition\n  covers adding for the same reason it covers editing. Never record a feature as done while its\n  suite is red. A test this feature's own builder added on its branch is the feature's work, not yet\n  evidence: when the suite is green and the verifier names that test as too weak (a surviving\n  mutant), a second builder may strengthen it or add a test beside it, never weaken, skip or delete\n  it, and a fresh verifier judges the feature again. Every test that existed before the feature's\n  first commit, and every test of a red suite, stays under the prohibition above.\n  If a test is genuinely wrong, leave it failing and write\n  down why. This is the one stop where continuing costs more than halting: a verified PASS is the\n  only evidence this run produces, and a test bent to produce it destroys the evidence rather than\n  the defect.\n",
+   "sha256": "588d466ec2cb834c4c497bcda63558e215c19fb167ea321ca0be725563681cd3"
   },
   {
    "id": "loop-forgery",

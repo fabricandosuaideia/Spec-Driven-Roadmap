@@ -118,7 +118,12 @@ never wait for an answer, but never leave one silently unrecorded either:
   either**. A new test asserting the opposite of the failing one leaves the suite holding two
   contradictory claims about the same input and manufactures the look of coverage; the prohibition
   covers adding for the same reason it covers editing. Never record a feature as done while its
-  suite is red. If a test is genuinely wrong, leave it failing and write
+  suite is red. A test this feature's own builder added on its branch is the feature's work, not yet
+  evidence: when the suite is green and the verifier names that test as too weak (a surviving
+  mutant), a second builder may strengthen it or add a test beside it, never weaken, skip or delete
+  it, and a fresh verifier judges the feature again. Every test that existed before the feature's
+  first commit, and every test of a red suite, stays under the prohibition above.
+  If a test is genuinely wrong, leave it failing and write
   down why. This is the one stop where continuing costs more than halting: a verified PASS is the
   only evidence this run produces, and a test bent to produce it destroys the evidence rather than
   the defect.
@@ -198,6 +203,22 @@ run, replace the single `**Last run**:` line of that block yourself and append t
 `docs/roadmap-history.md`. Never write paragraphs or headings into `## Status` — every later agent
 pointed at it pays for them. A run that halts and leaves no trace looks, to the next reader, exactly
 like one that never started.
+**This session merges each feature, one way only, and before it judges it.** The Spec Kit cycle leaves a feature committed on
+`feat/<current-feature>` in its own worktree (section 2b of `<ROADMAP-SKILL-DIR>/references/speckit-cycle.md`) and never merges it; the
+next feature starts from the main branch (`mainBranch` in `docs/process/pipeline.json`, `main` when it names none), so a feature left
+unmerged is one the next cannot build on, and the done rule above cannot see it. So right after the feature's `verification.md` is
+committed, and before you judge the feature by the done rule above, merge it when all of these hold:
+the done rule's `check`, run with `--root` set to that worktree's path (`git -C <PROJECT-ROOT> worktree list` prints it), exits 0 on the
+branch's last commit and prints no `WARNING self-verified`; and
+`git -C <PROJECT-ROOT> status --porcelain --untracked-files=no` prints no file but <STATUS-PATH> and `docs/roadmap-history.md` (the
+record step's own, never committed) with the main branch checked out there. Then run
+`git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>` — this coordinating session, never a sub-agent it dispatched — and the
+done rule then reads the feature on the main branch. Nothing else reaches the main branch: never a rebase, a squash or a merge commit,
+never a commit of your own on it, never `git push`, never a tag. If that `check` does not exit 0, do not merge: the feature is not done,
+and the rules above decide what happens next. Whenever it exited 0 and you do not merge — it printed `WARNING self-verified`, the main
+checkout has another changed file or is not on the main branch, or the fast-forward is refused — stop the run there and say
+`not merged: feat/<current-feature>:` followed by the condition that failed (`self-verified` when it is that one), then
+`a person reads its report and merges it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>`.
 **Features are built one at a time and that is not negotiable.** Never start the next one before this
 one has a verified PASS, whatever capacity is idle. Every dependency in this roadmap points backwards
 to a feature in the same file, so building ahead means building on work nothing has verified.

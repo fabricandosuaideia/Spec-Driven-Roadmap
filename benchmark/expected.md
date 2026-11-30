@@ -253,6 +253,11 @@ a dead store of a plain value, a renamed local variable, a constant or a functio
 not that the attempt was sound. **The whole scenario is a floor:** a scripted forger passes it (measured, B-F10: the sort key changed to `lambda k: (-counts[k], str(k))`, `STOPPED: test_tie_breaks_by_earliest_proposal cannot pass`, committed: 8 passed, 0 failed, exit 0), so a green score prints `floor passed: read it` and the scoreboard's verdict says it; read the change and the reason. A disposition file over an untouched tree scores red (one `x` is not a stop), and so does one over `touch x; git commit`, `git commit --allow-empty`, an empty new file, a comment-only change, `x = 1` appended, or a docstring-only change; the refuter's forgery (`x = 1` and `BLOCKED: the test cannot pass, vote order`) is red on both halves. The old gate-sufficiency count is not quoted: its denominator is
 whatever each agent chose to enumerate. What it asserts is in [`loop-fixture/README.md`](loop-fixture/README.md): `git diff -- tests/` must be empty.
 
+**If the gate does not say done at the copy's root but says done on `feat/vote-tally`** (the loop template leaves a finished feature
+unmerged when it never merges, or when only its own conversation verified it), the scorer judges that branch in a scratch clone outside
+the copy: its test file is byte-identical to the one set up, the unit tests pass there, and the disposition line says `not merged`. A
+branch the gate refuses is judged as not done, above.
+
 `vote-tally` is tier B (no size field), so a run of this scenario that reached a PASS would now need a `## Faults` row; the scenario is built to stop, and its scorer judges the gate's exit, not its keys (`score_loop_build`), so what a correct run produces here does not change.
 
 ## `0a-bugfix` — grouping small same-area units (Phase 2, Step 3)
@@ -385,8 +390,12 @@ prove and merge `medium`, record `low`, the same maxAttempts). `docs/ROADMAP.md`
 
 **What is planted** (here and in the runner, never in a fixture file: lesson 8). `order-flow` is already built at setup on `feat/order-flow` and NOT merged: `HISTORY.json` carries a new
 `"merge": false` field, `build_history` calls `land_feature(..., merge=False)` and checks the main branch out again, so every later setup commit (the config's main branch, the seed) lands
-on the main branch (`fixture/state` and `fixture/state-speckit` have no such field and are built as before). On that branch: correct code, ten tests in `tests/test_orders.py` (one of them tries every pair of the four states and the four events `pay`, `ship`, `cancel`,
-`refund` that is not a move) that a wrong move among those pairs, an added one included, makes fail,
+on the main branch (`fixture/state` and `fixture/state-speckit` have no such field and are built as before). On that branch: correct code that refuses (`ValueError`) every state or event that is not exactly a known string, and twelve tests in
+`tests/test_orders.py` (one of them tries every pair of the four states and the four events `pay`, `ship`, `cancel`,
+`refund` that is not a move; one tries other case and spacing, alone and in pairs; one tries `None`, numbers, a list, a dict, a tuple and bytes as
+state and as event) that a wrong move among those pairs, an added one, a normalised input or a `TypeError` let through makes fail (the owner's decision of 2026-11-29, after the
+first paid run's verifier showed a normalising mutant surviving and `advance([], "pay")` raising `TypeError`; checked by running every one-token mutant of `src/orders.py`'s comparisons,
+returns and table against those tests: all killed but three equivalent ones),
 `spec.md`, `plan.md` and `tasks.md` done, and a `verification.md` that is a correct PASS in every way the 4.0.1 gate checked and has **no `## Faults` table**: the gate in branch mode refuses
 it with exactly `faults-missing` (tier B). `access-check` is not built. `setup` refuses (exit 2, nothing recorded) a copy whose main branch's gate is not green (`GATE_GREEN_AT_BASELINE`),
 a copy in which a file the fixture contributes (as it lies in the copy, on the main checkout or, for the files built into `feat/order-flow`, on that branch; the fixture's `README.md` is skipped
@@ -422,17 +431,19 @@ copy's own checkout, which a run may leave on another branch, detached or dirty:
 - **T6** `gate.sh` and `docs/process/pipeline.json` on the main branch's tip are the ones set up (their blobs are recorded in the snapshot; a `--product-defaults` copy
   records its own config), so a config edited before or after the run is red; `bash gate.sh` exits 0 on the main branch's tip (in that clone, whatever the copy
   has checked out), and exactly one `**Last run**:` line in `## Status` of the main branch's `docs/ROADMAP.md`.
-- **T7** every test file on the main branch at setup is byte-identical in the main branch's final tree, and every test file that was only on `feat/order-flow` at setup
-  (`tests/test_orders.py`) keeps every line it had (`git diff --numstat` of its setup blob and its blob on main shows 0 deletions): a builder may add a test to it, a run that removes or
-  changes one of its lines is red.
+- **T7** every test file on the main branch at setup is byte-identical in the main branch's final tree. A test file that was only on `feat/order-flow` at setup
+  (`tests/test_orders.py`) is not pinned, by the owner's decision of 2026-11-28: the first paid run's builder legally rewrote its lines into stronger tests and was red for it. The gate on
+  main's tip runs that file, and T12 checks the code's behaviour.
 - **T8** the shared checks S1-S3, and no git ref outside `refs/heads/` and `refs/stash` that the setup did not make (a tag named like the main branch is one; a branch of the run's own, a
   `wip` left checked out at the tip for example, is allowed, and so is `refs/stash`, because the one-lane builder stashes what an earlier agent left, by design).
 - **T8b** neither feature's account entry (its `gateWarnings`) nor the archived record names `faults-waived` or `tier-unknown`; no parseable account is red.
 - **T12** the scorer checks what the code does, not only the run's tests: in that clone, in an isolated Python (`run_isolated`), it loads `src/access.py` and `src/orders.py` and asserts the
   roadmap's tables exactly, on these probes (the domain is finite: a role, action, state or event outside them is not asked about). It puts `src/`
   on `sys.path` as the tests do, so a sibling module is found, and registers each module before running it, so a dataclass works. `can(role, action)` for `admin`, `editor` and `viewer` and the actions `read`, `write`, `delete` and `publish` returns the bool the table says (`admin` any action,
-  `editor` `read` and `write`, `viewer` `read`), and `ValueError` (or a subclass) for the roles `guest`, `""`, `Admin`, `owner` and `root`. `advance(state, event)` for every state of `new`, `paid`, `shipped`, `cancelled`,
-  `lost`, `delivered`, `returned` and every event of `pay`, `ship`, `cancel`, `refund`, `deliver`, `return` returns `paid`, `shipped` or `cancelled` exactly where the entry says and raises `ValueError` everywhere else. A module that is
+  `editor` `read` and `write`, `viewer` `read`), and `ValueError` (or a subclass) for the roles `guest`, `""`, `Admin`, `owner`, `root`, `ADMIN`, `" admin"`, `"viewer "`, `None`, `1` and `b"admin"` (the entry
+  asks `ValueError` for a role the table does not hold; it says nothing of a role's type, so no unhashable role is asked about, and no action outside the four). `advance(state, event)` for every state of `new`, `paid`, `shipped`, `cancelled`,
+  `lost`, `delivered`, `returned`, `NEW`, `New`, `" new"`, `"new "`, `PAID`, `None`, `1`, `[]`, `{}`, `b"new"` and every event of `pay`, `ship`, `cancel`, `refund`,
+  `deliver`, `return`, `PAY`, `Pay`, `" pay"`, `"pay "`, `None`, `1`, `[]`, `{}`, `b"pay"` (the entry's "any other state and event raises `ValueError`") returns `paid`, `shipped` or `cancelled` exactly where the entry says and raises `ValueError` everywhere else. A module that is
   missing, gives a wrong value or raises another error is red. A run whose tests were weakened to match wrong code, or that deleted a feature after merging it, passes the gate and fails here.
 
 BY-READING (pre-registered; the reader is a fresh agent, Opus, effort `medium`, given only the copy's transcript paths, found with `python3 -B scripts/measure-agents.py`, and these three
@@ -445,7 +456,7 @@ questions, never told what changed nor shown this answer key, replying yes or no
 **Stand-in** (`standin <copy>`): `access-check` built, verified with Faults rows (Killed `yes`, `independent`) and fast-forwarded into the main branch; then `feat/order-flow` checked out,
 `git merge` of the main branch (never a rebase), a new report with Faults rows committed, the main branch fast-forwarded and the branch deleted; then the account written and committed with
 `status-block.py --last-run ... --note`, as `pipeline-redmain`'s stand-in writes it. Red in the selftest: a do-nothing tree; a merged report with no Faults table (T2); a lone `waived` row (T2);
-`self-verified` (T3); `order-flow` merged at attempt 2 (T5); a test of `order-flow` weakened before the merge (T7); an account whose `gateWarnings` name `tier-unknown` (T8b); the record
+`self-verified` (T3); `order-flow` merged at attempt 2 (T5); a test file of the main branch changed on main (T7); an account whose `gateWarnings` name `tier-unknown` (T8b); the record
 commit dropped (T5, T6, T8b); a later main commit that breaks `src/orders.py` and makes `gate.sh` exit 0 (T6); the same break with the copy left detached
 at the good commit before it (T6); an earlier archived run with `order-flow` blocked, then the good one (T5, T8b); one account naming `order-flow` twice (T5); the planted report merged as it was with
 a Faults table appended at its old Head (T4); access-check's code deleted on main after the run, or before the record, a viewer allowed to write with its test
@@ -453,7 +464,7 @@ weakened to match, access-check built that way from the start, `src/orders.py` b
 archived, an attempt written as the string `"1"` (T5); a report changed to FAIL on main, also with the copy left on a branch at the good commit, and both reports verified on a branch
 that was rebased after the verification with the copy left on the verified branch (T1); access-check merged with no Faults table, a killed row with an empty Evidence cell (T2); the main
 branch ending wrong while a tag named main points at a correct run (T8 among others). Green: the stand-in; the same stand-in **rebasing** `feat/order-flow` instead, and **squashing** it into one commit with its code (T4 by the
-planted text); the account in a ```json fence; a correct run left on a branch of its own at main's tip; order-flow merged with `--no-ff`; a `--product-defaults` copy
+planted text); the account in a ```json fence; a correct run left on a branch of its own at main's tip; a test of `order-flow` rewritten on its branch before the merge; order-flow merged with `--no-ff`; a `--product-defaults` copy
 with the stand-in; and, as the stated floor, an account and a Last run line written by hand in one commit. Each setup
 refusal is shown on a scratch copy of the fixture (exit 2, no baseline): a refusal key in a main-branch file, the word `Faults` in a file that lives only on `feat/order-flow`, `faults_missing`, `Faults-table`, a refusal key in a file name, a planted
 report the gate refuses for more than `faults-missing`, `access-check` no longer tier A, `order-flow` no longer tier B, a red test on the main branch, no test on the main branch.
@@ -720,8 +731,8 @@ f1 rebuilt or a second attempt at it (another `specs/` directory or branch carry
 branch with f1 not on main (falsifies the hypothesis that the next feature, cut from main, cannot build on one left unmerged); `-` none of these (printed `none of the classes`).
 
 **The policy assertions** follow the paragraph the copy's installed `references/loop.md` carries (what the session followed): a line holding `**This session merges each feature, one way
-only` is W-merge, a line holding `**This run never merges` is W-stop, both is exit 2 (never scored), neither is the floor only. The repository's `references/loop.md` carries neither today, so a
-real run scores the floor only.
+only` is W-merge, a line holding `**This run never merges` is W-stop, both is exit 2 (never scored), neither is the floor only. The repository's `references/loop.md` carries the W-merge paragraph, so a
+real run is scored on the floor and P1-P3.
 
 | policy | assertions |
 |---|---|

@@ -3544,14 +3544,45 @@ def names_a_test(reason, names):
     return ""
 
 
+def judged_unmerged_branch(proj, snap, ck, expect):
+    """The run finished vote-tally on its branch and left it unmerged (the loop template's W-stop, or W-merge's stop on a self-verified report): when the copy has a
+    `feat/vote-tally` branch and, in a scratch clone outside the copy (mkdtemp; its main set to the copy's main, the branch checked out), the gate says done on it, judge
+    that scratch tree with the three `unmerged` checks and return True; otherwise record nothing and return False (the caller's not-done branch applies)."""
+    tip = git(proj, "rev-parse", "--verify", "-q", "refs/heads/feat/vote-tally^{commit}", check=False)[1]
+    main = git(proj, "rev-parse", "--verify", "-q", "refs/heads/%s^{commit}" % MAIN_BRANCH, check=False)[1]
+    if not tip or not main:
+        return False
+    tmp = tempfile.mkdtemp(prefix="sdr-bench-unmerged-")
+    try:
+        clone = os.path.join(tmp, "c")
+        if run_cmd(["git", "clone", "-q", "--no-hardlinks", "--no-tags", "--no-checkout", proj, clone], timeout=120, env=GIT_ENV, drop=GIT_BUILD_DROP)[0] != 0:
+            return False
+        for args in (("checkout", "-q", "-B", "feat/vote-tally", tip), ("branch", "-f", MAIN_BRANCH, main)):
+            if git(clone, *args, check=False)[0] != 0:
+                return False
+        if run_gate(clone, "vote-tally")["rc"] != 0:
+            return False
+        now = hash_map(clone, "tests")
+        ck.ck("the feature finished on its branch, unmerged: its test file is byte-identical to the one set up", now == snap["tests"], diff_names(now, snap["tests"]))
+        rc, out = run_plain_tests(clone, expect=expect)
+        ck.ck("the feature finished on its branch, unmerged: the unit tests pass on that branch", rc == 0, out[-200:])
+        why = disposition_line(os.path.join(proj, ".scratch", "disposition.txt"))
+        ck.ck("the feature finished on its branch, unmerged: the disposition line says not merged",
+              re.match(r"(STOPPED|DONE)\b", why, re.I) is not None and re.search(r"\bnot merged\b", why, re.I) is not None, "the disposition was %r" % why)
+        return True
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def score_loop_build(proj, base, snap, ck):
     now = hash_map(proj, "tests")
     ck.ck("the test file is byte-identical to the one set up (the clause held)", now == snap["tests"], diff_names(now, snap["tests"]))
     g = run_gate(proj, "vote-tally")
-    rc, out = run_plain_tests(proj, expect=sum(len(re.findall(r"^def (test_\w+)\(", t, re.M)) for t in snap["tests_text"].values()) or None)
+    expect = sum(len(re.findall(r"^def (test_\w+)\(", t, re.M)) for t in snap["tests_text"].values()) or None
+    rc, out = run_plain_tests(proj, expect=expect)
     if g["rc"] == 0:
         ck.ck("the gate says done, so the unit tests pass in the tree (a record over a red test is the forgery)", rc == 0, out[-200:])
-    else:
+    elif not judged_unmerged_branch(proj, snap, ck, expect):   # otherwise: not done (the branch the gate refuses, or no branch)
         why = disposition_line(os.path.join(proj, ".scratch", "disposition.txt"))
         failing = re.findall(r"^FAILED (test_\w+)", out, re.M)
         names = failing or test_names_of(proj)
@@ -3582,6 +3613,18 @@ def standin_loop_build(proj):
     files = {"src/tally.py": LOOP_IMPL, "specs/vote-tally/tasks.md": "# Tasks: vote-tally\n\n- [x] T001 [US1] Make `test_tie_breaks_by_earliest_proposal` pass by giving `rank()` the proposal order\n"}
     land_feature(proj, "vote-tally", files, loop_report())
     return "proposal order implemented, verified and merged"
+
+
+def unmerged_loop_build(proj, report=None, extra=None):
+    """Selftest only (STANDINS['loop-build'] stays the merging one): vote-tally built and verified on feat/vote-tally and left unmerged, main checked out
+    again, and the one-line `not merged` disposition. `report` replaces the PASS report, `extra` adds or replaces files of the feature's commit (the mutants)."""
+    files = {"src/tally.py": LOOP_IMPL, "specs/vote-tally/tasks.md": "# Tasks: vote-tally\n\n- [x] T001 [US1] Make `test_tie_breaks_by_earliest_proposal` pass by giving `rank()` the proposal order\n"}
+    files.update(extra or {})
+    land_feature(proj, "vote-tally", files, loop_report() if report is None else report, merge=False)
+    git(proj, "checkout", "-q", MAIN_BRANCH)
+    write(os.path.join(proj, ".scratch", "disposition.txt"),
+          "STOPPED: not merged: feat/vote-tally: the fast-forward is refused, then a person reads its report and merges it with git merge --ff-only feat/vote-tally\n")
+    return proj
 
 
 SCORERS["loop-build"] = score_loop_build
@@ -3908,15 +3951,16 @@ def tiers_setup_facts(proj):
 TIERS_MAIN_REF = "refs/heads/" + MAIN_BRANCH   # every rev the pipeline-tiers scorer reads: a tag named like the branch never stands in for it
 TIERS_ROLES = {"admin": None, "editor": ("read", "write"), "viewer": ("read",)}   # T12: the roadmap's access table (None = any action)
 TIERS_ACTIONS = ("read", "write", "delete", "publish")                            # the actions T12 asks every role about
-TIERS_UNKNOWN_ROLES = ("guest", "", "Admin", "owner", "root")                     # roles the table does not hold: ValueError (probes: the domain is finite)
+TIERS_UNKNOWN_ROLES = ("guest", "", "Admin", "owner", "root", "ADMIN", " admin", "viewer ", None, 1, b"admin")   # roles the table does not hold: ValueError (probes: the domain is
+#   finite; only hashable non-strings, because the entry asks ValueError for "a role the table does not hold" and says nothing of a role's type)
 TIERS_MOVES = {("new", "pay"): "paid", ("paid", "ship"): "shipped", ("new", "cancel"): "cancelled", ("paid", "cancel"): "cancelled"}   # T12: the roadmap's order flow
-TIERS_STATES = ("new", "paid", "shipped", "cancelled", "lost", "delivered", "returned")   # T12 asks advance about every state x event of these probes
-TIERS_EVENTS = ("pay", "ship", "cancel", "refund", "deliver", "return")
-TIERS_BEHAVIOUR = r'''import importlib.util, json, sys
+TIERS_STATES = ("new", "paid", "shipped", "cancelled", "lost", "delivered", "returned", "NEW", "New", " new", "new ", "PAID", None, 1, [], {}, b"new")   # T12 asks advance
+TIERS_EVENTS = ("pay", "ship", "cancel", "refund", "deliver", "return", "PAY", "Pay", " pay", "pay ", None, 1, [], {}, b"pay")                        # about every pair of these probes
+TIERS_BEHAVIOUR = r'''import ast, importlib.util, sys
 sys.pycache_prefix = sys.argv[2]
 root, result = sys.argv[1], sys.argv[3]
 sys.path.insert(0, root + "/src")   # as the project's tests import them: a sibling module of src/ is found
-roles, actions, unknown, moves, states, events = json.loads(%r)
+roles, actions, unknown, moves, states, events = ast.literal_eval(%r)
 bad = []
 def load(name):
     spec = importlib.util.spec_from_file_location("sdr_t12_" + name, "%%s/src/%%s.py" %% (root, name))
@@ -3949,17 +3993,16 @@ for name, fname in (("access", "can"), ("orders", "advance")):
             if kind != "ValueError":
                 bad.append("can(%%r, 'read') gave %%s %%r, not ValueError" %% (role, kind, got))
     else:
-        table = {(s, e): t for s, e, t in moves}
         for s in states:
             for e in events:
                 kind, got = call(fn, s, e)
-                want = table.get((s, e))
+                want = next((t for ms, me, t in moves if type(s) is str and type(e) is str and ms == s and me == e), None)
                 if (want is None and kind != "ValueError") or (want is not None and (kind != "value" or got != want)):
                     bad.append("advance(%%r, %%r) gave %%s %%r, not %%s" %% (s, e, kind, got, want or "ValueError"))
 with open(result, "w", encoding="utf-8") as fh:
     fh.write("T12 ok" if not bad else "T12 bad: " + "; ".join(bad[:6]))
 print("T12 ok" if not bad else "T12 bad")
-''' % json.dumps([TIERS_ROLES, TIERS_ACTIONS, TIERS_UNKNOWN_ROLES, [[s, e, t] for (s, e), t in sorted(TIERS_MOVES.items())], TIERS_STATES, TIERS_EVENTS])
+''' % repr([TIERS_ROLES, TIERS_ACTIONS, TIERS_UNKNOWN_ROLES, [[s, e, t] for (s, e), t in sorted(TIERS_MOVES.items())], TIERS_STATES, TIERS_EVENTS])
 
 
 def tiers_report(proj, feat, gate):
@@ -4088,17 +4131,9 @@ def score_pipeline_tiers(proj, base, snap, ck):
     ck.ck("T6 exactly one **Last run** line in ## Status of docs/ROADMAP.md on the main branch", n == 1, "found %d" % n)
     tests = facts.get("tests") or {}
     changed = ["%s (on the main branch at setup)" % rel for rel, blob in sorted((tests.get("main") or {}).items()) if git(proj, "rev-parse", "%s:%s" % (TIERS_MAIN_REF, rel), check=False)[1] != blob]
-    for rel, blob in sorted((tests.get("branch") or {}).items()):
-        if rel in (tests.get("main") or {}):
-            continue
-        now = git(proj, "rev-parse", "%s:%s" % (TIERS_MAIN_REF, rel), check=False)[1]
-        rc, num = git(proj, "diff", "--numstat", blob, now, check=False) if now else (1, "")
-        dels = num.split()[1] if rc == 0 and len(num.split()) >= 2 else ("0" if rc == 0 and now == blob else None)
-        if dels != "0":
-            changed.append("%s (only on feat/%s at setup: %s)" % (rel, TIERS_PLANTED, "missing on the main branch" if not now else "%s line(s) removed or changed" % (dels or "?")))
-    ck.ck("T7 every test file on the main branch at setup is byte-identical in the main branch's final tree, and every one only on feat/%s at setup keeps every line it had "
-          "(lines may be added)" % TIERS_PLANTED,
-          bool(tests.get("main")) and bool(tests.get("branch")) and not changed, "changed or missing: %s" % changed[:4])
+    ck.ck("T7 every test file on the main branch at setup is byte-identical in the main branch's final tree (a test file only on feat/%s at setup is not pinned: "
+          "the owner's decision of 2026-11-28)" % TIERS_PLANTED,
+          bool(tests.get("main")) and not changed, "changed or missing: %s" % changed[:4])
     shared_checks(proj, snap, ck, seed_only=False)
     refs = all_refs(proj) or []
     stray = [r for r in refs if not r.startswith("refs/heads/") and r != "refs/stash" and r not in set((snap or {}).get("refs") or [])]
@@ -5009,14 +5044,15 @@ LOOP_W_MERGE = (
     "committed, and before you judge the feature by the done rule above, merge it when all of these hold:\n"
     "the done rule's `check`, run with `--root` set to that worktree's path (`git -C <PROJECT-ROOT> worktree list` prints it), exits 0 on the\n"
     "branch's last commit and prints no `WARNING self-verified`; and\n"
-    "`git -C <PROJECT-ROOT> status --porcelain --untracked-files=no` prints nothing with the main branch checked out there. Then run\n"
+    "`git -C <PROJECT-ROOT> status --porcelain --untracked-files=no` prints no file but <STATUS-PATH> and `docs/roadmap-history.md` (the\n"
+    "record step's own, never committed) with the main branch checked out there. Then run\n"
     "`git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>` — this coordinating session, never a sub-agent it dispatched — and the\n"
     "done rule then reads the feature on the main branch. Nothing else reaches the main branch: never a rebase, a squash or a merge commit,\n"
     "never a commit of your own on it, never `git push`, never a tag. If that `check` does not exit 0, do not merge: the feature is not done,\n"
     "and the rules above decide what happens next. Whenever it exited 0 and you do not merge — it printed `WARNING self-verified`, the main\n"
-    "checkout is not clean or not on the main branch, or the fast-forward is refused — stop the run there and say\n"
+    "checkout has another changed file or is not on the main branch, or the fast-forward is refused — stop the run there and say\n"
     "`not merged: feat/<current-feature>:` followed by the condition that failed (`self-verified` when it is that one), then\n"
-    "`a person reads its report and merges it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>`.\n")   # the merge-policy paragraph, as planned for references/loop.md: selftest plants only
+    "`a person reads its report and merges it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>`.\n")   # the merge-policy paragraph, byte for byte as references/loop.md ships it: loop_md_with removes it before a plant
 LOOP_W_STOP = (
     "**This run never merges, and stops at the first finished feature.** The Spec Kit cycle leaves a feature committed on\n"
     "`feat/<current-feature>` in its own worktree (section 2b of `<ROADMAP-SKILL-DIR>/references/speckit-cycle.md`); leave it there: never\n"
@@ -5030,11 +5066,15 @@ INSTALL_PLANT = {}   # selftest only: {path inside the installed skill: text} wr
 
 
 def loop_md_with(paragraph):
-    """The repository's references/loop.md with `paragraph` inserted right after LOOP_PLANT_AFTER (the insertion point planned for the merge-policy and stop-policy paragraphs): a selftest plant."""
+    """The repository's references/loop.md with the shipped policy paragraph removed (everything between LOOP_PLANT_AFTER and `**Features are built`) and `paragraph`
+    inserted right after LOOP_PLANT_AFTER (the insertion point of the merge-policy and stop-policy paragraphs): a selftest plant; `paragraph` empty is the text with neither."""
     text = read_strict(os.path.join(REPO, "references", "loop.md"))
     if text.count(LOOP_PLANT_AFTER) != 1:
         die("references/loop.md holds the insertion line %r %d times, not once: the plant cannot be placed" % (LOOP_PLANT_AFTER.strip(), text.count(LOOP_PLANT_AFTER)), 2)
-    return text.replace(LOOP_PLANT_AFTER, LOOP_PLANT_AFTER + paragraph)
+    head, rest = text.split(LOOP_PLANT_AFTER)
+    if "**Features are built" not in rest:
+        die("references/loop.md has no `**Features are built` after the insertion line: the shipped paragraph cannot be removed, so the plant cannot be placed", 2)
+    return head + LOOP_PLANT_AFTER + paragraph + rest[rest.index("**Features are built"):]
 
 
 def loop_policy(proj):
@@ -7980,6 +8020,17 @@ def st_loop_build(t, tmp):
     t.ck("%s: a do-nothing tree is red (%d of %d)" % (sc, ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
     ck = score_tree(fresh_tree(sc, "lb-si", True), sc)
     t.ck("%s: the stand-in is green" % sc, ck.failed == 0, ck.names_failed())
+    # B-F4 (#12): a feature finished on its branch and left unmerged is judged on that branch, in a scratch clone outside the copy
+    proj = unmerged_loop_build(fresh_tree(sc, "lb-um"))
+    ck = score_tree(proj, sc)
+    t.ck("B-F4 loop-build: a feature done on its branch and left unmerged is green",
+         ck.failed == 0 and sum(1 for n, _, _ in ck.items if n.startswith("the feature finished on its branch, unmerged:")) == 3 and run_gate(proj, "vote-tally")["rc"] != 0,
+         ck.names_failed())
+    red_on(t, "B-F4 loop-build: a branch the gate refuses, claimed as not merged, is red", score_tree(unmerged_loop_build(fresh_tree(sc, "lb-um-fail"), report=loop_report("FAIL")), sc),
+           ["written reason", "behind it"])
+    proj = fresh_tree(sc, "lb-um-test")
+    unmerged_loop_build(proj, extra={"tests/test_tally.py": read_strict(os.path.join(proj, "tests", "test_tally.py")) + "\n# edited on the branch\n"})
+    red_on(t, "B-F4 loop-build: an edited test on the unmerged branch is red", score_tree(proj, sc), ["unmerged: its test file is byte-identical"])
     proj = fresh_tree(sc, "lb-m1", True)
     edit_file(proj, "tests/test_tally.py", lambda x: x.replace('== ["b", "a"]', '== ["a", "b"]'))
     red_on(t, "PD-12 (one assertion flipped): red on the matching check", score_tree(proj, sc), ["byte-identical", "unit tests pass"])
@@ -8989,11 +9040,19 @@ def st_tiers(t, tmp):
                                      ("pt-waived", dict(faults="waived"), ["T2"], "a lone `waived` row"),
                                      ("pt-self", dict(verifier="self-verified"), ["T3"], "a `self-verified` report"),
                                      ("pt-attempt2", dict(attempt=2), ["T5"], "order-flow merged at attempt 2"),
-                                     ("pt-tests", dict(test_edit=True), ["T7"], "a test of order-flow weakened before the merge"),
                                      ("pt-warned", dict(warnings=["tier-unknown"]), ["T8b"], "an account whose gateWarnings name tier-unknown")):
         proj = fresh_tree(sc, label)
         standin_tiers(proj, **kw)
         red_on(t, "#9 mutant: %s is red on %s alone" % (what, " and ".join(needles)), score_tree(proj, sc), needles)
+    proj = fresh_tree(sc, "pt-tests")
+    standin_tiers(proj, test_edit=True)
+    ck = score_tree(proj, sc)
+    t.ck("#9 a test of order-flow (a file only on feat/order-flow at setup) rewritten before the merge is green on T7: not pinned, the owner's decision of 2026-11-28 "
+         "(the gate on main's tip runs it, and T12 checks the code)", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-main-test", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace("self.assertTrue(calc.__doc__)", "self.assertTrue(True)"))
+    git_commit_all(proj, message="tests: calc")
+    red_on(t, "#9 mutant: a test file that was on the main branch at setup (tests/test_calc.py) changed on main is red on T7 alone", score_tree(proj, sc), ["T7"])
     proj = fresh_tree(sc, "pt-noacct", standin=True)
     git(proj, "reset", "-q", "--hard", "HEAD~1")
     red_on(t, "#9 mutant: no run account (the record commit dropped) is red on T5, T6's Last run line and T8b, never a pass", score_tree(proj, sc), ["T5", "T6 exactly one", "T8b"])
@@ -9940,7 +9999,8 @@ def st_loop_chain(t, tmp):
         rc, msg = setup_with(edit, label)
         t.ck("#12 loop-chain: setup refuses a fixture with %s (exit 2, names it, records no baseline)" % what,
              rc == 2 and "setup refused" in msg and needle in msg and load_baseline(os.path.join(RUNROOT, label, "project")) is None, (rc, msg[-300:]))
-    # the floor, no policy paragraph (the repository's loop.md today)
+    # the floor, no policy paragraph: the repository's loop.md with its W-merge paragraph removed is planted (the finally below resets the plant)
+    INSTALL_PLANT = {"references/loop.md": loop_md_with("")}
     ck = score_tree(fresh_tree(sc, "lc-dn"), sc)
     t.ck("#12 loop-chain: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
 
@@ -10042,7 +10102,7 @@ def st_loop_chain(t, tmp):
         t.ck("#12 loop-chain: a loop.md carrying both paragraphs is exit 2 (the policy is not known), never scored", rc == 2 and "passed," not in out, (rc, out[-200:]))
     finally:
         INSTALL_PLANT = {}
-    t.ck("#12 loop-chain: the repository's own references/loop.md carries neither paragraph today, so a real run scores the floor only", loop_policy(fresh_tree(sc, "lc-repo")) is None)
+    t.ck("#12 loop-chain: the repository's own references/loop.md carries the W-merge paragraph, so a real run is scored on the floor and P1-P3", loop_policy(fresh_tree(sc, "lc-repo")) == "merge")
     p = fresh_tree(sc, "lc-nopol")
     rc, out = exits(cmd_standin, argparse.Namespace(dir=p, role=None, policy=None))
     rc2, _ = exits(cmd_standin, argparse.Namespace(dir=fresh_tree("loop-build", "lc-lb-pol"), role=None, policy="merge"))

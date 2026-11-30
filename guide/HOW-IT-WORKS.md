@@ -237,7 +237,9 @@ it has read.
 
 **B — a whole roadmap in one loop.** You get a prompt that starts with `/loop` (your CLI's own loop
 command — Claude Code, Cursor and OpenCode all have one) and doesn't stop until every feature in that
-roadmap is verified. Because a loop runs unattended with nobody to ask, this option requires a
+roadmap is verified, or until a feature needs you: one that cannot pass, one only the loop's own session
+checked, or one it could not merge. It leaves each of those on its branch, and you merge only one whose
+verification passed. Because a loop runs unattended with nobody to ask, this option requires a
 roadmap with **zero open questions** — so the skill first reads the whole roadmap for gaps,
 interviews you until every open question is answered, writes the answers back, then re-reads the
 files from disk to confirm nothing is left open. Only then does it hand you the prompt. Those

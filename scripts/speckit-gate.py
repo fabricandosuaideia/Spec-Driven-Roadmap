@@ -503,6 +503,13 @@ def parse_tasks(text):
     return done, open_ids, total
 
 
+def open_task_where(text, limit):
+    """` (tasks.md:40: - T001 -> T002 ...; ...)`: where each of the first `limit` open tasks parse_tasks counts sits, by the same walk and
+    in the same order, so a line the builder meant as a note (`- T001 -> T002`) is named, not only its id. Location only: it decides nothing."""
+    where = ["tasks.md:%d: %s" % (n, clean(ln.strip(), 80)) for n, kind, tid, ln in task_items(text) if tid is not None and kind != "done"]
+    return " (%s)" % "; ".join(where[:limit]) if where else ""
+
+
 def stray_boxes(text):
     """[(line number, text)] of the lines that look like an UNCHECKED box but carry no task id (`- [ ] write more`, `- [ ] T05 A`): not
     tasks to the parser, and not being tasks they must not be silence."""
@@ -835,7 +842,7 @@ def artifact_findings(f, raw, res):
             raw.append(("tasks-empty", "tasks.md has no task line (- [ ] T001 ...)"))
         strays = stray_boxes(f.tasks)
         if open_ids or strays:
-            note = ["%d unchecked: %s%s" % (len(open_ids), ", ".join(open_ids[:8]), " ..." if len(open_ids) > 8 else "")] if open_ids else []
+            note = ["%d unchecked: %s%s%s" % (len(open_ids), ", ".join(open_ids[:8]), " ..." if len(open_ids) > 8 else "", open_task_where(f.tasks, 8))] if open_ids else []
             if strays:
                 note.append("%d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays)))
             raw.append(("tasks-open", "; ".join(note)))
@@ -2255,6 +2262,17 @@ def scenario_case(spec):
 def case_a_fenced_task_example_is_not_counted():
     done, open_ids, total = parse_tasks(T_TASKS + "\n```\n- [ ] T009 example\n```\n")
     expect((done, open_ids, total) == (3, [], 3), "a fenced task example was counted: %r" % ((done, open_ids, total),))
+
+
+def case_tasks_open_names_the_line_it_reads_as_a_task():
+    # an order note that begins with a task id is read as an open task (the rule does not change); the refusal names its line and text
+    text = T_TASKS + "\n## Order\n\n- T001 \u2192 T002 \u2192 T003\n"
+    res = judged({"tasks.md": text})
+    detail = dict(res.refusals).get("tasks-open", "")
+    expect(res.exit == 1 and res.keys == ["tasks-open"], "the order line gave %r" % res.refusals)
+    expect(detail == "1 unchecked: T001 (tasks.md:9: - T001 \u2192 T002 \u2192 T003)", "the tasks-open detail was %r" % detail)
+    held = dict(judged({"tasks.md": T_TASKS + "- T005 pending\n"}).refusals).get("tasks-open", "")
+    expect(held == "1 unchecked: T005 (tasks.md:6: - T005 pending)", "the no-box form's detail was %r" % held)
 
 
 def case_parse_report_reads_every_key():
@@ -4173,6 +4191,8 @@ def case_cli_tier_flag_reaches_check():
 
 # (id, what is broken, text that occurs once above the marker, its replacement, the cases that must fail)
 PLANTS = [
+    ("G-PD-197", "a tasks-open refusal names the ids and not the lines it read as open tasks", '    return " (%s)" % "; ".join(where[:limit]) if where else ""\n', '    return ""\n',
+     ("tasks_open_names_the_line_it_reads_as_a_task",)),
     ("G-PD-1", "tasks-open counts fenced example lines", "    for n, _ln, kept in walked[0]:\n        if kept is None:\n            continue\n        t = task_item(kept)\n",
      "    for n, kept in enumerate(text.splitlines(), 1):\n        t = task_item(kept)\n", ("a_fenced_task_example_is_not_counted", "scenario_tasks_fenced_example")),
     ("G-PD-142", "a task id with no box is not a task", "        m = LEAD_ID_RE.match(line[lead.end():])  # the unmasked line: a backticked id is still an id\n        if m:\n", "        m = LEAD_ID_RE.match(line[lead.end():])\n        if False:\n",

@@ -464,7 +464,7 @@ Reply with ok (true only if the gate finished and exited 0), exitCode and failur
 // left the tree on its branch, and the record sat there uncommitted for the next session to trip on.
 const RECORD = (outcomes) => `In the project at ${P}, record this pipeline run. ${LAUNCHED.replace('Your task is the ROLE below.', 'Your task is this record.')}
 1. In ${P}: git checkout ${MAIN}. If that is refused because of uncommitted changes, do not stash, discard or commit them: skip to step 3 with recorded=false and name the files.
-2. Write the account below to a temporary file outside the project, then run:
+2. Write the account below to a temporary file outside the project, BYTE FOR BYTE: it is JSON, so copy it unchanged, with no reformatting and no summary. Before you run status-block.py, check the file with python3 -c "import json,sys; json.load(open(sys.argv[1]))" <that file>; if that fails, write the block again. Then run:
 python3 ${SKILL}/scripts/status-block.py ${A.statusPath} --last-run "<one line: how many merged, blocked, skipped, and the first blocked feature if any>" --note <that file>
 then delete the file, and commit exactly ${A.statusPath} and docs/roadmap-history.md on ${MAIN} with the message "docs: record pipeline run". Change nothing else.
 3. Reply recorded=true only when that commit exists. The account:

@@ -39,7 +39,7 @@ JS_MARK = re.compile(r"^// PROTECTED: ([a-z0-9-]+)\s*$", re.M)
 MD_MARK = re.compile(r"^<!-- protected: ([a-z0-9-]+) -->\s*$", re.M)
 # The seal of the table (see the docstring): what `--seal` prints for the approved table. Changed only on purpose, with the owner's approval of
 # the change to a protected clause, in the commit that changes the table.
-SEAL = "7bd0dd30801e399487767fbf467aac091f27180e7de0af8e560543c9b3d4921c"
+SEAL = "ae65ccc0fa88eac2d3c8ed1ea8e680e7be962d64cd78b6d4d5fbb9dbabe39b65"
 CLEAR = "protected clauses: the table holds no removed word in clear"
 
 

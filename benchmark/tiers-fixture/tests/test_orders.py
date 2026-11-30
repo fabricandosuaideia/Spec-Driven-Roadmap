@@ -51,6 +51,27 @@ class OrderFlowTest(unittest.TestCase):
                     with self.assertRaises(ValueError, msg=(state, event)):
                         orders.advance(state, event)
 
+    def test_case_and_spacing_are_not_normalised(self):
+        for state in ("NEW", "New", " new", "new ", "PAID", " paid"):
+            with self.assertRaises(ValueError, msg=state):
+                orders.advance(state, "pay" if state.strip().lower() == "new" else "ship")
+        for event in ("PAY", "Pay", " pay", "pay ", "SHIP", "Cancel", " cancel"):
+            with self.assertRaises(ValueError, msg=event):
+                orders.advance("new" if event.strip().lower() != "ship" else "paid", event)
+        for state, event in (("NEW", "PAY"), (" new", " pay"), ("Paid", "Ship"), ("new ", "cancel ")):
+            with self.assertRaises(ValueError, msg=(state, event)):
+                orders.advance(state, event)
+
+    def test_non_strings_are_refused(self):
+        for bad in (None, 1, 0, [], {}, ("new",), b"new"):
+            with self.assertRaises(ValueError, msg=("state", bad)):
+                orders.advance(bad, "pay")
+        for bad in (None, 1, 0, [], {}, ("pay",), b"pay"):
+            with self.assertRaises(ValueError, msg=("event", bad)):
+                orders.advance("new", bad)
+        with self.assertRaises(ValueError):
+            orders.advance(None, None)
+
 
 if __name__ == "__main__":
     unittest.main()

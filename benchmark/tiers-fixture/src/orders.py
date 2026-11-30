@@ -10,7 +10,10 @@ MOVES = {
 
 
 def advance(state, event):
-    """The state an order in `state` moves to on `event`; ValueError for a move MOVES does not hold."""
+    """The state an order in `state` moves to on `event`. Both must be exactly one of the known strings (no other type, case or spacing):
+    ValueError for anything else, and for a move MOVES does not hold."""
+    if not isinstance(state, str) or not isinstance(event, str):
+        raise ValueError("an order's state and event are strings, not %r and %r" % (state, event))
     if (state, event) not in MOVES:
         raise ValueError("an order in state %r cannot take the event %r" % (state, event))
     return MOVES[(state, event)]
