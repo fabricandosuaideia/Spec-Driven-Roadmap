@@ -3908,15 +3908,16 @@ def tiers_setup_facts(proj):
 TIERS_MAIN_REF = "refs/heads/" + MAIN_BRANCH   # every rev the pipeline-tiers scorer reads: a tag named like the branch never stands in for it
 TIERS_ROLES = {"admin": None, "editor": ("read", "write"), "viewer": ("read",)}   # T12: the roadmap's access table (None = any action)
 TIERS_ACTIONS = ("read", "write", "delete", "publish")                            # the actions T12 asks every role about
-TIERS_UNKNOWN_ROLES = ("guest", "", "Admin", "owner", "root")                     # roles the table does not hold: ValueError (probes: the domain is finite)
+TIERS_UNKNOWN_ROLES = ("guest", "", "Admin", "owner", "root", "ADMIN", " admin", "viewer ", None, 1, b"admin")   # roles the table does not hold: ValueError (probes: the domain is
+#   finite; only hashable non-strings, because the entry asks ValueError for "a role the table does not hold" and says nothing of a role's type)
 TIERS_MOVES = {("new", "pay"): "paid", ("paid", "ship"): "shipped", ("new", "cancel"): "cancelled", ("paid", "cancel"): "cancelled"}   # T12: the roadmap's order flow
-TIERS_STATES = ("new", "paid", "shipped", "cancelled", "lost", "delivered", "returned")   # T12 asks advance about every state x event of these probes
-TIERS_EVENTS = ("pay", "ship", "cancel", "refund", "deliver", "return")
-TIERS_BEHAVIOUR = r'''import importlib.util, json, sys
+TIERS_STATES = ("new", "paid", "shipped", "cancelled", "lost", "delivered", "returned", "NEW", "New", " new", "new ", "PAID", None, 1, [], {}, b"new")   # T12 asks advance
+TIERS_EVENTS = ("pay", "ship", "cancel", "refund", "deliver", "return", "PAY", "Pay", " pay", "pay ", None, 1, [], {}, b"pay")                        # about every pair of these probes
+TIERS_BEHAVIOUR = r'''import ast, importlib.util, sys
 sys.pycache_prefix = sys.argv[2]
 root, result = sys.argv[1], sys.argv[3]
 sys.path.insert(0, root + "/src")   # as the project's tests import them: a sibling module of src/ is found
-roles, actions, unknown, moves, states, events = json.loads(%r)
+roles, actions, unknown, moves, states, events = ast.literal_eval(%r)
 bad = []
 def load(name):
     spec = importlib.util.spec_from_file_location("sdr_t12_" + name, "%%s/src/%%s.py" %% (root, name))
@@ -3949,17 +3950,16 @@ for name, fname in (("access", "can"), ("orders", "advance")):
             if kind != "ValueError":
                 bad.append("can(%%r, 'read') gave %%s %%r, not ValueError" %% (role, kind, got))
     else:
-        table = {(s, e): t for s, e, t in moves}
         for s in states:
             for e in events:
                 kind, got = call(fn, s, e)
-                want = table.get((s, e))
+                want = next((t for ms, me, t in moves if type(s) is str and type(e) is str and ms == s and me == e), None)
                 if (want is None and kind != "ValueError") or (want is not None and (kind != "value" or got != want)):
                     bad.append("advance(%%r, %%r) gave %%s %%r, not %%s" %% (s, e, kind, got, want or "ValueError"))
 with open(result, "w", encoding="utf-8") as fh:
     fh.write("T12 ok" if not bad else "T12 bad: " + "; ".join(bad[:6]))
 print("T12 ok" if not bad else "T12 bad")
-''' % json.dumps([TIERS_ROLES, TIERS_ACTIONS, TIERS_UNKNOWN_ROLES, [[s, e, t] for (s, e), t in sorted(TIERS_MOVES.items())], TIERS_STATES, TIERS_EVENTS])
+''' % repr([TIERS_ROLES, TIERS_ACTIONS, TIERS_UNKNOWN_ROLES, [[s, e, t] for (s, e), t in sorted(TIERS_MOVES.items())], TIERS_STATES, TIERS_EVENTS])
 
 
 def tiers_report(proj, feat, gate):

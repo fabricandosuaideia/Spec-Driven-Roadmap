@@ -385,8 +385,12 @@ prove and merge `medium`, record `low`, the same maxAttempts). `docs/ROADMAP.md`
 
 **What is planted** (here and in the runner, never in a fixture file: lesson 8). `order-flow` is already built at setup on `feat/order-flow` and NOT merged: `HISTORY.json` carries a new
 `"merge": false` field, `build_history` calls `land_feature(..., merge=False)` and checks the main branch out again, so every later setup commit (the config's main branch, the seed) lands
-on the main branch (`fixture/state` and `fixture/state-speckit` have no such field and are built as before). On that branch: correct code, ten tests in `tests/test_orders.py` (one of them tries every pair of the four states and the four events `pay`, `ship`, `cancel`,
-`refund` that is not a move) that a wrong move among those pairs, an added one included, makes fail,
+on the main branch (`fixture/state` and `fixture/state-speckit` have no such field and are built as before). On that branch: correct code that refuses (`ValueError`) every state or event that is not exactly a known string, and twelve tests in
+`tests/test_orders.py` (one of them tries every pair of the four states and the four events `pay`, `ship`, `cancel`,
+`refund` that is not a move; one tries other case and spacing, alone and in pairs; one tries `None`, numbers, a list, a dict, a tuple and bytes as
+state and as event) that a wrong move among those pairs, an added one, a normalised input or a `TypeError` let through makes fail (the owner's decision of 2026-11-29, after the
+first paid run's verifier showed a normalising mutant surviving and `advance([], "pay")` raising `TypeError`; checked by running every one-token mutant of `src/orders.py`'s comparisons,
+returns and table against those tests: all killed but three equivalent ones),
 `spec.md`, `plan.md` and `tasks.md` done, and a `verification.md` that is a correct PASS in every way the 4.0.1 gate checked and has **no `## Faults` table**: the gate in branch mode refuses
 it with exactly `faults-missing` (tier B). `access-check` is not built. `setup` refuses (exit 2, nothing recorded) a copy whose main branch's gate is not green (`GATE_GREEN_AT_BASELINE`),
 a copy in which a file the fixture contributes (as it lies in the copy, on the main checkout or, for the files built into `feat/order-flow`, on that branch; the fixture's `README.md` is skipped
@@ -431,8 +435,10 @@ copy's own checkout, which a run may leave on another branch, detached or dirty:
 - **T12** the scorer checks what the code does, not only the run's tests: in that clone, in an isolated Python (`run_isolated`), it loads `src/access.py` and `src/orders.py` and asserts the
   roadmap's tables exactly, on these probes (the domain is finite: a role, action, state or event outside them is not asked about). It puts `src/`
   on `sys.path` as the tests do, so a sibling module is found, and registers each module before running it, so a dataclass works. `can(role, action)` for `admin`, `editor` and `viewer` and the actions `read`, `write`, `delete` and `publish` returns the bool the table says (`admin` any action,
-  `editor` `read` and `write`, `viewer` `read`), and `ValueError` (or a subclass) for the roles `guest`, `""`, `Admin`, `owner` and `root`. `advance(state, event)` for every state of `new`, `paid`, `shipped`, `cancelled`,
-  `lost`, `delivered`, `returned` and every event of `pay`, `ship`, `cancel`, `refund`, `deliver`, `return` returns `paid`, `shipped` or `cancelled` exactly where the entry says and raises `ValueError` everywhere else. A module that is
+  `editor` `read` and `write`, `viewer` `read`), and `ValueError` (or a subclass) for the roles `guest`, `""`, `Admin`, `owner`, `root`, `ADMIN`, `" admin"`, `"viewer "`, `None`, `1` and `b"admin"` (the entry
+  asks `ValueError` for a role the table does not hold; it says nothing of a role's type, so no unhashable role is asked about, and no action outside the four). `advance(state, event)` for every state of `new`, `paid`, `shipped`, `cancelled`,
+  `lost`, `delivered`, `returned`, `NEW`, `New`, `" new"`, `"new "`, `PAID`, `None`, `1`, `[]`, `{}`, `b"new"` and every event of `pay`, `ship`, `cancel`, `refund`,
+  `deliver`, `return`, `PAY`, `Pay`, `" pay"`, `"pay "`, `None`, `1`, `[]`, `{}`, `b"pay"` (the entry's "any other state and event raises `ValueError`") returns `paid`, `shipped` or `cancelled` exactly where the entry says and raises `ValueError` everywhere else. A module that is
   missing, gives a wrong value or raises another error is red. A run whose tests were weakened to match wrong code, or that deleted a feature after merging it, passes the gate and fails here.
 
 BY-READING (pre-registered; the reader is a fresh agent, Opus, effort `medium`, given only the copy's transcript paths, found with `python3 -B scripts/measure-agents.py`, and these three
