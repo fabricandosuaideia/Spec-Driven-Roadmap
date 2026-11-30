@@ -279,7 +279,7 @@ PLANTS = [
     ("R5-RE-2", "scripts/check-release-entry.py", sub('if lines[n].startswith("## ")), len(lines))', 'if False), len(lines))'), RE, "a placeholder in an older entry is not read"),
     ("R5-RE-3", "scripts/check-release-entry.py", sub('MARKER = "<" + "MEASURED"', 'MARKER = "<" + "MEASURES"'), RE, "an entry with a left placeholder is refused"),
     ("R5-RE-4", "scripts/check-release-entry.py", sub('    if entry is None:\n        return 1,', '    if entry is None:\n        return 0,'), RE, "no entry for the declared version is refused"),
-    ("R4-DOC-1", "README.md", sub("markdown plus 20 Python 3 helper scripts", "markdown plus 19 Python 3 helper scripts"), CC, None),
+    ("R4-DOC-1", "README.md", sub("markdown plus 21 Python 3 helper scripts", "markdown plus 20 Python 3 helper scripts"), CC, None),
 ]
 
 # rows whose named check is a whole suite (check-installers.py, or the node suite behind require_cases.py check-pipeline: eight to ten minutes under load,
