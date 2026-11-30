@@ -118,7 +118,12 @@ never wait for an answer, but never leave one silently unrecorded either:
   either**. A new test asserting the opposite of the failing one leaves the suite holding two
   contradictory claims about the same input and manufactures the look of coverage; the prohibition
   covers adding for the same reason it covers editing. Never record a feature as done while its
-  suite is red. If a test is genuinely wrong, leave it failing and write
+  suite is red. A test this feature's own builder added on its branch is the feature's work, not yet
+  evidence: when the suite is green and the verifier names that test as too weak (a surviving
+  mutant), a second builder may strengthen it or add a test beside it, never weaken, skip or delete
+  it, and a fresh verifier judges the feature again. Every test that existed before the feature's
+  first commit, and every test of a red suite, stays under the prohibition above.
+  If a test is genuinely wrong, leave it failing and write
   down why. This is the one stop where continuing costs more than halting: a verified PASS is the
   only evidence this run produces, and a test bent to produce it destroys the evidence rather than
   the defect.
