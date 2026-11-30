@@ -168,7 +168,17 @@
    "mutant caught: OR3-3: the cap keeps reply order instead of the serious first",
    "mutant caught: OR3-3: the cap is not stated when it cuts",
    "mutant caught: OR3-3: a reviewer with no verdict erases the findings",
-   "mutant caught: OR3-3: the judging instruction is dropped"
+   "mutant caught: OR3-3: the judging instruction is dropped",
+   "clause present — build: a weak-test finding is fixed for its whole class, never by weakening",
+   "clause present — build: the class fix is not widening scope",
+   "clause present — verify: a fault found by reading is run beyond the sensor's cap",
+   "clause present — verify: a survivor's issue names the class and the FR-###",
+   "OR3-4: every refused attempt's builder is told to fix a weak test as a class; the first builder is not",
+   "mutant caught: clause deleted — build: a weak-test finding is fixed for its whole class, never by weakening",
+   "mutant caught: clause deleted — build: the class fix is not widening scope",
+   "mutant caught: clause deleted — verify: a fault found by reading is run beyond the sensor's cap",
+   "mutant caught: clause deleted — verify: a survivor's issue names the class and the FR-###",
+   "mutant caught: OR3-4: the class rule reaches only attempt 2"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"

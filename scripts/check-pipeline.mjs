@@ -700,6 +700,10 @@ const CLAUSES = [
   ['build (manager): the criterion is decided before the build', 'build', 'decided before you started — never from a spec, plan or check that you wrote on this branch', { args: { managerMode: true } }],
   ['build (manager): the first line of the commit', 'build', 'whose FIRST LINE is REVOKED-TEST', { args: { managerMode: true } }],
   ['build (manager): red for another reason is the builder\'s defect', 'build', 'A test red for any other reason is a defect in your change', { args: { managerMode: true } }],
+  ['build: a weak-test finding is fixed for its whole class, never by weakening', 'build', 'is fixed for its whole named class across this feature\'s own new tests', { round2: true }],
+  ['build: the class fix is not widening scope', 'build', 'strengthen them or add tests beside them, never weaken, skip or delete one. This is not widening scope.', { round2: true }],
+  ['verify: a fault found by reading is run beyond the sensor\'s cap', 'verify', 'a fault you found by reading (verifier.md V5) is run beyond this cap', { args: { verifier: { sensor: { B: 2 } } } }],
+  ['verify: a survivor\'s issue names the class and the FR-###', 'verify', 'A survivor\'s issue names the class and the FR-### as its Findings row does.', {}],
   ['repair: only the narrow exception, and a timing fix at its cause', 'repair', 'never raise a timeout, never add a retry. A test that is wrong about timing', { unblock: true }],
   ['repair: the correction carries the first line', 'repair', 'lets that assertion be corrected, in a commit of its own whose first line is REVOKED-TEST', { unblock: true }],
   ['repair: waits for what it starts', 'repair', 'LONG COMMANDS', { unblock: true }],
@@ -2825,6 +2829,17 @@ Object.assign(mutants, {
   'OR3-3: the cap is not stated when it cuts': ["${of > list.length ? `; the first ${list.length} of ${of}, the blockers and majors first` : ''}", ''],
   'OR3-3: a reviewer with no verdict erases the findings': ["&& !noVerdict(rev0)) reviewSeen = Array.isArray(rev0.issues) ? rev0.issues : []", ") reviewSeen = rev0 && Array.isArray(rev0.issues) ? rev0.issues : []"],
   'OR3-3: the judging instruction is dropped': ['\nFirst judge each previous finding: closed, still open (quote the line) or wrong (why).', '\n'],
+})
+Object.assign(scenarios, {
+  'OR3-4: every refused attempt\'s builder is told to fix a weak test as a class; the first builder is not': async src => {
+    const r = await run(src, { features: [feat('a', 'B')] }, pass({ verify: () => ({ gateExit: 1, pass: false, notMet: [], issues: [{ severity: 'major', where: 't.py:1', problem: 'mutant survived: palindrome input', fix: 'f' }] }) }))
+    const b = r.calls.filter(c => c.role === 'build')
+    const rule = 'WEAK TESTS: an issue that names a weak test'
+    return b.length === 4 && !b[0].prompt.includes(rule) && b.slice(1).every(c => c.prompt.indexOf(rule) > c.prompt.indexOf('mutant survived: palindrome input'))
+  },
+})
+Object.assign(mutants, {
+  'OR3-4: the class rule reaches only attempt 2': ['${JSON.stringify(feedback || [], null, 1)}\\n${WEAK_CLASS(f)}\\n', "${JSON.stringify(feedback || [], null, 1)}\\n${attempt === 2 ? WEAK_CLASS(f) + '\\n' : ''}"],
 })
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'
