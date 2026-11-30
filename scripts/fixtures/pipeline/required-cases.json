@@ -148,7 +148,18 @@
    "the warning words of the completion recheck reach the feature's account line and the record",
    "a section whose child merged a feature with [completion gate not clean] stops the manager before the next section",
    "with gateExpect declared, the prompts' own gate, compare and main-record lines, run with the real scripts, record main and hold the counts",
-   "the record agent writes the account byte for byte and checks it is JSON before status-block.py"
+   "the record agent writes the account byte for byte and checks it is JSON before status-block.py",
+   "OR3-2: every builder, repairer and read-only role is told to break code only in a scratch copy, with selfMutate unset and set",
+   "clause present — build: any builder that breaks code on purpose does it only in a scratch copy",
+   "clause present — build (self-mutation): the mutants follow the shared scratch line",
+   "clause present — verify: a read-only role breaks code only in the scratch verifier.md V5 or its prompt names",
+   "clause present — verify: a mutant is made in a scratch copy and the real tree is never edited",
+   "clause present — repair: breaks code only in a scratch copy of its own",
+   "mutant caught: repair loses the scratch-only line for a fault it injects",
+   "mutant caught: OR3-2: the builder's scratch line is dropped",
+   "mutant caught: OR3-2: a builder without selfMutate is not told how to make the scratch",
+   "mutant caught: OR3-2: the read-only roles are told a mutant is reverted in place again",
+   "mutant caught: OR3-2: SELF_MUTATE repeats the scratch rules"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
