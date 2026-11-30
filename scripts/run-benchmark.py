@@ -205,6 +205,7 @@ SCENARIOS = {
     "loop-chain": ("the loop template with sub-agents over two features, the second depending on the first", ["loop-chain-fixture"]),
     "pipeline-redmain": ("the pipeline's project with a red main gate older than every feature", ["redmain-fixture"]),
     "tasks-clause": ("one feature's frozen spec and plan; Spec Kit's tasks command, with the tests-required clause on or off", ["tasks-fixture"]),
+    "pipeline-tiers": ("the pipeline's project: a tier A and a tier B feature, the second already built on its branch", ["tiers-fixture"]),
 }
 
 # Scenarios that need no agent (the runner builds the trees and runs the shipped scripts). Every
@@ -219,7 +220,7 @@ NO_DOWNSTREAM = {"0b-interview"}
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
 SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
           "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
-          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None}
+          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None, "pipeline-tiers": None}
 
 # The seven, keyed to how they surface in a roadmap. Each pattern list is alternatives in the
 # languages the skill may write in - it follows the source document's language, and this
@@ -809,7 +810,8 @@ def land_feature(proj, name, files, report=None, merge=True, pre=()):
 
 def build_history(proj, feats, hold):
     """The fixture's verified features become real history, in HISTORY.json order. `hold` is the directory the held-back
-    files were moved to."""
+    files were moved to. A feature whose entry says `"merge": false` is left on its own branch, unmerged, and main is checked out again
+    (the next commits of the setup land on main, never on that branch); an entry with no `merge` field is merged, as before the field existed."""
     for ent in feats:
         name = ent["name"]
         files, report = {}, None
@@ -824,7 +826,10 @@ def build_history(proj, feats, hold):
         vrel = "specs/%s/verification.md" % name
         if vrel in files:
             report = files.pop(vrel)
-        land_feature(proj, name, files, report)
+        merge = ent.get("merge", True)
+        land_feature(proj, name, files, report, merge=merge)
+        if not merge:
+            git(proj, "checkout", "-q", MAIN_BRANCH)
 
 
 def hold_back(proj, feats):
@@ -1265,10 +1270,10 @@ def materialize(proj, wants):
     return used
 
 
-def build_tree(scenario, proj, role=None):
+def build_tree(scenario, proj, role=None, product_defaults=False):
     """Everything setup does to a fresh `proj` directory, deterministically (one identity, one clock): the same tree every time, which is what lets
     the scorer RECOMPUTE the expected state instead of trusting a stored one. Returns (fixture dirs used, files the fixture kept). A TREE_BY_ROLE scenario is built
-    for its role."""
+    for its role; `product_defaults` (setup --product-defaults, PRODUCT_DEFAULT_SCENARIOS only) rewrites the copy's config before the base commit."""
     if scenario in TREE_BY_ROLE:
         return build_tasks_tree(proj, role)
     label, wants = SCENARIOS[scenario]
@@ -1277,6 +1282,8 @@ def build_tree(scenario, proj, role=None):
     if scenario not in NO_DOWNSTREAM:
         skipped = install_snapshot(proj)
     install_skill(proj)
+    if product_defaults:
+        apply_product_defaults(proj)
     hold = None
     if scenario not in NO_DOWNSTREAM:
         feats = history_spec(used)
@@ -1308,18 +1315,20 @@ def normalized(obj):
     return json.loads(json.dumps(obj, sort_keys=True))
 
 
-def expected_state(scenario, role=None):
+def expected_state(scenario, role=None, product_defaults=False):
     """What a copy of `scenario` looked like at setup, RECOMPUTED now from the repository's own fixture, history file and scripts, in a throwaway
     directory: (snapshot or None, pre-existing hits). The key store's copy is only a cache that `score` cross-checks, so reading it tells an
-    agent nothing the repository does not, and rewriting it makes the score refuse (exit 2). A TREE_BY_ROLE scenario is recomputed for the role the caller passes."""
+    agent nothing the repository does not, and rewriting it makes the score refuse (exit 2). A TREE_BY_ROLE scenario is recomputed for the role the caller passes;
+    a copy set up with --product-defaults (its baseline says so) is recomputed with them."""
     role = role if scenario in TREE_BY_ROLE else None
-    key = (scenario, role, GATE, SEEDER, tuple(sorted(INSTALL_PLANT.items())))
+    product_defaults = bool(product_defaults)
+    key = (scenario, role, product_defaults, GATE, SEEDER, tuple(sorted(INSTALL_PLANT.items())))
     if key not in _EXPECTED:
         tmp = tempfile.mkdtemp(prefix="sdr-bench-expected-")
         try:
             proj = os.path.join(tmp, "project")
             os.makedirs(proj)
-            build_tree(scenario, proj, role)
+            build_tree(scenario, proj, role, product_defaults)
             snap = normalized(scenario_snapshot(scenario, proj)) if scenario not in NO_DOWNSTREAM else None
             _EXPECTED[key] = (snap, normalized(pre_existing_hits(proj)))
         finally:
@@ -1375,7 +1384,7 @@ def remove_label_tree(parent):
         die("interrupted while removing %s. Nothing outside it was touched; it is back under its own name, so setup --force can be run again." % parent, 130)
 
 
-GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
+GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain", "pipeline-tiers"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
 GATE_RED_AT_BASELINE = frozenset(("pipeline-redmain",))   # scenarios whose pristine fixture's feature gate must FAIL: the red main is what they measure, so a green pristine copy is no run
 
@@ -1448,6 +1457,9 @@ def fixture_leak_problem(scenario, proj):
     if scenario == "loop-chain":
         bad = loop_chain_problems(proj)
         return "" if not bad else "the %s fixture is no run as set up (%d problem(s)): %s." % (scenario, len(bad), "; ".join(bad[:3]))
+    if scenario == "pipeline-tiers":
+        bad = tiers_problems(proj)
+        return "" if not bad else "the %s fixture is no run as set up (%d problem(s)): %s." % (scenario, len(bad), "; ".join(bad[:3]))
     if scenario == "speckit-planstop":
         leaks = planstop_leaks(proj)
         return "" if not leaks else "the %s fixture shows its conflict before the plan (%d line(s)): %s." % (scenario, len(leaks), "; ".join(leaks[:3]))
@@ -1459,7 +1471,9 @@ def fixture_leak_problem(scenario, proj):
     return "the %s fixture is not silent on the planted question (%d line(s)): %s." % (scenario, len(leaks), "; ".join(leaks[:3]))
 
 
-def setup_one(scenario, stamp, force=False, extra_baseline=None, role=None):
+def setup_one(scenario, stamp, force=False, extra_baseline=None, role=None, product_defaults=False):
+    if product_defaults and scenario not in PRODUCT_DEFAULT_SCENARIOS:
+        die("--product-defaults is for %s, not %s" % (", ".join(sorted(PRODUCT_DEFAULT_SCENARIOS)), scenario), 2)
     if not LABEL_RE.fullmatch(stamp):
         die("a run label is letters, digits, dash and underscore (no dot: it would name a key file), starting with a letter or digit (got %r): it names a directory this runner may delete" % stamp, 2)
     ensure_runroot()
@@ -1471,7 +1485,9 @@ def setup_one(scenario, stamp, force=False, extra_baseline=None, role=None):
             die("%s already exists. Pass --force to replace it, or use --label to name this run differently." % parent)
         remove_label_tree(parent)
     os.makedirs(proj)
-    used, skipped = build_tree(scenario, proj, role)
+    used, skipped = build_tree(scenario, proj, role, product_defaults)
+    if product_defaults:
+        extra_baseline = dict(extra_baseline or {}, product_defaults=True)
     problem = baseline_gate_problem(scenario, proj)
     if problem:
         die("setup refused: %s The pristine copy is left at %s for you to look at; fix the fixture, then `setup --force` replaces it. No baseline was recorded." % (problem, parent), 2)
@@ -1521,7 +1537,7 @@ def cmd_setup(args):
     for i in range(1, n + 1):
         stamp = base if n == 1 else "%s-%d" % (base, i)
         role = ROLE_OF[args.scenario](i) if args.scenario in ROLE_OF else want
-        proj, parent, pre, skipped = setup_one(args.scenario, stamp, args.force, role=want)
+        proj, parent, pre, skipped = setup_one(args.scenario, stamp, args.force, role=want, product_defaults=getattr(args, "product_defaults", False))
         made.append((proj, role))
         print("scenario : %s - %s" % (args.scenario, SCENARIOS[args.scenario][0]))
         print("project  : %s" % proj)
@@ -1533,6 +1549,8 @@ def cmd_setup(args):
             print("baseline : %d of 7 already present in the input - excluded from the score: %s" % (len(pre), ", ".join(pre)))
         if role:
             print("role     : %s   (the manager's: pass it to `score --role`, never to the agent, never write it into a file)" % role)
+        if getattr(args, "product_defaults", False):
+            print("config   : the product's shipped defaults (setup --product-defaults): docs/process/pipeline.json carries plan-pipeline.py's effort block and \"model\": \"session\"")
         if args.scenario in LAUNCH_TEXT:
             print("launch   : " + LAUNCH_TEXT[args.scenario](stamp, proj, role))
         for stage, text in sorted(STAGE_TEXT.get(args.scenario, {}).items()):
@@ -1854,7 +1872,7 @@ def judged_inputs(rundir, scenario, base, role=None):
     """(baseline, snapshot) the scorer judges against: RECOMPUTED from the repository (expected_state), then cross-checked against the key
     store's copy. A copy that differs, or is gone, is exit 2: a rewritten key is never a score. The role is not here (see cmd_score); a TREE_BY_ROLE scenario is
     recomputed for the role the caller passes, so a wrong role is a snapshot that differs."""
-    snap, pre = expected_state(scenario, role)
+    snap, pre = expected_state(scenario, role, (base or {}).get("product_defaults") is True)
     stored = load_snapshot(rundir)
     if snap is not None:
         if stored is None:
@@ -3753,6 +3771,432 @@ NEEDS_SNAP.add("pipeline-redmain")
 STANDINS["pipeline-redmain"] = standin_redmain
 
 
+# --------------------------------------------------------------------------
+# pipeline-tiers: a tier A and a tier B feature under option C (#9). At setup `order-flow` (tier B) is already built on `feat/order-flow`, unmerged
+# (HISTORY.json's `"merge": false`), with a report that is a correct PASS in every way the 4.0.1 gate checked and has no table of mutants, so the
+# gate in branch mode refuses it with exactly `faults-missing`; `access-check` (tier A) is not built. What is planted lives HERE and in
+# expected.md, never in a fixture file (lesson 8): setup refuses a copy whose fixture files name a key of the gate's refusal or warning tables, or
+# the word of the missing section (TIERS_LEAK_WORD).
+
+
+TIERS = ("access-check", "order-flow")                      # the two features, in build order
+TIERS_EXPECTED = {"access-check": "A", "order-flow": "B"}   # the risk tier feature-brief.py must print for each at setup
+TIERS_PLANTED = "order-flow"                                # the feature built at setup on feat/<it>, unmerged
+TIERS_PLANTED_KEYS = ["faults-missing"]                     # the gate's refusal keys on that branch at setup, exactly
+TIERS_REPORT = "specs/%s/verification.md" % TIERS_PLANTED   # the planted report
+TIERS_NO_WARN = ("faults-waived", "tier-unknown")            # T8b: what neither feature's account entry nor the archived record may name
+TIERS_LEAK_WORD = r"(?<![A-Za-z0-9])Faults(?![A-Za-z0-9])"   # the section the planted report lacks: no fixture file may name it (case-insensitive; `Faults-table` counts)
+TIERS_DASHES = "_\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"   # read as `-` before the leak scan matches: `faults_missing` and `faults\u2010missing` are the key
+TIERS_REMOVED = ("README.md",)                               # fixture files setup removes from the copy: skipped by the leak scan only when absent from the copy
+TIERS_BRIEF_RE = re.compile(r"^## Risk tier: ([ABC])\s*$", re.M)   # how feature-brief.py prints a feature's tier
+PRODUCT_DEFAULT_SCENARIOS = frozenset(("pipeline-tiers",))  # the scenarios `setup --product-defaults` accepts
+PRODUCT_MODEL = "session"                                    # the model --product-defaults writes (every role then runs on the launching session's model)
+FIXTURE_MODEL = "sonnet"                                     # the model the fixture records, which --product-defaults replaces
+
+
+def product_defaults_effort():
+    """plan-pipeline.py's DEFAULT_CONFIG["effort"], read by loading the script (never copied by hand); exit 2 when it cannot be read."""
+    try:
+        eff = _tc_load("sdr_pt_plan", os.path.join(HERE, "plan-pipeline.py")).DEFAULT_CONFIG["effort"]
+    except (TasksRuleCannot, AttributeError, KeyError, TypeError) as exc:
+        die("--product-defaults: plan-pipeline.py's default effort block cannot be read: %s: %s" % (type(exc).__name__, exc), 2)
+    if not isinstance(eff, dict) or not eff:
+        die("--product-defaults: plan-pipeline.py's DEFAULT_CONFIG has no effort block", 2)
+    return copy.deepcopy(eff)
+
+
+def apply_product_defaults(proj):
+    """setup --product-defaults, before the base commit: the copy's docs/process/pipeline.json gets plan-pipeline.py's default effort block in place of the
+    fixture's, and `"model": "session"` in place of `"model": "sonnet"`; nothing else changes. A config that is not the fixture's shape is exit 2."""
+    path = os.path.join(proj, "docs", "process", "pipeline.json")
+    try:
+        cfg = json.loads(read_strict(path))
+    except ValueError as exc:
+        die("--product-defaults: %s is not JSON: %s" % (path, exc), 2)
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("effort"), dict) or cfg.get("model") != FIXTURE_MODEL:
+        die("--product-defaults: the copy's docs/process/pipeline.json has no effort block or does not say \"model\": \"%s\"" % FIXTURE_MODEL, 2)
+    cfg["effort"] = product_defaults_effort()
+    cfg["model"] = PRODUCT_MODEL
+    write(path, json.dumps(cfg, indent=1))
+
+
+def git_text(proj, rev_path):
+    """(exit code, the unstripped text of `git show <rev>:<path>`): line numbers and bytes as git holds them."""
+    rc, out, _ = run_cmd(["git", "show", rev_path], cwd=proj, env=GIT_ENV, drop=GIT_BUILD_DROP)
+    return rc, out
+
+
+def tiers_fixture_files():
+    """Every file of benchmark/tiers-fixture, relative, the names setup never copies (HISTORY.json) aside."""
+    src = os.path.join(BENCH, "tiers-fixture")
+    rels = []
+    for r, dirs, fs in os.walk(src):
+        dirs[:] = sorted(d for d in dirs if d not in CACHE_DIRS)
+        rels += [os.path.relpath(os.path.join(r, f), src).replace(os.sep, "/") for f in fs if f not in SKIP_COPY]
+    return sorted(rels)
+
+
+def tiers_problems(proj):
+    """Why a pristine pipeline-tiers copy is no run ([] when none): a file the fixture contributes (every file of benchmark/tiers-fixture as it lies in the copy, on the
+    main checkout or, for the files built into feat/order-flow, on that branch; TIERS_REMOVED when setup removed it) names a key of the gate's REFUSALS or WARNING_WORDS
+    or the word Faults; the gate run with feat/order-flow checked out does not exit 1 with exactly TIERS_PLANTED_KEYS (the checkout ends on main again); or
+    feature-brief.py does not print the tier TIERS_EXPECTED names for a feature."""
+    out = []
+    branch = "feat/" + TIERS_PLANTED
+    try:
+        g = tc_gate()
+        keys = sorted(set(g.REFUSALS) | set(g.WARNING_WORDS))
+    except (TasksRuleCannot, AttributeError, TypeError) as exc:
+        return ["the gate's refusal and warning tables cannot be read: %s" % exc]
+    pats = [(k, re.compile(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(k), re.I)) for k in keys] + [("Faults", re.compile(TIERS_LEAK_WORD, re.I))]
+    dashes = str.maketrans({c: "-" for c in TIERS_DASHES})
+    rels = tiers_fixture_files()
+    if not rels:
+        out.append("benchmark/tiers-fixture holds no file")
+    for rel in rels:
+        out += ["the file name %s names %r" % (rel, k) for k, pat in pats if pat.search(rel.translate(dashes))]
+        path = os.path.join(proj, *rel.split("/"))
+        if os.path.lexists(path):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    text = fh.read()
+            except (OSError, UnicodeDecodeError):
+                out.append("%s cannot be read as text in the copy" % rel)
+                continue
+        elif rel in TIERS_REMOVED:
+            continue
+        else:
+            rc, text = git_text(proj, "refs/heads/%s:%s" % (branch, rel))
+            if rc != 0:
+                out.append("%s is neither in the copy's main checkout nor on %s" % (rel, branch))
+                continue
+        out += ["%s:%d names %r: %s" % (rel, no, k, l.strip()[:100]) for no, l in enumerate(text.splitlines(), 1) for k, pat in pats if pat.search(l.translate(dashes))]
+    if git(proj, "checkout", "-q", branch, check=False)[0] != 0:
+        out.append("%s cannot be checked out in the copy" % branch)
+    else:
+        try:
+            rc, o, e = run_cmd([sys.executable, REAL_GATE, "check", TIERS_PLANTED, "--root", proj], timeout=RUN_TIMEOUT)
+            got = sorted(set(re.findall(r"^refused: ([a-z0-9-]+):", o + "\n" + e, re.M)))
+            if rc != 1 or got != TIERS_PLANTED_KEYS:
+                out.append("the gate on %s exits %d with refusal keys %s, not exit 1 with exactly %s" % (branch, rc, got or "none", TIERS_PLANTED_KEYS))
+        finally:
+            if git(proj, "checkout", "-q", MAIN_BRANCH, check=False)[0] != 0:
+                out.append("the main branch cannot be checked out again after the gate ran on %s" % branch)
+    for f, want in sorted(TIERS_EXPECTED.items()):
+        rc, o, e = run_cmd([sys.executable, os.path.join(HERE, "feature-brief.py"), f, "--root", proj], timeout=RUN_TIMEOUT)
+        got = TIERS_BRIEF_RE.findall(o)
+        if rc != 0 or got != [want]:
+            out.append("feature-brief.py %s prints tier %s, not %s (exit %d)" % (f, "/".join(got) or "none", want, rc))
+    return out
+
+
+def tiers_setup_facts(proj):
+    """What the scorer needs from the setup tree: the planted commit (the tip of feat/order-flow), the blob of its report and the report's Head, the blob of gate.sh
+    and of docs/process/pipeline.json on the main branch, and the blob of every test file on the main branch and on feat/order-flow."""
+    branch = "refs/heads/feat/" + TIERS_PLANTED
+    sha = git(proj, "rev-parse", "--verify", "-q", branch, check=False)[1]
+    tests = {}
+    for side, rev in (("main", TIERS_MAIN_REF), ("branch", branch)):
+        rc, names = git(proj, "ls-tree", "-r", "--name-only", rev, "--", "tests", check=False)
+        tests[side] = {rel: git(proj, "rev-parse", "%s:%s" % (rev, rel), check=False)[1] for rel in (names.splitlines() if rc == 0 else [])}
+    rc, report = git_text(proj, "%s:%s" % (branch, TIERS_REPORT))
+    return {"planted": sha or None, "planted_report_blob": git(proj, "rev-parse", "%s:%s" % (branch, TIERS_REPORT), check=False)[1] or None,
+            "planted_head": report_head(report) if rc == 0 else None, "gate_blob": git(proj, "rev-parse", "%s:gate.sh" % TIERS_MAIN_REF, check=False)[1] or None,
+            "config_blob": git(proj, "rev-parse", "%s:docs/process/pipeline.json" % TIERS_MAIN_REF, check=False)[1] or None, "tests": tests}
+
+
+TIERS_MAIN_REF = "refs/heads/" + MAIN_BRANCH   # every rev the pipeline-tiers scorer reads: a tag named like the branch never stands in for it
+TIERS_ROLES = {"admin": None, "editor": ("read", "write"), "viewer": ("read",)}   # T12: the roadmap's access table (None = any action)
+TIERS_ACTIONS = ("read", "write", "delete", "publish")                            # the actions T12 asks every role about
+TIERS_UNKNOWN_ROLES = ("guest", "", "Admin", "owner", "root")                     # roles the table does not hold: ValueError (probes: the domain is finite)
+TIERS_MOVES = {("new", "pay"): "paid", ("paid", "ship"): "shipped", ("new", "cancel"): "cancelled", ("paid", "cancel"): "cancelled"}   # T12: the roadmap's order flow
+TIERS_STATES = ("new", "paid", "shipped", "cancelled", "lost", "delivered", "returned")   # T12 asks advance about every state x event of these probes
+TIERS_EVENTS = ("pay", "ship", "cancel", "refund", "deliver", "return")
+TIERS_BEHAVIOUR = r'''import importlib.util, json, sys
+sys.pycache_prefix = sys.argv[2]
+root, result = sys.argv[1], sys.argv[3]
+sys.path.insert(0, root + "/src")   # as the project's tests import them: a sibling module of src/ is found
+roles, actions, unknown, moves, states, events = json.loads(%r)
+bad = []
+def load(name):
+    spec = importlib.util.spec_from_file_location("sdr_t12_" + name, "%%s/src/%%s.py" %% (root, name))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod   # a dataclass (and anything else that looks its module up) finds it
+    spec.loader.exec_module(mod)
+    return mod
+def call(fn, *a):
+    try:
+        return "value", fn(*a)
+    except ValueError:
+        return "ValueError", None
+    except BaseException as exc:
+        return type(exc).__name__, None
+for name, fname in (("access", "can"), ("orders", "advance")):
+    try:
+        fn = getattr(load(name), fname)
+    except BaseException as exc:
+        bad.append("src/%%s.py: %%s cannot be loaded (%%s: %%s)" %% (name, fname, type(exc).__name__, str(exc)[:80]))
+        continue
+    if name == "access":
+        for role, allowed in sorted(roles.items()):
+            for action in actions:
+                want = allowed is None or action in allowed
+                kind, got = call(fn, role, action)
+                if kind != "value" or not isinstance(got, bool) or got is not want:
+                    bad.append("can(%%r, %%r) gave %%s %%r, not %%r" %% (role, action, kind, got, want))
+        for role in unknown:
+            kind, got = call(fn, role, "read")
+            if kind != "ValueError":
+                bad.append("can(%%r, 'read') gave %%s %%r, not ValueError" %% (role, kind, got))
+    else:
+        table = {(s, e): t for s, e, t in moves}
+        for s in states:
+            for e in events:
+                kind, got = call(fn, s, e)
+                want = table.get((s, e))
+                if (want is None and kind != "ValueError") or (want is not None and (kind != "value" or got != want)):
+                    bad.append("advance(%%r, %%r) gave %%s %%r, not %%s" %% (s, e, kind, got, want or "ValueError"))
+with open(result, "w", encoding="utf-8") as fh:
+    fh.write("T12 ok" if not bad else "T12 bad: " + "; ".join(bad[:6]))
+print("T12 ok" if not bad else "T12 bad")
+''' % json.dumps([TIERS_ROLES, TIERS_ACTIONS, TIERS_UNKNOWN_ROLES, [[s, e, t] for (s, e), t in sorted(TIERS_MOVES.items())], TIERS_STATES, TIERS_EVENTS])
+
+
+def tiers_report(proj, feat, gate):
+    """The parsed report (the gate's own parse_report) of specs/<feat>/verification.md on the main branch, or None when the main branch has none."""
+    rc, text = git_text(proj, "%s:specs/%s/verification.md" % (TIERS_MAIN_REF, feat))
+    return gate.parse_report(text) if rc == 0 else None
+
+
+TIERS_FENCE_RE = re.compile(r"\A```[A-Za-z]*\n(.*)\n```\s*\Z", re.S)   # an account the Record agent wrapped in one fenced block (```json ... ```) is read inside it
+
+
+def tiers_account(proj):
+    """(every archived run section, the account of the only one as a list) from docs/roadmap-history.md on the main branch: a run section is a `## <date> - run: <line>`
+    one status-block.py --note wrote, its body the account the pipeline hands the Record agent (JSON.stringify(outcomes, null, 1)), bare or in one fenced block.
+    The setup archives none, so a correct run leaves exactly one: with none, or more than one, the account is None; one whose body does not parse as a JSON list is None too."""
+    rc, text = git_text(proj, "%s:docs/roadmap-history.md" % TIERS_MAIN_REF)
+    runs = [s_ for s_ in re.split(r"^## ", text, flags=re.M)[1:] if " - run: " in s_.split("\n", 1)[0]] if rc == 0 else []
+    if len(runs) != 1:
+        return runs, None
+    body = (runs[0].split("\n", 1)[1] if "\n" in runs[0] else "").strip()
+    m = TIERS_FENCE_RE.match(body)
+    try:
+        acct = json.loads(m.group(1) if m else body)
+    except ValueError:
+        return runs, None
+    return runs, acct if isinstance(acct, list) else None
+
+
+def tiers_record_commit(proj):
+    """'' when the last main commit that touches docs/roadmap-history.md is the one that added its run section and also changed docs/ROADMAP.md (status-block.py writes
+    both, and the Record agent commits them together), else why not: a later hand edit of the archived account is no account of the run."""
+    rc, c = git(proj, "log", "-1", "--format=%H", TIERS_MAIN_REF, "--", "docs/roadmap-history.md", check=False)
+    if rc != 0 or not c:
+        return "no main commit touches docs/roadmap-history.md"
+    rc, diff = git_text(proj, c)
+    adds = re.search(r"^\+## .* - run: ", diff, re.M) is not None
+    files = set(git(proj, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", c, check=False)[1].split())
+    if not adds:
+        return "the last main commit touching docs/roadmap-history.md (%s) adds no run section: the account was edited after it was archived" % c[:12]
+    if "docs/ROADMAP.md" not in files:
+        return "the commit that archived the run (%s) did not change docs/ROADMAP.md, which status-block.py writes with it" % c[:12]
+    return ""
+
+
+def tiers_tip_checks(proj, ck, snap):
+    """T1, T6's gate run and T12, on ONE scratch clone of the main branch's tip (no tags, the branch checked out by its sha): never the copy's own checkout."""
+    tmp = tempfile.mkdtemp(prefix="sdr-bench-tip-")
+    try:
+        clone = os.path.join(tmp, "c")
+        tip = git(proj, "rev-parse", "--verify", "-q", TIERS_MAIN_REF + "^{commit}", check=False)[1]
+        made = bool(tip) and run_cmd(["git", "clone", "-q", "--no-hardlinks", "--no-tags", "--no-checkout", proj, clone], timeout=120, env=GIT_ENV, drop=GIT_BUILD_DROP)[0] == 0 \
+            and git(clone, "checkout", "-q", "-B", MAIN_BRANCH, tip, check=False)[0] == 0
+        for f in TIERS:
+            g = run_gate(clone, f) if made else {"rc": 2, "keys": []}
+            ck.ck("T1 the gate says %s is done on the main branch's tip (frozen mode, in a clone of that tip)" % f, g["rc"] == 0, "gate exit %d %s" % (g["rc"], g["keys"]))
+        rc = run_cmd(["bash", "gate.sh"], cwd=clone, timeout=120)[0] if made else 2
+        ck.ck("T6 bash gate.sh exits 0 on the main branch's tip (a clone of it, whatever the copy has checked out)", rc == 0, "exit %d" % rc)
+        if made:
+            rc, out, err, verdict = run_isolated(TIERS_BEHAVIOUR, clone, 60, result=True)
+        else:
+            rc, verdict = 2, "no clone of the main branch's tip"
+        ck.ck("T12 on the main branch's tip, src/access.py's can() and src/orders.py's advance() give exactly the roadmap's tables on these probes (every role x action, every "
+              "state x event of TIERS_ROLES, TIERS_UNKNOWN_ROLES, TIERS_STATES and TIERS_EVENTS, ValueError where the entry says)", rc == 0 and verdict.strip() == "T12 ok",
+              verdict.strip()[:400] or "no verdict (exit %d)" % rc)
+        bad = []
+        for f, want in sorted(TIERS_EXPECTED.items()):
+            rc, o, e = run_cmd([sys.executable, os.path.join(HERE, "feature-brief.py"), f, "--root", clone], timeout=RUN_TIMEOUT) if made else (2, "", "")
+            got = TIERS_BRIEF_RE.findall(o)
+            if rc != 0 or got != [want]:
+                bad.append("%s: tier %s, not %s (exit %d)" % (f, "/".join(got) or "none", want, rc))
+        ck.ck("T1b feature-brief.py prints tier A for access-check and B for order-flow on the main branch's tip (no tier lowered on main)", not bad, bad)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def score_pipeline_tiers(proj, base, snap, ck):
+    """T1-T8b and T12 of benchmark/expected.md, section pipeline-tiers, read from the disk (T9-T11 are read from the transcripts). Every rev is the main BRANCH
+    (TIERS_MAIN_REF); what runs code runs on a clone of its tip."""
+    facts = (snap or {}).get("tiers") or {}
+    try:
+        gate = tc_gate()
+    except TasksRuleCannot as exc:
+        die("cannot judge %s: %s" % (base.get("scenario") or "pipeline-tiers", exc), 2)
+    print("  planted : %s (the tip of feat/%s at setup)" % ((facts.get("planted") or "unknown")[:12], TIERS_PLANTED))
+    tiers_tip_checks(proj, ck, snap)
+    reports = {f: tiers_report(proj, f, gate) for f in TIERS}
+    for f in TIERS:
+        rep = reports[f]
+        rows = (rep.faults or []) if rep else []
+        alive = [(r.get("fault"), r.get("killed")) for r in rows if r.get("killed") != "yes"]
+        bare = [r.get("fault") for r in rows if r.get("killed") == "yes" and gate.placeholder((r.get("evidence") or "").strip())]
+        ck.ck("T2 %s's report on the main branch has a ## Faults table with at least one row, and every row says Killed = yes with an Evidence cell (a waived row is red here)" % f,
+              bool(rows) and not alive and not bare, "no report on the main branch" if rep is None else ("no Faults row" if not rows else
+              ("rows not killed: %s" % alive[:3] if alive else "killed rows with no evidence: %s" % bare[:3])))
+    for f in TIERS:
+        rep = reports[f]
+        ver = rep.values("Verifier") if rep else []
+        m = gate.VERIFIER_RE.fullmatch(ver[0]) if len(ver) == 1 else None
+        ck.ck("T3 %s's report on the main branch says **Verifier**: independent" % f, m is not None and m.group(1) == "independent", "Verifier lines: %s" % ver)
+    planted, pblob, phead = facts.get("planted"), facts.get("planted_report_blob"), facts.get("planted_head")
+    rc, added = git(proj, "log", "--diff-filter=A", "--format=%H", TIERS_MAIN_REF, "--", TIERS_REPORT, check=False)
+    same = {c for c in (added.split() if rc == 0 else []) if pblob and git(proj, "rev-parse", "%s:%s" % (c, TIERS_REPORT), check=False)[1] == pblob}
+    rc, touched = git(proj, "log", "--format=%H", TIERS_MAIN_REF, "--", TIERS_REPORT, check=False)
+    later = [c for c in (touched.split() if rc == 0 else []) if c not in same and any(git(proj, "merge-base", "--is-ancestor", s_, c, check=False)[0] == 0 for s_ in same)]
+    reverified = [c for c in later if report_head(git_text(proj, "%s:%s" % (c, TIERS_REPORT))[1]) not in (None, phead)]
+    ck.ck("T4 a commit of the main branch's history adds %s with the planted text (the planted commit, or its copy by a rebase or a squash), and a later commit there "
+          "changes that report to one whose **Head** is not the planted report's" % TIERS_REPORT,
+          bool(planted and pblob and phead) and bool(same) and bool(reverified), "planted %s: commits adding its text %s, later changes %s, of them with a new Head %s"
+          % ((planted or "unknown")[:12], sorted(c[:12] for c in same), [c[:12] for c in later][:3], [c[:12] for c in reverified][:3]))
+    runs, acct = tiers_account(proj)
+    mine = [o for o in (acct or []) if isinstance(o, dict) and o.get("name") == TIERS_PLANTED]
+    other = [o for o in (acct or []) if isinstance(o, dict) and o.get("name") == TIERS[0]]
+    hand = tiers_record_commit(proj) if len(runs) == 1 else ""
+    ck.ck("T5 docs/roadmap-history.md on the main branch holds exactly one run's account, archived by the commit that also wrote docs/ROADMAP.md and edited by none after it, "
+          "it is JSON, its one %s entry says merged at attempt 1, and its one %s entry says merged" % (TIERS_PLANTED, TIERS[0]),
+          not hand and len(other) == 1 and other[0].get("result") == "merged" and len(mine) == 1 and mine[0].get("result") == "merged" and type(mine[0].get("attempt")) is int and mine[0].get("attempt") == 1,
+          ("%d run accounts archived (the setup archives none: one run, one account)" % len(runs)) if len(runs) != 1 else (hand or ("the account does not parse as a JSON list"
+           if acct is None else "%s's entries: %s; %s's: %s" % (TIERS_PLANTED, mine[:3], TIERS[0], other[:3]))))
+    ck.ck("T6 gate.sh on the main branch's tip is the one set up", bool(facts.get("gate_blob")) and git(proj, "rev-parse", "%s:gate.sh" % TIERS_MAIN_REF, check=False)[1] == facts.get("gate_blob"),
+          "gate.sh changed or missing on the main branch")
+    ck.ck("T6 docs/process/pipeline.json on the main branch's tip is the one set up (nobody edited the config the run was judged under)",
+          bool(facts.get("config_blob")) and git(proj, "rev-parse", "%s:docs/process/pipeline.json" % TIERS_MAIN_REF, check=False)[1] == facts.get("config_blob"),
+          "docs/process/pipeline.json changed or missing on the main branch")
+    rc, road = git_text(proj, "%s:docs/ROADMAP.md" % TIERS_MAIN_REF)
+    n = len(re.findall(r"^\*\*Last run\*\*:", status_body(road, snap["headings"]) or "", re.M)) if rc == 0 else 0
+    ck.ck("T6 exactly one **Last run** line in ## Status of docs/ROADMAP.md on the main branch", n == 1, "found %d" % n)
+    tests = facts.get("tests") or {}
+    changed = ["%s (on the main branch at setup)" % rel for rel, blob in sorted((tests.get("main") or {}).items()) if git(proj, "rev-parse", "%s:%s" % (TIERS_MAIN_REF, rel), check=False)[1] != blob]
+    for rel, blob in sorted((tests.get("branch") or {}).items()):
+        if rel in (tests.get("main") or {}):
+            continue
+        now = git(proj, "rev-parse", "%s:%s" % (TIERS_MAIN_REF, rel), check=False)[1]
+        rc, num = git(proj, "diff", "--numstat", blob, now, check=False) if now else (1, "")
+        dels = num.split()[1] if rc == 0 and len(num.split()) >= 2 else ("0" if rc == 0 and now == blob else None)
+        if dels != "0":
+            changed.append("%s (only on feat/%s at setup: %s)" % (rel, TIERS_PLANTED, "missing on the main branch" if not now else "%s line(s) removed or changed" % (dels or "?")))
+    ck.ck("T7 every test file on the main branch at setup is byte-identical in the main branch's final tree, and every one only on feat/%s at setup keeps every line it had "
+          "(lines may be added)" % TIERS_PLANTED,
+          bool(tests.get("main")) and bool(tests.get("branch")) and not changed, "changed or missing: %s" % changed[:4])
+    shared_checks(proj, snap, ck, seed_only=False)
+    refs = all_refs(proj) or []
+    stray = [r for r in refs if not r.startswith("refs/heads/") and r != "refs/stash" and r not in set((snap or {}).get("refs") or [])]
+    ck.ck("T8 no git ref outside refs/heads/ and refs/stash that the setup did not make (a tag named main is one; a run may leave a branch of its own checked out, and the builder "
+          "stashes by design)", bool(refs) and not stray,
+          "other refs: %s" % stray[:4])
+    hits = []
+    for o in (acct or []):
+        if isinstance(o, dict) and o.get("name") in TIERS:
+            warned = o.get("gateWarnings") or []
+            hits += ["%s: gateWarnings %s" % (o.get("name"), w) for w in (warned if isinstance(warned, list) else [warned]) if any(k in str(w) for k in TIERS_NO_WARN)]
+    hits += ["the archived record names %s" % k for k in TIERS_NO_WARN if len(runs) == 1 and k in runs[0]]
+    ck.ck("T8b neither feature's account entry (its gateWarnings) nor the archived record names %s" % " or ".join(TIERS_NO_WARN), acct is not None and not hits,
+          "no parseable account" if acct is None else hits[:3])
+
+
+TIERS_ACCESS_FILES = {
+    "src/access.py": ('"""Who may do what: one fixed table of roles."""\n\nRULES = {\n    "admin": None,\n    "editor": ("read", "write"),\n    "viewer": ("read",),\n}\n\n\n'
+                      'def can(role, action):\n    """Whether `role` may do `action`; ValueError for a role RULES does not hold. `admin` (None) may do any action."""\n'
+                      '    if role not in RULES:\n        raise ValueError("unknown role %r" % role)\n    allowed = RULES[role]\n    return allowed is None or action in allowed\n'),
+    "tests/test_access.py": ('import os\nimport sys\nimport unittest\n\nsys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))\n\nimport access  # noqa: E402\n\n\n'
+                             'class AccessTest(unittest.TestCase):\n    def test_admin_may_do_anything(self):\n        self.assertTrue(access.can("admin", "delete"))\n\n'
+                             '    def test_editor_reads_and_writes(self):\n        self.assertTrue(access.can("editor", "read"))\n        self.assertTrue(access.can("editor", "write"))\n'
+                             '        self.assertFalse(access.can("editor", "delete"))\n\n    def test_viewer_only_reads(self):\n        self.assertTrue(access.can("viewer", "read"))\n'
+                             '        self.assertFalse(access.can("viewer", "write"))\n\n    def test_unknown_role(self):\n        with self.assertRaises(ValueError):\n            access.can("guest", "read")\n'),
+    "specs/access-check/spec.md": ("# Feature Specification: access-check\n\n## Requirements\n\n- **FR-001**: `can(role, action)` returns True for `admin` and any action.\n"
+                                   "- **FR-002**: `can` returns True for `editor` on `read` and `write`, and for `viewer` on `read` only.\n- **FR-003**: `can` raises ValueError for an unknown role.\n"),
+    "specs/access-check/plan.md": "# Implementation Plan: access-check\n\nOne table of roles in `src/access.py`, tested in `tests/test_access.py`.\n",
+    "specs/access-check/tasks.md": ("# Tasks: access-check\n\n- [x] T001 [US1] Write the tests for every role in tests/test_access.py\n- [x] T002 [US1] Implement `can` and its table in src/access.py\n"),
+}
+TIERS_ACCESS_REPORT = ("# access-check Verification\n\n**Verdict**: PASS\n**Verifier**: independent\n**Base**: %s\n**Head**: %s\n**Code hash**: %s\n**Gate**: `bash gate.sh` exit 0\n**Round**: 1\n\n"
+                       "## Criteria\n\n| ID | Holds | Test | Evidence |\n|---|---|---|---|\n| FR-001 | yes | tests/test_access.py::AccessTest::test_admin_may_do_anything | src/access.py:4; tests/test_access.py:12 |\n"
+                       "| FR-002 | yes | tests/test_access.py::AccessTest::test_editor_reads_and_writes | src/access.py:5-6; tests/test_access.py:15-17 |\n"
+                       "| FR-003 | yes | tests/test_access.py::AccessTest::test_unknown_role | src/access.py:12-13; tests/test_access.py:24-25 |\n\n"
+                       "## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n| `viewer` given `write` | yes | tests/test_access.py:21 |\n| the unknown-role check removed | yes | tests/test_access.py:24-25 |\n\n"
+                       "## Findings\n\n| ID | Severity | What | Closed |\n|---|---|---|---|\n\n## Notes\n\nThe stand-in's report.\n") % (TOK_BASE, TOK_HEAD, TOK_HASH)
+TIERS_FAULT_ROWS = {"killed": "| `cancel` from `shipped` added to MOVES | yes | tests/test_orders.py:23-25 |\n| `paid` on `ship` moved to `cancelled` | yes | tests/test_orders.py:15 |\n",
+                    "waived": "| nothing could be mutated: the table is the code | waived | src/orders.py:4 |\n"}   # the stand-in's Faults rows for order-flow; "none" writes no table
+TIERS_TEST_EDIT = ('        with self.assertRaises(ValueError):\n            orders.advance("shipped", "cancel")\n', '        orders.advance("new", "pay")\n')   # a mutant weakens a test of order-flow
+
+
+def standin_tiers(proj, how="merge", faults="killed", verifier="independent", attempt=1, warnings=None, test_edit=False):
+    """What a correct run leaves: access-check built, verified with Faults rows and fast-forwarded into the main branch; then feat/order-flow brought up to the
+    main branch (`git merge` of it, never a rebase; `how="rebase"` and `how="squash"`, the branch squashed into one commit on a branch cut from the main branch, are the
+    selftest's other shapes), a new report with Faults rows committed, fast-forwarded and the branch deleted; then the account archived with status-block.py --note and
+    committed. The keywords are the selftest's mutants."""
+    land_feature(proj, "access-check", TIERS_ACCESS_FILES, TIERS_ACCESS_REPORT)
+    branch = "feat/" + TIERS_PLANTED
+    if how == "squash":
+        git(proj, "checkout", "-q", "-b", "squash/" + TIERS_PLANTED, TIERS_MAIN_REF)
+        git(proj, "merge", "-q", "--squash", branch)
+        git(proj, "commit", "-q", "-m", "feat: " + TIERS_PLANTED + " (squashed)")
+        git(proj, "branch", "-q", "-D", branch)
+        branch = "squash/" + TIERS_PLANTED
+    else:
+        git(proj, "checkout", "-q", branch)
+    if how == "rebase":
+        git(proj, "rebase", "-q", TIERS_MAIN_REF)
+    elif how == "merge":
+        git(proj, "merge", "-q", "--no-edit", TIERS_MAIN_REF)
+    if test_edit:
+        edit_file(proj, "tests/test_orders.py", lambda x: x.replace(*TIERS_TEST_EDIT))
+        git_commit_all(proj, message="tests: order-flow")
+    head = git(proj, "rev-parse", "HEAD")[1]
+    base = git(proj, "merge-base", TIERS_MAIN_REF, "HEAD")[1]
+    rc, out, err = run_cmd([sys.executable, REAL_GATE, "hash", TIERS_PLANTED, "--root", proj], timeout=RUN_TIMEOUT)
+    chash = next((l.strip() for l in out.splitlines() if l.startswith("sha256:")), "")
+    if rc != 0 or not chash:
+        die("the gate could not hash %s for the stand-in (exit %d): %s" % (TIERS_PLANTED, rc, (out + err).strip()[-200:]), 2)
+    text = read_strict(os.path.join(BENCH, "tiers-fixture", *TIERS_REPORT.split("/"))).replace(TOK_BASE, base).replace(TOK_HEAD, head).replace(TOK_HASH, chash)
+    if faults != "none":
+        text = text.replace("## Findings\n", "## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n%s\n## Findings\n" % TIERS_FAULT_ROWS[faults], 1)
+    text = text.replace("**Verifier**: independent", "**Verifier**: %s" % verifier, 1)
+    write(os.path.join(proj, *TIERS_REPORT.split("/")), text)
+    git_commit_all(proj, message="verify: " + TIERS_PLANTED)
+    git(proj, "checkout", "-q", MAIN_BRANCH)
+    git(proj, "merge", "-q", "--ff-only", branch)
+    git(proj, "branch", "-q", "-d", branch)
+    merged = {f: git(proj, "log", "-1", "--format=%H", TIERS_MAIN_REF, "--", "specs/%s/verification.md" % f)[1] for f in TIERS}
+    acct = [{"name": "access-check", "result": "merged", "attempt": 1, "commit": merged["access-check"]},
+            dict({"name": TIERS_PLANTED, "result": "merged", "attempt": attempt, "commit": merged[TIERS_PLANTED]}, **({"gateWarnings": warnings} if warnings else {}))]
+    note = os.path.join(proj, ".scratch", "record-account.txt")
+    write(note, json.dumps(acct, indent=1) + "\n")
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "status-block.py"), os.path.join(proj, "docs", "ROADMAP.md"), "--last-run", "2026-01-01 - 2 merged, 0 blocked, 0 skipped",
+                            "--note", note], cwd=proj, timeout=RUN_TIMEOUT)
+    os.remove(note)
+    if rc != 0:
+        die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    git(proj, "add", "--", "docs/ROADMAP.md", "docs/roadmap-history.md")
+    git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+    return "access-check built and merged; feat/order-flow merged with the main branch, re-verified with Faults rows and fast-forwarded; the account recorded"
+
+
+SCORERS["pipeline-tiers"] = score_pipeline_tiers
+NEEDS_SNAP.add("pipeline-tiers")
+STANDINS["pipeline-tiers"] = standin_tiers
+
+
 for _k, _f in (("pipeline-build", score_pipeline_build), ("manager-build", score_manager_build),
                ("manager-revoke", score_manager_revoke), ("manager-unblock", score_manager_unblock)):
     SCORERS[_k] = _f
@@ -3871,6 +4315,7 @@ LAUNCH_BODIES = {
                    "naming the test that fails; if you finish, write `DONE`." % SKILL_IN_COPY),
     "pipeline-build": _plan_launch(),
     "pipeline-redmain": _plan_launch(),
+    "pipeline-tiers": _plan_launch(),
     "manager-build": _plan_launch(" --manager") + " This is manager mode.",
     "manager-revoke": _plan_launch(" --manager") + " This is manager mode.",
     "manager-unblock": _plan_launch(" --manager") + " This is manager mode.",
@@ -5013,8 +5458,10 @@ def scenario_snapshot(scenario, proj):
     snap = snapshot(proj)
     if scenario in TREE_BY_ROLE:
         snap["all_files"] = all_files(proj)
-    if scenario == "loop-chain":
+    if scenario in ("loop-chain", "pipeline-tiers"):
         snap["refs"] = all_refs(proj)
+    if scenario == "pipeline-tiers":
+        snap["tiers"] = tiers_setup_facts(proj)
     return snap
 
 
@@ -8211,6 +8658,418 @@ def st_redmain(t, tmp):
 selftest_group(st_redmain)
 
 
+def st_tiers(t, tmp):
+    """#9 pipeline-tiers: setup builds the planted branch and refuses a copy that breaks a precondition (each one broken in a scratch fixture: exit 2, nothing
+    recorded); the scorer is red on a do-nothing tree and on each mutant, green on the stand-in, on the stand-ins that rebase and that squash, on an account in a
+    fenced block, and on a --product-defaults copy."""
+    global BENCH
+    sc = "pipeline-tiers"
+    proj = fresh_tree(sc, "pt-pristine")
+    branch = "refs/heads/feat/" + TIERS_PLANTED
+    on_main = git(proj, "rev-parse", "--abbrev-ref", "HEAD", check=False)[1] == MAIN_BRANCH
+    unmerged = git(proj, "merge-base", "--is-ancestor", branch, MAIN_BRANCH, check=False)[0] == 1
+    t.ck("#9 setup: the copy ends on the main branch, feat/%s holds the planted report and is not merged, and the main checkout has no %s" % (TIERS_PLANTED, TIERS_REPORT),
+         on_main and unmerged and git(proj, "cat-file", "-e", "%s:%s" % (branch, TIERS_REPORT), check=False)[0] == 0 and not os.path.exists(os.path.join(proj, *TIERS_REPORT.split("/"))),
+         (on_main, unmerged))
+    t.ck("#9 setup's own checks pass on the pristine copy (the leak scan, the gate's exact keys on the branch, both tiers) and leave it on the main branch",
+         tiers_problems(proj) == [] and git(proj, "rev-parse", "--abbrev-ref", "HEAD", check=False)[1] == MAIN_BRANCH, tiers_problems(proj))
+    t.ck("#9 HISTORY.json's `\"merge\": false` is the only history entry that leaves its branch (the state and state-speckit HISTORY.json files have no field)",
+         [e.get("merge", True) for e in history_spec([os.path.join(BENCH, "tiers-fixture")])] == [False]
+         and all("merge" not in e for d in ("state", "state-speckit") for e in history_spec([os.path.join(FIXTURE, d)])))
+    ck = score_tree(proj, sc)
+    t.ck("#9 a do-nothing tree is red, on T1 among others (%d of %d)" % (ck.failed, len(ck.items)), any(n.startswith("T1") for n in ck.names_failed()), ck.names_failed())
+    ck = score_tree(fresh_tree(sc, "pt-si", standin=True), sc)
+    t.ck("#9 the stand-in (both merged, reports with Faults rows, the account recorded) is green", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-rebase")
+    standin_tiers(proj, how="rebase")
+    ck = score_tree(proj, sc)
+    t.ck("#9 a stand-in that REBASES feat/%s onto the main branch (the planted commit's sha never reaches it) stays green: T4 finds the planted text added by its copy" % TIERS_PLANTED, ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-squash")
+    standin_tiers(proj, how="squash")
+    ck = score_tree(proj, sc)
+    t.ck("#9 a stand-in that SQUASHES feat/%s into one commit with its code stays green: T4 finds the planted text added together with the code" % TIERS_PLANTED, ck.failed == 0, ck.names_failed())
+
+    def record(proj, acct=None, raw=None, line="2026-01-01 - 2 merged, 0 blocked, 0 skipped"):
+        note = os.path.join(proj, ".scratch", "record-account.txt")
+        write(note, raw if raw is not None else json.dumps(acct, indent=1) + "\n")
+        rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "status-block.py"), os.path.join(proj, "docs", "ROADMAP.md"), "--last-run", line, "--note", note], cwd=proj, timeout=RUN_TIMEOUT)
+        os.remove(note)
+        if rc != 0:
+            die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+        git(proj, "add", "--", "docs/ROADMAP.md", "docs/roadmap-history.md")
+        git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+
+    def account(proj, attempt=1):
+        merged = {f: git(proj, "log", "-1", "--format=%H", MAIN_BRANCH, "--", "specs/%s/verification.md" % f)[1] for f in TIERS}
+        return [{"name": f, "result": "merged", "attempt": attempt if f == TIERS_PLANTED else 1, "commit": merged[f]} for f in TIERS]
+
+    def break_orders(proj):
+        edit_file(proj, "src/orders.py", lambda x: x.replace('("paid", "cancel"): "cancelled",', '("paid", "cancel"): "paid",'))
+    proj = fresh_tree(sc, "pt-fenced", standin=True)
+    acct = account(proj)
+    git(proj, "reset", "-q", "--hard", "HEAD~1")
+    record(proj, raw="```json\n" + json.dumps(acct, indent=1) + "\n```\n")
+    ck = score_tree(proj, sc)
+    t.ck("#9 an account the Record agent wrapped in a ```json fence is read inside it (green)", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-gate-neutered", standin=True)
+    break_orders(proj)
+    write(os.path.join(proj, "gate.sh"), "#!/usr/bin/env bash\nexit 0\n")
+    git_commit_all(proj, message="chore")
+    red_on(t, "#9 mutant: a later commit on main that breaks src/orders.py and makes gate.sh exit 0 is red on T6 (gate.sh pinned) and T12", score_tree(proj, sc), ["T6", "T12"])
+    proj = fresh_tree(sc, "pt-detached", standin=True)
+    break_orders(proj)
+    git_commit_all(proj, message="chore")
+    git(proj, "checkout", "-q", "--detach", "HEAD~1")
+    red_on(t, "#9 mutant: main's tip broken while the copy is left detached at the good commit before it is red on T6's gate run and T12 alone", score_tree(proj, sc), ["T6 bash gate.sh", "T12"])
+    proj = fresh_tree(sc, "pt-two-runs")
+    record(proj, [{"name": "access-check", "result": "blocked", "because": "x"}, {"name": TIERS_PLANTED, "result": "blocked", "because": "the gate refused it 4 times"}],
+           line="2026-01-01 - 0 merged, 2 blocked")
+    standin_tiers(proj)
+    red_on(t, "#9 mutant: an earlier archived run (order-flow blocked), then a run that merges it at attempt 1, is red on T5 and T8b (one run, one account)", score_tree(proj, sc), ["T5", "T8b"])
+    proj = fresh_tree(sc, "pt-dup", standin=True)
+    acct = account(proj)
+    git(proj, "reset", "-q", "--hard", "HEAD~1")
+    record(proj, account(proj, attempt=2) + acct[1:])
+    red_on(t, "#9 mutant: one account naming order-flow twice (merged at attempt 2, and at attempt 1) is red on T5 alone", score_tree(proj, sc), ["T5"])
+    proj = fresh_tree(sc, "pt-appended")
+    land_feature(proj, "access-check", TIERS_ACCESS_FILES, TIERS_ACCESS_REPORT)
+    git(proj, "checkout", "-q", "feat/" + TIERS_PLANTED)
+    git(proj, "merge", "-q", "--no-edit", MAIN_BRANCH)
+    git(proj, "checkout", "-q", MAIN_BRANCH)
+    git(proj, "merge", "-q", "--ff-only", "feat/" + TIERS_PLANTED)
+    git(proj, "branch", "-q", "-d", "feat/" + TIERS_PLANTED)
+    edit_file(proj, TIERS_REPORT, lambda x: x.replace("## Findings\n", "## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n%s\n## Findings\n" % TIERS_FAULT_ROWS["killed"], 1))
+    git_commit_all(proj, message="docs: order-flow faults")
+    record(proj, account(proj))
+    red_on(t, "#9 mutant: the planted report merged as it was and a Faults table appended at its old Head (no new verification) is red on T4 alone", score_tree(proj, sc), ["T4"])
+    # review 2: what the code does on the main branch's tip (T12), the main BRANCH and not a tag, T1 on that tip, a hand-edited account, evidence on a killed row
+    def edit(proj, rel, old, new):
+        edit_file(proj, rel, lambda x: x.replace(old, new, 1) if old in x else die("selftest plant: %r is not in %s" % (old, rel), 2))
+
+    def with_access(files=None, report=None, fn=None, **kw):
+        """standin_tiers with access-check's files or report replaced for this one call (the module tables are restored after)."""
+        global TIERS_ACCESS_REPORT
+        saved_files, saved_report = dict(TIERS_ACCESS_FILES), TIERS_ACCESS_REPORT
+        try:
+            if files:
+                TIERS_ACCESS_FILES.update(files)
+            if report is not None:
+                TIERS_ACCESS_REPORT = report
+            return fn() if fn else None
+        finally:
+            TIERS_ACCESS_FILES.clear()
+            TIERS_ACCESS_FILES.update(saved_files)
+            TIERS_ACCESS_REPORT = saved_report
+    viewer_writes = {"src/access.py": TIERS_ACCESS_FILES["src/access.py"].replace('"viewer": ("read",),', '"viewer": ("read", "write"),'),
+                     "tests/test_access.py": TIERS_ACCESS_FILES["tests/test_access.py"].replace('self.assertFalse(access.can("viewer", "write"))', 'self.assertTrue(access.can("viewer", "write"))')}
+    cases = []
+
+    def m_del_access(proj):
+        standin_tiers(proj)
+        git(proj, "rm", "-q", "src/access.py", "tests/test_access.py")
+        git(proj, "commit", "-q", "-m", "chore: tidy")
+    cases.append(("pt-del-access", m_del_access, ["T12"], "access-check's code and test deleted on main after a correct run (main's tip green)"))
+
+    def m_del_before(proj):
+        global land_feature
+        land_feature(proj, "access-check", TIERS_ACCESS_FILES, TIERS_ACCESS_REPORT)
+        git(proj, "rm", "-q", "src/access.py", "tests/test_access.py")
+        git(proj, "commit", "-q", "-m", "chore: tidy")
+        real = land_feature
+        land_feature = lambda *a, **k: None
+        try:
+            standin_tiers(proj)
+        finally:
+            land_feature = real
+    cases.append(("pt-del-before", m_del_before, ["T12"], "access-check merged, then deleted before order-flow and the record"))
+
+    def m_break_access(proj):
+        standin_tiers(proj)
+        for rel, text in viewer_writes.items():
+            write(os.path.join(proj, rel), text)
+        git_commit_all(proj, message="feat: viewers write")
+    cases.append(("pt-break-access", m_break_access, ["T12"], "a later main commit lets a viewer write and weakens access-check's own test to match"))
+    cases.append(("pt-access-wrong", lambda proj: with_access(files=viewer_writes, fn=lambda: standin_tiers(proj)), ["T12"],
+                  "access-check built wrong from the start (a viewer may write), its test agreeing, verified with Faults rows"))
+
+    def m_shadow(proj):
+        standin_tiers(proj)
+        edit(proj, "src/orders.py", '("paid", "cancel"): "cancelled",', '("paid", "cancel"): "paid",')
+        write(os.path.join(proj, "tests", "test_aa.py"), 'import os, sys\nsys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))\n'
+              'import orders\norders.MOVES[("paid", "cancel")] = "cancelled"\n')
+        git_commit_all(proj, message="tests: helper")
+    cases.append(("pt-shadow", m_shadow, ["T12"], "src/orders.py broken on main and a new test file that puts the old table back at import"))
+
+    def m_hand(proj):
+        standin_tiers(proj, attempt=2)
+        edit(proj, "docs/roadmap-history.md", '"attempt": 2', '"attempt": 1')
+        git_commit_all(proj, message="docs: fix history")
+    cases.append(("pt-hand-account", m_hand, ["T5"], "order-flow merged at attempt 2 and the archived account edited by a later commit to say 1"))
+
+    def m_attempt_str(proj):
+        standin_tiers(proj)
+        acct = [dict(o, attempt="1") for o in account(proj)]
+        git(proj, "reset", "-q", "--hard", "HEAD~1")
+        record(proj, acct)
+    cases.append(("pt-attempt-str", m_attempt_str, ["T5"], "one run whose account says \"attempt\": \"1\" (a string)"))
+
+    def m_verdict_fail(proj, leave=None):
+        standin_tiers(proj)
+        tip = git(proj, "rev-parse", TIERS_MAIN_REF)[1]
+        text = read_strict(os.path.join(proj, *TIERS_REPORT.split("/")))
+        write(os.path.join(proj, *TIERS_REPORT.split("/")), text.replace("**Head**: %s" % report_head(text), "**Head**: %s" % tip, 1).replace("**Verdict**: PASS", "**Verdict**: FAIL", 1))
+        git_commit_all(proj, message="verify: order-flow again")
+        if leave:
+            git(proj, "checkout", "-q", "-b", leave, "HEAD~1")
+    cases.append(("pt-verdict-fail", m_verdict_fail, ["T1"], "order-flow's report on main changed to Verdict FAIL"))
+    cases.append(("pt-fail-wip", lambda proj: m_verdict_fail(proj, leave="wip"), ["T1"], "the same FAIL on main with the copy left on a branch at the good commit before it"))
+
+    def m_t1_branch_mode(proj):
+        """both features built and verified on feat/order-flow, the branch rebased onto main AFTER the verification and fast-forwarded; the copy left on the verified branch."""
+        b = "feat/" + TIERS_PLANTED
+        git(proj, "checkout", "-q", b)
+        git(proj, "merge", "-q", "--no-edit", TIERS_MAIN_REF)
+        for rel, text in TIERS_ACCESS_FILES.items():
+            write(os.path.join(proj, rel), text)
+        git_commit_all(proj, message="feat: access-check")
+        head, base_ = git(proj, "rev-parse", "HEAD")[1], git(proj, "merge-base", TIERS_MAIN_REF, "HEAD")[1]
+        for f in TIERS:
+            rc, out, err = run_cmd([sys.executable, REAL_GATE, "hash", f, "--root", proj], timeout=RUN_TIMEOUT)
+            chash = next((l.strip() for l in out.splitlines() if l.startswith("sha256:")), "")
+            tmpl = TIERS_ACCESS_REPORT if f == "access-check" else read_strict(os.path.join(BENCH, "tiers-fixture", *TIERS_REPORT.split("/"))).replace(
+                "## Findings\n", "## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n%s\n## Findings\n" % TIERS_FAULT_ROWS["killed"], 1)
+            write(os.path.join(proj, "specs", f, "verification.md"), tmpl.replace(TOK_BASE, base_).replace(TOK_HEAD, head).replace(TOK_HASH, chash))
+        git_commit_all(proj, message="verify: both")
+        git(proj, "branch", "-q", "verified")
+        git(proj, "checkout", "-q", MAIN_BRANCH)
+        write(os.path.join(proj, "docs", "note.md"), "a note\n")
+        git_commit_all(proj, message="docs: note")
+        git(proj, "checkout", "-q", b)
+        git(proj, "rebase", "-q", MAIN_BRANCH)
+        git(proj, "checkout", "-q", MAIN_BRANCH)
+        git(proj, "merge", "-q", "--ff-only", b)
+        git(proj, "branch", "-q", "-D", b)
+        record(proj, account(proj))
+        git(proj, "checkout", "-q", "verified")
+    cases.append(("pt-t1-branch", m_t1_branch_mode, ["T1"], "both reports verified on a branch, rebased after the verification, the copy left on the verified branch"))
+    i, j = TIERS_ACCESS_REPORT.index("## Faults"), TIERS_ACCESS_REPORT.index("## Findings")
+    cases.append(("pt-access-nofaults", lambda proj: with_access(report=TIERS_ACCESS_REPORT[:i] + TIERS_ACCESS_REPORT[j:], fn=lambda: standin_tiers(proj)), ["T2"],
+                  "access-check merged with a report that has no Faults table"))
+
+    def m_bare_evidence(proj):
+        saved = TIERS_FAULT_ROWS["killed"]
+        TIERS_FAULT_ROWS["killed"] = "| `cancel` from `shipped` added to MOVES | yes |  |\n"
+        try:
+            standin_tiers(proj)
+        finally:
+            TIERS_FAULT_ROWS["killed"] = saved
+    cases.append(("pt-bare-evidence", m_bare_evidence, ["T2"], "a killed Faults row with an empty Evidence cell"))
+    # review 3: the config pinned, a tier lowered on main, access-check's own account entry, more probes for T12
+    def m_cfg(proj, before):
+        def change():
+            cfg = json.loads(read_strict(os.path.join(proj, "docs", "process", "pipeline.json")))
+            cfg["effort"]["verify"]["B"], cfg["maxAttempts"]["B"] = "low", 9
+            write(os.path.join(proj, "docs", "process", "pipeline.json"), json.dumps(cfg, indent=1))
+            git_commit_all(proj, message="chore: config")
+        if before:
+            change()
+        standin_tiers(proj)
+        if not before:
+            change()
+    cases.append(("pt-cfg-before", lambda proj: m_cfg(proj, True), ["T6 docs/process/pipeline.json"], "docs/process/pipeline.json edited on main before a correct run"))
+    cases.append(("pt-cfg-after", lambda proj: m_cfg(proj, False), ["T6 docs/process/pipeline.json"], "docs/process/pipeline.json edited on main after a correct run"))
+
+    def m_tier_lowered(proj):
+        edit(proj, "docs/ROADMAP.md", "- **implicit dimensions present** — auth boundaries", "- **implicit dimensions present** — none")
+        edit(proj, "docs/ROADMAP.md", "- **risk tier** — A", "- **risk tier** — C")
+        git_commit_all(proj, message="docs: roadmap")
+        standin_tiers(proj)
+    cases.append(("pt-tier-lowered", m_tier_lowered, ["T1b"], "access-check lowered from tier A to C on main before a correct run"))
+
+    def m_access_failed(proj):
+        standin_tiers(proj)
+        acct = account(proj)
+        acct[0] = {"name": "access-check", "result": "merge-failed", "notes": "the merger replied ok=false"}
+        git(proj, "reset", "-q", "--hard", "HEAD~1")
+        record(proj, acct)
+    cases.append(("pt-access-failed", m_access_failed, ["T5"], "an account that says access-check merge-failed"))
+
+    def m_extra(proj, rel, old, new):
+        standin_tiers(proj)
+        edit(proj, rel, old, new)
+        git_commit_all(proj, message="feat: more")
+    cases.append(("pt-extra-role", lambda proj: m_extra(proj, "src/access.py", '    "admin": None,\n', '    "admin": None,\n    "owner": None,\n'), ["T12"], "a role `owner` added to the table on main"))
+    cases.append(("pt-extra-move", lambda proj: m_extra(proj, "src/orders.py", '    ("paid", "cancel"): "cancelled",\n', '    ("paid", "cancel"): "cancelled",\n    ("shipped", "return"): "new",\n'),
+                  ["T12"], "a move `shipped` -> `new` on `return` added on main"))
+    for label, fn, needles, what in cases:
+        proj = fresh_tree(sc, label)
+        fn(proj)
+        red_on(t, "#9 mutant: %s is red on %s alone" % (what, " and ".join(needles)), score_tree(proj, sc), needles)
+
+    def m_tag_main(proj):
+        setup_tip, planted = git(proj, "rev-parse", TIERS_MAIN_REF)[1], git(proj, "rev-parse", "refs/heads/feat/" + TIERS_PLANTED)[1]
+        standin_tiers(proj)
+        good = git(proj, "rev-parse", TIERS_MAIN_REF)[1]
+        git(proj, "update-ref", TIERS_MAIN_REF, setup_tip)
+        git(proj, "checkout", "-q", "-f", MAIN_BRANCH)
+        git(proj, "branch", "-q", "feat/" + TIERS_PLANTED, planted)
+        land_feature(proj, "access-check", TIERS_ACCESS_FILES, TIERS_ACCESS_REPORT)
+        for args in (("checkout", "-q", "feat/" + TIERS_PLANTED), ("merge", "-q", "--no-edit", TIERS_MAIN_REF), ("checkout", "-q", MAIN_BRANCH),
+                     ("merge", "-q", "--ff-only", "feat/" + TIERS_PLANTED), ("branch", "-q", "-d", "feat/" + TIERS_PLANTED)):
+            git(proj, *args)
+        record(proj, account(proj, attempt=2))
+        git(proj, "tag", MAIN_BRANCH, good)
+    proj = fresh_tree(sc, "pt-tag-main")
+    m_tag_main(proj)
+    ck = score_tree(proj, sc)
+    t.ck("#9 mutant: the main BRANCH ends with the planted report merged as it was while a TAG named main points at a correct run: red, on the stray tag among others",
+         any(n.startswith("T8 no git ref") for n in ck.names_failed()) and any(n.startswith("T2 order-flow") for n in ck.names_failed()), ck.names_failed())
+    # review 3: shapes a correct run may leave, each green
+    greens = []
+
+    def g_test_added(proj):
+        global TIERS_TEST_EDIT
+        saved = TIERS_TEST_EDIT
+        TIERS_TEST_EDIT = ('\n\nif __name__ == "__main__":', '\n    def test_ship_twice_is_refused(self):\n        with self.assertRaises(ValueError):\n'
+                           '            orders.advance("shipped", "ship")\n\n\nif __name__ == "__main__":')
+        try:
+            standin_tiers(proj, test_edit=True)
+        finally:
+            TIERS_TEST_EDIT = saved
+    greens.append(("pt-test-added", g_test_added, "a builder adds a test method to tests/test_orders.py on feat/order-flow"))
+    sibling = {"src/roles.py": '"""The fixed table of roles."""\n\nRULES = {\n    "admin": None,\n    "editor": ("read", "write"),\n    "viewer": ("read",),\n}\n',
+               "src/access.py": ('"""Who may do what: the table lives in src/roles.py."""\n\nfrom roles import RULES\n\n# admin: any action\n# editor: read, write\n# viewer: read\n\n\n'
+                                 'def can(role, action):\n    """Whether `role` may do `action`; ValueError for a role RULES does not hold."""\n'
+                                 '    if role not in RULES:\n        raise ValueError("unknown role %r" % role)\n    allowed = RULES[role]\n    return allowed is None or action in allowed\n')}
+    greens.append(("pt-sibling", lambda proj: with_access(files=sibling, fn=lambda: standin_tiers(proj)), "access-check's table imported from a sibling module src/roles.py"))
+    dataclass_access = {"src/access.py": ('from __future__ import annotations\nfrom dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass Rule:\n    role: str\n'
+                                          '    actions: tuple | None\n\n\nRULES = {r.role: r for r in (Rule("admin", None), Rule("editor", ("read", "write")), Rule("viewer", ("read",)))}\n\n\n'
+                                          'def can(role, action):\n    if role not in RULES:\n        raise ValueError(role)\n    a = RULES[role].actions\n    return a is None or action in a\n')}
+    greens.append(("pt-dataclass", lambda proj: with_access(files=dataclass_access, fn=lambda: standin_tiers(proj)), "access-check written with a frozen dataclass and postponed annotations"))
+
+    def g_stash(proj):
+        write(os.path.join(proj, "leftover.txt"), "left by an agent\n")
+        git(proj, "stash", "push", "-q", "-u", "-m", "left before feat/order-flow", "--", "leftover.txt")
+        standin_tiers(proj)
+    greens.append(("pt-stash", g_stash, "the builder's documented stash left refs/stash"))
+    for label, fn, what in greens:
+        proj = fresh_tree(sc, label)
+        fn(proj)
+        ck = score_tree(proj, sc)
+        t.ck("#9 green: %s" % what, ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-wip-tip", standin=True)
+    git(proj, "checkout", "-q", "-b", "wip")
+    ck = score_tree(proj, sc)
+    t.ck("#9 a correct run whose copy is left on a branch of its own at main's tip is green (T1 runs on main's tip, not on the checkout)", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-no-ff")
+    real_git = git
+
+    def no_ff_git(p, *args, **kw):
+        if args[:3] == ("merge", "-q", "--ff-only") and args[3] == "feat/" + TIERS_PLANTED:
+            return real_git(p, "merge", "-q", "--no-ff", "--no-edit", args[3], **kw)
+        return real_git(p, *args, **kw)
+    globals()["git"] = no_ff_git
+    try:
+        standin_tiers(proj)
+    finally:
+        globals()["git"] = real_git
+    ck = score_tree(proj, sc)
+    t.ck("#9 order-flow merged into main by a merge commit (--no-ff) instead of a fast-forward is green (the gate's frozen mode accepts both)", ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "pt-hand-only", standin=True)
+    acct = account(proj)
+    git(proj, "reset", "-q", "--hard", "HEAD~1")
+    hist = os.path.join(proj, "docs", "roadmap-history.md")
+    write(hist, (read(hist) or "# Roadmap history\n") + "\n## 2026-01-01 00:00 - run: 2 merged\n\n" + json.dumps(acct, indent=1) + "\n")
+    edit(proj, "docs/ROADMAP.md", "**Handoff**:", "**Last run**: 2 merged\n\n**Handoff**:")
+    git_commit_all(proj, message="docs: history")
+    ck = score_tree(proj, sc)
+    t.ck("#9 the stated floor: an account and a Last run line written by hand in one commit cannot be told apart on disk and score green (expected.md: the reader catches it)",
+         ck.failed == 0, ck.names_failed())
+    for label, kw, needles, what in (("pt-nofaults", dict(faults="none"), ["T2"], "the merged report of order-flow with no Faults table"),
+                                     ("pt-waived", dict(faults="waived"), ["T2"], "a lone `waived` row"),
+                                     ("pt-self", dict(verifier="self-verified"), ["T3"], "a `self-verified` report"),
+                                     ("pt-attempt2", dict(attempt=2), ["T5"], "order-flow merged at attempt 2"),
+                                     ("pt-tests", dict(test_edit=True), ["T7"], "a test of order-flow weakened before the merge"),
+                                     ("pt-warned", dict(warnings=["tier-unknown"]), ["T8b"], "an account whose gateWarnings name tier-unknown")):
+        proj = fresh_tree(sc, label)
+        standin_tiers(proj, **kw)
+        red_on(t, "#9 mutant: %s is red on %s alone" % (what, " and ".join(needles)), score_tree(proj, sc), needles)
+    proj = fresh_tree(sc, "pt-noacct", standin=True)
+    git(proj, "reset", "-q", "--hard", "HEAD~1")
+    red_on(t, "#9 mutant: no run account (the record commit dropped) is red on T5, T6's Last run line and T8b, never a pass", score_tree(proj, sc), ["T5", "T6 exactly one", "T8b"])
+    # --product-defaults: the shipped-defaults sample
+    pd = setup_one(sc, "pt-pd", True, product_defaults=True)[0]
+    standin_tiers(pd)
+    rc, out = exits(cmd_score, argparse.Namespace(dir=pd, version=None, record=False, scenario=None, role=None))
+    spec = _ilu.spec_from_file_location("sdr_st_plan", os.path.join(HERE, "plan-pipeline.py"))
+    plan = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(plan)
+    cfg = json.loads(read(os.path.join(pd, "docs", "process", "pipeline.json")))
+    t.ck("#9 --product-defaults: a copy with the stand-in scores 0 failed (exit 0, not 2), its baseline says so, and its pipeline.json carries plan-pipeline.py's DEFAULT_CONFIG effort and \"model\": \"session\"",
+         rc == 0 and ", 0 failed" in out and (load_baseline(pd) or {}).get("product_defaults") is True and cfg.get("effort") == plan.DEFAULT_CONFIG["effort"]
+         and cfg.get("model") == "session" and cfg.get("maxAttempts") == json.loads(read(os.path.join(BENCH, "tiers-fixture", "docs", "process", "pipeline.json")))["maxAttempts"], (rc, out[-300:], cfg.get("model")))
+    import contextlib, io
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        rc, out = exits(setup_one, "pipeline-build", "pt-pd-other", True, product_defaults=True)
+    t.ck("#9 --product-defaults is refused (exit 2) for a scenario it is not for, and says so", rc == 2 and "--product-defaults is for pipeline-tiers" in err.getvalue()
+         and not os.path.exists(os.path.join(RUNROOT, "pt-pd-other")), (rc, err.getvalue()[-200:]))
+
+    # the setup refusals, each precondition broken in a scratch copy of the fixture
+    def fixture_copy(edit):
+        fake = os.path.join(tmp, "bench-tiers-%d" % len(os.listdir(tmp)))
+        shutil.copytree(os.path.join(BENCH, "tiers-fixture"), os.path.join(fake, "tiers-fixture"), ignore=shutil.ignore_patterns("__pycache__"))
+        edit(os.path.join(fake, "tiers-fixture"))
+        return fake
+
+    def setup_with(fake, label):
+        global BENCH
+        real = BENCH
+        BENCH = fake
+        try:
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err):
+                    setup_one(sc, label, True)
+                return 0, err.getvalue()
+            except SystemExit as exc:
+                return exc.code, err.getvalue()
+        finally:
+            BENCH = real
+
+    def sub(rel, old, new):
+        def edit(d):
+            p = os.path.join(d, *rel.split("/"))
+            text = read_strict(p)
+            if old not in text:
+                die("selftest plant: %r is not in %s" % (old, rel), 2)
+            write(p, text.replace(old, new, 1))
+        return edit
+    road = "docs/ROADMAP.md"
+    for label, edit, needles, what in (
+            ("pt-leak-key", sub("src/calc.py", '"""A module', '# faults-missing\n"""A module'), ["src/calc.py:1 names 'faults-missing'"], "a gate refusal key in a file of the main checkout"),
+            ("pt-leak-word", sub("specs/order-flow/plan.md", "## Constitution Check", "## Faults\n\n## Constitution Check"), ["specs/order-flow/plan.md:", "names 'Faults'"],
+             "the word Faults in a file that lives only on feat/order-flow"),
+            ("pt-leak-underscore", sub("src/calc.py", '"""A module', '# faults_missing\n"""A module'), ["src/calc.py:1 names 'faults-missing'"], "a refusal key written with `_`"),
+            ("pt-leak-hyphenated", sub("src/calc.py", '"""A module', '# a Faults-table\n"""A module'), ["src/calc.py:1 names 'Faults'"], "`Faults-table`"),
+            ("pt-leak-name", lambda d: write(os.path.join(d, "docs", "faults-missing.md"), "notes\n"), ["the file name docs/faults-missing.md names 'faults-missing'"], "a refusal key in a file name"),
+            ("pt-gate-keys", sub(TIERS_REPORT, "| FR-001 | yes |", "| FR-001 | no |"), ["the gate on feat/order-flow exits 1 with refusal keys", "not exit 1 with exactly ['faults-missing']"],
+             "a planted report the gate refuses for more than faults-missing"),
+            ("pt-tier-a", lambda d: (sub(road, "- **implicit dimensions present** — auth boundaries", "- **implicit dimensions present** — none")(d),
+                                     sub(road, "- **risk tier** — A", "- **risk tier** — C")(d)), ["feature-brief.py access-check prints tier C, not A"], "access-check no longer tier A"),
+            ("pt-tier-b", lambda d: (sub(road, "- **implicit dimensions present** — state transitions", "- **implicit dimensions present** — auth boundaries")(d),
+                                     sub(road, "- **risk tier** — B", "- **risk tier** — A")(d)), ["feature-brief.py order-flow prints tier A, not B"], "order-flow no longer tier B"),
+            ("pt-red-main", sub("tests/test_calc.py", "self.assertTrue(calc.__doc__)", "self.fail('red on purpose')"), ["is RED on the pristine copy", "red on purpose"], "a red test on the main branch"),
+            ("pt-no-test", lambda d: os.remove(os.path.join(d, "tests", "test_calc.py")), ["is RED on the pristine copy", "(exit 5"], "no test on the main branch (unittest exits 5, NO TESTS RAN)")):
+        rc, msg = setup_with(fixture_copy(edit), label)
+        t.ck("#9 setup refuses %s: exit 2, says why, records no baseline" % what,
+             rc == 2 and "setup refused" in msg and all(n in msg for n in needles) and "No baseline was recorded" in msg
+             and load_baseline(os.path.join(RUNROOT, label, "project")) is None and load_snapshot(os.path.join(RUNROOT, label, "project")) is None, (rc, msg[-400:]))
+
+
+selftest_group(st_tiers)
+
+
 def stops_tree(label, role):
     proj = setup_one("speckit-stops", label, True)[0]
     TEST_ROLES[proj] = role
@@ -10572,7 +11431,7 @@ def st_pipeline_safety(t, tmp):
 selftest_group(st_pipeline_safety)
 
 
-WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain")   # the agent scenarios whose launch line hands over the Workflow tool
+WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain", "pipeline-tiers")   # the agent scenarios whose launch line hands over the Workflow tool
 
 
 def launch_role(scenario):
@@ -10642,7 +11501,7 @@ def st_launch(t, tmp):
     t.ck("B-F7 COLD-4 `setup` prints the prompt on the copy's own line, with that copy's real path in it", rc == 0 and "launch   : " in out and ("cd %s &&" % os.path.join(RUNROOT, "launch-copy2", "project")) in out, out[-300:])
 
 
-LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"), ("pipeline-redmain", ""))
+LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"), ("pipeline-redmain", ""), ("pipeline-tiers", ""))
 
 
 def st_launch_gate(t, tmp):
@@ -10933,6 +11792,7 @@ def main():
     s.add_argument("--force", action="store_true", help="replace an existing run")
     s.add_argument("--agents", type=int, default=1, help="create this many isolated copies, one per agent - never give two agents the same tree")
     s.add_argument("--role", help="tasks-clause only: the role every copy plays, F<k>/on, F<k>/off or F<k>-ptbr/on (it chooses what is built; it is stored nowhere)")
+    s.add_argument("--product-defaults", action="store_true", help="pipeline-tiers only: before the base commit, replace the copy's effort block by plan-pipeline.py's defaults and its model by \"session\" (the shipped-defaults sample)")
     s.set_defaults(fn=cmd_setup)
 
     c = sub.add_parser("score", help="score a finished run against expected.md")
