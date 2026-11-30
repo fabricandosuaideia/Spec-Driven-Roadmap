@@ -370,7 +370,7 @@ const scenarios = {
     const r = await run(src, { managerMode: true, selfMutate: { B: 3 }, features: [feat('a', 'B')] }, pass())
     const b = r.calls.find(c => c.role === 'build').prompt, v = r.calls.find(c => c.role === 'verify').prompt
     const at = t => b.indexOf(t)
-    return at('SELF-MUTATION') > 0 && at('SELF-MUTATION') < at('CORRECTED-TEST PROOF') && at('CORRECTED-TEST PROOF') < at('DEFERRED SCOPE') && at('DEFERRED SCOPE') < at('EXISTING-TEST GUARD') &&
+    return at('SELF-MUTATION') > 0 && at('SELF-MUTATION') < at('CORRECTED-TEST PROOF (') && at('CORRECTED-TEST PROOF (') < at('DEFERRED SCOPE') && at('DEFERRED SCOPE') < at('EXISTING-TEST GUARD') &&
       /Then \(4\) run the corrected tests yourself/.test(v) && v.indexOf('(3) that it was decided') < v.indexOf('Then (4)')
   },
   'outside manager mode there is no corrected-test proof to make or to check': async src => {
@@ -664,10 +664,10 @@ const CLAUSES = [
   ['verify (manager): the declaration is per file, so the whole diff of a declared file is read', 'verify', 'the declaration is per file, not per edit, so you read the whole diff of every declared file', { args: { managerMode: true } }],
   ['verify (manager): an undeclared line is a blocker with nothing more to read', 'verify', 'every UNDECLARED line it prints is a blocker issue at that file', { args: { managerMode: true } }],
   ['verify (manager): what the guard cannot see the verifier lists itself', 'verify', 'It does not see the gate script, test configuration outside its patterns, an edit that is not committed, or a line added to an existing test', { args: { managerMode: true } }],
-  ['build (self-mutation): never in the real working tree', 'build', 'Never break code in the real working tree', { args: { selfMutate: { B: 3 } } }],
+  ['build (self-mutation): never in the real working tree', 'build', 'only in a scratch copy, never the real working tree', { args: { selfMutate: { B: 3 } } }],
   ['build (self-mutation): a collection error is not a kill', 'build', 'an import, collection or syntax error is not a kill', { args: { selfMutate: { B: 3 } } }],
   ['build (self-mutation): an old test is never edited to kill a mutant', 'build', 'Never edit a test that existed on', { args: { selfMutate: { B: 3 } } }],
-  ['build (self-mutation): what cannot be broken safely is listed, not broken', 'build', 'break nothing and list those lines as unproven in your notes', { args: { selfMutate: { B: 3 } } }],
+  ['build (self-mutation): what cannot be broken safely is listed, not broken', 'build', 'break nothing and list the lines you meant to break as unproven in your notes', { args: { selfMutate: { B: 3 } } }],
   ['build (manager): a test changed and never shown to fail', 'build', 'a test that was changed and never shown to fail is a regression waiting', { args: { managerMode: true } }],
   ['build (manager): the corrected test must fail against the old behaviour', 'build', 'every corrected test must FAIL by an assertion, an import or collection error is no proof', { args: { managerMode: true } }],
   ['build (manager): and when the new behaviour is broken', 'build', 'the corrected tests that cover it must FAIL', { args: { managerMode: true } }],
@@ -690,11 +690,20 @@ const CLAUSES = [
   ['build (manager): a weak correction is made exact, not widened', 'build', 'make that same assertion exact (the same input, the exact value or the exact exception) until it fails', { args: { managerMode: true } }],
   ['build (manager): the builder may say it could not run the proof', 'build', 'write Proof: not run, <why> instead of a result: the verifier then runs it', { args: { managerMode: true } }],
   ['build (self-mutation): the pipeline\'s own uncommitted files do not block it', 'build', 'the pipeline\'s own files may sit uncommitted', { args: { selfMutate: { B: 3 } } }],
-  ['build (self-mutation): no stash', 'build', 'Never git stash.', { args: { selfMutate: { B: 3 } } }],
+  ['build (self-mutation): no stash', 'build', 'never stash to make room for a mutant', { args: { selfMutate: { B: 3 } } }],
+  ['build: any builder that breaks code on purpose does it only in a scratch copy', 'build', 'Whenever you break code on purpose (a fault you inject to see a test fail)', {}],
+  ['build (self-mutation): the mutants follow the shared scratch line', 'build', 'Break every mutant as the line above about breaking code on purpose says', { args: { selfMutate: { B: 3 } } }],
+  ['verify: a read-only role breaks code only in the scratch verifier.md V5 or its prompt names', 'verify', 'the scratch copy verifier.md V5 or this prompt names, never the real tree', {}],
+  ['verify: a mutant is made in a scratch copy and the real tree is never edited', 'verify', 'A mutant is made in that scratch copy: the real tree is never edited', {}],
+  ['repair: breaks code only in a scratch copy of its own', 'repair', 'Whenever you break code on purpose (a fault you inject to see a test fail)', { unblock: true }],
   ['verify (manager): a run of a broken copy must not be served from a cache', 'verify', 'when a mutant you expected to fail passes, check that the run saw the changed file before you call the test weak', { args: { managerMode: true } }],
   ['build (manager): the criterion is decided before the build', 'build', 'decided before you started — never from a spec, plan or check that you wrote on this branch', { args: { managerMode: true } }],
   ['build (manager): the first line of the commit', 'build', 'whose FIRST LINE is REVOKED-TEST', { args: { managerMode: true } }],
   ['build (manager): red for another reason is the builder\'s defect', 'build', 'A test red for any other reason is a defect in your change', { args: { managerMode: true } }],
+  ['build: a weak-test finding is fixed for its whole class, never by weakening', 'build', 'is fixed for its whole named class across this feature\'s own new tests', { round2: true }],
+  ['build: the class fix is not widening scope', 'build', 'strengthen them or add tests beside them (a stricter assertion is not an edit to reach a pass), never weaken, skip or delete one. This is not widening scope.', { round2: true }],
+  ['verify: a fault found by reading is run beyond the sensor\'s cap', 'verify', 'a fault you found by reading (verifier.md V5) is run beyond this cap (in a later round, inside its scope only)', { args: { verifier: { sensor: { B: 2 } } } }],
+  ['verify: a survivor\'s issue names the class and the FR-###', 'verify', 'A survivor\'s issue, and that of a read-found fault you could not run, names the class and the FR-### as its Findings row does.', {}],
   ['repair: only the narrow exception, and a timing fix at its cause', 'repair', 'never raise a timeout, never add a retry. A test that is wrong about timing', { unblock: true }],
   ['repair: the correction carries the first line', 'repair', 'lets that assertion be corrected, in a commit of its own whose first line is REVOKED-TEST', { unblock: true }],
   ['repair: waits for what it starts', 'repair', 'LONG COMMANDS', { unblock: true }],
@@ -715,6 +724,8 @@ for (const c of CLAUSES) {
   if (SOURCE.split(text).length !== 2) { scenarios['clause text occurs once — ' + name] = async () => false; continue }
   clauseMutants['clause deleted — ' + name] = [text, 'XXXX']
 }
+// OR3-2: the repairer's scratch line, deleted by hand (repair rows get no automatic deletion: their text is the builder's too)
+clauseMutants['repair loses the scratch-only line for a fault it injects'] = ["${BREAK_ONLY_IN_SCRATCH(`${SCRATCH('mutants', { name: 'triage-' + cycle })} for a mutant`)} The scratch is made as follows. ${SCRATCH_RULES('mutants', { name: 'triage-' + cycle }, NO_SAFE_SCRATCH)}\n", '']
 clauseMutants['repair loses LONG_COMMANDS'] = ['${LONG_COMMANDS}\n${REPAIR_TESTS}', '${REPAIR_TESTS}']
 clauseMutants['repair gets the wide rule again'] = ['${LONG_COMMANDS}\n${REPAIR_TESTS}', '${LONG_COMMANDS}\n${REVOKED_RULE}']
 Object.assign(mutants, clauseMutants)
@@ -869,7 +880,7 @@ Object.assign(mutants, {
   'the triage line is told apart by name again': ["  : o.kind === 'triage'\n", "  : o.name === 'triage'\n"],
   'the stash line is told apart by name': ['const account = outcomes.map(o => o.stash\n', "const account = outcomes.map(o => o.name === 'stashed'\n"],
   'the verifier is handed the builder\'s rule for correcting a test again': ['const VERIFY = (f, attempt) => `${COMMON(f, true)}', 'const VERIFY = (f, attempt) => `${COMMON(f)}'],
-  'the reviewer is handed the builder\'s rule for correcting a test again': ['const REVIEW = (f, notes) => `${COMMON(f, true)}', 'const REVIEW = (f, notes) => `${COMMON(f)}'],
+  'the reviewer is handed the builder\'s rule for correcting a test again': ['const REVIEW = (f, notes, previous) => `${COMMON(f, true)}', 'const REVIEW = (f, notes, previous) => `${COMMON(f)}'],
   'the reviewer\'s findings are cut by the verifier\'s again': ['lastIssues: [...reviewerIssues, ...(feedback || []).filter(i => !reviewerIssues.includes(i))].slice(0, 5)', 'lastIssues: (feedback || []).slice(0, 5)'],
   'a record that was not written is not said': ["if (!(rec && rec.recorded)) {", "if (false) {"],
   'a stale reviewer finding is kept across attempts': ['    reviewerIssues = []\n    let built', '    let built'],
@@ -907,7 +918,7 @@ Object.assign(scenarios, {
 })
 Object.assign(mutants, {
   'the gate wait loses the tool timeout': ['means keep waiting. Give that Bash call a timeout parameter of ${(CHUNK + 20) * 1000} milliseconds: the tool\'s default is 120 seconds, and a wait that outlasts it is moved to the background, which is the thing to avoid.\n   c) the ${what}', 'means keep waiting.\n   c) the ${what}'],
-  'the reviewer gets no notes': ["REVIEW(f, { builder: built.summary || '', ...(VERIFY_FIRST ? {} : { prover: proverNotes }) })", 'REVIEW(f)'],
+  'the reviewer gets no notes': ["REVIEW(f, { builder: built.summary || '', ...(VERIFY_FIRST ? {} : { prover: proverNotes }) }, reviewSeen)", 'REVIEW(f, undefined, reviewSeen)'],
   'main is brought into HEAD, not the feature branch': ['--is-ancestor ${MAIN} feat/${f.name}', '--is-ancestor ${MAIN} HEAD'],
 })
 
@@ -2755,6 +2766,96 @@ Object.assign(managerScenarios, {
 })
 Object.assign(managerMutants, {
   'manager ignores [completion gate not clean]': ['  if (completionUnclean) { stopped =', '  if (false) { stopped ='],
+})
+// ---- OR3 (owner report of 2026-11-30): the scratch line, the reviewer's own previous findings, a weak test fixed as a class ----
+const OR3_SCRATCH = 'Whenever you break code on purpose (a fault you inject to see a test fail): only in a scratch copy, never the real working tree'
+const OR3_IN_PLACE = /fault-injection mutant is reverted|Never break code in the real working tree|Never git stash/
+const or3Count = (t, sub) => t.split(sub).length - 1
+Object.assign(scenarios, {
+  'OR3-2: every builder, repairer and read-only role is told to break code only in a scratch copy, with selfMutate unset and set': async src => {
+    const runs = [await run(src, { features: [feat('a', 'A')] }, pass()), await run(src, { selfMutate: { A: 3 }, features: [feat('a', 'A')] }, pass()),
+      await run(src, { managerMode: true, features: [feat('a', 'A')] }, pass()), await unblockRun(src, {}), await unblockRun(src, { selfMutate: { B: 3 } })]
+    const roles = runs.map(r => new Set(r.calls.map(c => c.role)))
+    const every = r => r.calls.filter(c => ['build', 'repair', 'prove', 'verify', 'review'].includes(c.role))
+    const shared = runs.every(r => every(r).length && every(r).every(c => or3Count(c.prompt, OR3_SCRATCH) === 1 && !OR3_IN_PLACE.test(c.prompt)))
+    const builders = runs.every(r => r.calls.filter(c => c.role === 'build').every(c => c.prompt.includes(`/p.wt/mutants/${c.name} for a mutant`) &&
+      or3Count(c.prompt, `git worktree add /p.wt/mutants/${c.name} HEAD`) === 1))
+    const repairers = runs.slice(3).every(r => r.calls.some(c => c.role === 'repair') && r.calls.filter(c => c.role === 'repair').every(c =>
+      c.prompt.includes(`/p.wt/mutants/triage-${c.name} for a mutant`) && or3Count(c.prompt, `git worktree add /p.wt/mutants/triage-${c.name} HEAD`) === 1))
+    const readOnly = runs.every(r => r.calls.filter(c => ['prove', 'verify', 'review'].includes(c.role)).every(c =>
+      c.prompt.includes('the scratch copy verifier.md V5 or this prompt names, never the real tree') && c.prompt.includes('the real tree is never edited') && !c.prompt.includes('/p.wt/mutants/')))
+    const proofNamed = runs[2].calls.filter(c => c.role === 'build').every(c => c.prompt.includes("(the CORRECTED-TEST PROOF's /p.wt/proof/a)")) &&
+      runs[0].calls.filter(c => c.role === 'build').every(c => !c.prompt.includes('CORRECTED-TEST PROOF'))
+    const stash = runs[1].calls.filter(c => c.role === 'build').every(c => or3Count(c.prompt, 'never stash to make room for a mutant') === 1) &&
+      runs[0].calls.filter(c => c.role === 'build').every(c => !c.prompt.includes('never stash to make room'))
+    return roles[0].has('review') && roles[3].has('repair') && shared && builders && repairers && readOnly && proofNamed && stash
+  },
+})
+Object.assign(mutants, {
+  'OR3-2: the builder\'s scratch line is dropped': ['${BREAK_BUILD(f)}\n${SELF_MUTATE(f, attempt)}', '${SELF_MUTATE(f, attempt)}'],
+  'OR3-2: a builder without selfMutate is not told how to make the scratch': [' The mutant scratch is made as follows. ${SCRATCH_RULES(\'mutants\', f, NO_SAFE_SCRATCH)}', ''],
+  'OR3-2: the read-only roles are told a mutant is reverted in place again': ["' A mutant is made in that scratch copy: the real tree is never edited, and a mutant is never committed.'", "' (A fault-injection mutant is reverted before you finish and never committed.)'"],
+  'OR3-2: SELF_MUTATE repeats the scratch rules': ['in ${SCRATCH(\'mutants\', f)}, as the verifier does; never stash', 'in ${SCRATCH(\'mutants\', f)}, as the verifier does. ${SCRATCH_RULES(\'mutants\', f, NO_SAFE_SCRATCH)} Never stash'],
+})
+Object.assign(scenarios, {
+  'OR3-2: the builder of a refused attempt is told the scratch line too, once, with selfMutate unset and set': async src => {
+    const refuse1 = pass({ verify: (n, a) => a === 1 ? { gateExit: 1, pass: false, notMet: ['x'], issues: [] } : undefined })
+    const runs = [await run(src, { features: [feat('a', 'B')] }, refuse1), await run(src, { selfMutate: { B: 3 }, features: [feat('a', 'B')] }, refuse1)]
+    return runs.every(r => {
+      const b2 = r.calls.filter(c => c.role === 'build' && c.attempt === 2)
+      return b2.length === 1 && or3Count(b2[0].prompt, OR3_SCRATCH) === 1 && !OR3_IN_PLACE.test(b2[0].prompt) && line(r.out, 'a').includes('merged (attempt 2)')
+    })
+  },
+})
+Object.assign(mutants, {
+  'OR3-2: only the first attempt\'s builder is told the scratch line': ['${BREAK_BUILD(f)}', "${attempt === 1 ? BREAK_BUILD(f) : ''}"],
+})
+const OR3_JUDGE = 'First judge each previous finding: closed, still open (quote the line) or wrong (why). Then review the whole diff again as above; do not report a closed finding again. Judge a finding closed only after reading the code at the line it names.'
+const or3Issue = (severity, tag) => ({ severity, where: `src/${tag}.py:1`, problem: tag, fix: 'f' })
+Object.assign(scenarios, {
+  'OR3-3: the tier A reviewer of round 2 is given its own round-1 findings, minors included; round 1 is given none': async src => {
+    // the verifier's own issue of round 1 is not the reviewer's finding: it never reaches round 2's reviewer
+    const r = await run(src, { features: [feat('a', 'A')] }, pass({ review: (n, att) => att === 1 ? { issues: [or3Issue('major', 'PLANTED-R1-MAJOR'), or3Issue('minor', 'PLANTED-R1-MINOR')] } : undefined,
+      verify: (n, att) => att === 1 ? { gateExit: 0, pass: true, notMet: [], issues: [or3Issue('minor', 'VERIFIER-ONLY')] } : undefined }))
+    const rv = att => (r.calls.find(c => c.role === 'review' && c.attempt === att) || {}).prompt || ''
+    return !rv(1).includes('PLANTED-R1') && !rv(1).includes('YOUR PREVIOUS FINDINGS') && !rv(1).includes(OR3_JUDGE) && !rv(2).includes('VERIFIER-ONLY') &&
+      rv(2).includes('PLANTED-R1-MAJOR') && rv(2).includes('PLANTED-R1-MINOR') && rv(2).includes(OR3_JUDGE) && rv(2).includes('"previous finding wrong:"') &&
+      !/the first \d+ of/.test(rv(2)) && line(r.out, 'a').includes('merged (attempt 2)')
+  },
+  'OR3-3: over the cap the reviewer gets 12 findings, the serious first, and is told the cap cut': async src => {
+    const minors = Array.from({ length: 13 }, (_, i) => or3Issue('minor', `MINOR<${i}>`))
+    const r = await run(src, { features: [feat('a', 'A')] }, pass({ review: (n, att) => att === 1 ? { issues: [...minors, or3Issue('major', 'MAJOR<0>'), or3Issue('blocker', 'BLOCKER<1>')] } : undefined }))
+    const p2 = (r.calls.find(c => c.role === 'review' && c.attempt === 2) || {}).prompt || ''
+    const kept = Array.from({ length: 10 }, (_, i) => `MINOR<${i}>`), cut = [10, 11, 12].map(i => `MINOR<${i}>`)
+    return p2.includes('the first 12 of 15, the blockers and majors first') && p2.indexOf('MAJOR<0>') < p2.indexOf('MINOR<0>') && p2.indexOf('BLOCKER<1>') < p2.indexOf('MINOR<0>') &&
+      kept.every(t => p2.includes(t)) && cut.every(t => !p2.includes(t))
+  },
+  'OR3-3: a reviewer that gave no verdict does not erase the last real findings, and is asked again with them': async src => {
+    let n = 0
+    const r = await run(src, { features: [feat('a', 'A')] }, pass({ review: (nm, att) => att === 1 ? { issues: [or3Issue('major', 'PLANTED-R1-MAJOR')] } : att === 2 && n++ === 0 ? null : undefined }))
+    const r2 = r.calls.filter(c => c.role === 'review' && c.attempt === 2)
+    return r2.length === 2 && r2.every(c => c.prompt.includes('PLANTED-R1-MAJOR') && c.prompt.includes(OR3_JUDGE))
+  },
+})
+Object.assign(mutants, {
+  'OR3-3: the reviewer is not given its previous findings': ["REVIEW(f, { builder: built.summary || '', ...(VERIFY_FIRST ? {} : { prover: proverNotes }) }, reviewSeen)", "REVIEW(f, { builder: built.summary || '', ...(VERIFY_FIRST ? {} : { prover: proverNotes }) })"],
+  'OR3-3: only the serious findings are carried': [", ...(issues || []).filter(i => i && i.severity === 'minor')]", ']'],
+  'OR3-3: the cap keeps reply order instead of the serious first': ["const all = [...serious(issues), ...(issues || []).filter(i => i && i.severity === 'minor')]", 'const all = [...(issues || [])]'],
+  'OR3-3: the cap is not stated when it cuts': ["${of > list.length ? `; the first ${list.length} of ${of}, the blockers and majors first` : ''}", ''],
+  'OR3-3: a reviewer with no verdict erases the findings': ["&& !noVerdict(rev0)) reviewSeen = Array.isArray(rev0.issues) ? rev0.issues : []", ") reviewSeen = rev0 && Array.isArray(rev0.issues) ? rev0.issues : []"],
+  'OR3-3: the judging instruction is dropped': ['\nFirst judge each previous finding: closed, still open (quote the line) or wrong (why).', '\n'],
+  'OR3-3: the reviewer is given the verifier\'s findings as its own': ['reviewSeen = Array.isArray(rev0.issues) ? rev0.issues : []', 'reviewSeen = [...rev0.issues, ...((ver0 && ver0.issues) || [])]'],
+})
+Object.assign(scenarios, {
+  'OR3-4: every refused attempt\'s builder is told to fix a weak test as a class; the first builder is not': async src => {
+    const r = await run(src, { features: [feat('a', 'B')] }, pass({ verify: () => ({ gateExit: 1, pass: false, notMet: [], issues: [{ severity: 'major', where: 't.py:1', problem: 'mutant survived: palindrome input', fix: 'f' }] }) }))
+    const b = r.calls.filter(c => c.role === 'build')
+    const rule = 'WEAK TESTS: an issue that names a weak test'
+    return b.length === 4 && !b[0].prompt.includes(rule) && b.slice(1).every(c => c.prompt.indexOf(rule) > c.prompt.indexOf('mutant survived: palindrome input'))
+  },
+})
+Object.assign(mutants, {
+  'OR3-4: the class rule reaches only attempt 2': ['${JSON.stringify(feedback || [], null, 1)}\\n${WEAK_CLASS(f)}\\n', "${JSON.stringify(feedback || [], null, 1)}\\n${attempt === 2 ? WEAK_CLASS(f) + '\\n' : ''}"],
 })
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'

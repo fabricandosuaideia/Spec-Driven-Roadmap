@@ -85,7 +85,12 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    drop a guard or a branch, return a neutral value, swap an argument. One mutant per distinct assertion surface, each chosen so that a DIFFERENT
    test has to fail.
 3. The number of mutants is the cap of the pipeline's sensor policy when there is one; otherwise every assertion surface that carries a
-   requirement, stopping once every requirement's test has failed once. No number is invented here.
+   requirement, stopping once every requirement's test has failed once. No number is invented here. A fault you find BY READING that the
+   tests would not catch (for example a palindrome input, which an in-place reversal leaves unchanged) is run as a mutant, beyond that cap. If
+   it cannot be run, it is a finding of severity `major`, never a `## Faults` row (item 9: a row you did not run is never written) and never
+   `minor`; its `What` names its class and every `FR-###` as item 7 says. Two downgrades stand: under `--survivors minor` (item 7) such a fault
+   is `minor`, like any survivor; and in a scoped later round (V9) this applies inside the scope only, while outside it the pipeline's scope
+   rule (a weakness outside the scope is `minor`) wins.
 4. Run the tests that name the mutated file first, then the feature's tests.
 5. A **kill** is a test that fails by an ASSERTION (the run's output shows `AssertionError`, `assert`, `FAILED` or `expected ... got`). An import error, a syntax error or a collection error is no kill, and a
    mutant that crashes the code before any test asserts is not counted.
@@ -93,6 +98,9 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    the run saw the changed file before you call the test weak.
 7. A survivor is a row `no` in `## Faults` and a finding. `--survivors minor` (the owner's `verifier.survivor` lever) lists a survivor of
    severity `minor` and does not refuse, when the minor finding names it (its `What` quotes the fault's `Fault` cell or cites the fault's first `path:NN`); the default refuses any survivor.
+   A survivor's finding names, in its `What` cell, the CLASS (the kind of input or assertion the tests lack: an input the fault leaves unchanged,
+   the value just past a boundary, an exact value where a range is asserted) and every `FR-###` whose tests share it, so the builder fixes the
+   class and not the one test.
 8. At the end the real tree is untouched: `git status --porcelain` prints nothing.
 9. **At risk tier A and B the table is required** (the gate reads the tier itself, section 5, and refuses `faults-missing` in branch mode when the table has no row).
    When the change has no line a mutant can break (it only moves a file, or edits configuration that no code reads), write ONE row: `Fault` says why nothing could be

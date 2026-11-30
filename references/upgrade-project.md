@@ -83,6 +83,12 @@ upgrade: say so, and offer the normal first run (Phase 0).
      `sensor` and `rounds`; name `survivor` only if the person asks to stop surviving mutants from refusing.
      Write into `pipeline.json` only the keys they say yes to. Never write `"confirmed"`, `"mergeGate"` or
      `"verifier.survivor"` on your own initiative.
+   - **before any rewrite of `pipeline.json`** (a fix above, a key offered, a reformat), list every key whose effective value
+     would change and ask the person about each: compare the old and the proposed JSON key by key, nested keys included
+     (`verifier.sensor.A`). For a key added or removed, state the default it replaces: the default is what the reading script
+     does when the key is absent, so search the key in `scripts/plan-pipeline.py` and `scripts/roadmap-pipeline.js` (the
+     `DEFAULT_CONFIG` of `plan-pipeline.py` is not complete, and a `None` there can mean "on"); when you cannot tell, say
+     "not determined" and ask. Never re-derive an earlier choice of the person from a condition nobody measured.
 3. **Lint what is there.** Run `python3 <this-skill-dir>/scripts/check-roadmap.py --root <project-root>`
    and report failures and warnings as questions for the user, as SKILL.md's "Checking an existing
    roadmap" says. Fix nothing here.
