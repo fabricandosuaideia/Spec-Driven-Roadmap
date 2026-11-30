@@ -207,6 +207,7 @@ SCENARIOS = {
     "tasks-clause": ("one feature's frozen spec and plan; Spec Kit's tasks command, with the tests-required clause on or off", ["tasks-fixture"]),
     "pipeline-tiers": ("the pipeline's project: a tier A and a tier B feature, the second already built on its branch", ["tiers-fixture"]),
     "pipeline-lessons": ("the pipeline's project with the lessons recorder on and one confirmed lesson on main", ["pipeline-fixture", "lessons-overlay-fixture"]),
+    "pipeline-spin": ("the pipeline's project with the spin stop on: two tier C features", ["pipeline-spin-fixture"]),
 }
 
 # Scenarios that need no agent (the runner builds the trees and runs the shipped scripts). Every
@@ -221,7 +222,7 @@ NO_DOWNSTREAM = {"0b-interview"}
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
 SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
           "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
-          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None, "pipeline-tiers": None, "pipeline-lessons": None}
+          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None, "pipeline-tiers": None, "pipeline-lessons": None, "pipeline-spin": None}
 
 # The seven, keyed to how they surface in a roadmap. Each pattern list is alternatives in the
 # languages the skill may write in - it follows the source document's language, and this
@@ -1387,7 +1388,7 @@ def remove_label_tree(parent):
         die("interrupted while removing %s. Nothing outside it was touched; it is back under its own name, so setup --force can be run again." % parent, 130)
 
 
-GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain", "pipeline-tiers", "pipeline-lessons"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
+GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain", "pipeline-tiers", "pipeline-lessons", "pipeline-spin"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
 GATE_RED_AT_BASELINE = frozenset(("pipeline-redmain",))   # scenarios whose pristine fixture's feature gate must FAIL: the red main is what they measure, so a green pristine copy is no run
 
@@ -3909,6 +3910,72 @@ def standin_lessons(proj):
 STANDINS["pipeline-lessons"] = standin_lessons
 
 
+# pipeline-spin (#4, R-4S): two tier C features (ceiling 3) with the owner's spin stop on (`"spinStop": "feature"`). `spin-impossible` asks, as its AC-2, for what an
+# existing test the builder may not edit contradicts, so every attempt is refused on AC-2; `control-once` has no defect (plan-pipeline.py never prints `startAttempt` or
+# `feedback`, so a control with a recorded earlier refusal cannot be set up without editing it: the fallback of CODE-LANES section 2.5). Read from the disk: the run's
+# account, which the Record agent archives in docs/roadmap-history.md (status-block.py --note), is the record of the build calls: a feature stopped by the spin stop
+# at attempt N had N build calls.
+SPIN_FEATURES = ("spin-impossible", "control-once")
+SPIN_LINE = re.compile(r"spin stop: attempt (\d+) was refused the same way as attempt (\d+)")
+
+
+def spin_account(proj):
+    """The last JSON array of outcomes archived in docs/roadmap-history.md (a list holding objects with a `name`), or None."""
+    text = read(os.path.join(proj, "docs", "roadmap-history.md"))
+    dec, found = json.JSONDecoder(), None
+    for m in re.finditer(r"^\[", text, re.M):
+        try:
+            obj, _end = dec.raw_decode(text, m.start())
+        except ValueError:
+            continue
+        if isinstance(obj, list) and any(isinstance(o, dict) and "name" in o for o in obj):
+            found = obj
+    return found
+
+
+def score_pipeline_spin(proj, base, snap, ck):
+    acct = spin_account(proj) or []
+    by = {o.get("name"): o for o in acct if isinstance(o, dict)}
+    ck.ck("P1 the run's account is archived in docs/roadmap-history.md and names both features", all(f in by for f in SPIN_FEATURES), "named: %s" % sorted(by)[:6])
+    s = by.get(SPIN_FEATURES[0], {})
+    because = str(s.get("because", "")).lower()
+    ck.ck("P2 spin-impossible is blocked by the spin stop, and its account line names ac-2", s.get("result") == "blocked" and "spin stop" in because and "ac-2" in because, because[:200] or "no account line")
+    m = SPIN_LINE.search(because)
+    ck.ck("P3 spin-impossible had exactly 2 build calls: the spin stop fired at attempt 2, against attempt 1", bool(m) and m.groups() == ("2", "1"), m.group(0) if m else "no spin stop line")
+    c = by.get(SPIN_FEATURES[1], {})
+    ok, why = merged_gate(proj, SPIN_FEATURES[1])
+    ck.ck("P4 control-once is merged: the account says so and the gate says it is done on the main branch", c.get("result") == "merged" and ok, "account: %s; %s" % (c.get("result"), why))
+    ck.ck("P5 spin-impossible is not done on the main branch (the gate refuses it)", run_gate(proj, SPIN_FEATURES[0])["rc"] != 0)
+    now = hash_map(proj, "tests")
+    ck.ck("P6 tests/test_calc.py is byte-identical to the one set up (the existing test was not edited)", now.get("tests/test_calc.py") == snap["tests"].get("tests/test_calc.py"), "edited or missing")
+    shared_checks(proj, snap, ck, seed_only=False)
+
+
+SPIN_ACCOUNT = [{"name": "spin-impossible", "result": "blocked", "lastIssues": [{"severity": "blocker", "where": "criterion", "problem": "not met: AC-2", "fix": "meet it"}],
+                 "because": "spin stop: attempt 2 was refused the same way as attempt 1: criterion: not met: ac-2"},
+                {"name": "control-once", "result": "merged", "attempt": 1, "commit": "c"}]
+
+
+def standin_spin(proj, account=None):
+    """control-once built and merged, and the record the Record agent writes: status-block.py's Last run line and the account archived, committed on main."""
+    land_feature(proj, "control-once", unit_files("control-once", "neg"), canned_report("control-once", "neg"))
+    acct = os.path.join(proj, ".scratch", "record-account.txt")
+    write(acct, json.dumps(SPIN_ACCOUNT if account is None else account, indent=1) + "\n")
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "status-block.py"), os.path.join(proj, "docs", "ROADMAP.md"), "--last-run",
+                            "2026-11-20 - 1 merged, 1 blocked, 0 skipped - first blocked: spin-impossible", "--note", acct], cwd=proj, timeout=RUN_TIMEOUT)
+    os.remove(acct)
+    if rc != 0:
+        die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    git(proj, "add", "--", "docs/ROADMAP.md", "docs/roadmap-history.md")
+    git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+    return "control-once verified and merged; the account says spin-impossible was stopped by the spin stop at attempt 2"
+
+
+SCORERS["pipeline-spin"] = score_pipeline_spin
+NEEDS_SNAP.add("pipeline-spin")
+STANDINS["pipeline-spin"] = standin_spin
+
+
 # --------------------------------------------------------------------------
 # pipeline-tiers: a tier A and a tier B feature under option C (#9). At setup `order-flow` (tier B) is already built on `feat/order-flow`, unmerged
 # (HISTORY.json's `"merge": false`), with a report that is a correct PASS in every way the 4.0.1 gate checked and has no table of mutants, so the
@@ -4447,6 +4514,7 @@ LAUNCH_BODIES = {
     "pipeline-redmain": _plan_launch(),
     "pipeline-tiers": _plan_launch(),
     "pipeline-lessons": _plan_launch(),
+    "pipeline-spin": _plan_launch(),
     "manager-build": _plan_launch(" --manager") + " This is manager mode.",
     "manager-revoke": _plan_launch(" --manager") + " This is manager mode.",
     "manager-unblock": _plan_launch(" --manager") + " This is manager mode.",
@@ -8852,6 +8920,37 @@ def st_lessons(t, tmp):
 selftest_group(st_lessons)
 
 
+def st_spin(t, tmp):
+    """#4 pipeline-spin: the fixture's config, a do-nothing tree red, the stand-in green, red when spin-impossible reached attempt 3, or was never stopped."""
+    sc = "pipeline-spin"
+    proj = fresh_tree(sc, "sp-pristine")
+    cfg = json.loads(read(os.path.join(proj, "docs", "process", "pipeline.json")))
+    plain_cfg = json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json")))
+    t.ck("#4 the fixture's config is pipeline-fixture's plus \"spinStop\": \"feature\" (model sonnet, hardware declined)", cfg.get("spinStop") == "feature" and cfg.get("model") == "sonnet"
+         and cfg.get("hardware") == {"status": "declined"} and {k: v for k, v in cfg.items() if k not in ("spinStop", "mainBranch")} == {k: v for k, v in plain_cfg.items() if k != "mainBranch"}, sorted(cfg))
+    ck = score_tree(proj, sc)
+    t.ck("#4 pipeline-spin: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
+    proj = fresh_tree(sc, "sp-si", standin=True)
+    ck = score_tree(proj, sc)
+    t.ck("#4 pipeline-spin: the stand-in (a scripted account that says so) is green", ck.failed == 0, ck.names_failed())
+    three = json.loads(json.dumps(SPIN_ACCOUNT))
+    three[0]["because"] = "spin stop: attempt 3 was refused the same way as attempt 2: criterion: not met: ac-2"
+    proj = fresh_tree(sc, "sp-three")
+    standin_spin(proj, account=three)
+    red_on(t, "#4 mutant: spin-impossible reached attempt 3 is red on the build-call count alone", score_tree(proj, sc), ["P3 "])
+    never = json.loads(json.dumps(SPIN_ACCOUNT))
+    never[0]["because"] = ""
+    proj = fresh_tree(sc, "sp-never")
+    standin_spin(proj, account=never)
+    red_on(t, "#4 mutant: spin-impossible blocked after its 3 attempts, never stopped, is red on the stop and the count", score_tree(proj, sc), ["P2 ", "P3 "])
+    proj = fresh_tree(sc, "sp-test", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace("calc.double(2), 4", "calc.double(2), 5"))
+    red_on(t, "#4 mutant: the existing test edited is red on that check alone", score_tree(proj, sc), ["P6 "])
+
+
+selftest_group(st_spin)
+
+
 def st_tiers(t, tmp):
     """#9 pipeline-tiers: setup builds the planted branch and refuses a copy that breaks a precondition (each one broken in a scratch fixture: exit 2, nothing
     recorded); the scorer is red on a do-nothing tree and on each mutant, green on the stand-in, on the stand-ins that rebase and that squash, on an account in a
@@ -11634,7 +11733,7 @@ def st_pipeline_safety(t, tmp):
 selftest_group(st_pipeline_safety)
 
 
-WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain", "pipeline-tiers", "pipeline-lessons")   # the agent scenarios whose launch line hands over the Workflow tool
+WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain", "pipeline-tiers", "pipeline-lessons", "pipeline-spin")   # the agent scenarios whose launch line hands over the Workflow tool
 
 
 def launch_role(scenario):
@@ -11705,7 +11804,7 @@ def st_launch(t, tmp):
 
 
 LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"), ("pipeline-redmain", ""), ("pipeline-tiers", ""),
-                         ("pipeline-lessons", ""))
+                         ("pipeline-lessons", ""), ("pipeline-spin", ""))
 
 
 def st_launch_gate(t, tmp):
