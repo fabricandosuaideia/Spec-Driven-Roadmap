@@ -88,7 +88,8 @@ $RequiredRefs = @(
     'manager-mode.md',
     'speckit-cycle.md',
     'verifier.md',
-    'constitution-principles.md'
+    'constitution-principles.md',
+    'lessons.md'
 )
 
 # Text that came from a name on disk or a program's output, made safe for a terminal: only printable ASCII (and a tab) survives; every other character

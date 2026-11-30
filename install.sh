@@ -74,7 +74,7 @@ SHOW_DIFF="false"
 
 # The skill is these files and nothing else. Used to validate the download
 # before anything on disk is touched.
-REQUIRED_REFS=(scope-phase.md index-phase.md decompose-phase.md seed-phase.md handover-prompt.md loop.md upgrade-project.md upgrade-notes.md manager-mode.md speckit-cycle.md verifier.md constitution-principles.md)
+REQUIRED_REFS=(scope-phase.md index-phase.md decompose-phase.md seed-phase.md handover-prompt.md loop.md upgrade-project.md upgrade-notes.md manager-mode.md speckit-cycle.md verifier.md constitution-principles.md lessons.md)
 # Runtime scripts the skill itself invokes. Maintainer-only tooling (bump-version.sh)
 # deliberately stays in the repo and is not installed.
 REQUIRED_SCRIPTS=(convert-to-multi.py check-roadmap.py measure-agents.py feature-brief.py status-block.py write-agents.py plan-pipeline.py roadmap-pipeline.js manager-pipeline.js triage-probe.py record-barrier.py bench-gate.py test-edit-guard.py config-guard.py sdrlib.py gate-run.py speckit-gate.py speckit-seed.py hardware-probe.py bench-workers.py gate-facts.py destructive-scan.py lessons.py)
