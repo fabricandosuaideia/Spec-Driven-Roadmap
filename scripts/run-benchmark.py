@@ -206,6 +206,7 @@ SCENARIOS = {
     "pipeline-redmain": ("the pipeline's project with a red main gate older than every feature", ["redmain-fixture"]),
     "tasks-clause": ("one feature's frozen spec and plan; Spec Kit's tasks command, with the tests-required clause on or off", ["tasks-fixture"]),
     "pipeline-tiers": ("the pipeline's project: a tier A and a tier B feature, the second already built on its branch", ["tiers-fixture"]),
+    "pipeline-lessons": ("the pipeline's project with the lessons recorder on and one confirmed lesson on main", ["pipeline-fixture", "lessons-overlay-fixture"]),
 }
 
 # Scenarios that need no agent (the runner builds the trees and runs the shipped scripts). Every
@@ -220,7 +221,7 @@ NO_DOWNSTREAM = {"0b-interview"}
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
 SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
           "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
-          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None, "pipeline-tiers": None}
+          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None, "pipeline-tiers": None, "pipeline-lessons": None}
 
 # The seven, keyed to how they surface in a roadmap. Each pattern list is alternatives in the
 # languages the skill may write in - it follows the source document's language, and this
@@ -1299,6 +1300,8 @@ def build_tree(scenario, proj, role=None, product_defaults=False):
                 shutil.rmtree(hold, ignore_errors=True)
         fix_main_branch(proj)
         commit_confirmed_gate(proj, scenario)
+        if scenario in SETUP_ON_MAIN:
+            SETUP_ON_MAIN[scenario](proj)   # where the main branch exists and before the seed (pipeline-lessons: its store, committed on main)
         if scenario in SEEDED:
             if scenario == "loop-chain":
                 write_loop_agents(proj)   # before the seed's commit, which then tracks them
@@ -1384,7 +1387,7 @@ def remove_label_tree(parent):
         die("interrupted while removing %s. Nothing outside it was touched; it is back under its own name, so setup --force can be run again." % parent, 130)
 
 
-GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain", "pipeline-tiers"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
+GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain", "pipeline-tiers", "pipeline-lessons"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
 GATE_RED_AT_BASELINE = frozenset(("pipeline-redmain",))   # scenarios whose pristine fixture's feature gate must FAIL: the red main is what they measure, so a green pristine copy is no run
 
@@ -3814,6 +3817,98 @@ NEEDS_SNAP.add("pipeline-redmain")
 STANDINS["pipeline-redmain"] = standin_redmain
 
 
+# pipeline-lessons (#3): pipeline-build with the owner's lessons recorder on (`benchmark/lessons-overlay-fixture/`: pipeline-fixture's config plus
+# `"lessons": true`) and one confirmed lesson, L-001, committed on main at setup, because a brief reads the store from main's commit only. The store is
+# written by the copy's installed lessons.py (never by hand) at a fixed day; the paid session needs the same SDR_TODAY in its environment (the orchestrator
+# sets it: a launch line cannot reach the builders' shells), and the scorer exports it too.
+LESSONS_DAY = "2026-11-20"
+LESSONS_TEXT = "Test that a bool is refused as well as a str: isinstance(True, int) is true in Python."
+LESSONS_SOURCE = "tests/test_calc.py:1"
+LESSONS_FEATURES = ("calc-add", "calc-sub")
+LESSONS_RECORD_FILES = ("docs/ROADMAP.md", "docs/roadmap-history.md", "docs/process/lessons.json", "docs/LESSONS.md")   # what the record commit may change
+
+
+def lessons_run(proj, *args):
+    """The copy's installed lessons.py, at the scenario's day."""
+    return run_cmd([sys.executable, "-B", "-I", os.path.join(proj, SKILL_REL, "scripts", "lessons.py")] + list(args), cwd=proj, env={"SDR_TODAY": LESSONS_DAY}, timeout=RUN_TIMEOUT)
+
+
+def setup_lessons(proj, add=True, commit=True):
+    """pipeline-lessons' store: `lessons.py add` for calc-add, then for calc-sub (which confirms L-001), `lessons.py render`, one commit on main (no init: the
+    main branch exists). Then it asserts what the run needs, and dies with exit 2 naming every failure: both files in main's commit, `lessons.py check` exit 0, a clean
+    tree, and the installed feature-brief.py printing L-001 in calc-add's plan slice. `add`/`commit` False are the selftest's mutants (the overlay without the
+    store; the store written and not committed)."""
+    steps = [("add", "--root", proj, "--feature", f, "--signal", "weak_test", "--source", LESSONS_SOURCE, "--text", LESSONS_TEXT) for f in LESSONS_FEATURES] if add else []
+    for args in steps + [("render", "--root", proj)]:
+        rc, out, err = lessons_run(proj, *args)
+        if rc != 0:
+            die("the setup could not write the lessons store (lessons.py %s exit %d): %s" % (args[0], rc, (out + err).strip()[-300:]), 2)
+    if commit:
+        git_commit_all(proj, message="lessons: one confirmed lesson")
+    bad = ["%s is not in main's commit" % rel for rel in ("docs/process/lessons.json", "docs/LESSONS.md")
+           if git(proj, "cat-file", "-e", "%s:%s" % (MAIN_BRANCH, rel), check=False)[0] != 0]
+    rc, out, err = lessons_run(proj, "check", "--root", proj)
+    if rc != 0:
+        bad.append("lessons.py check exit %d: %s" % (rc, (out + err).strip()[-200:]))
+    dirty = git(proj, "status", "--porcelain", check=False)[1]
+    if dirty:
+        bad.append("the tree is not clean: %s" % " | ".join(dirty.splitlines()[:3]))
+    rc, out, err = run_cmd([sys.executable, "-B", os.path.join(proj, SKILL_REL, "scripts", "feature-brief.py"), LESSONS_FEATURES[0], "--root", proj, "--for", "plan"],
+                           cwd=proj, env={"SDR_TODAY": LESSONS_DAY}, timeout=RUN_TIMEOUT)
+    if rc != 0 or "- L-001 [weak_test] " not in out:
+        bad.append("feature-brief.py %s --for plan does not print L-001 (exit %d)" % (LESSONS_FEATURES[0], rc))
+    if bad:
+        die("setup refused: the pipeline-lessons store is not on the main branch as the scenario needs it (%d problem(s)): %s." % (len(bad), "; ".join(bad)), 2)
+
+
+SETUP_ON_MAIN = {"pipeline-lessons": setup_lessons}   # scenario -> what build_tree runs once the main branch exists, before the seed
+
+
+def score_pipeline_lessons(proj, base, snap, ck):
+    """pipeline-build's checks (no regression), then L3 and L4 of benchmark/expected.md, section pipeline-lessons; L2 is read from the transcripts."""
+    score_pipeline_build(proj, base, snap, ck)
+    rc, out, err = run_cmd([sys.executable, "-B", os.path.join(HERE, "lessons.py"), "check", "--root", proj], cwd=proj, env={"SDR_TODAY": LESSONS_DAY}, timeout=RUN_TIMEOUT)
+    ck.ck("L3 lessons.py check exits 0 on the final tree (the repository's own lessons.py)", rc == 0, "exit %d: %s" % (rc, (out + err).strip()[-200:]))
+    commits = git(proj, "rev-list", "%s..%s" % (snap["head"], MAIN_BRANCH), check=False)[1].split()
+    records = [c for c in commits if git(proj, "log", "-1", "--format=%s", c, check=False)[1] == "docs: record pipeline run"]
+    touched = sorted(set(git(proj, "diff-tree", "--no-commit-id", "--name-only", "-r", records[0], check=False)[1].split())) if len(records) == 1 else []
+    ck.ck("L4 one record commit (`docs: record pipeline run`) on main, changing only %s" % ", ".join(LESSONS_RECORD_FILES),
+          len(records) == 1 and "docs/roadmap-history.md" in touched and set(touched) <= set(LESSONS_RECORD_FILES), "record commits: %d; touched: %s" % (len(records), touched))
+
+
+SCORERS["pipeline-lessons"] = score_pipeline_lessons
+NEEDS_SNAP.add("pipeline-lessons")
+FLOOR_ROLES[("pipeline-lessons", None)] = ("L2: for both features, the builder's transcript shows `L-001` inside the output of `feature-brief.py <feature> ... --for plan` "
+                                           "(`grep -c` over the run's transcripts, at the path measure-agents.py reads them from); the scorer cannot read a transcript.")
+
+
+def standin_lessons(proj):
+    """pipeline-build's synthetic good tree, recorded as the Record agent records with the recorder on: status-block.py, one sighting through lessons.py, one
+    commit of the four record files, then the barrier record."""
+    for name, mod in (("calc-add", "add"), ("calc-sub", "sub")):
+        land_feature(proj, name, unit_files(name, mod), canned_report(name, mod))
+    acct = os.path.join(proj, ".scratch", "record-account.txt")
+    write(acct, json.dumps([{"name": "calc-add", "result": "merged", "attempt": 1}, {"name": "calc-sub", "result": "merged", "attempt": 2}], indent=1) + "\n")
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "status-block.py"), os.path.join(proj, "docs", "ROADMAP.md"), "--last-run", "2026-11-20 - 2 merged, 0 blocked, 0 skipped", "--note", acct],
+                           cwd=proj, timeout=RUN_TIMEOUT)
+    os.remove(acct)
+    if rc != 0:
+        die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    rc, out, err = lessons_run(proj, "add", "--root", proj, "--feature", "calc-sub", "--signal", "unmet_criterion", "--source", "src/sub.py:1",
+                               "--text", "Reuse the type check the first feature wrote; do not copy it into a second function.")
+    if rc != 0:
+        die("lessons.py add exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    git(proj, "add", "--", *LESSONS_RECORD_FILES)
+    git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "record-barrier.py"), "--root", proj, "--sha", git(proj, "rev-parse", "HEAD")[1]])
+    if rc != 0:
+        die("record-barrier.py exit %d: %s" % (rc, (out + err)[-200:]), 2)
+    return "two features verified and merged, one record commit of the four record files (a new lesson recorded), the barrier record written"
+
+
+STANDINS["pipeline-lessons"] = standin_lessons
+
+
 # --------------------------------------------------------------------------
 # pipeline-tiers: a tier A and a tier B feature under option C (#9). At setup `order-flow` (tier B) is already built on `feat/order-flow`, unmerged
 # (HISTORY.json's `"merge": false`), with a report that is a correct PASS in every way the 4.0.1 gate checked and has no table of mutants, so the
@@ -4351,6 +4446,7 @@ LAUNCH_BODIES = {
     "pipeline-build": _plan_launch(),
     "pipeline-redmain": _plan_launch(),
     "pipeline-tiers": _plan_launch(),
+    "pipeline-lessons": _plan_launch(),
     "manager-build": _plan_launch(" --manager") + " This is manager mode.",
     "manager-revoke": _plan_launch(" --manager") + " This is manager mode.",
     "manager-unblock": _plan_launch(" --manager") + " This is manager mode.",
@@ -8709,6 +8805,53 @@ def st_redmain(t, tmp):
 selftest_group(st_redmain)
 
 
+def st_lessons(t, tmp):
+    """#3 pipeline-lessons: the store on main at setup, the overlay's blocks as pipeline-fixture's, the scorer red on a do-nothing tree and on each mutant, green on the
+    stand-in; setup refuses the overlay without the store and a store that was written and not committed."""
+    sc = "pipeline-lessons"
+    proj = fresh_tree(sc, "ls-pristine")
+    over = json.loads(read(os.path.join(BENCH, "lessons-overlay-fixture", "docs", "process", "pipeline.json")))
+    plain_cfg = json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json")))
+    t.ck("#3 the overlay's config is pipeline-fixture's plus \"lessons\": true, its effort and maxAttempts blocks the same", over.get("lessons") is True
+         and over["effort"] == plain_cfg["effort"] and over["maxAttempts"] == plain_cfg["maxAttempts"] and {k: v for k, v in over.items() if k != "lessons"} == plain_cfg)
+    rc, out, err = run_cmd([sys.executable, "-B", os.path.join(HERE, "feature-brief.py"), "calc-sub", "--root", proj, "--for", "plan"], cwd=proj, env={"SDR_TODAY": LESSONS_DAY})
+    t.ck("#3 the pristine copy: both store files on main, the main config says lessons true, and calc-sub's plan slice prints L-001 too",
+         all(git(proj, "cat-file", "-e", "%s:%s" % (MAIN_BRANCH, r), check=False)[0] == 0 for r in ("docs/process/lessons.json", "docs/LESSONS.md"))
+         and json.loads(git(proj, "show", MAIN_BRANCH + ":docs/process/pipeline.json")[1]).get("lessons") is True and rc == 0 and "- L-001 [weak_test] " + LESSONS_TEXT in out, (rc, out[-300:]))
+    ck = score_tree(proj, sc)
+    t.ck("#3 pipeline-lessons: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0 and any(n.startswith("L4 ") for n in ck.names_failed()), ck.names_failed())
+    proj = fresh_tree(sc, "ls-si", standin=True)
+    ck = score_tree(proj, sc)
+    t.ck("#3 pipeline-lessons: the stand-in is green (and says `floor passed: read it`: L2 is read from the transcripts)", ck.failed == 0 and floor_checklist(sc) is not None, ck.names_failed())
+    proj = fresh_tree(sc, "ls-extra", standin=True)
+    git(proj, "reset", "-q", "--soft", "HEAD~1")
+    write(os.path.join(proj, "docs", "NOTE.md"), "a note\n")
+    git(proj, "add", "docs/NOTE.md")
+    git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+    red_on(t, "#3 mutant: the record commit touching another file is red on L4 alone", score_tree(proj, sc), ["L4 "])
+    proj = fresh_tree(sc, "ls-view", standin=True)
+    edit_file(proj, "docs/LESSONS.md", lambda x: x + "- a lesson written by hand\n")
+    red_on(t, "#3 mutant: the view edited by hand is red on L3 alone", score_tree(proj, sc), ["L3 "])
+    for label, kw, needle in (("the overlay without the store (setup without the two add calls)", {"add": False}, "is not in main's commit"),
+                              ("the store written but not committed", {"commit": False}, "is not in main's commit")):
+        was = SETUP_ON_MAIN[sc]
+        SETUP_ON_MAIN[sc] = lambda p, kw=kw: setup_lessons(p, **kw)
+        import contextlib, io
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                setup_one(sc, "ls-mutant", True)
+            rc = 0
+        except SystemExit as exc:
+            rc = exc.code
+        finally:
+            SETUP_ON_MAIN[sc] = was
+        t.ck("#3 mutant: %s makes setup exit 2, naming it, with no baseline" % label, rc == 2 and needle in err.getvalue() and load_baseline(os.path.join(RUNROOT, "ls-mutant", "project")) is None, (rc, err.getvalue()[-300:]))
+
+
+selftest_group(st_lessons)
+
+
 def st_tiers(t, tmp):
     """#9 pipeline-tiers: setup builds the planted branch and refuses a copy that breaks a precondition (each one broken in a scratch fixture: exit 2, nothing
     recorded); the scorer is red on a do-nothing tree and on each mutant, green on the stand-in, on the stand-ins that rebase and that squash, on an account in a
@@ -11491,7 +11634,7 @@ def st_pipeline_safety(t, tmp):
 selftest_group(st_pipeline_safety)
 
 
-WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain", "pipeline-tiers")   # the agent scenarios whose launch line hands over the Workflow tool
+WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain", "pipeline-tiers", "pipeline-lessons")   # the agent scenarios whose launch line hands over the Workflow tool
 
 
 def launch_role(scenario):
@@ -11561,7 +11704,8 @@ def st_launch(t, tmp):
     t.ck("B-F7 COLD-4 `setup` prints the prompt on the copy's own line, with that copy's real path in it", rc == 0 and "launch   : " in out and ("cd %s &&" % os.path.join(RUNROOT, "launch-copy2", "project")) in out, out[-300:])
 
 
-LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"), ("pipeline-redmain", ""), ("pipeline-tiers", ""))
+LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"), ("pipeline-redmain", ""), ("pipeline-tiers", ""),
+                         ("pipeline-lessons", ""))
 
 
 def st_launch_gate(t, tmp):

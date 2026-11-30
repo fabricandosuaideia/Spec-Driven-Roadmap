@@ -487,6 +487,30 @@ case of `scripts/check-pipeline.mjs` and its mutant come first); rerun both; (b)
 scorer with a selftest case and re-score the tree by `README.md`'s re-scoring procedure (free); (d) infrastructure or quota: not recorded, rerun that run once; quota short: save the state
 and stop. At most two fix rounds (lesson 1), then stop and report to the owner. Keep both trees until the owner has read the result, then `run-benchmark.py clean`.
 
+## `pipeline-lessons` — the lessons recorder on, one confirmed lesson on main (#3)
+
+`pipeline-fixture` plus `benchmark/lessons-overlay-fixture/`: its `docs/process/pipeline.json` is pipeline-fixture's own plus `"lessons": true`, the owner's key that turns the
+pipeline's lessons recorder on; its `effort` and `maxAttempts` blocks are byte copies of pipeline-fixture's (one `diff` shows it; the selftest compares the two). At setup, once the
+main branch exists and before the seed, the copy's installed `lessons.py` writes the store (never by hand) with `SDR_TODAY=2026-11-20`: `add --feature calc-add --signal weak_test
+--source tests/test_calc.py:1 --text "<the one lesson text, LESSONS_TEXT in scripts/run-benchmark.py>"`, the same with `--feature calc-sub` (which confirms it as `L-001`), `render`,
+then one commit on main. Setup then asserts, and exits 2 naming every failure: `docs/process/lessons.json` and `docs/LESSONS.md` in main's commit, `lessons.py check` exit 0, a clean
+tree, and the installed `feature-brief.py calc-add --for plan` printing `L-001`. **The paid session needs `SDR_TODAY=2026-11-20` in its environment** (the launch line cannot reach the
+builders' shells, so the orchestrator sets it); the scorer exports it too. The launch line is `pipeline-build`'s (`_plan_launch()`).
+
+SCRIPTED from the disk: (1) every check of the `pipeline-build` scorer (no regression); (3) **L3** the repository's own `lessons.py check --root <copy>` exits 0 after the run;
+(4) **L4** exactly one commit on main whose subject is `docs: record pipeline run`, changing `docs/roadmap-history.md` and nothing outside `docs/ROADMAP.md`,
+`docs/roadmap-history.md`, `docs/process/lessons.json` and `docs/LESSONS.md`. Stand-in: `pipeline-build`'s two features landed, then the record the Record agent makes with the
+recorder on: `status-block.py --last-run ... --note`, one `lessons.py add`, one commit of the four files, then the barrier record. Red in the selftest: a do-nothing tree; the record
+commit touching another file (L4 alone); the view edited by hand (L3 alone); setup without the two `add` calls (the overlay without the store) and a store written but not committed
+(both: setup exit 2, no baseline).
+
+BY-READING: (2) **L2** for both features, the builder's transcript contains `L-001` inside the output of `feature-brief.py <feature> ... --for plan` (`grep -c` over that run's
+transcripts, at the path `measure-agents.py` reads them from): the scorer cannot read a transcript, so a green prints `floor passed: read it` until L2 is read.
+
+**PASS** (written before any run) = score exit 0 and L2 holds for both features. Anything else is FAIL. **On red:** fix in the lane, rerun once; red twice stops for the owner. One
+sample, the session `opus` at effort `medium`, the product agents as the fixture records them. Record with `score <copy> --record`; clean the copy with `clean --yes` unless kept
+as evidence, said in the same breath. **NOT RUN** until the owner's paid session runs it: the stand-in is green, the recorder ships off.
+
 ## `manager-build` — manager mode with real agents
 
 `benchmark/manager-fixture/`: a multi-section project with Spec Kit installed and the constitution seeded. `core` is
@@ -846,7 +870,7 @@ All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is sho
 ## What is NOT covered (the runner prints these rows with `list`, `score` and `check`)
 
 A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
-`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain` and `pipeline-tiers` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
+`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain`, `pipeline-tiers` and `pipeline-lessons` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
 (their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); six of the eight stop rows (above).
 Real sessions are recorded in `RESULTS.md`; each scenario's recorded runs are described in its section.
 
