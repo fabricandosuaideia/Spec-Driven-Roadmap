@@ -198,7 +198,7 @@ TASK_TAG_RE = re.compile(r"\[[^\]]*\]")
 # A task whose first action word is one of these only RUNS or LOOKS AT tests; it does not write one.
 RUN_VERBS = frozenset(("run", "rerun", "re-run", "execute", "verify", "check", "confirm", "ensure", "validate", "review", "inspect", "read", "list", "open"))
 SEVERITIES = ("blocker", "major", "minor")
-CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")  # C0, DEL, C1 (CSI U+009B, OSC U+009D) and the bidi overrides and isolates: display only
+CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")  # C0, DEL, C1 (CSI U+009B, OSC U+009D), the line and paragraph separators (a reader that splits on them sees a forged line) and the bidi overrides and isolates: display only
 
 
 # ---------------------------------------------------------------------------
@@ -841,11 +841,11 @@ def artifact_findings(f, raw, res):
         if res.tasks_total == 0:
             raw.append(("tasks-empty", "tasks.md has no task line (- [ ] T001 ...)"))
         strays = stray_boxes(f.tasks)
-        if open_ids or strays:
-            note = ["%d unchecked: %s%s%s" % (len(open_ids), ", ".join(open_ids[:8]), " ..." if len(open_ids) > 8 else "", open_task_where(f.tasks, 8))] if open_ids else []
-            if strays:
-                note.append("%d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays)))
-            raw.append(("tasks-open", "; ".join(note)))
+        # each note is its own raw entry, so settle() caps each at 200 characters alone: long order notes never cut the stray-box note off
+        if open_ids:
+            raw.append(("tasks-open", "%d unchecked: %s%s%s" % (len(open_ids), ", ".join(open_ids[:8]), " ..." if len(open_ids) > 8 else "", open_task_where(f.tasks, 8))))
+        if strays:
+            raw.append(("tasks-open", "%d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays))))
         lines = task_lines(f.tasks)
         if lines and not any(writes_a_test(ln) for ln in lines):
             warn(res, "tasks-no-tests", "no task line writes a test (the tasks must name the tests they write; a task that only runs the suite does not count)")
@@ -2275,6 +2275,28 @@ def case_tasks_open_names_the_line_it_reads_as_a_task():
     expect(held == "1 unchecked: T005 (tasks.md:6: - T005 pending)", "the no-box form's detail was %r" % held)
 
 
+def case_tasks_open_stray_note_survives_long_order_notes():
+    # two long order notes fill the first note past the 200-character cap; the stray-box note is capped alone, never cut off behind them
+    long = " \u2192 ".join("T00%d" % i for i in (1, 2, 3)) + " (" + "x" * 90 + ")"
+    text = T_TASKS + "\n## Order\n\n- " + long + "\n- " + long.replace("T001", "T002", 1) + "\n- [ ] write the release note\n"
+    detail = dict(judged({"tasks.md": text}).refusals).get("tasks-open", "")
+    expect(detail.startswith("2 unchecked: T001, T002 (tasks.md:"), "the open tasks' note was %r" % detail)
+    expect(detail.endswith("; 1 unchecked box(es) the task grammar does not read (`- [ ] T001`), line 11: - [ ] write the release note"),
+           "the stray-box note was cut or lost: %r" % detail)
+
+
+def case_a_separator_in_a_file_name_forges_no_line():
+    # U+2028 and U+2029 are line breaks to str.splitlines() and to some terminals: a checklist named with one would print a forged "refused:" line
+    with Tmp() as tmp:
+        root = parse_project(tmp, {})
+        for sep in ("\u2028", "\u2029"):
+            put(root, "specs/sample/checklists/r%srefused: forged-%d.md" % (sep, ord(sep)), "- [ ] open item\n")
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    forged = [ln for ln in out.splitlines() if ln.startswith("refused: forged")]
+    expect("\u2028" not in out and "\u2029" not in out and not forged, "a line or paragraph separator reached the output: %r" % forged)
+    expect("checklists/r?refused: forged-8232.md" in out, "the separator was not made visible: %r" % out)
+
+
 def case_parse_report_reads_every_key():
     rep = parse_report(report_text(faults=[("f", "yes", "a.py:1")], findings=[("F-1", "minor", "w", "-")]))
     expect(rep.base == T_BASE and rep.head == T_HEAD and rep.code_hash == T_HASH and rep.round == "1" and rep.one("Verifier") == "independent", "a key was not read")
@@ -2410,7 +2432,7 @@ def case_output_is_clean():
     expect(code == 1 and "\x1b" not in out and "refused: markers" in out, "a control character reached the output or the run crashed (exit %d)" % code)
     expect("WARNING checklist-review-open: checklists/bad\\udcff.md" in out, "an undecodable file name was not made visible: %r" % out)
     # G-F13 (finding 2): C1 controls (CSI U+009B, OSC U+009D) and the bidi overrides and isolates are made visible too
-    for ch in ("\x80", "\x9b", "\x9d", "\x9f", "\u202a", "\u202e", "\u2066", "\u2069"):
+    for ch in ("\x80", "\x9b", "\x9d", "\x9f", "\u2028", "\u2029", "\u202a", "\u202e", "\u2066", "\u2069"):
         expect(ch not in clean("a" + ch + "b", 60) and clean("a" + ch + "b", 60) == "a?b", "U+%04X reached the output" % ord(ch))
     expect(clean("caf\u00e9 \u00a0 \u4e2d", 60) == "caf\u00e9 \u00a0 \u4e2d", "clean ate a printable character (U+00A0 is not a control)")
     with Tmp() as tmp:
@@ -4445,6 +4467,12 @@ PLANTS = [
     ("G-F12-12", "a prose paragraph that begins with an id is refused", "REQ_LOOSE_RE = re.compile(LIST_RE.pattern + _REQ_ID, re.I)", 'REQ_LOOSE_RE = re.compile(r"^" + _REQ_ID, re.I)', ("scenario_requirement_not_a_list_item_paragraph", "scenario_requirement_not_a_list_item_paragraph_colon")),
     ("G-F13-1", "a requirement id is looked for with ASCII digits only (an Arabic-Indic one slips by)", 'FR[" + REQ_DASHES + r"]?\\d"', 'FR[" + REQ_DASHES + r"]?[0-9]"', ("scenario_requirement_arabic_indic_digits", "scenario_requirement_devanagari_digits", "scenario_requirement_arabic_indic_heading", "scenario_requirement_arabic_indic_row")),
     ("G-F13-2", "a C1 control prints raw", "\\x7f-\\x9f", "\\x7f", ("output_is_clean",)),
+    ("OR3-m1", "the stray-box note shares one detail with the open tasks' note, and one 200-character cap cuts it off",
+     '        if strays:\n            raw.append(("tasks-open", "%d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays))))\n',
+     '        if strays and open_ids:\n            raw[-1] = ("tasks-open", raw[-1][1] + "; %d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays)))\n'
+     '        elif strays:\n            raw.append(("tasks-open", "%d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays))))\n',
+     ("tasks_open_stray_note_survives_long_order_notes",)),
+    ("OR3-m2", "a line or paragraph separator prints raw", "\\u2028\\u2029\\u202a", "\\u202a", ("output_is_clean", "a_separator_in_a_file_name_forges_no_line")),
     ("G-F13-3", "a bidi override prints raw", "\\u202a-\\u202e\\u2066-\\u2069", "", ("output_is_clean",)),
     ("G-F13-4", "the heading pattern is case sensitive", 'r"^(?:\\s*>)*\\s*#{1,6}[ \\t]*" + _REQ_ID, re.I)', 'r"^(?:\\s*>)*\\s*#{1,6}[ \\t]*" + _REQ_ID)', ("scenario_requirement_lowercase_heading",)),
     ("G-F13-5", "the row pattern is case sensitive", 'r"^(?:\\s*>)*\\s*\\|[ \\t]*" + _REQ_ID, re.I)', 'r"^(?:\\s*>)*\\s*\\|[ \\t]*" + _REQ_ID)', ("scenario_requirement_table_row_lowercase",)),
