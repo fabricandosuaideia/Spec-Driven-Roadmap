@@ -185,7 +185,11 @@
    "N7 the builder, the verifier and the merger are each told the guard also guards the lessons store",
    "N7 a merge refused for the lessons store alone is blocked naming the store, at docs/process/lessons.json",
    "N7 a merge refused for a key and a store file keeps the pipeline.json line",
-   "mutant caught: N7 the account never names the lessons store"
+   "mutant caught: N7 the account never names the lessons store",
+   "lessons off: the RECORD prompt of a feature refused once then merged is the one without the ledger, absent or false",
+   "lessons on: a feature refused once then merged puts its findings and lessons.py record in the RECORD prompt",
+   "lessons on: a blocked feature contributes nothing, a merged one at most 30 findings",
+   "mutant caught: lessons: the recorder is on without the owner's key"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
@@ -287,7 +291,9 @@
    "manager mode with a full models and no model is refused",
    "\"session\" in manager.decomposeModel is refused",
    "spinStop is accepted as false or \"feature\" and refused otherwise, by name",
-   "spinStop is printed in the args, null when it is not set"
+   "spinStop is printed in the args, null when it is not set",
+   "lessons is accepted as true or false and refused otherwise, by name",
+   "lessons is printed in the args, null when it is not set"
   ]
  },
  "status-block": {

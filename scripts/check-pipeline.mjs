@@ -2593,6 +2593,59 @@ Object.assign(managerScenarios, {
 Object.assign(managerMutants, {
   'spinStop dropped from ARGS_ALWAYS is accepted': ["const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect', 'spinStop']", "const ARGS_ALWAYS = ['gateOrder', 'mergeGate', 'verifier', 'selfMutate', 'hardware', 'noVerdict', 'gateExpect']"],
 })
+// ---- #3, the lessons ledger (off unless the owner's `lessons` is true): the refusals of a feature that then merged reach the RECORD agent with the
+// recorder's instruction; off, every RECORD prompt is the one it was before the ledger
+const recordOf = r => (r.calls.find(c => c.role === 'record') || {}).prompt || ''
+const lessonsRefusedOnce = pass({
+  verify: (n, att) => n === 'a' && att === 1 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [{ severity: 'major', where: 'src/x.py:3', problem: 'off by one at the upper bound', fix: 'f' },
+    { severity: 'blocker', where: 'gate', problem: 'the gate runner was killed (exit 137)', fix: 'f' }, { severity: 'minor', where: 'src/x.py:9', problem: 'a minor style point', fix: 'f' }] } : undefined,
+  review: (n, att) => att === 1 ? { issues: [{ severity: 'major', where: 'src/y.py:7', problem: 'leaks a file handle', fix: 'f' }] } : undefined })
+const RECORDER_REF = (() => {
+  const m = fs.readFileSync(path.join(HERE, '..', 'references', 'lessons.md'), 'utf8').match(/<!-- recorder:begin -->\n([\s\S]*?)\n<!-- recorder:end -->/)
+  return m ? m[1] : null
+})()
+Object.assign(scenarios, {
+  'lessons off: the RECORD prompt of a feature refused once then merged is the one without the ledger, absent or false': async src => {
+    const absent = await run(src, { features: [feat('a', 'A')] }, lessonsRefusedOnce)
+    const off = await run(src, { lessons: false, features: [feat('a', 'A')] }, lessonsRefusedOnce)
+    const word = await run(src, { lessons: 'yes', features: [feat('a', 'A')] }, lessonsRefusedOnce)
+    const p = recordOf(absent)
+    return !absent.error && line(absent.out, 'a').includes('merged (attempt 2)') && p.length > 0 && p === recordOf(off) && p === recordOf(word) &&
+      !/lessons\.py|LESSONS|lessons\.json|off by one|leaks a file handle/.test(p) && /commit exactly docs\/ROADMAP\.md and docs\/roadmap-history\.md on main with the message "docs: record pipeline run"\. Change nothing else\.\n3\. /.test(p) &&
+      JSON.stringify(absent.out) === JSON.stringify(off.out)
+  },
+  'lessons on: a feature refused once then merged puts its findings and lessons.py record in the RECORD prompt': async src => {
+    const r = await run(src, { lessons: true, features: [feat('a', 'A')] }, lessonsRefusedOnce)
+    const p = recordOf(r)
+    const at = s => p.indexOf(s)
+    return !r.error && line(r.out, 'a').includes('merged (attempt 2)') && RECORDER_REF !== null && p.includes(RECORDER_REF) &&
+      p.includes('python3 .claude/skills/spec-driven-roadmap/scripts/lessons.py record --root /p --from <that lessons file>') &&
+      p.includes('"by": "verifier"') && p.includes('"text": "criterion: not met: AC-1"') && p.includes('"text": "src/x.py:3: off by one at the upper bound"') &&
+      p.includes('"by": "reviewer"') && p.includes('"text": "src/y.py:7: leaks a file handle"') && p.includes('"attempt": 1') &&
+      !p.includes('killed (exit 137)') && !p.includes('a minor style point') &&
+      p.includes('2c. Commit exactly docs/ROADMAP.md, docs/roadmap-history.md and, when lessons.py wrote them, docs/process/lessons.json and docs/LESSONS.md on main') &&
+      !p.includes('and commit exactly') && at('status-block.py') < at('lessons.py record') && at('lessons.py record') < at('2c. Commit exactly') && at('2c. Commit exactly') < at('3. Reply recorded=true')
+  },
+  'lessons on: a blocked feature contributes nothing, a merged one at most 30 findings': async src => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ severity: 'major', where: `src/m.py:${i + 1}`, problem: `finding ${i + 1} ` + 'x'.repeat(400), fix: 'f' }))
+    const r = await run(src, { lessons: true, features: [feat('a', 'C'), feat('b', 'B')] }, pass({
+      verify: (n, att) => n === 'a' ? { gateExit: 1, pass: false, notMet: ['AC-9'], issues: [] } : att === 1 ? { gateExit: 1, pass: false, notMet: [], issues: many } : undefined }))
+    const p = recordOf(r)
+    const findings = p.split('The findings, by feature (JSON):\n')[1] ? p.split('The findings, by feature (JSON):\n')[1].split('\n2c. ')[0] : ''
+    let parsed = null
+    try { parsed = JSON.parse(findings) } catch (e) { parsed = null }
+    const items = (findings.match(/"by": "verifier"/g) || []).length
+    const only = await run(src, { lessons: true, features: [feat('a', 'C')] }, pass({ verify: () => ({ gateExit: 1, pass: false, notMet: ['AC-9'], issues: [] }) }))
+    const clean = await run(src, { lessons: true, features: [feat('a', 'C')] }, pass())
+    const plainRecord = await run(src, { features: [feat('a', 'C')] }, pass())
+    return !r.error && line(r.out, 'a').includes('blocked') && line(r.out, 'b').includes('merged (attempt 2)') && parsed !== null && Object.keys(parsed).join() === 'b' &&
+      !findings.includes('AC-9') && items === 30 && parsed.b.every(i => i.text.length <= 300) && findings.includes('finding 30 ') && !findings.includes('finding 31 ') &&
+      !/lessons\.py/.test(recordOf(only)) && recordOf(clean) === recordOf(plainRecord)
+  },
+})
+Object.assign(mutants, {
+  'lessons: the recorder is on without the owner\'s key': ['const LESSONS = A.lessons === true', 'const LESSONS = true'],
+})
 // ---- #14: the destructive-step scan before a section's plan (a hit the delegation does not name stops it) and after its build (reported only)
 const HIT = (path, ln, cls, covered = false) => ({ path, line: ln, class: cls, text: 'x', covered })
 const SCAN_A = 'python3 /s/scripts/destructive-scan.py --root /p --delegation --json docs/ROADMAP-a.md --if-present specs/a-a/plan.md --if-present specs/a-a/tasks.md — and reply exitCode'

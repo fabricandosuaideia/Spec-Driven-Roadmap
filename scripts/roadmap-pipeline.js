@@ -30,7 +30,7 @@ export const meta = {
 // args (from plan-pipeline.py): { project, skillDir, specKit: { specsDir, report }, statusPath, mainBranch,
 //   gate, barrierGate?, barrierEvery?, model?, waitChunk?, testHint, setup, push, lanes, worktreeRoot,
 //   checklist, effort, maxAttempts, models?: { <role>: model }, gateOrder?, mergeGate?, postMerge?, verifier?: { sensor?: { A, B, C }, survivor?, rounds? }, selfMutate?: { A, B, C } (a cap of mutants per tier the builder breaks before it hands over; off unless set), barrierPending?: { base, head },
-//   hardware?, noVerdict?: { perFeature, consecutive }, gateExpect?, mainGate?: { command, kind, sha, proved }, spinStop?,
+//   hardware?, noVerdict?: { perFeature, consecutive }, gateExpect?, mainGate?: { command, kind, sha, proved }, spinStop?, lessons?,
 //   features: [{ name, roadmap, tier, dependsOn[], lane, worktree?, startAttempt?, feedback? }] }
 // `gateOrder` is 'gate-first' (the default: build, prove, verify) or 'verify-first' (build, verify, and the
 // full gate only for a feature the verifier passed): see VERIFY_FIRST below.
@@ -95,6 +95,12 @@ const spinSignature = issues => {                                    // null: no
 // spin-signature: end
 // the log's short name for a signature (two 32-bit FNV-1a hashes, the first 12 hex): evidence of why a run did or did not stop, never compared
 const spinHash = s => [0x811c9dc5, 0x01000193].map(h => { for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0; return h.toString(16).padStart(8, '0') }).join('').slice(0, 12)
+// #3, the lessons ledger (references/lessons.md): the owner's `lessons` key. Anything but true leaves the recorder off, and then every RECORD prompt and every
+// outcome is what it was without the ledger. With it on, what a verifier or a reviewer refused in an attempt of a feature that then MERGED (infrastructure
+// items left out by the spin stop's own filter, SPIN_INFRA) reaches the RECORD agent with the recorder's instruction; a blocked feature contributes nothing.
+const LESSONS = A.lessons === true
+const LESSON_FINDINGS = 30   // per feature, each cut to 300 characters
+const lessonFindings = {}    // feature -> [{ attempt, by, text }]: kept only for a feature that merged
 const REPORT = (A.specKit && A.specKit.report) || 'verification.md'
 const BARRIER_EVERY = Math.max(0, A.barrierEvery || 0)
 const CHUNK = Math.max(30, Math.min(540, A.waitChunk || 540))
@@ -487,13 +493,24 @@ The tree must be clean on ${MAIN} before the gate runs: if the checkout was refu
 Recording the proof is part of your task: only if the gate exited 0, run python3 ${SKILL}/scripts/gate-facts.py main-record --root ${P} --sha <that commit> --log ${GATE_LOG(P)}. Never for a red or unfinished gate. If main-record does not print \`gate-facts: main-record recorded\`, your reply does not change: ok and exitCode follow the gate's exit.
 Reply with ok (true only if the gate finished and exited 0), exitCode and failures (the failing tests or files as the log names them), or infrastructure=true.`
 
+// The recorder's instruction: byte for byte the block of references/lessons.md between its recorder markers (the lessons_ledger invariant compares them).
+// recorder: begin
+const RECORDER = `LESSONS (the owner turned the recorder on): the findings below were refused by a verifier or a reviewer in an earlier attempt of a feature that then merged. From them, write the lessons a later builder of this project should read before its plan, at most 5 per feature: one line each, from 20 to 240 bytes, general advice about this project (what its verifier keeps refusing), never the fix of one feature and never advice to skip, weaken, delete or loosen a test or a check, to raise a timeout or to add a retry. Each cites one file and line of the merged code or tests where it shows, as path.ext:line, and that file must exist on the main branch now. Give each one signal: weak_test (a mutant survived, or a fault the tests would not catch), unmet_criterion (a criterion found not met), scope_deviation (built outside the entry's scope, or short of it), test_edit (an existing test edited to pass), contract_drift (a boundary contract or a settled decision not followed) or gate_failure (the full gate failed on what the feature's own tests passed). A finding that holds no lesson for another feature gives none: when no finding holds one, run nothing. A lesson that says what docs/LESSONS.md already lists is that lesson: give its id. Write them as a JSON array of objects with the keys feature, signal, source, text and, for an existing lesson, id, to a temporary file outside the project, and run the command below on it. Every refused: line it prints names what to change: fix that lesson or drop it, and run the command again; when it still refuses, drop the lessons it names. Never edit docs/process/lessons.json or docs/LESSONS.md yourself.`
+// recorder: end
+const LESSON_STEPS = found => `.
+2b. ${RECORDER}
+python3 ${SKILL}/scripts/lessons.py record --root ${P} --from <that lessons file>
+then delete that file. The findings, by feature (JSON):
+${JSON.stringify(found, null, 1)}
+2c. Commit exactly ${A.statusPath}, docs/roadmap-history.md and, when lessons.py wrote them, docs/process/lessons.json and docs/LESSONS.md`
+
 // The record lands on the main branch and is committed: on the first real run a blocked feature
 // left the tree on its branch, and the record sat there uncommitted for the next session to trip on.
-const RECORD = (outcomes) => `In the project at ${P}, record this pipeline run. ${LAUNCHED.replace('Your task is the ROLE below.', 'Your task is this record.')}
+const RECORD = (outcomes, found = null) => `In the project at ${P}, record this pipeline run. ${LAUNCHED.replace('Your task is the ROLE below.', 'Your task is this record.')}
 1. In ${P}: git checkout ${MAIN}. If that is refused because of uncommitted changes, do not stash, discard or commit them: skip to step 3 with recorded=false and name the files.
 2. Write the account below to a temporary file outside the project, BYTE FOR BYTE: it is JSON, so copy it unchanged, with no reformatting and no summary. Before you run status-block.py, check the file with python3 -c "import json,sys; json.load(open(sys.argv[1]))" <that file>; if that fails, write the block again. Then run:
 python3 ${SKILL}/scripts/status-block.py ${A.statusPath} --last-run "<one line: how many merged, blocked, skipped, and the first blocked feature if any>" --note <that file>
-then delete the file, and commit exactly ${A.statusPath} and docs/roadmap-history.md on ${MAIN} with the message "docs: record pipeline run". Change nothing else.
+then delete the file${found ? LESSON_STEPS(found) : `, and commit exactly ${A.statusPath} and docs/roadmap-history.md`} on ${MAIN} with the message "docs: record pipeline run". Change nothing else.
 3. Reply recorded=true only when that commit exists. The account:
 ${JSON.stringify(outcomes, null, 1)}`
 
@@ -670,6 +687,7 @@ const runFeature = async f => {
   // for a reply that is no verdict (`infrastructure`, or none) spent past the per-feature cap: whatever its blockers say, nothing looked at the code.
   const seen = []
   let spun = null
+  const found = []  // #3: this feature's refused findings, for the recorder (only when LESSONS; kept only if it merges)
   const spinRepeat = (attempt, counted = true) => {
     if (!SPIN) return 0
     const sig = counted ? spinSignature(feedback) : null
@@ -767,6 +785,12 @@ const runFeature = async f => {
     feedback = [...serious(ver && ver.issues), ...serious(rev && rev.issues),
       ...((ver && ver.notMet) || []).map(n => ({ severity: 'blocker', where: 'criterion', problem: 'not met: ' + n, fix: 'meet it' }))]
     reviewerIssues = serious(rev && rev.issues)
+    if (LESSONS) for (const [by, items] of [['verifier', [...serious(ver && ver.issues), ...((ver && ver.notMet) || []).map(n => ({ where: 'criterion', problem: 'not met: ' + n }))]], ['reviewer', serious(rev && rev.issues)]]) {
+      for (const i of items) {
+        const text = plain(typeof i === 'string' ? i : `${i.where || ''}: ${i.problem || ''}`).slice(0, 300)
+        if (found.length < LESSON_FINDINGS && !SPIN_INFRA.some(rx => rx.test(spinNorm(text)))) found.push({ attempt, by, text })
+      }
+    }
     if (ver && ver.gateExit !== 0 && !feedback.length) feedback.push({ severity: 'blocker', where: 'gate', problem: `speckit-gate.py exited ${ver.gateExit}`, fix: 'read the report the verifier wrote' })
     if (!ver) feedback.push({ severity: 'blocker', where: 'verify', problem: 'the verifier returned nothing', fix: 're-run verification' })
     if (tier === 'A' && !rev) feedback.push({ severity: 'blocker', where: 'review', problem: 'the reviewer returned nothing', fix: 'nothing to change for it: the next attempt reviews again' })
@@ -807,6 +831,7 @@ const runFeature = async f => {
       const pushFailed = !!A.push && m.pushed !== true
       outcomes.push({ name: f.name, result: 'merged', attempt: passedAt, commit: m.commit, ...(/gate skipped/i.test(m.notes || '') ? { gateSkipped: true } : {}), ...(postFailed ? { postMergeFailed: true } : {}), ...(pushFailed ? { pushFailed: true } : {}), ...(completionUnclean ? { completionUnclean: true } : {}), ...(warned.length ? { gateWarnings: warned } : {}), ...(configUnclean ? { configUnclean: true } : {}) })
       mergedAt[f.name] = { before: m.before, after: m.commit }
+      if (LESSONS && found.length) lessonFindings[f.name] = found
       log(`${f.name}: merged`)
       sinceBarrier.push(f.name)
       if (configUnclean) { configStop = f.name; log(`${f.name}: merged, but config-guard did not exit 0 (${m.guardExit === undefined ? 'no exit code was reported' : 'exit ' + plain(m.guardExit)})`) }
@@ -867,7 +892,7 @@ await withMergeLock(runBarrier)
 if (stashedBefore.length) outcomes.push({ name: 'stashed', stash: stashedBefore })  // told apart by `stash`, never by a name a feature can have
 
 phase('Record')
-const rec = await agent(RECORD(outcomes), { phase: 'Record', label: 'record', schema: RECORD_SCHEMA, effort: effortFor('record', { tier: 'B' }), ...modelFor('record') })
+const rec = await agent(RECORD(outcomes, LESSONS && Object.keys(lessonFindings).length ? lessonFindings : null), { phase: 'Record', label: 'record', schema: RECORD_SCHEMA, effort: effortFor('record', { tier: 'B' }), ...modelFor('record') })
 const account = outcomes.map(o => o.stash
   ? `stashed: before ${o.stash.join(', ')} — uncommitted changes found in the shared tree are in git stash list ("left before feat/<name>"); none was carried into a branch`
   : o.kind === 'main-gate'

@@ -31,9 +31,12 @@ PROBE_TEXT = "Probe lesson: assert the exact value a rule returns."
 NAME = "lessons ledger"
 LESSONS = "scripts/lessons.py"
 REF = "references/lessons.md"
+PIPE = "scripts/roadmap-pipeline.js"
 BRIEF = "scripts/feature-brief.py"
 GUARD = "scripts/config-guard.py"
 REF_LIMIT = re.compile(r"At most (\d+) lessons per feature")
+REF_BLOCK = re.compile(r"<!-- recorder:begin -->\n(.*?)\n<!-- recorder:end -->", re.S)
+JS_BLOCK = re.compile(r"// recorder: begin\nconst RECORDER = `(.*?)`\n// recorder: end", re.S)
 
 
 def constants(ctx, rel, names):
@@ -79,6 +82,12 @@ def run(ctx):
     ctx.check("%s: LIMIT of lessons.py equals the number of lessons per feature the reference states" % NAME,
               isinstance(consts.get("LIMIT"), int) and len(stated) == 1 and int(stated[0]) == consts["LIMIT"],
               why or "LIMIT %r, the reference states %r (exactly one `At most N lessons per feature` is required)" % (consts.get("LIMIT"), stated))
+    pipe = ctx.read(*PIPE.split("/"))
+    if pipe is not None and "recorder: begin" in pipe:
+        js, md = JS_BLOCK.findall(pipe), REF_BLOCK.findall(ref or "")
+        ctx.check("%s: the recorder block of the RECORD prompt in %s equals the reference's, byte for byte" % (NAME, PIPE),
+                  len(js) == 1 and len(md) == 1 and js[0] == md[0] and "`" not in md[0] and "${" not in md[0],
+                  "%d block(s) in %s, %d in %s%s" % (len(js), PIPE, len(md), REF, "" if len(js) != 1 or len(md) != 1 else ": they differ, or hold a backtick or ${"))
     if os.path.isfile(os.path.join(ctx.root, *GUARD.split("/"))):
         guard, gwhy = constants(ctx, GUARD, ("STORE_FILES",))
         ctx.check("%s: STORE_FILES of config-guard.py equals STORE_FILES of lessons.py (the store a branch may not change is the store the brief reads)" % NAME,
@@ -149,6 +158,8 @@ def plants(ctx):
         ("a seventh signal added to SIGNALS only", _sub(LESSONS, '"contract_drift", "gate_failure")', '"contract_drift", "gate_failure", "flaky")'), True, "the signals table"),
         ("LIMIT raised in the script only", _sub(LESSONS, "LIMIT = 5 ", "LIMIT = 6 "), True, "LIMIT of lessons.py"),
         ("the limit sentence changed in the reference only", _sub(REF, "At most 5 lessons per feature", "At most 8 lessons per feature"), True, "LIMIT of lessons.py"),
+        ("a word of the recorder's instruction changed in the pipeline only", _sub(PIPE, "LESSONS (the owner turned the recorder on)", "LESSONS (the recorder is on)"), True, "the recorder block"),
+        ("a word of the recorder's instruction changed in the reference only", _sub(REF, "LESSONS (the owner turned the recorder on)", "LESSONS (the recorder is on)"), True, "the recorder block"),
         ("the two STORE_FILES differ", _sub(GUARD, 'STORE_FILES = ("docs/process/lessons.json", "docs/LESSONS.md")', 'STORE_FILES = ("docs/process/lessons.json", "docs/lessons.md")'), True, "STORE_FILES of config-guard.py"),
         ("the plan slice drops the lessons", _sub(BRIEF, "    parts += lessons_block(root, name)\n    parts += constitution_lines()\n", "    parts += constitution_lines()\n"), True, "--for plan prints"),
         ("the specify slice prints the lessons", _sub(BRIEF, '    parts += ["## Tests", "", TESTS_REQUIRED]\n', '    parts += ["## Tests", "", TESTS_REQUIRED]\n    parts += lessons_block(root, name)\n'), True, "--for plan prints"),
