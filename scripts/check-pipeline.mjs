@@ -2797,13 +2797,28 @@ Object.assign(mutants, {
   'OR3-2: the read-only roles are told a mutant is reverted in place again': ["' A mutant is made in that scratch copy: the real tree is never edited, and a mutant is never committed.'", "' (A fault-injection mutant is reverted before you finish and never committed.)'"],
   'OR3-2: SELF_MUTATE repeats the scratch rules': ['in ${SCRATCH(\'mutants\', f)}, as the verifier does; never stash', 'in ${SCRATCH(\'mutants\', f)}, as the verifier does. ${SCRATCH_RULES(\'mutants\', f, NO_SAFE_SCRATCH)} Never stash'],
 })
+Object.assign(scenarios, {
+  'OR3-2: the builder of a refused attempt is told the scratch line too, once, with selfMutate unset and set': async src => {
+    const refuse1 = pass({ verify: (n, a) => a === 1 ? { gateExit: 1, pass: false, notMet: ['x'], issues: [] } : undefined })
+    const runs = [await run(src, { features: [feat('a', 'B')] }, refuse1), await run(src, { selfMutate: { B: 3 }, features: [feat('a', 'B')] }, refuse1)]
+    return runs.every(r => {
+      const b2 = r.calls.filter(c => c.role === 'build' && c.attempt === 2)
+      return b2.length === 1 && or3Count(b2[0].prompt, OR3_SCRATCH) === 1 && !OR3_IN_PLACE.test(b2[0].prompt) && line(r.out, 'a').includes('merged (attempt 2)')
+    })
+  },
+})
+Object.assign(mutants, {
+  'OR3-2: only the first attempt\'s builder is told the scratch line': ['${BREAK_BUILD(f)}', "${attempt === 1 ? BREAK_BUILD(f) : ''}"],
+})
 const OR3_JUDGE = 'First judge each previous finding: closed, still open (quote the line) or wrong (why). Then review the whole diff again as above; do not report a closed finding again.'
 const or3Issue = (severity, tag) => ({ severity, where: `src/${tag}.py:1`, problem: tag, fix: 'f' })
 Object.assign(scenarios, {
   'OR3-3: the tier A reviewer of round 2 is given its own round-1 findings, minors included; round 1 is given none': async src => {
-    const r = await run(src, { features: [feat('a', 'A')] }, pass({ review: (n, att) => att === 1 ? { issues: [or3Issue('major', 'PLANTED-R1-MAJOR'), or3Issue('minor', 'PLANTED-R1-MINOR')] } : undefined }))
+    // the verifier's own issue of round 1 is not the reviewer's finding: it never reaches round 2's reviewer
+    const r = await run(src, { features: [feat('a', 'A')] }, pass({ review: (n, att) => att === 1 ? { issues: [or3Issue('major', 'PLANTED-R1-MAJOR'), or3Issue('minor', 'PLANTED-R1-MINOR')] } : undefined,
+      verify: (n, att) => att === 1 ? { gateExit: 0, pass: true, notMet: [], issues: [or3Issue('minor', 'VERIFIER-ONLY')] } : undefined }))
     const rv = att => (r.calls.find(c => c.role === 'review' && c.attempt === att) || {}).prompt || ''
-    return !rv(1).includes('PLANTED-R1') && !rv(1).includes('YOUR PREVIOUS FINDINGS') && !rv(1).includes(OR3_JUDGE) &&
+    return !rv(1).includes('PLANTED-R1') && !rv(1).includes('YOUR PREVIOUS FINDINGS') && !rv(1).includes(OR3_JUDGE) && !rv(2).includes('VERIFIER-ONLY') &&
       rv(2).includes('PLANTED-R1-MAJOR') && rv(2).includes('PLANTED-R1-MINOR') && rv(2).includes(OR3_JUDGE) && rv(2).includes('"previous finding wrong:"') &&
       !/the first \d+ of/.test(rv(2)) && line(r.out, 'a').includes('merged (attempt 2)')
   },
@@ -2829,6 +2844,7 @@ Object.assign(mutants, {
   'OR3-3: the cap is not stated when it cuts': ["${of > list.length ? `; the first ${list.length} of ${of}, the blockers and majors first` : ''}", ''],
   'OR3-3: a reviewer with no verdict erases the findings': ["&& !noVerdict(rev0)) reviewSeen = Array.isArray(rev0.issues) ? rev0.issues : []", ") reviewSeen = rev0 && Array.isArray(rev0.issues) ? rev0.issues : []"],
   'OR3-3: the judging instruction is dropped': ['\nFirst judge each previous finding: closed, still open (quote the line) or wrong (why).', '\n'],
+  'OR3-3: the reviewer is given the verifier\'s findings as its own': ['reviewSeen = Array.isArray(rev0.issues) ? rev0.issues : []', 'reviewSeen = [...rev0.issues, ...((ver0 && ver0.issues) || [])]'],
 })
 Object.assign(scenarios, {
   'OR3-4: every refused attempt\'s builder is told to fix a weak test as a class; the first builder is not': async src => {
