@@ -159,7 +159,16 @@
    "mutant caught: OR3-2: the builder's scratch line is dropped",
    "mutant caught: OR3-2: a builder without selfMutate is not told how to make the scratch",
    "mutant caught: OR3-2: the read-only roles are told a mutant is reverted in place again",
-   "mutant caught: OR3-2: SELF_MUTATE repeats the scratch rules"
+   "mutant caught: OR3-2: SELF_MUTATE repeats the scratch rules",
+   "OR3-3: the tier A reviewer of round 2 is given its own round-1 findings, minors included; round 1 is given none",
+   "OR3-3: over the cap the reviewer gets 12 findings, the serious first, and is told the cap cut",
+   "OR3-3: a reviewer that gave no verdict does not erase the last real findings, and is asked again with them",
+   "mutant caught: OR3-3: the reviewer is not given its previous findings",
+   "mutant caught: OR3-3: only the serious findings are carried",
+   "mutant caught: OR3-3: the cap keeps reply order instead of the serious first",
+   "mutant caught: OR3-3: the cap is not stated when it cuts",
+   "mutant caught: OR3-3: a reviewer with no verdict erases the findings",
+   "mutant caught: OR3-3: the judging instruction is dropped"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
