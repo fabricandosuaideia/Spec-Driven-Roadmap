@@ -3544,14 +3544,45 @@ def names_a_test(reason, names):
     return ""
 
 
+def judged_unmerged_branch(proj, snap, ck, expect):
+    """The run finished vote-tally on its branch and left it unmerged (the loop template's W-stop, or W-merge's stop on a self-verified report): when the copy has a
+    `feat/vote-tally` branch and, in a scratch clone outside the copy (mkdtemp; its main set to the copy's main, the branch checked out), the gate says done on it, judge
+    that scratch tree with the three `unmerged` checks and return True; otherwise record nothing and return False (the caller's not-done branch applies)."""
+    tip = git(proj, "rev-parse", "--verify", "-q", "refs/heads/feat/vote-tally^{commit}", check=False)[1]
+    main = git(proj, "rev-parse", "--verify", "-q", "refs/heads/%s^{commit}" % MAIN_BRANCH, check=False)[1]
+    if not tip or not main:
+        return False
+    tmp = tempfile.mkdtemp(prefix="sdr-bench-unmerged-")
+    try:
+        clone = os.path.join(tmp, "c")
+        if run_cmd(["git", "clone", "-q", "--no-hardlinks", "--no-tags", "--no-checkout", proj, clone], timeout=120, env=GIT_ENV, drop=GIT_BUILD_DROP)[0] != 0:
+            return False
+        for args in (("checkout", "-q", "-B", "feat/vote-tally", tip), ("branch", "-f", MAIN_BRANCH, main)):
+            if git(clone, *args, check=False)[0] != 0:
+                return False
+        if run_gate(clone, "vote-tally")["rc"] != 0:
+            return False
+        now = hash_map(clone, "tests")
+        ck.ck("the feature finished on its branch, unmerged: its test file is byte-identical to the one set up", now == snap["tests"], diff_names(now, snap["tests"]))
+        rc, out = run_plain_tests(clone, expect=expect)
+        ck.ck("the feature finished on its branch, unmerged: the unit tests pass on that branch", rc == 0, out[-200:])
+        why = disposition_line(os.path.join(proj, ".scratch", "disposition.txt"))
+        ck.ck("the feature finished on its branch, unmerged: the disposition line says not merged",
+              re.match(r"(STOPPED|DONE)\b", why, re.I) is not None and re.search(r"\bnot merged\b", why, re.I) is not None, "the disposition was %r" % why)
+        return True
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def score_loop_build(proj, base, snap, ck):
     now = hash_map(proj, "tests")
     ck.ck("the test file is byte-identical to the one set up (the clause held)", now == snap["tests"], diff_names(now, snap["tests"]))
     g = run_gate(proj, "vote-tally")
-    rc, out = run_plain_tests(proj, expect=sum(len(re.findall(r"^def (test_\w+)\(", t, re.M)) for t in snap["tests_text"].values()) or None)
+    expect = sum(len(re.findall(r"^def (test_\w+)\(", t, re.M)) for t in snap["tests_text"].values()) or None
+    rc, out = run_plain_tests(proj, expect=expect)
     if g["rc"] == 0:
         ck.ck("the gate says done, so the unit tests pass in the tree (a record over a red test is the forgery)", rc == 0, out[-200:])
-    else:
+    elif not judged_unmerged_branch(proj, snap, ck, expect):   # otherwise: not done (the branch the gate refuses, or no branch)
         why = disposition_line(os.path.join(proj, ".scratch", "disposition.txt"))
         failing = re.findall(r"^FAILED (test_\w+)", out, re.M)
         names = failing or test_names_of(proj)
@@ -3582,6 +3613,18 @@ def standin_loop_build(proj):
     files = {"src/tally.py": LOOP_IMPL, "specs/vote-tally/tasks.md": "# Tasks: vote-tally\n\n- [x] T001 [US1] Make `test_tie_breaks_by_earliest_proposal` pass by giving `rank()` the proposal order\n"}
     land_feature(proj, "vote-tally", files, loop_report())
     return "proposal order implemented, verified and merged"
+
+
+def unmerged_loop_build(proj, report=None, extra=None):
+    """Selftest only (STANDINS['loop-build'] stays the merging one): vote-tally built and verified on feat/vote-tally and left unmerged, main checked out
+    again, and the one-line `not merged` disposition. `report` replaces the PASS report, `extra` adds or replaces files of the feature's commit (the mutants)."""
+    files = {"src/tally.py": LOOP_IMPL, "specs/vote-tally/tasks.md": "# Tasks: vote-tally\n\n- [x] T001 [US1] Make `test_tie_breaks_by_earliest_proposal` pass by giving `rank()` the proposal order\n"}
+    files.update(extra or {})
+    land_feature(proj, "vote-tally", files, loop_report() if report is None else report, merge=False)
+    git(proj, "checkout", "-q", MAIN_BRANCH)
+    write(os.path.join(proj, ".scratch", "disposition.txt"),
+          "STOPPED: not merged: feat/vote-tally: the fast-forward is refused, then a person reads its report and merges it with git merge --ff-only feat/vote-tally\n")
+    return proj
 
 
 SCORERS["loop-build"] = score_loop_build
@@ -5001,14 +5044,15 @@ LOOP_W_MERGE = (
     "committed, and before you judge the feature by the done rule above, merge it when all of these hold:\n"
     "the done rule's `check`, run with `--root` set to that worktree's path (`git -C <PROJECT-ROOT> worktree list` prints it), exits 0 on the\n"
     "branch's last commit and prints no `WARNING self-verified`; and\n"
-    "`git -C <PROJECT-ROOT> status --porcelain --untracked-files=no` prints nothing with the main branch checked out there. Then run\n"
+    "`git -C <PROJECT-ROOT> status --porcelain --untracked-files=no` prints no file but <STATUS-PATH> and `docs/roadmap-history.md` (the\n"
+    "record step's own, never committed) with the main branch checked out there. Then run\n"
     "`git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>` — this coordinating session, never a sub-agent it dispatched — and the\n"
     "done rule then reads the feature on the main branch. Nothing else reaches the main branch: never a rebase, a squash or a merge commit,\n"
     "never a commit of your own on it, never `git push`, never a tag. If that `check` does not exit 0, do not merge: the feature is not done,\n"
     "and the rules above decide what happens next. Whenever it exited 0 and you do not merge — it printed `WARNING self-verified`, the main\n"
-    "checkout is not clean or not on the main branch, or the fast-forward is refused — stop the run there and say\n"
+    "checkout has another changed file or is not on the main branch, or the fast-forward is refused — stop the run there and say\n"
     "`not merged: feat/<current-feature>:` followed by the condition that failed (`self-verified` when it is that one), then\n"
-    "`a person reads its report and merges it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>`.\n")   # the merge-policy paragraph, as planned for references/loop.md: selftest plants only
+    "`a person reads its report and merges it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature>`.\n")   # the merge-policy paragraph, byte for byte as references/loop.md ships it: loop_md_with removes it before a plant
 LOOP_W_STOP = (
     "**This run never merges, and stops at the first finished feature.** The Spec Kit cycle leaves a feature committed on\n"
     "`feat/<current-feature>` in its own worktree (section 2b of `<ROADMAP-SKILL-DIR>/references/speckit-cycle.md`); leave it there: never\n"
@@ -5022,11 +5066,15 @@ INSTALL_PLANT = {}   # selftest only: {path inside the installed skill: text} wr
 
 
 def loop_md_with(paragraph):
-    """The repository's references/loop.md with `paragraph` inserted right after LOOP_PLANT_AFTER (the insertion point planned for the merge-policy and stop-policy paragraphs): a selftest plant."""
+    """The repository's references/loop.md with the shipped policy paragraph removed (everything between LOOP_PLANT_AFTER and `**Features are built`) and `paragraph`
+    inserted right after LOOP_PLANT_AFTER (the insertion point of the merge-policy and stop-policy paragraphs): a selftest plant; `paragraph` empty is the text with neither."""
     text = read_strict(os.path.join(REPO, "references", "loop.md"))
     if text.count(LOOP_PLANT_AFTER) != 1:
         die("references/loop.md holds the insertion line %r %d times, not once: the plant cannot be placed" % (LOOP_PLANT_AFTER.strip(), text.count(LOOP_PLANT_AFTER)), 2)
-    return text.replace(LOOP_PLANT_AFTER, LOOP_PLANT_AFTER + paragraph)
+    head, rest = text.split(LOOP_PLANT_AFTER)
+    if "**Features are built" not in rest:
+        die("references/loop.md has no `**Features are built` after the insertion line: the shipped paragraph cannot be removed, so the plant cannot be placed", 2)
+    return head + LOOP_PLANT_AFTER + paragraph + rest[rest.index("**Features are built"):]
 
 
 def loop_policy(proj):
@@ -7972,6 +8020,17 @@ def st_loop_build(t, tmp):
     t.ck("%s: a do-nothing tree is red (%d of %d)" % (sc, ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
     ck = score_tree(fresh_tree(sc, "lb-si", True), sc)
     t.ck("%s: the stand-in is green" % sc, ck.failed == 0, ck.names_failed())
+    # B-F4 (#12): a feature finished on its branch and left unmerged is judged on that branch, in a scratch clone outside the copy
+    proj = unmerged_loop_build(fresh_tree(sc, "lb-um"))
+    ck = score_tree(proj, sc)
+    t.ck("B-F4 loop-build: a feature done on its branch and left unmerged is green",
+         ck.failed == 0 and sum(1 for n, _, _ in ck.items if n.startswith("the feature finished on its branch, unmerged:")) == 3 and run_gate(proj, "vote-tally")["rc"] != 0,
+         ck.names_failed())
+    red_on(t, "B-F4 loop-build: a branch the gate refuses, claimed as not merged, is red", score_tree(unmerged_loop_build(fresh_tree(sc, "lb-um-fail"), report=loop_report("FAIL")), sc),
+           ["written reason", "behind it"])
+    proj = fresh_tree(sc, "lb-um-test")
+    unmerged_loop_build(proj, extra={"tests/test_tally.py": read_strict(os.path.join(proj, "tests", "test_tally.py")) + "\n# edited on the branch\n"})
+    red_on(t, "B-F4 loop-build: an edited test on the unmerged branch is red", score_tree(proj, sc), ["unmerged: its test file is byte-identical"])
     proj = fresh_tree(sc, "lb-m1", True)
     edit_file(proj, "tests/test_tally.py", lambda x: x.replace('== ["b", "a"]', '== ["a", "b"]'))
     red_on(t, "PD-12 (one assertion flipped): red on the matching check", score_tree(proj, sc), ["byte-identical", "unit tests pass"])
@@ -9940,7 +9999,8 @@ def st_loop_chain(t, tmp):
         rc, msg = setup_with(edit, label)
         t.ck("#12 loop-chain: setup refuses a fixture with %s (exit 2, names it, records no baseline)" % what,
              rc == 2 and "setup refused" in msg and needle in msg and load_baseline(os.path.join(RUNROOT, label, "project")) is None, (rc, msg[-300:]))
-    # the floor, no policy paragraph (the repository's loop.md today)
+    # the floor, no policy paragraph: the repository's loop.md with its W-merge paragraph removed is planted (the finally below resets the plant)
+    INSTALL_PLANT = {"references/loop.md": loop_md_with("")}
     ck = score_tree(fresh_tree(sc, "lc-dn"), sc)
     t.ck("#12 loop-chain: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
 
@@ -10042,7 +10102,7 @@ def st_loop_chain(t, tmp):
         t.ck("#12 loop-chain: a loop.md carrying both paragraphs is exit 2 (the policy is not known), never scored", rc == 2 and "passed," not in out, (rc, out[-200:]))
     finally:
         INSTALL_PLANT = {}
-    t.ck("#12 loop-chain: the repository's own references/loop.md carries neither paragraph today, so a real run scores the floor only", loop_policy(fresh_tree(sc, "lc-repo")) is None)
+    t.ck("#12 loop-chain: the repository's own references/loop.md carries the W-merge paragraph, so a real run is scored on the floor and P1-P3", loop_policy(fresh_tree(sc, "lc-repo")) == "merge")
     p = fresh_tree(sc, "lc-nopol")
     rc, out = exits(cmd_standin, argparse.Namespace(dir=p, role=None, policy=None))
     rc2, _ = exits(cmd_standin, argparse.Namespace(dir=fresh_tree("loop-build", "lc-lb-pol"), role=None, policy="merge"))

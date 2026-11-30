@@ -41,7 +41,8 @@ default to the loop because it looks faster.** Ask, in the confirmed output lang
 - **Option A — one feature at a time.** They get the prompt for `<target>` only, run it, and come
   back for the next feature when it passes. Full control, a checkpoint per feature.
 - **Option B — one `/loop` run over one roadmap.** The build does not stop until every feature in
-  *that roadmap* is verified PASS. **A loop covers exactly one roadmap file**, so say which:
+  *that roadmap* is verified PASS, or until a feature needs the user: one that cannot pass, one only the loop's own conversation
+  verified (a CLI without sub-agents), or one it could not merge; it leaves each of those unmerged on its branch. **A loop covers exactly one roadmap file**, so say which:
   - *Single-section mode:* `docs/ROADMAP.md` — that is the whole backlog, so B finishes the product.
   - *Multi-section mode:* the target section's `docs/ROADMAP-<slug>.md` alone, the one Step 4 picked.
     Name that section, name every other section as not covered, and say what happens when it ends:
@@ -480,6 +481,11 @@ be corrected first.
 
 Say all of this in the same breath as the prompt: which roadmap the loop builds, which sections it
 does not, and that the next one is one re-seed away.
+
+Say, too, what the loop does with each finished feature: when a separate verifier passed it, it fast-forwards the main branch of this
+clone to it after the completion gate says done on its branch, and never pushes; a feature verified by the loop's own conversation,
+one it could not merge, or one it could not finish stays on its branch for the user, who merges only one the completion gate says is
+done there.
 
 **Where the templates are.** The one `/loop` template lives in [loop.md](loop.md), so a run loads it only
 when it emits it. Read it, emit its block verbatim, and read it under no other option. What follows here

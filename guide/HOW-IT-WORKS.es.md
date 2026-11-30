@@ -245,7 +245,10 @@ de un agente vuelve a leer todo lo que ya leyó.
 
 **B — un roadmap completo en un loop.** Recibes un prompt que empieza con `/loop` (el comando de loop
 de tu propio CLI — Claude Code, Cursor y OpenCode tienen uno) y que no se detiene hasta que todas las
-features de ese roadmap estén verificadas. Como un loop corre sin supervisión y no tiene a quién
+features de ese roadmap estén verificadas, o hasta que una feature te necesite: una que no puede pasar,
+una que solo la propia sesión del loop verificó, o una que no pudo fusionar. Deja cada una de ellas en
+su rama, y solo haces el merge de una cuya verificación pasó. Como un loop corre sin supervisión y no
+tiene a quién
 preguntar, esta opción exige un roadmap con **cero preguntas abiertas** — así que la skill primero lee
 el roadmap completo buscando huecos, te entrevista hasta que toda pregunta abierta quede respondida,
 escribe las respuestas de vuelta, y luego relee los archivos desde el disco para confirmar que no
