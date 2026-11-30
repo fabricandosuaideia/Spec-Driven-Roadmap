@@ -32,6 +32,7 @@ NAME = "lessons ledger"
 LESSONS = "scripts/lessons.py"
 REF = "references/lessons.md"
 BRIEF = "scripts/feature-brief.py"
+GUARD = "scripts/config-guard.py"
 REF_LIMIT = re.compile(r"At most (\d+) lessons per feature")
 
 
@@ -78,6 +79,11 @@ def run(ctx):
     ctx.check("%s: LIMIT of lessons.py equals the number of lessons per feature the reference states" % NAME,
               isinstance(consts.get("LIMIT"), int) and len(stated) == 1 and int(stated[0]) == consts["LIMIT"],
               why or "LIMIT %r, the reference states %r (exactly one `At most N lessons per feature` is required)" % (consts.get("LIMIT"), stated))
+    if os.path.isfile(os.path.join(ctx.root, *GUARD.split("/"))):
+        guard, gwhy = constants(ctx, GUARD, ("STORE_FILES",))
+        ctx.check("%s: STORE_FILES of config-guard.py equals STORE_FILES of lessons.py (the store a branch may not change is the store the brief reads)" % NAME,
+                  isinstance(consts.get("STORE_FILES"), tuple) and len(consts["STORE_FILES"]) == 2 and guard.get("STORE_FILES") == consts["STORE_FILES"],
+                  why or gwhy or "config-guard.py %r, lessons.py %r" % (guard.get("STORE_FILES"), consts.get("STORE_FILES")))
     if os.path.isfile(os.path.join(ctx.root, *BRIEF.split("/"))) and os.path.isfile(os.path.join(ctx.root, *LESSONS.split("/"))):
         plan, spec, why = slices(ctx.root)
         bullet = "- L-001 [weak_test] " + PROBE_TEXT
@@ -143,6 +149,7 @@ def plants(ctx):
         ("a seventh signal added to SIGNALS only", _sub(LESSONS, '"contract_drift", "gate_failure")', '"contract_drift", "gate_failure", "flaky")'), True, "the signals table"),
         ("LIMIT raised in the script only", _sub(LESSONS, "LIMIT = 5 ", "LIMIT = 6 "), True, "LIMIT of lessons.py"),
         ("the limit sentence changed in the reference only", _sub(REF, "At most 5 lessons per feature", "At most 8 lessons per feature"), True, "LIMIT of lessons.py"),
+        ("the two STORE_FILES differ", _sub(GUARD, 'STORE_FILES = ("docs/process/lessons.json", "docs/LESSONS.md")', 'STORE_FILES = ("docs/process/lessons.json", "docs/lessons.md")'), True, "STORE_FILES of config-guard.py"),
         ("the plan slice drops the lessons", _sub(BRIEF, "    parts += lessons_block(root, name)\n    parts += constitution_lines()\n", "    parts += constitution_lines()\n"), True, "--for plan prints"),
         ("the specify slice prints the lessons", _sub(BRIEF, '    parts += ["## Tests", "", TESTS_REQUIRED]\n', '    parts += ["## Tests", "", TESTS_REQUIRED]\n    parts += lessons_block(root, name)\n'), True, "--for plan prints"),
     ]

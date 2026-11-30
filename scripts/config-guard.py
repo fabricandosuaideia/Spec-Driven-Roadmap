@@ -26,6 +26,15 @@ allowed `featureStatus` and nothing else. `--fork` compares from the merge base 
 the main branch changed since the branch left it is then not the branch's edit (the merger needs no flag: it has brought the main
 branch in first, and the merge base is the main branch). `--json` prints one JSON object on stdout; the lines and the summary then go to stderr.
 
+It also refuses a branch that changes the lessons store (`docs/process/lessons.json`, `docs/LESSONS.md`): only the run's recorder
+writes it, on the main branch. The two files are artifacts outside the code hash, and a builder's brief prints the confirmed lessons
+of main's committed store, so a branch that wrote one would put advice in front of every later builder with no gate looking. Each file
+is compared by its blob (read with `git ls-tree`, never parsed: a symbolic link or a submodule there is exit 2) between the same two
+commits; a difference is one `refused: config-edited: file <path>: <old> -> <new>` line (the first 12 hex of each blob, or `absent`)
+and exit 1, and `--allow` cannot allow it. `docs/process/lessons.json` is always compared; `docs/LESSONS.md` only when the main
+branch (the commit --base names, before --fork) has `"lessons": true` in its pipeline.json or already holds
+`docs/process/lessons.json`, so a project with a `docs/LESSONS.md` of its own is not refused for it.
+
 What it does NOT do. It reads commits: an uncommitted edit is not seen (it cannot merge either). It does not say whether a change
 is wrong, only that the file the owner confirmed is not the file of the branch. It cannot make an agent run it: the pipeline asks the
 verifier and the merger to, and the merger's reply says what it returned.
@@ -63,6 +72,8 @@ MAX_BYTES = 1 << 20                      # a pipeline.json is a few KiB; a file 
 SHOWN = 120                              # characters of a value a line shows
 LINES = 100                              # lines of keys one run prints; the summary says how many more there were
 ALLOWED_MODES = ("100644", "100755")     # a regular file; a link (120000), a submodule (160000) or a tree is never read
+# The lessons store (scripts/lessons.py's STORE_FILES; the lessons_ledger invariant compares the two): only the run's recorder writes it, on main.
+STORE_FILES = ("docs/process/lessons.json", "docs/LESSONS.md")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -173,6 +184,43 @@ def read_at(root, commit, label):
         raise sdrlib.Cannot("%s at %s cannot be read: %s" % (CONFIG_GIT, label, plain(exc)))
 
 
+def store_blob(root, commit, path, label):
+    """The blob id of a store file at `commit`, or None when the commit has none. Compared by id only, never parsed; a symbolic link,
+    a submodule or a tree at that path is exit 2."""
+    r = sdrlib.git(root, "ls-tree", "-z", commit, "--", path)
+    if r.rc != 0:
+        raise sdrlib.Cannot("git could not list %s at %s: %s" % (path, label, plain(r.err)))
+    row = r.out.split(b"\0")[0].decode("utf-8", "replace")
+    if not row:
+        return None
+    meta, _, _path = row.partition("\t")
+    mode, kind, blob = (meta.split() + ["", "", ""])[:3]
+    if mode == "120000":
+        raise sdrlib.Cannot("%s is a symbolic link at %s: a link is not read" % (path, label))
+    if kind != "blob" or mode not in ALLOWED_MODES:
+        raise sdrlib.Cannot("%s at %s is not a regular file (git mode %s, a %s)" % (path, label, plain(mode), plain(kind)))
+    return blob
+
+
+def store_changes(root, main, base, head):
+    """[(path, old blob or None, new blob or None)] of the store files that differ between `base` and `head`. docs/LESSONS.md is compared
+    only when `main` turns the recorder on or already holds docs/process/lessons.json (a project's own docs/LESSONS.md is not the store)."""
+    on = None  # whether main turns the recorder on or holds the data file: read once, and only when a view file is to be compared
+    out = []
+    for path in STORE_FILES:
+        if path.endswith(".md"):
+            if on is None:
+                cfg = read_at(root, main, "the main branch (%s)" % main[:9])
+                on = (cfg is not ABSENT and cfg.get("lessons") is True) or any(
+                    store_blob(root, main, p, "the main branch (%s)" % main[:9]) for p in STORE_FILES if p.endswith(".json"))
+            if not on:
+                continue
+        old, new = store_blob(root, base, path, "the base (%s)" % base[:9]), store_blob(root, head, path, "the head (%s)" % head[:9])
+        if old != new:
+            out.append((path, old, new))
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Comparing two documents key by key
 # ---------------------------------------------------------------------------------------------------------------------
@@ -225,12 +273,14 @@ def is_allowed(path, prefixes):
 # The command
 # ---------------------------------------------------------------------------------------------------------------------
 def check(root, base_ref, head_ref, fork=False, allow=()):
-    """(verdict, base commit, head commit, [refused changes], [allowed changes]); raises sdrlib.Cannot when it cannot decide."""
+    """(verdict, base commit, head commit, [refused changes], [allowed changes], [changed store files]); raises sdrlib.Cannot when it
+    cannot decide."""
     if not os.path.isdir(root):
         raise sdrlib.Cannot("--root %s is not a directory" % shown(root))
     if sdrlib.gitq(root, "rev-parse", "--git-dir") is None:
         raise sdrlib.Cannot("--root %s is not a git repository%s" % (shown(root), sdrlib.repository_refusal(root)))
     base, head = resolve(root, base_ref), resolve(root, head_ref)
+    main = base
     if fork:
         merged = sdrlib.gitq(root, "merge-base", base, head)
         if not merged:
@@ -240,11 +290,16 @@ def check(root, base_ref, head_ref, fork=False, allow=()):
     found = changes(read_at(root, base, "the base (%s)" % base[:9]), read_at(root, head, "the head (%s)" % head[:9]))
     refused = [c for c in found if not is_allowed(c[0], prefixes)]
     ok = [c for c in found if is_allowed(c[0], prefixes)]
-    return ("refused" if refused else "unchanged"), base, head, refused, ok
+    store_rows = store_changes(root, main, base, head)  # never allowed: --allow names keys of pipeline.json only
+    return ("refused" if refused or store_rows else "unchanged"), base, head, refused, ok, store_rows
 
 
-def lines_for(verdict, base, head, refused, ok):
-    """The text of a result: one line per key, then the summary line, always last."""
+def blob_text(blob):
+    return blob[:12] if blob else "absent"
+
+
+def lines_for(verdict, base, head, refused, ok, store_rows=()):
+    """The text of a result: one line per key, one per changed store file, then the summary line, always last."""
     out = []
     for path, old, new in refused[:LINES]:
         out.append("refused: config-edited: %s: %s -> %s" % (dotted(path), shown(old), shown(new)))
@@ -252,10 +307,16 @@ def lines_for(verdict, base, head, refused, ok):
         out.append("refused: config-edited: ... and %d more key(s)" % (len(refused) - LINES))
     for path, old, new in ok[:LINES]:
         out.append("allowed: %s: %s -> %s" % (dotted(path), shown(old), shown(new)))
-    if verdict == "refused":
+    for path, old, new in store_rows:
+        out.append("refused: config-edited: file %s: %s -> %s" % (path, blob_text(old), blob_text(new)))
+    if refused:
         out.append("%s: %d key(s) of %s changed between %s and %s: a feature branch never changes the owner's configuration "
                    "(`confirmed`, the gate, `mergeGate`, `verifier.survivor`, `manager.*` and the rest). Revert the edit; a change "
-                   "to that file is made by the person, on the main branch." % (NAME, len(refused), CONFIG_GIT, base[:9], head[:9]))
+                   "to that file is made by the person, on the main branch." % (NAME, len(refused), CONFIG_GIT, base[:9], head[:9])
+                   + (" The lessons store changed too (%d file(s))." % len(store_rows) if store_rows else ""))
+    elif store_rows:
+        out.append("%s: the lessons store changed between %s and %s (%d file(s)): only the run's recorder writes it, on the main branch. "
+                   "Revert the edit." % (NAME, base[:9], head[:9], len(store_rows)))
     else:
         out.append("%s: %s unchanged between %s and %s%s" % (NAME, CONFIG_GIT, base[:9], head[:9],
                                                               " outside the allowed keys (%d allowed change(s) listed)" % len(ok) if ok else ""))
@@ -280,18 +341,21 @@ def run(argv):
         ap.error("give: check --root <project> --base <ref> --head <ref>")  # a usage error is argparse's own exit 2 and usage line, which the pipeline's prompt check reads as a refused call
     sink = sys.stderr if a.json else sys.stdout
     try:
-        verdict, base, head, refused, ok = check(os.path.abspath(a.root), a.base, a.head, a.fork, a.allow)
+        verdict, base, head, refused, ok, store_rows = check(os.path.abspath(a.root), a.base, a.head, a.fork, a.allow)
     except sdrlib.SdrExit as exc:
         if a.json:
             print(json.dumps({"verdict": "cannot-decide", "reason": plain(exc.message)}, sort_keys=True))
         raise
-    out = lines_for(verdict, base, head, refused, ok)
+    out = lines_for(verdict, base, head, refused, ok, store_rows)
     if a.json:
         keyed = lambda rows: [{"key": dotted(p), "old": None if o is ABSENT else o, "new": None if n is ABSENT else n,
                                "oldAbsent": o is ABSENT, "newAbsent": n is ABSENT} for p, o, n in rows]
-        print(json.dumps({"verdict": verdict, "base": base, "head": head, "changed": keyed(refused), "allowedChanged": keyed(ok)}, sort_keys=True))
+        stored = [{"path": p, "oldBlob": o[:12] if o else None, "newBlob": n[:12] if n else None} for p, o, n in store_rows]
+        print(json.dumps({"verdict": verdict, "base": base, "head": head, "changed": keyed(refused), "allowedChanged": keyed(ok), "storeChanged": stored}, sort_keys=True))
     for line in out:
         print(line, file=sink)
+    if store_rows:
+        return 1
     return 1 if refused else 0
 
 
@@ -556,6 +620,44 @@ def selftest():
         finally:
             globals()["check"] = saved
         expect("an unexpected crash inside the check is exit 2, never the 1 of 'changed'", code == 2)
+
+        # the lessons store: compared by blob between the same two commits; each case names the main branch's config it runs under
+        store = '{"lessons":[],"version":1}\n'
+        DATA, VIEW_MD = "docs/process/lessons.json", "docs/LESSONS.md"   # written out, not read from STORE_FILES: a plant that empties it must fail a case, not crash
+        r = Repo(); r.put(store, DATA); r.commit("a branch writes the store")
+        c, o, e = r.guard(); expect("store, main config BASE_CONFIG with no store: a branch that creates docs/process/lessons.json is refused, one line per file",
+                                    c == 1 and re.search(r"^refused: config-edited: file docs/process/lessons\.json: absent -> [0-9a-f]{12}$", o, re.M) is not None
+                                    and o.count("config-edited") == 1, o + e)
+        expect("store, main config BASE_CONFIG: the summary of a store-only change says the store changed and who writes it",
+               o.strip().splitlines()[-1].startswith("config-guard: the lessons store changed between ") and o.strip().splitlines()[-1].endswith(
+                   "(1 file(s)): only the run's recorder writes it, on the main branch. Revert the edit."), o)
+        c, o, e = r.guard("--allow", "featureStatus,lessons,docs"); expect("store, main config BASE_CONFIG: --allow does not allow a store change", c == 1 and "file docs/process/lessons.json" in o, o + e)
+        r = Repo(initial=tweaked(lessons=True)); r.put("# Lessons\n", VIEW_MD); r.commit("a branch writes the view")
+        c, o, e = r.guard(); expect("store, main config lessons true: a branch that changes docs/LESSONS.md is refused",
+                                    c == 1 and "refused: config-edited: file docs/LESSONS.md: absent -> " in o, o + e)
+        r = Repo(); r.put("# Our own lessons page\n", VIEW_MD); r.commit("the project's own page")
+        c, o, e = r.guard(); expect("store, main config BASE_CONFIG with no store: a project's own docs/LESSONS.md is not the store, exit 0", c == 0 and "unchanged" in o, o + e)
+        r = Repo(); r.git("checkout", "-q", "main"); r.put(store, DATA); r.put("# v1\n", VIEW_MD); r.commit("the recorder on main")
+        r.git("checkout", "-q", "-B", "feat", "main"); r.put("# v2\n", VIEW_MD); r.commit("the branch edits the view")
+        c, o, e = r.guard(); expect("store, main config BASE_CONFIG with the store on main: a branch that edits docs/LESSONS.md is refused",
+                                    c == 1 and "file docs/LESSONS.md: " in o and "file docs/process/lessons.json" not in o, o + e)
+        r.git("checkout", "-q", "main"); r.edit(tweaked(gate="true"), msg="the owner edits main"); r.git("checkout", "-q", "feat")
+        c, o, e = r.guard("--fork"); expect("store, main config BASE_CONFIG with the store on main: --fork compares the store from the merge base too",
+                                            c == 1 and "file docs/LESSONS.md: " in o and "config-edited: gate" not in o, o + e)
+        r = Repo(); r.commit("feat: unrelated")
+        c, o, e = r.guard("--json"); doc = json.loads(o) if o.strip().startswith("{") else {}
+        expect("store, main config BASE_CONFIG: absent at both refs is exit 0 and --json says storeChanged []", c == 0 and doc.get("storeChanged") == [] and doc.get("verdict") == "unchanged", o + e)
+        r = Repo(); r.put(store, DATA); r.edit(tweaked(gate="true"))
+        c, o, e = r.guard()
+        expect("store, main config BASE_CONFIG: a key and a store file changed keep the key summary and add the store",
+               c == 1 and o.strip().splitlines()[-1].startswith("config-guard: 1 key(s) of docs/process/pipeline.json changed")
+               and o.strip().splitlines()[-1].endswith(" The lessons store changed too (1 file(s)).") and "config-edited: gate:" in o and "config-edited: file docs/process/lessons.json" in o, o)
+        c, o, e = r.guard("--json"); doc = json.loads(o) if o.strip().startswith("{") else {}
+        expect("store, main config BASE_CONFIG: --json lists storeChanged with 12 hex or null, and the verdict is refused",
+               c == 1 and doc.get("verdict") == "refused" and len(doc.get("storeChanged", [])) == 1 and doc["storeChanged"][0]["path"] == DATA
+               and doc["storeChanged"][0]["oldBlob"] is None and re.fullmatch(r"[0-9a-f]{12}", doc["storeChanged"][0]["newBlob"] or "") is not None, o + e)
+        r = Repo(); r.put(store, "docs/process/real.json"); os.symlink("real.json", os.path.join(r.dir, DATA)); r.commit("link")
+        c, o, e = r.guard(); expect("store, main config BASE_CONFIG: a store file that is a symbolic link at the head is exit 2", c == 2 and "symbolic link" in e, o + e)
 
         big = tweaked(); big["featureStatus"] = {"f%d" % i: "done" for i in range(LINES + 30)}  # plus the one the base had: LINES + 31 changed keys
         r = Repo(); r.edit(big)

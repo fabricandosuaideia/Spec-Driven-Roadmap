@@ -181,7 +181,11 @@
    "mutant caught: clause deleted — build: the class fix is not widening scope",
    "mutant caught: clause deleted — verify: a fault found by reading is run beyond the sensor's cap",
    "mutant caught: clause deleted — verify: a survivor's issue names the class and the FR-###",
-   "mutant caught: OR3-4: the class rule reaches only attempt 2"
+   "mutant caught: OR3-4: the class rule reaches only attempt 2",
+   "N7 the builder, the verifier and the merger are each told the guard also guards the lessons store",
+   "N7 a merge refused for the lessons store alone is blocked naming the store, at docs/process/lessons.json",
+   "N7 a merge refused for a key and a store file keeps the pipeline.json line",
+   "mutant caught: N7 the account never names the lessons store"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
@@ -927,7 +931,18 @@
    "--fork compares from the merge base: what main changed is not the branch's edit",
    "a refs/replace entry that makes the new file read as the old one does not hide the edit",
    "git missing from PATH is exit 2, never the 1 of 'changed'",
-   "an unexpected crash inside the check is exit 2, never the 1 of 'changed'"
+   "an unexpected crash inside the check is exit 2, never the 1 of 'changed'",
+   "store, main config BASE_CONFIG with no store: a branch that creates docs/process/lessons.json is refused, one line per file",
+   "store, main config BASE_CONFIG: the summary of a store-only change says the store changed and who writes it",
+   "store, main config BASE_CONFIG: --allow does not allow a store change",
+   "store, main config lessons true: a branch that changes docs/LESSONS.md is refused",
+   "store, main config BASE_CONFIG with no store: a project's own docs/LESSONS.md is not the store, exit 0",
+   "store, main config BASE_CONFIG with the store on main: a branch that edits docs/LESSONS.md is refused",
+   "store, main config BASE_CONFIG with the store on main: --fork compares the store from the merge base too",
+   "store, main config BASE_CONFIG: absent at both refs is exit 0 and --json says storeChanged []",
+   "store, main config BASE_CONFIG: a key and a store file changed keep the key summary and add the store",
+   "store, main config BASE_CONFIG: --json lists storeChanged with 12 hex or null, and the verdict is refused",
+   "store, main config BASE_CONFIG: a store file that is a symbolic link at the head is exit 2"
   ]
  },
  "record-barrier": {

@@ -2436,6 +2436,34 @@ Object.assign(mutants, {
   'P-F27 the rule drops the relaunch ban': ["edit docs/process/pipeline.json or relaunch.'", "edit docs/process/pipeline.json.'"],
   'P-F27 the rule no longer says to stop': ["report this and stop; do not repair", "report this; do not repair"],
 })
+// ---- #3, store integrity (N7): config-guard.py also refuses a branch that changes the lessons store, and the prompts and the account name the store
+const storeLine = 'refused: config-edited: file docs/process/lessons.json: absent -> 1a2b3c4d5e6f'
+Object.assign(scenarios, {
+  'N7 the builder, the verifier and the merger are each told the guard also guards the lessons store': async src => {
+    const r = await run(src, { features: [feat('a', 'C')] }, pass())
+    const b = r.calls.find(c => c.role === 'build').prompt, v = r.calls.find(c => c.role === 'verify').prompt, m = r.calls.find(c => c.role === 'merge').prompt
+    const why = 'It also guards the lessons store, docs/process/lessons.json and docs/LESSONS.md: only the run\'s recorder writes it, on main, and a branch that changes either is refused with one `refused: config-edited: file <path>: <old> -> <new>` line per file.'
+    return [b, v, m].every(p => p.includes(why)) &&
+      b.includes('A `refused: config-edited: file <path>:` line names a file of the lessons store instead: put THAT file back as main has it (git show main:<path>, or git rm it when main has none), commit that, and never write the store yourself.') &&
+      v.includes('A `refused: config-edited: file <path>:` line is a blocker issue at that path (a file of the lessons store), not at docs/process/pipeline.json.') &&
+      /Every `refused: config-edited:` line it prints is a blocker issue at docs\/process\/pipeline\.json, and exit 2/.test(v)
+  },
+  'N7 a merge refused for the lessons store alone is blocked naming the store, at docs/process/lessons.json': async src => {
+    const r = await run(src, { features: [feat('a')] }, pass(guardedMerge({ ok: false, commit: '', notes: storeLine, guardExit: 1 })))
+    const rec = r.calls.find(c => c.role === 'record').prompt
+    return !r.error && /^a: blocked — its branch changed the lessons store \(docs\/process\/lessons\.json, docs\/LESSONS\.md\) \(config-guard\.py exit 1\): refused: config-edited: file docs\/process\/lessons\.json/.test(line(r.out, 'a')) &&
+      /"where": "docs\/process\/lessons\.json"/.test(rec) && /restore the store files as main has them; only the run's recorder writes them/.test(rec) && !/"where": "docs\/process\/pipeline\.json"/.test(rec)
+  },
+  'N7 a merge refused for a key and a store file keeps the pipeline.json line': async src => {
+    const r = await run(src, { features: [feat('a')] }, pass(guardedMerge({ ok: false, commit: '', notes: refusedLines + '\n' + storeLine, guardExit: 1 })))
+    const rec = r.calls.find(c => c.role === 'record').prompt
+    return !r.error && /^a: blocked — its branch changed docs\/process\/pipeline\.json \(config-guard\.py exit 1\): refused: config-edited: gate/.test(line(r.out, 'a')) &&
+      /"where": "docs\/process\/pipeline\.json"/.test(rec) && /restore the file as main has it/.test(rec)
+  },
+})
+Object.assign(mutants, {
+  'N7 the account never names the lessons store': ['const what = storeOnly ?', 'const what = false ?'],
+})
 // ---- #4, the spin stop (off unless spinStop is "feature"): a feature refused the same way as an earlier attempt of the same run ends blocked
 const refusedAs = (...notMet) => pass({ verify: (n, att) => att <= notMet.length ? { gateExit: 1, pass: false, notMet: [notMet[att - 1]], issues: [] } : undefined })
 const alwaysAC1 = pass({ verify: () => ({ gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] }) })

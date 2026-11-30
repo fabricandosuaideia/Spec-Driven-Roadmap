@@ -823,6 +823,10 @@ PLANTS = (
      '    if not os.path.isfile(os.path.join(HERE, "lessons.py")) or sdrlib.gitq(root, "rev-parse", "--git-dir") is None:\n        return []\n',
      '',
      "outside a git repository the whole brief prints no lesson section and exits 0"),
+    ("G-PD-207", "the lessons block reads the working tree instead of main's commit",
+     '        lines = lessons.block_lines(lessons.read_main(root), name)\n',
+     '        lines = lessons.block_lines(lessons.read_tree(root), name)\n',
+     "a lesson committed only on a feature branch does not reach the brief; after a fast-forward of main it does"),
     ("G-PD-100", "a tier's attempt ceiling is changed",
      "at most 5 attempts in a pipeline; never batched",
      "at most 7 attempts in a pipeline; never batched",
@@ -962,12 +966,15 @@ def lesson_store():
         mk("L-004", LESSON_TEXTS[3], [row("app-list", "2030-01-01"), row("app-semi", "2030-01-02")], [], "confirmed")]}
 
 
-def lessons_project(base, label, raw=None):
-    """The fixture, plus docs/process/lessons.json committed on main (`raw` replaces the store's bytes)."""
+def lessons_project(base, label, raw=None, on_branch=None):
+    """The fixture, plus docs/process/lessons.json committed on main (`raw` replaces the store's bytes), or only on the branch `on_branch`,
+    left checked out."""
     import json
     import tempfile
     root = tempfile.mkdtemp(prefix=label + "-", dir=base)  # each run of the checks (a plant's included) builds its own
     fixture_tree(root)
+    if on_branch:
+        sdrlib.git(root, "checkout", "-q", "-b", on_branch)
     path = os.path.join(root, "docs", "process", "lessons.json")
     with open(path, "wb") as fh:
         fh.write(raw if raw is not None else (json.dumps(lesson_store(), sort_keys=True) + "\n").encode("utf-8"))
@@ -983,6 +990,11 @@ def lesson_checks(tmp):
     whole, plan, spec = call(["app-tag", "--root", root]), call(["app-tag", "--root", root, "--for", "plan"]), call(["app-tag", "--root", root, "--for", "specify"])
     bad = lessons_project(base, "lessons-bad", raw=b'{"version": 1, "lessons": [')
     bad_whole, bad_plan = call(["app-tag", "--root", bad]), call(["app-tag", "--root", bad, "--for", "plan"])
+    branch = lessons_project(base, "lessons-branch", on_branch="feat/x")
+    on_branch = call(["app-tag", "--root", branch, "--for", "plan"])
+    sdrlib.git(branch, "checkout", "-q", "main")
+    sdrlib.git(branch, "merge", "-q", "--ff-only", "feat/x")
+    merged = call(["app-tag", "--root", branch, "--for", "plan"])
     nogit = write_tree(base, "lessons-nogit", {"docs/ROADMAP.md": HEAD + ENTRY})
     out_nogit = call(["app-tag", "--root", nogit])
     printed = lambda out: LESSONS_HEADING in out and "- L-001 [weak_test] " + LESSON_TEXTS[0] + " (seen in: app-list, app-semi)" in out
@@ -996,6 +1008,8 @@ def lesson_checks(tmp):
         ("the specify slice carries no lesson", spec[0] == 0 and "L-001" not in spec[1] and LESSONS_HEADING not in spec[1] and LESSON_TEXTS[0] not in spec[1]),
         ("an unreadable store on main prints one visible line and the brief exits 0", unreadable(bad_whole) and unreadable(bad_plan)),
         ("outside a git repository the whole brief prints no lesson section and exits 0", out_nogit[0] == 0 and "Lessons" not in out_nogit[1]),
+        ("a lesson committed only on a feature branch does not reach the brief; after a fast-forward of main it does",
+         on_branch[0] == 0 and "L-001" not in on_branch[1] and merged[0] == 0 and printed(tail(merged[1]))),
         ("a project with no store on main prints no lesson section", "Lessons" not in (brief(tmp, "app-tag")[0] or "x Lessons") and "Lessons" not in (brief(tmp, "app-tag", "plan")[0] or "x Lessons")),
     ]
 
