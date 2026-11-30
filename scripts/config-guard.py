@@ -195,10 +195,8 @@ def store_blob(root, commit, path, label):
         return None
     meta, _, _path = row.partition("\t")
     mode, kind, blob = (meta.split() + ["", "", ""])[:3]
-    if mode == "120000":
-        raise sdrlib.Cannot("%s is a symbolic link at %s: a link is not read" % (path, label))
-    if kind != "blob" or mode not in ALLOWED_MODES:
-        raise sdrlib.Cannot("%s at %s is not a regular file (git mode %s, a %s)" % (path, label, plain(mode), plain(kind)))
+    if kind != "blob" or mode not in ALLOWED_MODES:   # a link (120000) is named as one: the runners would read what it points to
+        raise sdrlib.Cannot("%s at %s is %s: it is not read" % (path, label, "a symbolic link" if mode == "120000" else "not a regular file (git mode %s, a %s)" % (plain(mode), plain(kind))))
     return blob
 
 

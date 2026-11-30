@@ -2595,7 +2595,7 @@ Object.assign(managerMutants, {
 })
 // ---- #3, the lessons ledger (off unless the owner's `lessons` is true): the refusals of a feature that then merged reach the RECORD agent with the
 // recorder's instruction; off, every RECORD prompt is the one it was before the ledger
-const recordOf = r => (r.calls.find(c => c.role === 'record') || {}).prompt || ''
+const lessonsRecordOf = r => (r.calls.find(c => c.role === 'record') || {}).prompt || ''
 const lessonsRefusedOnce = pass({
   verify: (n, att) => n === 'a' && att === 1 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [{ severity: 'major', where: 'src/x.py:3', problem: 'off by one at the upper bound', fix: 'f' },
     { severity: 'blocker', where: 'gate', problem: 'the gate runner was killed (exit 137)', fix: 'f' }, { severity: 'minor', where: 'src/x.py:9', problem: 'a minor style point', fix: 'f' }] } : undefined,
@@ -2609,14 +2609,14 @@ Object.assign(scenarios, {
     const absent = await run(src, { features: [feat('a', 'A')] }, lessonsRefusedOnce)
     const off = await run(src, { lessons: false, features: [feat('a', 'A')] }, lessonsRefusedOnce)
     const word = await run(src, { lessons: 'yes', features: [feat('a', 'A')] }, lessonsRefusedOnce)
-    const p = recordOf(absent)
-    return !absent.error && line(absent.out, 'a').includes('merged (attempt 2)') && p.length > 0 && p === recordOf(off) && p === recordOf(word) &&
+    const p = lessonsRecordOf(absent)
+    return !absent.error && line(absent.out, 'a').includes('merged (attempt 2)') && p.length > 0 && p === lessonsRecordOf(off) && p === lessonsRecordOf(word) &&
       !/lessons\.py|LESSONS|lessons\.json|off by one|leaks a file handle/.test(p) && /commit exactly docs\/ROADMAP\.md and docs\/roadmap-history\.md on main with the message "docs: record pipeline run"\. Change nothing else\.\n3\. /.test(p) &&
       JSON.stringify(absent.out) === JSON.stringify(off.out)
   },
   'lessons on: a feature refused once then merged puts its findings and lessons.py record in the RECORD prompt': async src => {
     const r = await run(src, { lessons: true, features: [feat('a', 'A')] }, lessonsRefusedOnce)
-    const p = recordOf(r)
+    const p = lessonsRecordOf(r)
     const at = s => p.indexOf(s)
     return !r.error && line(r.out, 'a').includes('merged (attempt 2)') && RECORDER_REF !== null && p.includes(RECORDER_REF) &&
       p.includes('python3 .claude/skills/spec-driven-roadmap/scripts/lessons.py record --root /p --from <that lessons file>') &&
@@ -2630,7 +2630,7 @@ Object.assign(scenarios, {
     const many = Array.from({ length: 40 }, (_, i) => ({ severity: 'major', where: `src/m.py:${i + 1}`, problem: `finding ${i + 1} ` + 'x'.repeat(400), fix: 'f' }))
     const r = await run(src, { lessons: true, features: [feat('a', 'C'), feat('b', 'B')] }, pass({
       verify: (n, att) => n === 'a' ? { gateExit: 1, pass: false, notMet: ['AC-9'], issues: [] } : att === 1 ? { gateExit: 1, pass: false, notMet: [], issues: many } : undefined }))
-    const p = recordOf(r)
+    const p = lessonsRecordOf(r)
     const findings = p.split('The findings, by feature (JSON):\n')[1] ? p.split('The findings, by feature (JSON):\n')[1].split('\n2c. ')[0] : ''
     let parsed = null
     try { parsed = JSON.parse(findings) } catch (e) { parsed = null }
@@ -2640,7 +2640,7 @@ Object.assign(scenarios, {
     const plainRecord = await run(src, { features: [feat('a', 'C')] }, pass())
     return !r.error && line(r.out, 'a').includes('blocked') && line(r.out, 'b').includes('merged (attempt 2)') && parsed !== null && Object.keys(parsed).join() === 'b' &&
       !findings.includes('AC-9') && items === 30 && parsed.b.every(i => i.text.length <= 300) && findings.includes('finding 30 ') && !findings.includes('finding 31 ') &&
-      !/lessons\.py/.test(recordOf(only)) && recordOf(clean) === recordOf(plainRecord)
+      !/lessons\.py/.test(lessonsRecordOf(only)) && lessonsRecordOf(clean) === lessonsRecordOf(plainRecord)
   },
 })
 Object.assign(mutants, {
