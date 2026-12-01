@@ -34,9 +34,9 @@ COPY = ("scripts", "references")
 
 FILES = ("references/loop.md", "references/seed-phase.md", "references/handover-prompt.md", "references/manager-mode.md")
 # at least this many FULL calls and this many bare mentions per file (measured on 2026-11-17; a floor per kind and per file, because one total let a file lose all
-# of its full calls while its bare mentions kept the sum above it: manager-mode.md has 3 and 17: 11 before the config-guard paragraph of 2026-11-18, which adds six). Fewer means the extractor lost some, or a call was
+# of its full calls while its bare mentions kept the sum above it: manager-mode.md has 4 and 17: 11 before the config-guard paragraph of 2026-11-18, which adds six; the fourth full call is #7's constitution re-seed of 2026-12-01). Fewer means the extractor lost some, or a call was
 # deleted. A floor is lowered only by editing this table, in review, with the reason.
-MINIMUM = {"references/loop.md": (6, 2), "references/seed-phase.md": (9, 8), "references/handover-prompt.md": (15, 17), "references/manager-mode.md": (3, 17)}
+MINIMUM = {"references/loop.md": (6, 2), "references/seed-phase.md": (9, 8), "references/handover-prompt.md": (15, 17), "references/manager-mode.md": (4, 17)}
 NAME = r"([A-Za-z0-9][A-Za-z0-9_-]*)"
 # python / python3 / python3.12 / py, options with or without a value (-I, -X utf8, -W error, -3.11), a tab or spaces between words, a path with `/` or `\\`,
 # unquoted or in quotes (a quoted path may hold spaces), and a script started directly (`./scripts/x.py`, at the start of a line)
