@@ -192,7 +192,10 @@
    "mutant caught: lessons: the recorder is on without the owner's key",
    "clause present — verify: a scoped round adds mutants only on the lines the fix changed",
    "mutant caught: clause deleted — verify: a scoped round adds mutants only on the lines the fix changed",
-   "mutant caught: scoped round adds mutants on the code a new test exercises again"
+   "mutant caught: scoped round adds mutants on the code a new test exercises again",
+   "clause present — verify: a scoped round makes each new test fail once",
+   "mutant caught: clause deleted — verify: a scoped round makes each new test fail once",
+   "mutant caught: scoped round never makes a new assertion fail"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
