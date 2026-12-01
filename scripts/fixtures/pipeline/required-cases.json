@@ -189,7 +189,13 @@
    "lessons off: the RECORD prompt of a feature refused once then merged is the one without the ledger, absent or false",
    "lessons on: a feature refused once then merged puts its findings and lessons.py record in the RECORD prompt",
    "lessons on: a blocked feature contributes nothing, a merged one at most 30 findings",
-   "mutant caught: lessons: the recorder is on without the owner's key"
+   "mutant caught: lessons: the recorder is on without the owner's key",
+   "clause present — verify: a scoped round adds mutants only on the lines the fix changed",
+   "mutant caught: clause deleted — verify: a scoped round adds mutants only on the lines the fix changed",
+   "mutant caught: scoped round adds mutants on the code a new test exercises again",
+   "clause present — verify: a scoped round makes each new test fail once",
+   "mutant caught: clause deleted — verify: a scoped round makes each new test fail once",
+   "mutant caught: scoped round never makes a new assertion fail"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
