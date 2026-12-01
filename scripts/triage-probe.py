@@ -33,6 +33,10 @@ test. A command with a `file.ext:LINE` selector is refused (exit 2) before anyth
 
 Prints one JSON object on stdout. Exit codes: 0 classified, 1 --selftest failed, 2 usage or git failed, or the test
 command did not run the test (it selected none on HEAD, or its runner or module is missing: nothing is classified).
+
+The test and setup commands run under the gate's shell (`sdrlib.shell_argv`: /bin/sh on POSIX, Git for Windows' sh on native
+Windows). On native Windows the test command's first word is looked up in that shell, in each tree before its first run: a word
+that does not resolve, a bash or sh that is WSL's, or a Python that does not start is exit 2 and nothing is classified.
 """
 
 import argparse
@@ -109,7 +113,7 @@ class Trees:
         wt = tempfile.mkdtemp(prefix="triage-probe-")
         self.made.append(wt)
         git(self.root, "worktree", "add", "--detach", wt, commit)
-        if self.setup and subprocess.run(self.setup, shell=True, cwd=wt, stdout=subprocess.DEVNULL,
+        if self.setup and subprocess.run(sdrlib.shell_argv(self.setup), cwd=wt, stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL).returncode != 0:
             raise RuntimeError("the project's setup failed at %s" % commit)
         return wt
@@ -238,8 +242,9 @@ def fails(tree, test, runs, absent=None):
     the test, and the old probe stopped there with a misleading "fix its selector" (review of 3.48.0's draft).
     A command whose runner or module is missing did not run the test either: it is an error on every tree."""
     n = 0
+    sdrlib.check_first_word(test, tree, None)  # native Windows (R4.5): the first word, in the gate shell, in this tree; POSIX: None
     for _ in range(runs):
-        r = subprocess.run(test, shell=True, cwd=tree, capture_output=True, text=True, errors="replace", encoding="utf-8")
+        r = subprocess.run(sdrlib.shell_argv(test), cwd=tree, capture_output=True, text=True, errors="replace", encoding="utf-8")
         missing = runner_missing(test, r.returncode, r.stdout + r.stderr)
         if missing is not None:
             raise RuntimeError(MISSING_RUNNER % (r.returncode, missing))
@@ -352,6 +357,14 @@ def classify(root, base, head, test, runs, setup="", merged=()):
 
 def selftest():
     failures = []
+    shims, path0 = None, os.environ.get("PATH", "")
+    if sdrlib.WINDOWS:  # addendum D.5: Git's sh starts this Python as python3 (and python3.<minor>), first on PATH
+        shims = tempfile.mkdtemp(prefix="triage-probe-selftest-shim-")
+        drive, rest = os.path.splitdrive(sys.executable)
+        for shim in ("python3", "python%d.%d" % sys.version_info[:2]):
+            with open(os.path.join(shims, shim), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write('#!/bin/sh\nexec "/%s%s" "$@"\n' % (drive.rstrip(":").lower(), rest.replace("\\", "/")))
+        os.environ["PATH"] = shims + os.pathsep + path0
 
     def expect(name, cond):
         print(("  ok   " if cond else "  FAIL ") + name)
@@ -388,7 +401,7 @@ def selftest():
         flaky = tempfile.mkdtemp(prefix="triage-probe-selftest-flaky-")
         try:
             once = ("python3 -c \"import os,sys; p=os.path.join(%r,'calls'); first=not os.path.exists(p); "
-                    "open(p,'a').close(); sys.exit(1 if first else 0)\"" % flaky)
+                    "open(p,'a').close(); sys.exit(1 if first else 0)\"" % flaky.replace(os.sep, "/"))
             r = classify(repo, c0, "HEAD", once, 3, merged=merged)
             expect("a test that fails on some runs of HEAD and none of BASE is intermittent, and names no commit",
                    r["kind"] == "intermittent" and r["failedOnHead"] == 1 and r["failedOnBase"] == 0
@@ -580,13 +593,14 @@ def selftest():
                          "command -v \"$1\" >/dev/null 2>&1 && exec \"$@\"\n"
                          "echo \"error: Failed to spawn: \\`$1\\`\" >&2\nexit 2\n")
             os.chmod(uv, 0o755)
-            for shape, said in (("%s run --frozen no_such_pytest_for_selftest -q" % uv, "exit 2: error: Failed to spawn"),
-                                ("%s run --frozen python3 -m no_such_runner_for_selftest" % uv,
+            ufake, uvx = fake.replace(os.sep, "/"), uv.replace(os.sep, "/")  # addendum D.5: the path as Git's sh reads it
+            for shape, said in (("%s run --frozen no_such_pytest_for_selftest -q" % uvx, "exit 2: error: Failed to spawn"),
+                                ("%s run --frozen python3 -m no_such_runner_for_selftest" % uvx,
                                  "exit 1: No module named no_such_runner_for_selftest")):
                 out, err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", shape])
-                expect("a missing runner behind uv run is not a failing test: %s" % shape.replace(fake, "<dir>"),
+                expect("a missing runner behind uv run is not a failing test: %s" % shape.replace(ufake, "<dir>"),
                        rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue() and said in err.getvalue())
         finally:
             shutil.rmtree(fake, ignore_errors=True)
@@ -604,6 +618,9 @@ def selftest():
         expect("the probe refuses a line-number command before running anything", rc == 2 and "line" in err.getvalue())
     finally:
         shutil.rmtree(repo, ignore_errors=True)
+        if shims is not None:
+            os.environ["PATH"] = path0
+            shutil.rmtree(shims, ignore_errors=True)
     print("\n%d failed" % len(failures))
     return 1 if failures else 0
 
@@ -636,6 +653,9 @@ def main(argv=None):
         print(json.dumps(classify(os.path.abspath(a.root), a.base, a.head, a.test, max(1, a.runs), a.setup, a.merged)))
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
+        return 2
+    except sdrlib.SdrExit as e:  # sdrlib's Cannot (the gate shell, the test's first word on native Windows) is not a RuntimeError
+        print(e.message, file=sys.stderr)
         return 2
     return 0
 

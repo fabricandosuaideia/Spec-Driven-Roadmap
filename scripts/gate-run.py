@@ -45,8 +45,15 @@ nothing. The cgroup peak is the gate's only when its cgroup is not the caller's 
 A SIGINT while the module itself loads (after the interpreter has started and compiled the file) is exit 130 with one line and no traceback; nothing ran and nothing is recorded.
 
 Exit codes: 0 green; 1 red, `red-verdict`, `tree-dirty`, `tip-moved`; 2 cannot decide. The summary line is last (stderr under
---json, where stdout carries one canonical JSON object, a refusal's included). The Windows path of the runner is never run:
-`run_capped` uses /bin/sh.
+--json, where stdout carries one canonical JSON object, a refusal's included).
+
+On native Windows `run_capped` runs the gate under Git for Windows' sh, in a Job Object of its own (KILL_ON_JOB_CLOSE), and these
+differences are declared: before anything runs, the gate's first word is looked up in that shell (a word that does not resolve, a
+bash or sh that is WSL's, a Python that does not start: exit 2, nothing recorded); the started-marker is a file beside the log; a
+memory cap is the job's limit, and the peak is `unmeasured`; the claim's descriptor is not handed to the gate, because a gate-run
+that is killed closes its job and the gate dies with it (no orphan outlives it, so the claim ending with gate-run is right); a
+process still in the job after the run is exit 2 naming its pids, where POSIX reports it `abandoned` and keeps the verdict; and a
+Ctrl-Break (SIGBREAK) to gate-run ends it as a SIGTERM does (exit 128 + the signal, a `killed` row, never a red).
 """
 
 # K-F7: a SIGINT that lands while the module loads (the imports and the definitions take tens of milliseconds, before main installs its handler)
@@ -1476,6 +1483,9 @@ def case_a_gate_that_changes_the_tree_gives_no_verdict(w):
 
 
 def case_a_30_mb_log_is_streamed_never_read_whole(w):
+    if sdrlib.posix_only("os.wait4", "a_30_mb_log_is_streamed_never_read_whole"):  # addendum E.4: the child's peak is read through os.wait4
+        return verdict_of()
+
     def measure(fx, mode):
         outpath = os.path.join(w.tmp, "out-%s-%d" % (mode, w.n))
         env = dict(os.environ, RANLOG=fx.log, RUNNER=w.runner, PYX=sys.executable, GATE_MODE=mode)
@@ -1504,6 +1514,8 @@ def case_a_30_mb_log_is_streamed_never_read_whole(w):
 
 
 def case_sigterm_and_sighup_end_the_gate_and_say_so(w):
+    if sdrlib.posix_only("SIGHUP", "sigterm_and_sighup_end_the_gate_and_say_so"):  # addendum E.1: signals sent to a child; no SIGHUP on Windows
+        return verdict_of()
     out = {}
     pids = []
     try:
@@ -1529,6 +1541,8 @@ def case_sigterm_and_sighup_end_the_gate_and_say_so(w):
 
 
 def case_a_descendant_that_left_the_group_is_reported_not_killed(w):
+    if sdrlib.posix_only("/proc", "a_descendant_that_left_the_group_is_reported_not_killed"):  # addendum E.4: pid_alive reads /proc
+        return verdict_of()
     fx = w.fix()
     esc = None
     try:
@@ -1668,6 +1682,8 @@ def case_an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red(w):
 
 def case_main_called_in_process_passes_a_signal_on(w):
     """R2F3: a caller that installed its own handler (the self-test does) and runs main() as a function must still be ended by the signal."""
+    if sdrlib.posix_only("SIGTERM from another process", "main_called_in_process_passes_a_signal_on"):  # addendum E.1: TerminateProcess on Windows
+        return verdict_of()
     fx = w.fix()
     restore = sdrlib.exit_on_signals()
     killer = None
@@ -1692,6 +1708,8 @@ def case_main_called_in_process_passes_a_signal_on(w):
 def case_a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red(w):
     """K-F10 G03: `hardware.killedAs` red turns a gate killed by the MACHINE into a red; a signal sent to gate-run itself (the caller ended it) is never one, whatever
     killedAs says (the comment at the reading: "a signal to this process is never a red"). The row reads killed, exit 2, with the signal, and no red is owed."""
+    if sdrlib.posix_only("SIGTERM from another process", "a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red"):  # addendum E.1
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "killedAs": "red"})
     restore = sdrlib.exit_on_signals()
     killer = None
@@ -1717,9 +1735,67 @@ def case_a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red(w):
                       carries_the_signal=row.get("signal") == signal.SIGTERM, no_stage=fx.stages() == [], no_red_owed=not sdrlib.red_in_history(fx.root, key))
 
 
+CTRL_BREAK_WAIT_S = 60              # the Ctrl-Break twin: how long gate-run has to end once the event was sent (a bound, not measured)
+
+
+def case_a_ctrl_break_to_gate_run_is_never_a_red(w):
+    """Addendum E.1, the native Windows twin of the case above (there `os.kill` of SIGTERM is TerminateProcess): gate-run, started as a
+    child in a new process group and put in a job of this case's own, gets a Ctrl-Break while its gate sleeps. It ends with 128 + SIGBREAK
+    (exit_on_signals), its one history row reads killed infrastructure with the signal, there is no stage and no red is owed, although
+    `hardware.killedAs` is red. Machine-dependent (`console control event`): only when sending the event raises does the case not run,
+    and it says so after the child's job is ended and the child is gone; an event sent that ends nothing within CTRL_BREAK_WAIT_S is a
+    failure. The child runs for a moment before it is in the job (sdrlib's suspended start is run_capped's own)."""
+    name = "a Ctrl-Break to gate-run is never a red"
+    if sdrlib.windows_only("console control event", name):
+        return verdict_of()
+    fx = w.fix(hardware={"status": "confirmed", "killedAs": "red"})
+    pidfile = fx.log + ".pid"
+    env = dict(os.environ, RANLOG=fx.log, RUNNER=w.runner, PYX=sys.executable, GATE_MODE="sleep")
+    job, sent, ended = None, None, False
+    with open(os.path.join(w.tmp, "ctrl-break-%d.out" % w.n), "wb") as out:
+        p = subprocess.Popen([sys.executable, w.mod.__file__, "--root", fx.root], env=env, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        try:
+            job = sdrlib._WinJob()
+            sdrlib._win_assign(job, job.open_process(p.pid))
+            wait_for(lambda: os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip(), 90)
+            try:
+                os.kill(p.pid, signal.CTRL_BREAK_EVENT)
+                sent = True
+            except OSError:
+                sent = False
+            if sent:
+                try:
+                    p.wait(timeout=CTRL_BREAK_WAIT_S)
+                    ended = True
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if job is not None:
+                job.terminate()
+                job.left_running(sdrlib.KILL_GRACE_S)
+                job.close()
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+    if sent is False:
+        sdrlib.posix_only("console control event", name)
+        return verdict_of()
+    if not ended:
+        return False, "the Ctrl-Break was sent without error and gate-run did not end within %d s" % CTRL_BREAK_WAIT_S
+    rows = fx.history()
+    row = rows[-1] if rows else {}
+    _T, _c, key = fx.tree_key()
+    return verdict_of(ended_by_the_ctrl_break=p.returncode == 128 + signal.SIGBREAK, one_row=len(rows) == 1,
+                      read_as_killed_infrastructure=row.get("killed") is True and row.get("ran") == 2 and row.get("exit") == 2,
+                      carries_the_signal=row.get("signal") == signal.SIGBREAK, no_stage=fx.stages() == [], no_red_owed=not sdrlib.red_in_history(fx.root, key))
+
+
 def case_a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result(w):
     """R2F5, K-F7 R2F3: SIGTERM, and SIGINT too, land while the finished red waits for the history lock: it is delivered after the record, the row and the red
     are there, and the summary says the result was recorded."""
+    if sdrlib.posix_only("SIGTERM from another process", "a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result"):  # addendum E.1
+        return verdict_of()
     out_all = {}
     for label, sig, want in (("term", signal.SIGTERM, 143), ("int", signal.SIGINT, 130)):
         fx = w.fix()
@@ -1924,6 +2000,7 @@ CASES = (
     ("an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red", case_an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red, False),
     ("main_called_in_process_passes_a_signal_on", case_main_called_in_process_passes_a_signal_on, False),
     ("a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red", case_a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red, False),
+    ("a Ctrl-Break to gate-run is never a red", case_a_ctrl_break_to_gate_run_is_never_a_red, False),
     ("a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result", case_a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result, False),
     ("each_kind_keeps_its_own_record_when_the_commands_are_equal", case_each_kind_keeps_its_own_record_when_the_commands_are_equal, False),
     ("signal_rows_stay_out_of_the_kill_limit_and_plain_kills_stop_at_it", case_signal_rows_stay_out_of_the_kill_limit_and_plain_kills_stop_at_it, False),
@@ -2016,6 +2093,8 @@ PLANTS = (
     ("K-F5-G52 the gate never-started check is gone", [('    if not res["started"] and not signalled:\n', '    if False:\n')], "an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red"),
     ("K-F10-G03 a signal to gate-run is read like a machine kill (killedAs red turns it into a red)", [('    if signalled:\n        reading = sdrlib.Reading(sdrlib.EXIT_CANNOT, "infrastructure: killed")', '    if False:\n        reading = sdrlib.Reading(sdrlib.EXIT_CANNOT, "infrastructure: killed")')],
      "a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red"),
+    ("K-F10-G03w a signal to gate-run is read like a machine kill (killedAs red turns it into a red), sent as a Ctrl-Break", [('    if signalled:\n        reading = sdrlib.Reading(sdrlib.EXIT_CANNOT, "infrastructure: killed")', '    if False:\n        reading = sdrlib.Reading(sdrlib.EXIT_CANNOT, "infrastructure: killed")')],
+     "a Ctrl-Break to gate-run is never a red"),
     ("K-F5-G53 the entry always passes a signal on", [('    entry = __name__ == "__main__"\n', '    entry = False\n')], "sigterm_and_sighup_end_the_gate_and_say_so"),
     ("K-F5-G54 main always swallows the signal (the nested handlers)", [('    entry = __name__ == "__main__"\n', '    entry = True\n')], "main_called_in_process_passes_a_signal_on"),
     ("K-F7-G71 killed_count counts a row that carries a signal", [(' and "kind" not in row and "signal" not in row and row.get("killed") is True', ' and "kind" not in row and row.get("killed") is True')],
@@ -2092,6 +2171,7 @@ def selftest(only=None, quick=False):
 
 def _selftest(only=None, quick=False):
     failures, total, killed = [], [0], [0]
+    not_run, ran = set(), set()   # addendum B.1a: the cases that said they did not run (sdrlib.NOT_RUN grew), and the cases that ran
     here = os.path.abspath(__file__)
     tmp = tempfile.mkdtemp(prefix="gate-run-selftest-")
 
@@ -2100,13 +2180,62 @@ def _selftest(only=None, quick=False):
         print("  %s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else " -- %s" % str(detail)[:600]))
         if not ok:
             failures.append(name)
+
+    def said_not_run():
+        """The case names sdrlib.NOT_RUN holds: the parent's list, the one every in-process load of this file shares (B.1a item 4)."""
+        return {case for _facility, case in sdrlib.NOT_RUN}
+
+    def plant_not_run(label, named, facility):
+        """B.1a item 3: a plant whose killer did not run is reported under its plant label, counted neither killed nor survived. On
+        native Windows posix_only prints it; on POSIX the killer can only be a windows_only twin, and windows_only prints it."""
+        plabel = "%s: killed by `%s`" % (label, named)
+        if not sdrlib.posix_only(facility, plabel):
+            sdrlib.windows_only(facility, plabel)
+
+    def grew_under_plant(label, named, n0, ok, crashed):
+        """True when the killer grew sdrlib.NOT_RUN under the plant: a failure when it ran in the case phase, else the plant is reported
+        as not run (a killer the case phase did not run, under --only)."""
+        grew = sdrlib.NOT_RUN[n0:]
+        if not grew:
+            return False
+        if named in ran:
+            expect("%s: killed by `%s`" % (label, named), False, "its killer ran unplanted and not under the plant")
+        elif [case for _f, case in grew] != [named]:
+            expect("%s: killed by `%s`" % (label, named), False, "a case said NOT RUN under another name, or more than once")
+        elif not ok or crashed:
+            expect("%s: killed by `%s`" % (label, named), False, "a case that said NOT RUN went on and failed")
+        else:
+            not_run.add(named)
+            plant_not_run(label, named, grew[0][0])
+        return True
+
+    def killer_did_not_run(label, named):
+        """True (and the plant reported) when the plant's named killer said, in the case phase, that it did not run."""
+        if named not in not_run:
+            return False
+        plant_not_run(label, named, next(f for f, case in sdrlib.NOT_RUN if case == named))
+        return True
     try:
         base = load_module(here, "base")
         wanted = [(n, fn) for n, fn, q in CASES if (not only or only in n) and (q or not quick)]
         if not wanted and not (only and not quick):
             expect("--only %r matches a case" % only, False, "no case name contains it")
         for n, fn in wanted:
+            if n in said_not_run():
+                expect(n, False, "a case said NOT RUN under another name, or more than once")
+                continue
+            n0 = len(sdrlib.NOT_RUN)
             ok, detail, crashed = execute(base, tmp, fn)
+            grew = sdrlib.NOT_RUN[n0:]
+            if grew:   # B.1a item 1: no ok line and no count for a case that said it did not run, unless it said so wrongly
+                if [case for _f, case in grew] != [n]:
+                    expect(n, False, "a case said NOT RUN under another name, or more than once")
+                elif not ok or crashed:
+                    expect(n, False, "a case that said NOT RUN went on and failed: %s" % (detail,))
+                else:
+                    not_run.add(n)
+                continue
+            ran.add(n)
             expect(n + (" (raised a traceback)" if crashed and ok else ""), ok and not crashed, detail)
         names = {n: fn for n, fn, _q in CASES}
         whole = open(here, encoding="utf-8").read()
@@ -2130,6 +2259,8 @@ def _selftest(only=None, quick=False):
             if bad:
                 expect("%s: the plant's anchor is in the source exactly once" % label, False, bad)
                 continue
+            if killer_did_not_run(label, named):
+                continue
             path = os.path.join(plantdir, "gate-run.py")
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text + rest)
@@ -2138,7 +2269,10 @@ def _selftest(only=None, quick=False):
             except Exception as exc:
                 expect("%s: killed by `%s`" % (label, named), False, "the plant does not load: %s" % exc)
                 continue
+            n0 = len(sdrlib.NOT_RUN)
             ok, detail, crashed = execute(mutated, tmp, names[named])
+            if grew_under_plant(label, named, n0, ok, crashed):
+                continue
             if crashed and not ok:
                 expect("%s: killed by `%s`" % (label, named), False, "killed by a traceback, not by the named check: %s" % (detail,))
                 continue
@@ -2160,14 +2294,19 @@ def _selftest(only=None, quick=False):
             if bad:
                 expect("%s: the plant's anchor is in sdrlib.py exactly once" % label, False, bad)
                 continue
+            if killer_did_not_run(label, named):
+                continue
             with open(os.path.join(plantdir, "sdrlib.py"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
             with open(os.path.join(plantdir, "gate-run.py"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(whole)
+            n0 = len(sdrlib.NOT_RUN)
             try:
                 ok, detail, _crashed = execute(load_module(os.path.join(plantdir, "gate-run.py"), "l%d" % total[0]), tmp, names[named])
             finally:
                 shutil.copy(os.path.join(os.path.dirname(here), "sdrlib.py"), os.path.join(plantdir, "sdrlib.py"))
+            if grew_under_plant(label, named, n0, ok, _crashed):
+                continue
             expect("%s: killed by `%s`" % (label, named), not ok, "the named case still passes")
             killed[0] += 1 if not ok else 0
         if not only and not quick:
@@ -2176,7 +2315,8 @@ def _selftest(only=None, quick=False):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d cases, %d failed, planted defects killed %d" % (total[0], len(failures), killed[0]))
-    sdrlib.summary(NAME, "selftest %s" % ("failed: " + "; ".join(failures) if failures else "%d cases ok, %d planted defects killed" % (total[0], killed[0])))
+    sdrlib.summary(NAME, "selftest %s%s" % ("failed: " + "; ".join(failures) if failures else "%d cases ok, %d planted defects killed" % (total[0], killed[0]),
+                                            sdrlib.not_run_suffix()))
     return 1 if failures else 0
 
 
