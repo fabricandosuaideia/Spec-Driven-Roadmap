@@ -81,7 +81,7 @@ git -C <P> worktree add -b feat/<F> <P>/.scratch/lanes/<F> main
 ```
 
 Below, `<R>` is that worktree, whichever of the two. Begin every shell call with `cd <R> &&`. **One prefix on every shell call:** when the instruction that launched the run names a prefix of its own (`begin every shell command with cd <project> &&`), that prefix comes first on every call and the call then changes into the worktree inside the same command, `cd <project> && cd <R> && ...`; the `cd <R> &&` of this file's commands is that second part, so the two instructions never compete and neither is dropped. The Spec Kit commands are called through the Skill tool with these arguments (call numbers
-are used by the steps; every line ends with the directory line):
+are used by the steps; in each call's argument the directory line is its own last line, after a line break; this block shows it after a space only to keep one call per line):
 
 ```skill-calls
 1 speckit-specify: <W1> Description: <the output of feature-brief.py --for specify, whole> SPECIFY_FEATURE_DIRECTORY=specs/<F>
@@ -209,6 +209,8 @@ HEADLESS RUN: nobody can answer questions, do not wait for an answer and do not 
 ```stop-wording-W5
 HEADLESS RUN: nobody can answer questions, do not wait for an answer and do not end your reply with a question. Produce the analysis report only. Do not offer remediation and do not ask any question. End your final reply with the single line "ANALYZE-DONE".
 ```
+
+W5's "final reply", for an inline caller (section 1): print `ANALYZE-DONE` as a line of its own in the session, after the analysis report and before the next Skill call, with no Write or Edit between them.
 
 W4's last sentence is for a checklist that has an open item: when every item of the checklists is ticked there is no override to record, so the run writes no `Checklist override` line (it would be false) and implements. (This sentence is outside the wording block on purpose: the block is verbatim.)
 
