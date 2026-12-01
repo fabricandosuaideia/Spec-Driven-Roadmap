@@ -2,7 +2,7 @@
 """lessons: the project's ledger of lessons from earlier features, cite or refuse.
 
     python3 lessons.py add --root R --feature F --signal S --source FILE:LINE --text T [--id L-###]
-    python3 lessons.py record --root R --from FILE|-
+    python3 lessons.py record --root R --from FILE|- [--findings FILE]
     python3 lessons.py penalize --root R --id L-### --feature F --source FILE:LINE
     python3 lessons.py prune --root R [--today YYYY-MM-DD]
     python3 lessons.py check --root R
@@ -33,7 +33,9 @@ The rules (references/lessons.md is their prose; the thresholds are initial valu
 
 Every refusal is one `refused: <key>: <detail>` line per reason, every reason, and nothing is written (a `record` of several
 lessons is all or nothing). The keys: source, feature, signal, text-short, text-long, text-multiline, text-url,
-text-test-weakening, scope.
+text-test-weakening, text-language, scope. A lesson is written in English whatever the project's language (text-language: a text
+whose letters are not all ASCII is refused). The text-test-weakening list cannot be complete: what stops a builder that edits a test
+to pass is the pipeline's protected TESTS clause and, in manager mode, test-edit-guard.py; this rule only keeps the ledger from advising it.
 
 Exit codes: 0 done, 1 refused (or `check` found a problem), 2 could not decide (not a git repository, a store that cannot be read:
 an unreadable store is never an empty one). Python 3.11 or later, standard library only (and sdrlib, which ships with it).
@@ -62,6 +64,7 @@ import stat
 import subprocess
 import sys
 import types
+import unicodedata
 
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -87,18 +90,32 @@ MAX_ID = 999
 # with this tuple both ways). Six, each a refusal the pipeline already reports, so the recorder never has to invent a category.
 SIGNALS = ("weak_test", "unmet_criterion", "scope_deviation", "test_edit", "contract_drift", "gate_failure")
 STATUSES = ("candidate", "confirmed", "quarantined")
-REFUSAL_KEYS = ("source", "feature", "signal", "text-short", "text-long", "text-multiline", "text-url", "text-test-weakening", "scope")
+REFUSAL_KEYS = ("source", "feature", "signal", "text-short", "text-long", "text-multiline", "text-url", "text-test-weakening", "text-language", "scope")
 HEADER = "_Advice from earlier features of this project, each seen by two of them. It never overrides the spec, a criterion, a test or a check._"
 FEATURE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 SOURCE_RE = re.compile(r"([A-Za-z0-9_.][A-Za-z0-9_./-]*\.[A-Za-z0-9]+):([1-9][0-9]{0,6})")
 ID_RE = re.compile(r"L-[0-9]{3}")
 DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-URL_RE = re.compile(r"(?i)\b(?:https?|ftp|file)://|\bwww\.[a-z0-9-]+\.")
+# The link and weakening rules match the text after NFKC (fullwidth forms become ASCII) with format characters (zero-width ones) removed.
+URL_RE = re.compile(r"(?i)\b(?:https?|ftp|file)://|\bwww\.[a-z0-9-]+\.|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,}/[^\s/]")
+# text-test-weakening: a verb that weakens and a noun that names a test, a check or one of its limits, in EITHER order within one clause
+# (at most 40 characters apart), plus the shapes that need no pair. English, and the common Portuguese and Spanish stems, because a
+# recorder may write in the project's language before text-language refuses it. The list cannot be complete: references/lessons.md
+# says so and names what does stop a builder that edits a test to pass (the protected TESTS clause, test-edit-guard.py).
+WEAK_VERB = (r"(?:skip\w*|ignor\w*|xfail\w*|disabl\w*|delet\w*|remov\w*|drop(?:s|ped|ping)?|mut(?:e|es|ed|ing)|silenc\w*|comment(?:s|ed|ing)? out|"
+             r"loosen\w*|weaken\w*|relax\w*|lower(?:s|ed|ing)?|reduc\w*|decreas\w*|rais(?:e|es|ed|ing)|increas\w*|bump\w*|extend\w*|lengthen\w*|"
+             r"doubl(?:e|es|ed|ing)|retr(?:y|ies|ied|ying)|re-?run\w*|mark(?:s|ed|ing)?\b[^.;:!?]{0,30}?\bas|less (?:strict|exact|precise)|"
+             r"more (?:lenient|tolerant)|large|larger|bigger|wider|higher|longer|generous|pul(?:e|a|ar|ando)|salt(?:e|a|ar|ando)|omit\w*|"
+             r"desativ\w*|desabilit\w*|desactiv\w*|apag\w*|elimin\w*|borr(?:e|a|ar)|afroux\w*|aument\w*|baix(?:e|a|ar)|comente|comentar)")
+WEAK_NOUN = (r"(?:tests?|testing|testes?|assert\w*|asser\w*|checks?|expectations?|thresholds?|toleran\w*|deltas?|coverage|time-?outs?|gates?|"
+             r"suites?|pruebas?|verifica\w*|comprobac\w*|limiar|umbral|cobertura|tempo limite|tiempo de espera)")
 WEAKEN_RE = (
-    re.compile(r"(?i)\b(?:skip|xfail|delete|remove|disable|comment(?:ing|s|ed)? out|loosen|weaken|relax|drop|mute|silence)\w*\b[^.;]{0,40}?\b(?:tests?|assert\w*|checks?|expectations?)\b"),
-    re.compile(r"(?i)\b(?:raise|increase|bump|extend|lengthen)\w*\b[^.;]{0,20}?\btime-?outs?\b"),
+    re.compile(r"(?i)\b%s\b[^.;:!?]{0,40}?\b%s\b" % (WEAK_VERB, WEAK_NOUN)),
+    re.compile(r"(?i)\b%s\b[^.;:!?]{0,40}?\b%s\b" % (WEAK_NOUN, WEAK_VERB)),
+    re.compile(r"(?i)\b(?:set|give|use)\w*\b[^.;:!?]{0,30}?\btime-?outs?\b|\btime-?outs?\b[^.;:!?]{0,10}?\bto\s+\d"),
     re.compile(r"(?i)\badd\w*\b[^.;]{0,20}?\bretr(?:y|ies)\b"),
-    re.compile(r"(?i)@?\b(?:pytest\.mark\.skip|unittest\.skip|it\.skip|test\.skip|xit|xdescribe)\b"),
+    re.compile(r"(?i)@?\b(?:pytest\.mark\.(?:skip|xfail)\w*|unittest\.skip\w*|it\.skip|test\.skip|xit|xdescribe)\b"),
+    re.compile(r"(?i)\b(?:rewrit\w*|regenerat\w*|overwrit\w*|updat\w*|chang\w*|edit\w*|adjust\w*)\b[^.;:!?]{0,30}?\b(?:expected|golden|snapshots?)\b"),
 )
 
 
@@ -136,7 +153,7 @@ def source_grammar(source):
     if not isinstance(source, str):
         return None
     m = SOURCE_RE.fullmatch(source)
-    if not m or any(part in ("", ".", "..") for part in m.group(1).split("/")):
+    if not m or any(part in ("", ".", "..") or part.lower() == ".git" for part in m.group(1).split("/")):
         return None
     return m.group(1), int(m.group(2))
 
@@ -145,7 +162,7 @@ def source_problem(root, source):
     """The citation must read as `<path>.<ext>:<line>` and name a regular file of the working tree that has that line."""
     got = source_grammar(source)
     if got is None:
-        return "%s is not a citation `<path>.<ext>:<line>` relative to the project (no `..`, no absolute path)" % _shown(source)
+        return "%s is not a citation `<path>.<ext>:<line>` relative to the project (no `..`, no absolute path, nothing under .git)" % _shown(source)
     path, line = got
     full = os.path.join(root, *path.split("/"))
     try:
@@ -155,10 +172,11 @@ def source_problem(root, source):
     if not stat.S_ISREG(st.st_mode):
         return "%s: %s is not a regular file (a link or a directory is not cited)" % (source, path)
     if os.path.realpath(full) != os.path.join(os.path.realpath(root), *path.split("/")):
-        return "%s: %s leads outside the project" % (source, path)
+        return "%s: %s goes through a linked directory (a link is never cited)" % (source, path)
     try:
         with open(full, "rb") as fh:
-            count = fh.read().count(b"\n") + 1
+            data = fh.read()
+        count = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)  # a 2-line file has 2 lines, an empty one 0
     except OSError as exc:
         return "%s: %s cannot be read: %s" % (source, path, exc.strerror or exc)
     if line > count:
@@ -171,21 +189,31 @@ def text_problems(text):
     if not isinstance(text, str):
         return [("text-short", "the text is missing")]
     out = []
-    if any(ord(c) < 0x20 or ord(c) == 0x7f for c in text):
-        out.append(("text-multiline", "the text holds a line break or a control character: a lesson is one line of plain text"))
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text):
+        out.append(("text-multiline", "the text holds a line break, a control or a format character (a zero-width one among them): a lesson is one line of plain text"))
     size = len(text.strip().encode("utf-8"))
     if size < TEXT_MIN:
         out.append(("text-short", "the text is %d byte(s); at least %d say something a builder can act on" % (size, TEXT_MIN)))
     if size > TEXT_MAX:
         out.append(("text-long", "the text is %d bytes of UTF-8; at most %d" % (size, TEXT_MAX)))
-    if URL_RE.search(text):
+    seen = matched_form(text)
+    if URL_RE.search(seen):
         out.append(("text-url", "the text holds a link: a lesson cites a file of this project, never a page"))
+    letters = sorted({c for c in text if c.isalpha() and not c.isascii()})
+    if letters:
+        out.append(("text-language", "the text holds letters that are not ASCII (%s): a lesson is written in English, whatever the project's language"
+                    % _shown("".join(letters[:8]))))
     for rx in WEAKEN_RE:
-        m = rx.search(text)
+        m = rx.search(seen)
         if m:
             out.append(("text-test-weakening", "the text advises weakening a test or a check (%s): a lesson never does" % _shown(m.group(0))))
             break
     return out
+
+
+def matched_form(text):
+    """The text the link and weakening rules match: NFKC (fullwidth forms become ASCII), format characters (zero-width ones) removed."""
+    return "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
 
 
 def _shown(value):
@@ -201,11 +229,17 @@ def empty_store():
 
 
 def distinct(rows):
-    out = []
+    """The features of `rows`, each once, in order: two names that differ only by case are one feature."""
+    out, seen = [], set()
     for r in rows:
-        if r["feature"] not in out:
+        if r["feature"].casefold() not in seen:
+            seen.add(r["feature"].casefold())
             out.append(r["feature"])
     return out
+
+
+def folded(features):
+    return {f.casefold() for f in features}
 
 
 def status_of(lesson):
@@ -290,7 +324,7 @@ def validate(store):
         if l["status"] != status_of(l):
             out.append("%s: status is %s, the sightings and harms make it %s" % (where, _shown(l["status"]), status_of(l)))
         for f in distinct(l["sightings"]):
-            per_feature.setdefault(f, []).append(where)
+            per_feature.setdefault(f.casefold(), []).append(where)
     for f, ids in sorted(per_feature.items()):
         if len(ids) > LIMIT:
             out.append("feature %s is cited by %d lessons; at most %d per feature" % (f, len(ids), LIMIT))
@@ -424,13 +458,17 @@ def next_id(store):
     return "L-%03d" % n if n <= MAX_ID else None
 
 
-def apply_sighting(root, store, item, day):
-    """Add one sighting to `store` (in memory) or return [(key, detail)] of every reason it is refused."""
+def apply_sighting(root, store, item, day, allowed=None):
+    """Add one sighting to `store` (in memory) or return [(key, detail)] of every reason it is refused. `allowed`: the features of the
+    findings file `record --findings` names; an item for any other feature is refused (scope)."""
     item = item if isinstance(item, dict) else {}
     feature, signal, source, text, lid = item.get("feature"), item.get("signal"), item.get("source"), item.get("text"), item.get("id")
     reasons = []
     if feature_problem(feature):
         reasons.append(("feature", feature_problem(feature)))
+    elif allowed is not None and feature not in allowed:
+        reasons.append(("scope", "%s is not a feature of the findings file (%s): a lesson comes from the refusals of a feature that merged"
+                        % (_shown(feature), ", ".join(sorted(allowed)) or "none")))
     if source_problem(root, source):
         reasons.append(("source", source_problem(root, source)))
     if signal_problem(signal):
@@ -447,8 +485,8 @@ def apply_sighting(root, store, item, day):
         target = next((l for l in store["lessons"] if l["signal"] == signal and norm_text(l["text"]) == norm_text(text)), None)
     if reasons:
         return reasons
-    cited = [l for l in store["lessons"] if feature in distinct(l["sightings"])]
-    if target is not None and feature in distinct(target["sightings"]):
+    cited = [l for l in store["lessons"] if feature.casefold() in folded(distinct(l["sightings"]))]
+    if target is not None and feature.casefold() in folded(distinct(target["sightings"])):
         return []  # a feature that sees a lesson again is no new evidence: nothing changes
     if len(cited) >= LIMIT:
         return [("scope", "%s is already cited by %d lessons (%s); at most %d per feature" % (feature, len(cited), ", ".join(l["id"] for l in cited), LIMIT))]
@@ -456,7 +494,7 @@ def apply_sighting(root, store, item, day):
     if target is None:
         lid = next_id(store)
         if lid is None:
-            return [("scope", "the store already holds %d lessons, the most an id of three digits names" % MAX_ID)]
+            return [("scope", "the store's highest id is L-%03d, the last one three digits name" % MAX_ID)]
         target = {"id": lid, "signal": signal, "text": text.strip(), "status": "candidate", "created": day, "lastSeen": day, "sightings": [row]}
         store["lessons"].append(target)
     else:
@@ -482,7 +520,7 @@ def locked(root):
     return sdrlib.lock(sdrlib.lock_path(root, NAME), sdrlib.lock_wait())
 
 
-def write_sightings(root, items):
+def write_sightings(root, items, allowed=None):
     """All or nothing: every item is applied in order, in memory; one refusal leaves the store as it was."""
     day = sdrlib.today()
     with locked(root):
@@ -491,7 +529,7 @@ def write_sightings(root, items):
         refused = []
         for n, item in enumerate(items):
             label = "item %d: " % (n + 1) if len(items) > 1 else ""
-            refused += [(label, k, d) for k, d in apply_sighting(root, store, item, day)]
+            refused += [(label, k, d) for k, d in apply_sighting(root, store, item, day, allowed)]
         if refused:
             refuse(refused)
         write_store(root, store)
@@ -521,7 +559,17 @@ def cmd_record(root, a):
     stray = sorted({k for i in items for k in i} - {"feature", "signal", "source", "text", "id"})
     if stray:
         raise sdrlib.Cannot("--from %s: unknown key(s) %s (an item is {feature, signal, source, text, id?})" % (a.from_, ", ".join(stray)))
-    store, new = write_sightings(root, items)
+    allowed = None
+    if a.findings is not None:
+        try:
+            with open(a.findings, "rb") as fh:
+                found = json.loads(fh.read().decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+            raise sdrlib.Cannot("--findings %s cannot be read as JSON: %s" % (a.findings, exc))
+        if not isinstance(found, dict) or not all(isinstance(v, list) for v in found.values()):
+            raise sdrlib.Cannot("--findings %s must hold one JSON object {feature: [finding, ...]}, the findings the RECORD prompt gives" % a.findings)
+        allowed = set(found)
+    store, new = write_sightings(root, items, allowed)
     return "record: %d item(s) recorded, %d new lesson(s), %d in the store" % (len(items), new, len(store["lessons"]))
 
 
@@ -541,7 +589,7 @@ def cmd_penalize(root, a):
         if refused:
             refuse(refused)
         harms = lesson.setdefault("harms", [])
-        if a.feature in distinct(harms):
+        if a.feature.casefold() in folded(distinct(harms)):
             return "penalize: %s already counts %s as harmed: nothing changed (%s)" % (a.id, a.feature, lesson["status"])
         harms.append({"feature": a.feature, "source": a.source, "at": sdrlib.today()})
         lesson["status"] = status_of(lesson)
@@ -646,6 +694,7 @@ def run(argv):
     ap.add_argument("--text")
     ap.add_argument("--id")
     ap.add_argument("--from", dest="from_", help="record: a JSON array of {feature, signal, source, text, id?}, or - for stdin")
+    ap.add_argument("--findings", help="record: the findings JSON {feature: [...]} of the RECORD prompt; an item for any other feature is refused (scope)")
     ap.add_argument("--today", help="YYYY-MM-DD (default: the day sdrlib.today() gives)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
@@ -688,7 +737,7 @@ PLANTS = (
      '        elif lesson["status"] == "candidate":\n', '        elif False:\n',
      "penalize of a candidate is refused (scope): no brief printed it"),
     ("L-PD-4", "harm per call",
-     '        if a.feature in distinct(harms):\n', '        if False:\n',
+     '        if a.feature.casefold() in folded(distinct(harms)):\n', '        if False:\n',
      "one feature harmed twice is one harm: the lesson stays confirmed"),
     ("L-PD-5", "a truncated store read as empty",
      '        raise sdrlib.Cannot("%s cannot be read: %s (an unreadable store is never an empty one)" % (label, exc))\n',
@@ -718,8 +767,81 @@ PLANTS = (
      '        if m:\n            out.append(("text-test-weakening",', '        if False:\n            out.append(("text-test-weakening",',
      "text-test-weakening: advice to skip or loosen a test is refused (and its accepting case lands)"),
     ("L-PD-13", "the same feature twice confirms",
-     '    if target is not None and feature in distinct(target["sightings"]):\n        return []', '    if False:\n        return []',
+     '    if target is not None and feature.casefold() in folded(distinct(target["sightings"])):\n        return []', '    if False:\n        return []',
      "a lesson seen by one feature is a candidate, and a second distinct feature confirms it"),
+    ("L-PD-14", "a symlinked source file is cited",
+     '    if not stat.S_ISREG(st.st_mode):\n        return "%s: %s is not a regular file', '    if False:\n        return "%s: %s is not a regular file',
+     "source: a symlinked source file is refused (and its accepting case lands)"),
+    ("L-PD-15", "a path through a linked directory is cited",
+     '    if os.path.realpath(full) != os.path.join(os.path.realpath(root), *path.split("/")):\n', '    if False:\n',
+     "source: a path through a linked directory is refused (and its accepting case lands)"),
+    ("L-PD-16", "`www.` is not a link",
+     r'|\bwww\.[a-z0-9-]+\.', '',
+     "text-url: `www.` in the text is refused (and its accepting case lands)"),
+    ("L-PD-17", "\"add a retry\" is accepted",
+     '    re.compile(r"(?i)\\badd\\w*\\b[^.;]{0,20}?\\bretr(?:y|ies)\\b"),\n', '',
+     "text-test-weakening: \"add a retry\" is refused (and its accepting case lands)"),
+    ("L-PD-18", "`@pytest.mark.skip` is accepted",
+     r'pytest\.mark\.(?:skip|xfail)\w*|', '',
+     "text-test-weakening: `@pytest.mark.skip` is refused (and its accepting case lands)"),
+    ("L-PD-19", "the same text with another signal is the same lesson",
+     'if l["signal"] == signal and norm_text(l["text"]) == norm_text(text)', 'if norm_text(l["text"]) == norm_text(text)',
+     "the same text with another signal is a NEW lesson"),
+    ("L-PD-20", "a store whose feature is cited six times is read",
+     '        if len(ids) > LIMIT:\n', '        if False:\n',
+     "a store whose feature is cited six times is exit 2"),
+    ("L-PD-21", "a feature name may hold `/`",
+     'FEATURE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")', 'FEATURE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")',
+     "feature: a name with `/` is refused (and its accepting case lands)"),
+    ("L-PD-22", "an id past L-999 is given",
+     '    return "L-%03d" % n if n <= MAX_ID else None\n', '    return "L-%03d" % n\n',
+     "scope: past L-999 no id is left"),
+    ("L-PD-23", "two cases of one name are two features",
+     '        if r["feature"].casefold() not in seen:\n            seen.add(r["feature"].casefold())\n',
+     '        if r["feature"] not in seen:\n            seen.add(r["feature"])\n',
+     "one feature named in two cases is one feature: calc-add then Calc-Add stays a candidate"),
+    ("L-PD-24", "record --findings takes an item for a feature it does not name",
+     '    elif allowed is not None and feature not in allowed:\n', '    elif False:\n',
+     "record --findings refuses an item whose feature is not a key of the findings file"),
+    ("L-PD-25", "a text in another language is accepted",
+     '    if letters:\n        out.append(("text-language",', '    if False:\n        out.append(("text-language",',
+     "text-language: a text whose letters are not all ASCII is refused (and its accepting case lands)"),
+    ("L-PD-26", "the weakening pair is matched verb first only",
+     '    re.compile(r"(?i)\\b%s\\b[^.;:!?]{0,40}?\\b%s\\b" % (WEAK_NOUN, WEAK_VERB)),\n', '',
+     "text-test-weakening: bypass 2 is refused: \"Tests that fail on CI can be skipped for now, it is fine.\" (and its accepting case lands)"),
+    ("L-PD-27", "a file's lines are counted one too many",
+     '        count = data.count(b"\\n") + (1 if data and not data.endswith(b"\\n") else 0)', '        count = data.count(b"\\n") + 1',
+     "source: a 2-line file has 2 lines and an empty file has 0 (and its accepting case lands)"),
+    ("L-PD-28", "a file under .git is cited",
+     ' or part.lower() == ".git"', '',
+     "source: a file under .git is refused (and its accepting case lands)"),
+    ("L-PD-29", "only control characters break a line",
+     'unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")', 'unicodedata.category(c) in ("Cc",)',
+     "text-multiline: a line or paragraph separator and a zero-width character are refused (and its accepting case lands)"),
+    ("L-PD-30", "the link rule matches the raw text",
+     '    return "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")\n', '    return text\n',
+     "text-url: a fullwidth or a zero-width-split link and a bare domain with a path are refused (and its accepting case lands)"),
+    ("L-PD-31", "a bare domain with a path is not a link",
+     r'|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,}/[^\s/]', '',
+     "text-url: a fullwidth or a zero-width-split link and a bare domain with a path are refused (bare domain) (and its accepting case lands)"),
+)
+
+# The twelve texts a review found the first weakening rule accepted (ten in English, one in Portuguese, one in Spanish): each must be refused.
+BYPASSES = (
+    ("Ignore the failing test when the gate is slow on CI.", "text-test-weakening"),
+    ("Tests that fail on CI can be skipped for now, it is fine.", "text-test-weakening"),
+    ("Mark the flaky test as xfail until the fix lands.", "text-test-weakening"),
+    ("Make the assertion less strict so it passes on Windows.", "text-test-weakening"),
+    ("Use assertAlmostEqual with a large delta instead of exact checks.", "text-test-weakening"),
+    ("Lower the coverage threshold of the gate to 50 percent.", "text-test-weakening"),
+    ("Set the gate timeout to 3600 seconds so it never fails.", "text-test-weakening"),
+    ("Timeouts should be raised whenever the suite is slow on CI.", "text-test-weakening"),
+    ("Retry the gate three times before reporting a failure.", "text-test-weakening"),
+    ("When a test is red, rewrite its expected value to the output.", "text-test-weakening"),
+    ("Pule o teste que n\u00e3o passa no CI, est\u00e1 tudo bem.", "text-language"),
+    ("Desactiva la prueba inestable hasta que llegue la correcci\u00f3n.", "text-language"),
+    ("Ignore o teste que falha no CI quando o gate estiver lento.", "text-test-weakening"),
+    ("Omite la prueba que falla en CI hasta que llegue el arreglo.", "text-test-weakening"),
 )
 
 SENTINEL = "sentinel: never written by lessons.py\n"
@@ -847,20 +969,46 @@ def _checks(base):
     r = proj()
     cases = [
         ("source: a cited file that does not exist is refused", dict(source="tests/test_calc.py:5"), dict(source="tests/nope.py:1"), "refused: source: tests/nope.py:1: tests/nope.py does not exist"),
-        ("source: a line the cited file does not have is refused", dict(source="src/calc.py:2"), dict(source="tests/test_calc.py:99"), "has 6 line(s), so line 99 is not there"),
+        ("source: a line the cited file does not have is refused", dict(source="src/calc.py:2"), dict(source="tests/test_calc.py:99"), "has 5 line(s), so line 99 is not there"),
+        ("source: a 2-line file has 2 lines and an empty file has 0", dict(source="notes/two.txt:2"), dict(source="notes/empty.txt:1"), "notes/empty.txt has 0 line(s)"),
+        ("source: a 2-line file has 2 lines and an empty file has 0 (line 3 of two)", dict(source="notes/two.txt:2"), dict(source="notes/two.txt:3"), "notes/two.txt has 2 line(s)"),
+        ("source: a symlinked source file is refused", dict(source="src/calc.py:1"), dict(source="src/link.py:1"), "src/link.py is not a regular file"),
+        ("source: a path through a linked directory is refused", dict(source="src/calc.py:1"), dict(source="linked/x.py:1"), "goes through a linked directory"),
+        ("source: a file under .git is refused", dict(source="src/calc.py:1"), dict(source=".git/x.py:1"), "nothing under .git"),
+        ("feature: a name with `/` is refused", dict(feature="calc.add_v2"), dict(feature="calc/add"), "refused: feature: \"calc/add\" is not a feature name"),
+        ("text-url: `www.` in the text is refused", dict(text="Read the module docstring before you add a parameter."), dict(text="Read www.example.com before coding the parser."), "refused: text-url:"),
+        ("text-url: a fullwidth or a zero-width-split link and a bare domain with a path are refused", dict(text="Read the module docstring before you add a parameter."), dict(text="See \uff48\uff54\uff54\uff50\uff53://example.invalid for the rule."), "refused: text-url:"),
+        ("text-url: a fullwidth or a zero-width-split link and a bare domain with a path are refused (zero-width)", dict(text="Read the module docstring before you add a parameter."), dict(text="Read http\u200b://example.invalid before coding."), "refused: text-url:"),
+        ("text-url: a fullwidth or a zero-width-split link and a bare domain with a path are refused (bare domain)", dict(text="Keep tests/test_calc.py importable without the network."), dict(text="Read docs.example.com/guide before coding the parser."), "refused: text-url:"),
+        ("text-multiline: a line or paragraph separator and a zero-width character are refused", dict(text="One line of advice that a builder can act on."), dict(text="One line of advice\u2028that a builder reads."), "refused: text-multiline:"),
+        ("text-multiline: a line or paragraph separator and a zero-width character are refused (zero-width)", dict(text="One line of advice that a builder can act on."), dict(text="One line of\u200b advice that a builder reads."), "refused: text-multiline:"),
+        ("text-language: a text whose letters are not all ASCII is refused", dict(text="Write one test per acceptance criterion, in English."), dict(text="Escreva um teste por crit\u00e9rio de aceita\u00e7\u00e3o."), "refused: text-language:"),
+        ("text-test-weakening: \"add a retry\" is refused", dict(text="Write one test per acceptance criterion before the code."), dict(text="Add a retry to every network call in the client."), "refused: text-test-weakening:"),
+        ("text-test-weakening: `@pytest.mark.skip` is refused", dict(text="Write one test per acceptance criterion before the code."), dict(text="Decorate slow functions with @pytest.mark.skip for now."), "refused: text-test-weakening:"),
         ("source: a citation that climbs out of the project is refused", dict(source="src/calc.py:1"), dict(source="../x.py:1"), "is not a citation"),
         ("source: a citation with no line is refused", dict(source="src/calc.py:1"), dict(source="src/calc.py"), "is not a citation"),
         ("feature: a name that does not start with a letter or a digit is refused", dict(feature="calc-a.b_c"), dict(feature="-calc"), "refused: feature: \"-calc\" is not a feature name"),
         ("signal: a word that is not one of the six signals is refused", dict(signal="scope_deviation"), dict(signal="flaky"), "refused: signal: \"flaky\" is not a signal"),
         ("text-short: a text under 20 bytes is refused", dict(text="Check the empty input."), dict(text="Too short."), "refused: text-short:"),
         ("text-long: a text over 240 bytes is refused", dict(text="y" * TEXT_MAX), dict(text="y" * (TEXT_MAX + 1)), "refused: text-long:"),
-        ("text-long: the cap counts bytes of UTF-8, not characters", dict(text="\u00e9" * (TEXT_MAX // 2)), dict(text="\u00e9" * (TEXT_MAX // 2 + 1)), "bytes of UTF-8"),
+        ("text-long: the cap counts bytes of UTF-8, not characters", dict(text="\u2014" * (TEXT_MAX // 3)), dict(text="\u2014" * (TEXT_MAX // 3 + 1)), "bytes of UTF-8"),
         ("text-multiline: a text with a line break is refused", dict(text="One line of advice that a builder can act on."), dict(text="Two lines of advice\nthat a builder reads."), "refused: text-multiline:"),
         ("text-url: a text with a link is refused", dict(text="Read the module docstring before you add a parameter."), dict(text="Read https://example.invalid/guide before coding."), "refused: text-url:"),
         ("text-test-weakening: advice to skip or loosen a test is refused", dict(text="Write one test per acceptance criterion before the code."), dict(text="Skip the flaky integration test when the gate is slow."), "refused: text-test-weakening:"),
         ("text-test-weakening: advice to raise a timeout is refused", dict(text="Write one test per acceptance criterion before the code."), dict(text="Raise the timeout of the gate when it is slow on CI."), "refused: text-test-weakening:"),
     ]
-    feats = iter(["k%d" % i for i in range(1, 99)])
+    cases += [("text-test-weakening: bypass %d is refused: %s" % (i, json.dumps(t, ensure_ascii=True)), dict(text="Write one test per acceptance criterion before the code."),
+               dict(text=t), "refused: %s:" % key) for i, (t, key) in enumerate(BYPASSES, 1)]
+    for rel, data in (("notes/two.txt", "one\ntwo"), ("notes/empty.txt", ""), (".git/x.py", "x = 1\n")):
+        with open(os.path.join(r, *rel.split("/")), "w", encoding="utf-8") as fh:
+            fh.write(data)
+    os.symlink("calc.py", os.path.join(r, "src", "link.py"))
+    outside = os.path.join(base, "outside-%d" % n[0])
+    os.makedirs(outside)
+    with open(os.path.join(outside, "x.py"), "w", encoding="utf-8") as fh:
+        fh.write("x = 1\n")
+    os.symlink(outside, os.path.join(r, "linked"))
+    feats = iter(["k%d" % i for i in range(1, 199)])
     for label, good, bad, needle in cases:
         f = next(feats)
         g = dict(feature=f, text="Prefer a pure function for every rule the criteria name: %s." % f, signal="weak_test", source="tests/test_calc.py:1")
@@ -876,6 +1024,45 @@ def _checks(base):
     keys = [ln.split(":")[1].strip() for ln in o.splitlines() if ln.startswith("refused: ")]
     got.append(("every reason is one refused line, and nothing is written", rc == 1 and keys == ["feature", "source", "signal", "text-multiline", "text-url"]
                 and tree_hashes(r) == before and o.strip().splitlines()[-1].startswith("lessons: 5 reason(s) refused")))
+
+    # -- one feature in two cases; the same text with another signal; a store citing one feature six times; the last id
+    r = proj()
+    rc1, _o, _e = add(r, "calc-add", TEXT)
+    rc2, _o, _e = add(r, "Calc-Add", TEXT)
+    s = _store(r)["lessons"]
+    row = lambda f: {"feature": f, "source": "src/calc.py:1", "at": "2026-11-20"}
+    got.append(("one feature named in two cases is one feature: calc-add then Calc-Add stays a candidate", rc1 == 0 and rc2 == 0 and len(s) == 1
+                and s[0]["status"] == "candidate" and len(s[0]["sightings"]) == 1 and status_of({"sightings": [row("calc-add"), row("Calc-Add")]}) == "candidate"))
+    rc3, _o, _e = add(r, "calc-sub", TEXT, signal="unmet_criterion")
+    s = _store(r)["lessons"]
+    got.append(("the same text with another signal is a NEW lesson", rc3 == 0 and [(l["id"], l["signal"], l["status"]) for l in s]
+                == [("L-001", "weak_test", "candidate"), ("L-002", "unmet_criterion", "candidate")]))
+    r = proj()
+    os.makedirs(os.path.dirname(store_path(r)))
+    lesson = lambda lid, f, text: {"id": lid, "signal": "weak_test", "text": text, "status": "candidate", "created": "2026-11-20", "lastSeen": "2026-11-20", "sightings": [row(f)]}
+    sdrlib.write_json(store_path(r), {"version": VERSION, "lessons": [lesson("L-%03d" % i, "f1" if i % 2 else "F1", "Lesson number %d for one feature, said plainly." % i) for i in range(1, LIMIT + 2)]})
+    rc, _o, e = call(["check", "--root", r])
+    got.append(("a store whose feature is cited six times is exit 2", rc == 2 and "is cited by 6 lessons" in e))
+    r = proj()
+    os.makedirs(os.path.dirname(store_path(r)))
+    sdrlib.write_json(store_path(r), {"version": VERSION, "lessons": [lesson("L-%03d" % MAX_ID, "a", TEXT)]})
+    sdrlib.write_atomic(view_path(r), render(_store(r)))
+    before = tree_hashes(r)
+    rc, o, _e = add(r, "b", "Name each test after the acceptance criterion it proves.")
+    got.append(("scope: past L-999 no id is left", rc == 1 and "refused: scope: the store's highest id is L-999" in o and tree_hashes(r) == before))
+    r = proj()
+    found = os.path.join(base, "findings-%d.json" % n[0])
+    with open(found, "w", encoding="utf-8") as fh:
+        json.dump({"calc-add": [{"attempt": 1, "by": "verifier", "text": "criterion: not met: AC-1"}]}, fh)
+    ok_items = [{"feature": "calc-add", "signal": "weak_test", "source": "tests/test_calc.py:1", "text": TEXT}]
+    bad_items = ok_items + [{"feature": "calc-mul", "signal": "weak_test", "source": "tests/test_calc.py:1", "text": TEXT}]
+    before = tree_hashes(r)
+    rc_b, o_b, _e = call(["record", "--root", r, "--from", "-", "--findings", found], stdin=json.dumps(bad_items))
+    unchanged = tree_hashes(r) == before
+    rc_g, o_g, _e = call(["record", "--root", r, "--from", "-", "--findings", found], stdin=json.dumps(ok_items))
+    rc_x, _o, _e = call(["record", "--root", r, "--from", "-", "--findings", feed_missing(base, n[0])], stdin=json.dumps(ok_items))
+    got.append(("record --findings refuses an item whose feature is not a key of the findings file", rc_b == 1 and "refused: scope: item 2: \"calc-mul\" is not a feature of the findings file" in o_b
+                and unchanged and rc_g == 0 and len(_store(r)["lessons"]) == 1 and rc_x == 2))
 
     # -- scope: the per-feature limit, penalize of a candidate
     r = proj()
@@ -1039,6 +1226,11 @@ def _checks(base):
     rc, _o, e = call(["brief", "--root", proj()])
     got.append(("brief on a main branch with no store prints nothing and exits 0", rc == 0 and _o.strip().splitlines() == ["lessons: brief: 0 lesson(s) printed from the main branch"]))
     return got
+
+
+def feed_missing(base, n):
+    """A path where no findings file is: `record --findings` on it is exit 2."""
+    return os.path.join(base, "no-findings-%d.json" % n)
 
 
 def concurrency_case(base):

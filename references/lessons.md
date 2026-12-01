@@ -36,11 +36,20 @@ category:
 ## The rules
 
 - **Cite or refuse.** Every lesson cites `<path>.<ext>:<line>`, relative to the project, naming a regular file of the working tree
-  that has that line. A lesson without a citable source is refused.
-- **One line of plain advice.** From 20 to 240 bytes of UTF-8, no line break or control character, no link, and never advice to
-  skip, weaken, delete or loosen a test or a check, to raise a timeout or to add a retry.
+  that has that line (nothing under `.git`, no symbolic link, no path through a linked directory). A lesson without a citable source
+  is refused.
+- **One line of plain advice, in English.** Lessons are written in English whatever the project's language: a text whose letters are
+  not all ASCII is refused. From 20 to 240 bytes of UTF-8, no line break, control, format (zero-width) or separator character, no
+  link (fullwidth forms and zero-width characters are normalised away before the link and weakening rules look), and never advice
+  to skip, ignore, mark as xfail, weaken, relax, delete or loosen a test, an assertion or a check, to lower a threshold, a tolerance
+  or a coverage, to raise or set a timeout, to retry or rerun the gate, to add a retry, or to rewrite an expected value.
+- **That list cannot be complete.** It is a list of words, matched in either order within one clause; a sentence that means the same
+  with other words passes it. It only keeps the ledger from advising a weaker test. What stops a builder that edits a test to pass is
+  elsewhere and does not depend on these words: the protected `TESTS` clause of the pipeline's builder prompt, and in manager mode
+  `scripts/test-edit-guard.py`, which the builder runs before it hands over and the verifier runs first.
 - **Confirmed by two distinct features.** A lesson is created a candidate. When a second, different feature records the same
-  lesson (the same signal and the same text, case and spacing aside, or its id), it is confirmed. Only confirmed lessons are
+  lesson (the same signal and the same text, case and spacing aside, or its id), it is confirmed. Two feature names that differ only
+  by case are one feature; the same text under another signal is another lesson. Only confirmed lessons are
   printed. Promote after 2 distinct features: initial value, not measured.
 - **Quarantined after two distinct harms.** `lessons.py penalize` records that a printed lesson harmed a feature (the builder
   followed it and that is what was refused). One feature counts once, however often it is said. A candidate cannot be penalized:
@@ -55,8 +64,9 @@ category:
   selftest measures it).
 - **Refusals.** Every refusal is one line `refused: <key>: <detail>` per reason, every reason, and nothing is written; a `record` of
   several lessons is all or nothing. The keys: `source`, `feature`, `signal`, `text-short`, `text-long`, `text-multiline`,
-  `text-url`, `text-test-weakening`, `scope` (an id that names no lesson or another signal, a penalize of a candidate, a sixth
-  lesson for one feature, a store already holding 999 lessons).
+  `text-url`, `text-test-weakening`, `text-language`, `scope` (an id that names no lesson or another signal, a penalize of a
+  candidate, a sixth lesson for one feature, a store whose highest id is already `L-999`, a `record --findings` item whose feature
+  is not a key of the findings file).
 
 ## The store
 
@@ -68,18 +78,20 @@ lives in the git directory, so `--root` must be a git repository.
   the main checkout, by the recorder or by a person.
 - `brief`, and `feature-brief.py`, which prints the lessons in the whole brief and in the `--for plan` slice (never in
   `--for specify`, whose text becomes requirements), read the store from the MAIN branch's commit only, never the working tree.
-- `config-guard.py` refuses a feature branch that changes either file (`refused: config-edited: file <path>: <old> -> <new>`):
-  only the run's recorder writes the store, on the main branch.
+- `config-guard.py` refuses a feature branch that changes either file (`refused: config-edited: file <path>: <old> -> <new>`;
+  `docs/LESSONS.md` only once the main branch turns the recorder on or holds `docs/process/lessons.json`): only the run's recorder
+  writes the store, on the main branch.
 - An unreadable store is never an empty one: `check`, the writers and `brief` exit 2, and a brief prints one visible line instead
   of the lessons and still exits 0.
 
 ## The recorder's instruction
 
 The RECORD prompt of `scripts/roadmap-pipeline.js` carries the text between these markers byte for byte (a check of the repository
-compares the two); the command that runs `lessons.py record` follows it in the prompt.
+compares the two); the command that runs `lessons.py record --findings` follows it in the prompt, so only a feature whose findings the
+prompt holds (one that merged) can be given a lesson.
 
 <!-- recorder:begin -->
-LESSONS (the owner turned the recorder on): the findings below were refused by a verifier or a reviewer in an earlier attempt of a feature that then merged. From them, write the lessons a later builder of this project should read before its plan, at most 5 per feature: one line each, from 20 to 240 bytes, general advice about this project (what its verifier keeps refusing), never the fix of one feature and never advice to skip, weaken, delete or loosen a test or a check, to raise a timeout or to add a retry. Each cites one file and line of the merged code or tests where it shows, as path.ext:line, and that file must exist on the main branch now. Give each one signal: weak_test (a mutant survived, or a fault the tests would not catch), unmet_criterion (a criterion found not met), scope_deviation (built outside the entry's scope, or short of it), test_edit (an existing test edited to pass), contract_drift (a boundary contract or a settled decision not followed) or gate_failure (the full gate failed on what the feature's own tests passed). A finding that holds no lesson for another feature gives none: when no finding holds one, run nothing. A lesson that says what docs/LESSONS.md already lists is that lesson: give its id. Write them as a JSON array of objects with the keys feature, signal, source, text and, for an existing lesson, id, to a temporary file outside the project, and run the command below on it. Every refused: line it prints names what to change: fix that lesson or drop it, and run the command again; when it still refuses, drop the lessons it names. Never edit docs/process/lessons.json or docs/LESSONS.md yourself.
+LESSONS (the owner turned the recorder on): the findings below were refused by a verifier or a reviewer in an earlier attempt of a feature that then merged. From them, write the lessons a later builder of this project should read before its plan, at most 5 per feature: one line each, from 20 to 240 bytes, general advice about this project (what its verifier keeps refusing), never the fix of one feature and never advice to skip, ignore, weaken, delete or loosen a test or a check, to lower a threshold or a coverage, to raise a timeout or to add a retry. Write every lesson in English, whatever the language of the project or of the findings. Each cites one file and line of the merged code or tests where it shows, as path.ext:line, and that file must exist on the main branch now. Give each one signal: weak_test (a mutant survived, or a fault the tests would not catch), unmet_criterion (a criterion found not met), scope_deviation (built outside the entry's scope, or short of it), test_edit (an existing test edited to pass), contract_drift (a boundary contract or a settled decision not followed) or gate_failure (the full gate failed on what the feature's own tests passed). A finding that holds no lesson for another feature gives none: when no finding holds one, run nothing. A lesson that says what docs/LESSONS.md already lists is that lesson: give its id. Write them as a JSON array of objects with the keys feature, signal, source, text and, for an existing lesson, id, to a temporary file outside the project (the lessons file); write the findings below, byte for byte, to a second temporary file outside the project (the findings file): a lesson whose feature is not one of its keys is refused. Run the command below on the two files. Every refused: line it prints names what to change: fix that lesson or drop it, and run the command again; when it still refuses, drop the lessons it names. Never edit docs/process/lessons.json or docs/LESSONS.md yourself.
 <!-- recorder:end -->
 
 ## Why the ledger is the skill's own
@@ -93,7 +105,8 @@ artifacts, and nothing new enters Spec Kit's folders.
 
 ```
 python3 scripts/lessons.py add --root . --feature F --signal S --source path.ext:N --text "..." [--id L-###]
-python3 scripts/lessons.py record --root . --from lessons.json      # a JSON array of {feature, signal, source, text, id?}; - reads stdin
+python3 scripts/lessons.py record --root . --from lessons.json [--findings findings.json]
+                                     # a JSON array of {feature, signal, source, text, id?} (- reads stdin); --findings: {feature: [...]}
 python3 scripts/lessons.py penalize --root . --id L-### --feature F --source path.ext:N
 python3 scripts/lessons.py prune --root . [--today YYYY-MM-DD]
 python3 scripts/lessons.py check --root .                            # the store parses, its facts hold, the view is its rendering
