@@ -1,0 +1,4 @@
+{
+  "gate": "python -m pytest -q",
+  "walk": {"start": "python3 app.py {port}", "ready": "/", "features": ["other"]}
+}

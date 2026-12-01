@@ -117,6 +117,7 @@ REFUSALS = {
     "fault-survived": ("always", "a fault the tests did not kill"),
     "faults-missing": ("always", "no Faults row where one is required: risk tier A or B (branch mode or --parse-only), or --require-faults in any mode"),
     "gate-not-recorded": ("always", "the Gate line is absent or its exit is not 0"),
+    "walk-missing": ("always", "the feature is listed in walk.features of docs/process/pipeline.json (main's committed copy in branch mode, the checkout's under --parse-only) and the report has no well-formed **Walked** line"),
     "receipt-disagrees": ("always", "a gate-receipt.json that exists does not read or does not agree with the report (it is optional evidence, never a pass)"),
     "closed-unknown": ("git", "a finding's Closed is not a commit of this repository"),
     "closed-not-ancestor": ("git", "a finding's Closed commit is not an ancestor of Head, or (branch mode) is Base or older, so it is no commit of Base..Head"),
@@ -153,13 +154,18 @@ WARNING_WORDS = {
 FAULT_TIERS = ("A", "B")            # the tiers at which a Faults table with a row is required
 INDEPENDENT_TIERS = ("A",)          # the tiers at which a self-verified report is refused (verifier-not-independent); the warning self-verified still prints
 TIER_MODES = ("branch", "parse-only")  # the modes in which the tier is read and its rules apply
+# #8, the browser walk: `walk.features` of docs/process/pipeline.json is read like the tier, main's committed copy in branch mode and the checkout's under
+# --parse-only (which asks git nothing), and never in frozen mode: a feature merged before it was listed keeps the verdict it was merged with.
+WALK_MODES = ("branch", "parse-only")
 TIER_RANK = {"C": 0, "B": 1, "A": 2}
 ROADMAP_SECTIONS = "ROADMAP-*.md"   # with docs/ROADMAP.md, the roadmap files feature-brief.py reads; docs/ROADMAP-INDEX.md is not one
 ROADMAP_INDEX = "ROADMAP-INDEX.md"
 
 HEX_RE = re.compile(r"[0-9a-f]{7,40}")
 HASH_RE = re.compile(r"sha256:[0-9a-f]{64}")
-KEY_RE = re.compile(r"^\*\*(Verdict|Verifier|Base|Head|Code hash|Gate|Round)\*\*:[ \t]*(.*?)[ \t]*$")
+KEY_RE = re.compile(r"^\*\*(Verdict|Verifier|Base|Head|Code hash|Gate|Round|Walked)\*\*:[ \t]*(.*?)[ \t]*$")
+# #8: the one form of the walk line (references/verifier.md, section 4), matched on the whole line: the URL, n scenarios and m screenshots, n of 1 or more and m equal to n
+WALKED_RE = re.compile(r"^\*\*Walked\*\*: (\S+) ([1-9]\d*) scenarios, ([1-9]\d*) screenshots$")
 GATE_RE = re.compile(r"^`([^`]+)`[ \t]+exit[ \t]+(0|[1-9][0-9]{0,3})(?:[ \t]+\(([0-9][^()]*)\))?$")  # the exit is `0` or a number with no leading zero; the only text after it is a parenthesis that opens with a digit
 GATE_FAILED_RE = re.compile(r"(?<![\w.])[1-9][0-9]*[ \t]+(?:failed|failures?|errors?)\b", re.I)
 VERIFIER_RE = re.compile(r"(independent|self-verified)(?:[ \t]+\(.*\))?")  # used with fullmatch: the word, then at most a parenthesised remark
@@ -208,6 +214,11 @@ CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u206
 
 class Unreadable(sdrlib.SdrExit):
     """A file the gate must read cannot be read (not UTF-8, binary, a directory): exit 2, never a refusal."""
+
+
+class WalkUnreadable(Unreadable):
+    """`walk` of docs/process/pipeline.json cannot be read (the file is not JSON or not an object, `walk` is not an object with a list `features`):
+    exit 2, never "no walk". An Unreadable, so `status` reports `exit: 2` instead of crashing."""
 
 
 class TierUnreadable(Unreadable):
@@ -599,6 +610,7 @@ class Report(object):
         self.comment_open = False
         self.title = None   # the feature the title `# <feature> Verification` names; "" for a first heading that is not that; None for no heading
         self.duplicates = []
+        self.walked = []    # #8: every **Walked** line, whole, as it stands (WALKED_RE judges the line, not only its value)
 
     def values(self, key):
         return self.keys.get(key, [])
@@ -644,6 +656,8 @@ def parse_report(text):
         m = KEY_RE.match(ln)
         if m:
             rep.keys.setdefault(m.group(1), []).append(m.group(2))
+            if m.group(1) == "Walked":
+                rep.walked.append(ln)
     for ln in lines:
         m = TITLE_RE.match(ln)
         if m:
@@ -1462,6 +1476,56 @@ def tier_findings(root, feature, rep, opts, raw, res):
         raw.append(("verifier-not-independent", "tier %s (%s): the Verifier is self-verified; a separate agent or a person verifies the feature again (references/verifier.md, section 1)" % (tier, origin)))
 
 
+def walk_features(root, res):
+    """The list `walk.features` of docs/process/pipeline.json, or None when the walk is not read: main's committed copy in branch mode (sdrlib.config,
+    never the working tree), the checkout's under --parse-only, nothing in frozen mode. A file or a `walk` key that is absent is []; a file that is not
+    JSON or not an object, or a `walk` that is not an object with a list `features`, is WalkUnreadable (exit 2)."""
+    if res.mode not in WALK_MODES:
+        return None
+    where = "main's" if res.mode == "branch" else "the checkout's"
+    try:
+        if res.mode == "branch":
+            cfg = sdrlib.config(root)
+        else:
+            text = read_if(os.path.join(root, *sdrlib.CONFIG_PATH.split("/")))
+            if text is None:
+                return []
+            cfg = json.loads(text)
+            if not isinstance(cfg, dict):
+                raise ValueError("it is not an object")
+    except (sdrlib.SdrExit, ValueError, RecursionError) as exc:
+        why = getattr(exc, "message", None) or str(exc)
+        why = why[len("cannot gate: "):] if why.startswith("cannot gate: ") else why
+        raise WalkUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: %s %s cannot be read for walk.features: %s" % (where, sdrlib.CONFIG_PATH, " ".join(clean(why, 300).splitlines())))
+    if "walk" not in cfg:  # only a MISSING key is absent: null, a list or a word is refused
+        return []
+    walk = cfg["walk"]
+    if not isinstance(walk, dict) or not isinstance(walk.get("features"), list):
+        raise WalkUnreadable(sdrlib.EXIT_CANNOT, "cannot gate: %s %s has a `walk` that is not an object with a list `features`: %s" % (where, sdrlib.CONFIG_PATH, clean(json.dumps(walk), 120)))
+    return walk["features"]
+
+
+def walk_findings(root, feature, rep, raw, res):
+    """#8: a feature listed in `walk.features` (walk_features says which copy) needs ONE line `**Walked**: <url> <n> scenarios, <m> screenshots` with n of
+    1 or more and m equal to n; anything else is walk-missing. A feature that is not listed is judged as before, whatever its report says about a walk."""
+    features = walk_features(root, res)
+    if not features or feature not in features:
+        return
+    where = "main's" if res.mode == "branch" else "the checkout's"
+    lines = rep.walked
+    if not lines:
+        raw.append(("walk-missing", "%s %s lists %s in walk.features and the report has no **Walked** line: walk it (references/browser-walk.md) and write the line" % (where, sdrlib.CONFIG_PATH, feature)))
+        return
+    if len(lines) > 1:
+        raw.append(("walk-missing", "malformed: the report has %d **Walked** lines; it has one" % len(lines)))
+        return
+    m = WALKED_RE.match(lines[0])
+    if not m:
+        raw.append(("walk-missing", "malformed: %s is not `**Walked**: <url> <n> scenarios, <m> screenshots` with n of 1 or more" % clean(lines[0], 120)))
+    elif int(m.group(2)) != int(m.group(3)):
+        raw.append(("walk-missing", "malformed: %s scenarios and %s screenshots; one screenshot per scenario" % (m.group(2), m.group(3))))
+
+
 def check_feature(root, feature, opts=None):
     """Judge one feature: a Result whose refusals are EVERY reason, in the order of REFUSALS. Raises SdrExit(2) when the gate
     cannot decide. Under `opts.parse_only` (asked for explicitly) nothing that needs git is checked and the first line says so; a
@@ -1513,6 +1577,7 @@ def check_feature(root, feature, opts=None):
         git_findings(root, rep, opts, raw, res)
     if rep is not None:
         tier_findings(root, feature, rep, opts, raw, res)
+        walk_findings(root, feature, rep, raw, res)
     settle(res, raw)
     return res
 
@@ -1548,13 +1613,13 @@ def expected_rows(fixtures_dir):
 
 
 def build_case(fixtures_dir, cid, dest):
-    """The project of one case under `dest`: the base, minus the case's `delete` list, plus its verification.md, plus its overlay."""
+    """The project of one case under `dest`: the base, minus the case's `delete` list, plus its verification.md, plus its overlay (into the feature directory), plus its project/ (into the project root)."""
     shutil.copytree(os.path.join(fixtures_dir, "base"), dest)
     sample = os.path.join(dest, "specs", CORPUS_FEATURE)
     cdir = os.path.join(fixtures_dir, "cases", cid)
     for entry in sorted(os.listdir(cdir)):
-        if entry not in ("verification.md", "overlay", "delete", "links"):
-            raise ValueError("the case holds %r, which is neither verification.md, overlay/, delete nor links" % entry)
+        if entry not in ("verification.md", "overlay", "project", "delete", "links"):
+            raise ValueError("the case holds %r, which is neither verification.md, overlay/, project/, delete nor links" % entry)
     gone = os.path.join(cdir, "delete")
     if os.path.isfile(gone):
         for rel in read_text(gone).splitlines():
@@ -1570,6 +1635,12 @@ def build_case(fixtures_dir, cid, dest):
             rel = os.path.relpath(os.path.join(here, n), over)
             os.makedirs(os.path.dirname(os.path.join(sample, rel)), exist_ok=True)
             shutil.copyfile(os.path.join(here, n), os.path.join(sample, rel))
+    whole = os.path.join(cdir, "project")  # `project/`: files laid over the project root (overlay/ lands in the feature directory), e.g. docs/process/pipeline.json
+    for here, _dirs, names in os.walk(whole):
+        for n in names:
+            rel = os.path.relpath(os.path.join(here, n), whole)
+            os.makedirs(os.path.dirname(os.path.join(dest, rel)), exist_ok=True)
+            shutil.copyfile(os.path.join(here, n), os.path.join(dest, rel))
     ties = os.path.join(cdir, "links")  # `links`: one `<name> -> <target>` per line, both relative to the feature directory; the name becomes a symbolic link
     if os.path.isfile(ties):
         for ln in read_text(ties).splitlines():
@@ -1945,14 +2016,15 @@ def put(root, rel, text):
 
 
 def parse_project(tmp, files=None, report=None, feature="sample"):
-    """A project under tmp with the one good feature, `files` laid over it ({rel: text, or None to delete}), no git."""
+    """A project under tmp with the one good feature, `files` laid over it ({rel: text, or None to delete}; a rel that begins with `/` is relative to the
+    project root, not to the feature directory), no git."""
     root = os.path.join(tmp, "proj")
     base = {"spec.md": T_SPEC, "plan.md": T_PLAN, "tasks.md": T_TASKS, "checklists/requirements.md": T_CHECK,
             "verification.md": report if report is not None else report_text()}
     base.update(files or {})
     for rel, text in base.items():
         if text is not None:
-            put(root, "specs/%s/%s" % (feature, rel), text)
+            put(root, rel[1:] if rel.startswith("/") else "specs/%s/%s" % (feature, rel), text)
     os.makedirs(os.path.join(root, "specs", feature), exist_ok=True)
     return root
 
@@ -2061,6 +2133,38 @@ scenario("tier_a_self_verified", 1, "verifier-not-independent", warns="self-veri
 scenario("tier_a_self_verified_bare", 1, "verifier-not-independent", warns="self-verified", report=report_text(verifier="self-verified", faults=FAULT_KILLED), tier="A")
 scenario("tier_b_self_verified", 0, warns="self-verified", report=report_text(verifier=SELF_VERIFIED, faults=FAULT_KILLED), tier="B")
 scenario("tier_c_self_verified", 0, warns="self-verified", report=report_text(verifier=SELF_VERIFIED, faults=FAULT_KILLED), tier="C")
+# #8: a feature the checkout's pipeline.json lists in walk.features (--parse-only reads the checkout's copy) needs one well-formed **Walked** line
+WALK_CFG = "/docs/process/pipeline.json"
+WALK_LISTED = {WALK_CFG: json.dumps({"gate": "python -m pytest -q", "walk": {"start": "python3 app.py {port}", "ready": "/", "features": ["sample"]}})}
+WALK_OTHER = {WALK_CFG: json.dumps({"walk": {"start": "python3 app.py {port}", "ready": "/", "features": ["other"]}})}
+WALK_OK = "**Walked**: http://127.0.0.1:8123/ 2 scenarios, 2 screenshots"
+
+
+def walked_report(*lines):
+    """report_text() with these lines after the Gate line."""
+    return report_text().replace("\n**Round**", "".join("\n" + ln for ln in lines) + "\n**Round**", 1)
+
+
+scenario("walk_listed_no_line", 1, "walk-missing", files=WALK_LISTED)
+scenario("walk_listed_line_passes", 0, files=WALK_LISTED, report=walked_report(WALK_OK))
+scenario("walk_listed_one_scenario_passes", 0, files=WALK_LISTED, report=walked_report("**Walked**: http://localhost:5000/notes 1 scenarios, 1 screenshots"))
+scenario("walk_listed_crlf_passes", 0, files=WALK_LISTED, report=walked_report(WALK_OK).replace("\n", "\r\n"))
+scenario("walk_listed_m_not_n", 1, "walk-missing", files=WALK_LISTED, report=walked_report("**Walked**: http://127.0.0.1:8123/ 3 scenarios, 2 screenshots"))
+scenario("walk_listed_more_screenshots", 1, "walk-missing", files=WALK_LISTED, report=walked_report("**Walked**: http://127.0.0.1:8123/ 2 scenarios, 3 screenshots"))
+scenario("walk_listed_two_lines", 1, "walk-missing", files=WALK_LISTED, report=walked_report(WALK_OK, WALK_OK))
+scenario("walk_listed_in_a_fence", 1, "walk-missing", files=WALK_LISTED, report=report_text(tail="\n```\n" + WALK_OK + "\n```\n"))
+for _n, _line in (("zero", "**Walked**: http://127.0.0.1:8123/ 0 scenarios, 0 screenshots"), ("leading_zero", "**Walked**: http://127.0.0.1:8123/ 02 scenarios, 02 screenshots"),
+                  ("no_url", "**Walked**: 2 scenarios, 2 screenshots"), ("two_spaces", "**Walked**:  http://127.0.0.1:8123/ 2 scenarios, 2 screenshots"),
+                  ("singular", "**Walked**: http://127.0.0.1:8123/ 2 scenario, 2 screenshots"), ("no_comma", "**Walked**: http://127.0.0.1:8123/ 2 scenarios 2 screenshots"),
+                  ("trailing_text", "**Walked**: http://127.0.0.1:8123/ 2 scenarios, 2 screenshots (all green)"), ("trailing_space", WALK_OK + " "),
+                  ("words", "**Walked**: http://127.0.0.1:8123/ two scenarios, two screenshots"), ("could_not_walk", "**Walked**: could not walk: no browser tool"),
+                  ("placeholder", "**Walked**: <only for a feature in walk.features: the URL> <n> scenarios, <m> screenshots"), ("negative", "**Walked**: http://127.0.0.1:8123/ -2 scenarios, -2 screenshots")):
+    scenario("walk_listed_malformed_" + _n, 1, "walk-missing", files=WALK_LISTED, report=walked_report(_line))
+scenario("walk_unlisted_no_line", 0, files=WALK_OTHER)
+scenario("walk_unlisted_malformed_line_is_not_judged", 0, files=WALK_OTHER, report=walked_report("**Walked**: nothing"))
+scenario("walk_no_walk_key", 0, files={WALK_CFG: json.dumps({"gate": "make check"})})
+scenario("walk_empty_features", 0, files={WALK_CFG: json.dumps({"walk": {"features": []}})})
+scenario("walk_listed_and_other_refusals", 1, "walk-missing verdict-fail", files=WALK_LISTED, report=report_text(verdict="FAIL"))
 scenario("receipt_agrees", 0, files={"gate-receipt.json": json.dumps(T_RECEIPT)})
 scenario("receipt_command", 1, "receipt-disagrees", files={"gate-receipt.json": json.dumps(dict(T_RECEIPT, command="make"))})
 scenario("receipt_hash", 1, "receipt-disagrees", files={"gate-receipt.json": json.dumps(dict(T_RECEIPT, codeHash="sha256:" + "1" * 64))})
@@ -4209,10 +4313,115 @@ def case_cli_tier_flag_reaches_check():
     expect(plain == 0, "the same project with no --tier gave exit %d" % plain)
 
 
+# ----- #8: the browser walk (walk.features), exit 2 and the real-git matrix ------------------------------------------------------------
+
+
+def case_walk_config_that_cannot_be_read_is_exit_2():
+    for what, text in (("walk null", json.dumps({"walk": None})), ("walk a list", json.dumps({"walk": ["sample"]})), ("features a word", json.dumps({"walk": {"features": "sample"}})),
+                       ("no features", json.dumps({"walk": {"start": "python3 app.py {port}"}})), ("not JSON", "{\"walk\": "), ("an array", json.dumps([1]))):
+        with Tmp() as tmp:
+            root = parse_project(tmp, {WALK_CFG: text})
+            said = could_not_gate(what, lambda: check_feature(root, "sample", Opts(True)))
+            expect("docs/process/pipeline.json" in said and "walk" in said, "%s: the exit 2 does not name the file and the walk: %r" % (what, said))
+            try:
+                st = status_of(root, "sample", Opts(True))
+            except Exception as exc:  # noqa: status must answer, never crash
+                raise Fail("%s: status raised %s: %s" % (what, type(exc).__name__, getattr(exc, "message", exc)))
+            expect(st["exit"] == 2 and st["state"] != "done", "%s: status was %r (it must answer exit 2, never crash)" % (what, st))
+
+
+def case_walk_missing_names_what_to_do():
+    res = judged(WALK_LISTED)
+    detail = dict(res.refusals).get("walk-missing", "")
+    expect("walk.features" in detail and "references/browser-walk.md" in detail and "the checkout's" in detail, "the walk-missing detail was %r" % detail)
+    res = judged(WALK_LISTED, walked_report("**Walked**: http://127.0.0.1:8123/ 3 scenarios, 2 screenshots"))
+    expect("malformed" in dict(res.refusals).get("walk-missing", ""), "an m that is not n is not called malformed: %r" % res.refusals)
+
+
+def walk_config(*features):
+    return json.dumps({"gate": "python -m pytest -q", "walk": {"start": "python3 app.py {port}", "ready": "/", "features": list(features)}}, indent=1) + "\n"
+
+
+def walked_world(w, line=WALK_OK, message="docs: verification, walked"):
+    """The World's report with a **Walked** line, committed."""
+    put(w.root, "specs/sample/verification.md", walked_report(line).replace(T_BASE, w.base).replace(T_HEAD, w.head).replace(T_HASH, w.hash))
+    return w.commit(message)
+
+
+def case_matrix_walk_main_lists_the_feature():
+    def go(w):
+        res = w.check()
+        detail = dict(res.refusals).get("walk-missing", "")
+        expect(res.exit == 1 and res.mode == "branch" and res.keys == ["walk-missing"] and detail.startswith("main's docs/process/pipeline.json lists sample"),
+               "a branch whose feature main lists in walk.features gave exit %d %r mode %s" % (res.exit, res.refusals, res.mode))
+        expect(status_of(w.root, "sample", Opts(False))["state"] == "refused", "status of an unwalked listed feature is not refused")
+        walked_world(w)
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [], "the same branch with a well-formed **Walked** line gave exit %d %r" % (res.exit, res.refusals))
+        walked_world(w, "**Walked**: http://127.0.0.1:8123/ 2 scenarios, 1 screenshots", "docs: verification, one screenshot short")
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["walk-missing"], "a line with m below n gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/process/pipeline.json": walk_config("sample")})
+
+
+def case_matrix_walk_branch_cannot_unlist_itself():
+    def go(w):
+        put(w.root, "docs/process/pipeline.json", walk_config("other"))
+        w.commit("config: the branch takes its own feature out of walk.features")
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["walk-missing"] and dict(res.refusals)["walk-missing"].startswith("main's"),
+               "a branch that unlists itself in its checkout gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/process/pipeline.json": walk_config("sample")})
+
+
+def case_matrix_walk_the_checkouts_list_is_not_read_in_branch_mode():
+    def go(w):
+        put(w.root, "docs/process/pipeline.json", walk_config("sample"))
+        w.commit("config: the branch lists its own feature; main does not")
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [], "a list only the checkout has was read in branch mode: exit %d %r" % (res.exit, res.refusals))
+    with_world(go, roadmap={"docs/process/pipeline.json": walk_config("other")})
+
+
+def case_matrix_walk_frozen_keeps_its_verdict():
+    def go(w):
+        merge_to_main(w)
+        put(w.root, "docs/process/pipeline.json", walk_config("sample"))
+        w.commit("config: the owner lists sample after it merged")
+        res = w.check()
+        expect(res.exit == 0 and res.mode == "frozen" and res.keys == [], "a feature merged before it was listed gave exit %d %r mode %s (frozen mode reads no walk)" % (res.exit, res.refusals, res.mode))
+    with_world(go, roadmap={"docs/process/pipeline.json": walk_config("other")})
+
+
+def case_matrix_walk_mains_config_unreadable_is_exit_2():
+    def go(w):
+        said = could_not_gate("main's walk is a list", w.check)
+        expect("main's docs/process/pipeline.json" in said, "the exit 2 does not say whose copy: %r" % said)
+        st = status_of(w.root, "sample", Opts(False))
+        expect(st["exit"] == 2 and st["state"] != "done", "status with main's walk a list was %r" % st)
+    with_world(go, roadmap={"docs/process/pipeline.json": json.dumps({"walk": ["sample"]})})
+
+
 # ----- the plants ---------------------------------------------------------------------------------------------------
 
 # (id, what is broken, text that occurs once above the marker, its replacement, the cases that must fail)
 PLANTS = [
+    ("W-1", "walk.features is never read", "    features = walk_features(root, res)\n    if not features or feature not in features:\n", "    features = []\n    if not features or feature not in features:\n",
+     ("scenario_walk_listed_no_line", "matrix_walk_main_lists_the_feature")),
+    ("W-2", "m different from n passes", "    elif int(m.group(2)) != int(m.group(3)):\n", "    elif False:\n", ("scenario_walk_listed_m_not_n", "scenario_walk_listed_more_screenshots")),
+    ("W-3", "a second **Walked** line passes", "    if len(lines) > 1:\n        raw.append((\"walk-missing\"", "    if False:\n        raw.append((\"walk-missing\"", ("scenario_walk_listed_two_lines",)),
+    ("W-4", "zero scenarios pass", 'WALKED_RE = re.compile(r"^\\*\\*Walked\\*\\*: (\\S+) ([1-9]\\d*) scenarios, ([1-9]\\d*) screenshots$")',
+     'WALKED_RE = re.compile(r"^\\*\\*Walked\\*\\*: (\\S+) (\\d+) scenarios, (\\d+) screenshots$")', ("scenario_walk_listed_malformed_zero", "scenario_walk_listed_malformed_leading_zero")),
+    ("W-5", "the line is judged by its value only, so extra blanks and trailing text pass", "    m = WALKED_RE.match(lines[0])\n",
+     '    m = re.match(r"^(\\S+) ([1-9]\\d*) scenarios, ([1-9]\\d*) screenshots", rep.values("Walked")[0])\n', ("scenario_walk_listed_malformed_two_spaces", "scenario_walk_listed_malformed_trailing_text")),
+    ("W-6", "frozen mode reads the walk", 'WALK_MODES = ("branch", "parse-only")', 'WALK_MODES = ("branch", "parse-only", "frozen")', ("matrix_walk_frozen_keeps_its_verdict",)),
+    ("W-7", "branch mode reads the checkout's copy", "        if res.mode == \"branch\":\n            cfg = sdrlib.config(root)\n", "        if False:\n            cfg = sdrlib.config(root)\n",
+     ("matrix_walk_branch_cannot_unlist_itself", "matrix_walk_the_checkouts_list_is_not_read_in_branch_mode")),
+    ("W-8", "a walk that is not an object with a list is read as no walk", "    if not isinstance(walk, dict) or not isinstance(walk.get(\"features\"), list):\n        raise WalkUnreadable(",
+     "    if not isinstance(walk, dict) or not isinstance(walk.get(\"features\"), list):\n        return []\n        raise WalkUnreadable(", ("walk_config_that_cannot_be_read_is_exit_2", "matrix_walk_mains_config_unreadable_is_exit_2")),
+    ("W-9", "the report's Walked line is not read (Walked is not a key)", "|Gate|Round|Walked)", "|Gate|Round)", ("scenario_walk_listed_line_passes",)),
+    ("W-10", "a walk config that cannot be read is an exception status does not catch", "        raise WalkUnreadable(sdrlib.EXIT_CANNOT, \"cannot gate: %s %s cannot be read",
+     "        raise sdrlib.Cannot(\"cannot gate: %s %s cannot be read", ("walk_config_that_cannot_be_read_is_exit_2",)),
     ("G-PD-197", "a tasks-open refusal names the ids and not the lines it read as open tasks", '    return " (%s)" % "; ".join(where[:limit]) if where else ""\n', '    return ""\n',
      ("tasks_open_names_the_line_it_reads_as_a_task",)),
     ("G-PD-1", "tasks-open counts fenced example lines", "    for n, _ln, kept in walked[0]:\n        if kept is None:\n            continue\n        t = task_item(kept)\n",
