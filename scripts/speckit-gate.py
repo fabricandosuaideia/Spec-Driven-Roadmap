@@ -3489,7 +3489,7 @@ def case_matrix_43_what_the_gate_writes_and_what_it_does_not_judge_stay_free():
 
 
 def case_matrix_44_the_prove_sequence_in_order_ends_done():
-    """The real sequence (speckit-cycle.md step 8 and verifier.md V7): the code, specs and tasks are one commit; gate-run writes no file; --receipt writes the receipt, then it is committed alone;
+    """The real sequence (speckit-cycle.md step 7 and verifier.md V7): the code, specs and tasks are one commit; gate-run writes no file; --receipt writes the receipt, then it is committed alone;
     the verifier writes the report and commits it alone. The gate says no-report until the report exists, artifact-uncommitted while it is only written, and done once it is committed."""
     def go(w):
         res = w.check()

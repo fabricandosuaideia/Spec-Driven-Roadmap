@@ -279,7 +279,13 @@ branch before launching again.
 ## Afterwards
 
 - **Review the decisions.** They are the price of the run: search the roadmaps for `Decided by the
-  manager`, or read the run's account in `docs/roadmap-history.md`. A decision the owner would have
+  manager`, or read the run's account in `docs/roadmap-history.md`. The builders' own decisions are not in that
+  account: they sit in each feature's `## Assumptions`, merged or not, so also run
+  `git grep -n "Decided by the manager" $(git for-each-ref --format='%(refname:short)' refs/heads/) -- specs/`
+  (every local branch: the main branch and the `feat/*` branches of features that did not merge). Nothing promotes
+  them to the ledger: one that should hold for later features is a row you add to `## Cross-Cutting Decisions`
+  yourself; then run `python3 <this-skill-dir>/scripts/speckit-seed.py constitution --root <project-root>` and
+  commit the constitution before the next run. A decision the owner would have
   made differently is a change request against built code, not a wording fix — say so when reporting.
 - **Review the test corrections.** `git log main --grep=REVOKED-TEST` lists every existing test a builder
   updated because its feature's spec changed what it asserts, each with the criterion it quoted.

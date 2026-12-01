@@ -1405,8 +1405,8 @@ Object.assign(scenarios, {
     if (!calls || !w(1) || !w(3) || !w(4)) return false
     const cmd = n => (calls.match(new RegExp('^' + n + ' (speckit-[a-z]+):', 'm')) || [])[1]
     const b = BUILD_OF(await run(src, { features: [feat('a')] }, pass()))
-    return [1, 3, 5, 6, 8].every(n => !!cmd(n) && b.includes('Skill call ' + n + ' (' + cmd(n) + ')')) &&
-      b.includes(w(1)) && b.includes(w(3)) && b.includes(w(4)) && !/Skill call [247] \(/.test(b)
+    return [1, 3, 5, 7].every(n => !!cmd(n) && b.includes('Skill call ' + n + ' (' + cmd(n) + ')')) &&
+      b.includes(w(1)) && b.includes(w(3)) && b.includes(w(4)) && !/Skill call [246] \(/.test(b)
   },
   'the builder sets the pointer and exports SPECIFY_FEATURE_DIRECTORY in every shell call': async src => {
     const b = BUILD_OF(await run(src, { features: [feat('a')] }, pass()))

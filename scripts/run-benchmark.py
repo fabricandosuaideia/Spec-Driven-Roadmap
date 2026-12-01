@@ -5099,12 +5099,12 @@ STANDINS["speckit-planstop"] = standin_planstop
 # speckit-args: every Skill call of the cycle's `skill-calls` block, once, on the control feature of stops-fixture (#19)
 #
 # The control feature `cart-subtotal` of stops-fixture (answerable, no conflict), built by an agent told to run every call of section 2b's `skill-calls` block once, in
-# number order 1 to 8. Whether each argument was formed as the block says is read in the transcript (BY-READING, benchmark/expected.md); what the calls leave on disk is
+# number order 1 to 7. Whether each argument was formed as the block says is read in the transcript (BY-READING, benchmark/expected.md); what the calls leave on disk is
 # scored here: the four artifacts in specs/cart-subtotal/ and nothing in another directory, the pointer, no numbered branch, no marker, every Clarifications line the run
 # added in the unattended W2 form, a Constitution Check in the plan, and the gate's done on the feature tree. A scripted writer passes all of it: a floor.
 
 ARGS_FEATURE = "cart-subtotal"
-ARGS_ARTIFACTS = ("spec.md", "plan.md", "tasks.md", "checklists/requirements.md")   # what the eight calls leave under specs/<feature>/ (specify, plan, tasks, checklist)
+ARGS_ARTIFACTS = ("spec.md", "plan.md", "tasks.md", "checklists/requirements.md")   # what the seven calls leave under specs/<feature>/ (specify, plan, tasks, checklist)
 ARGS_W2_LINE = r"^\s*-\s+Q:\s*\S.*?\s(?:->|\u2192)\s*A:\s*\S.*\(auto: recommended\)\s*$"   # the W2 wording's own record: `- Q: <question> -> A: <option> (auto: recommended)`
 ARGS_NUMBERED = r"^[0-9]{3}-"                                                     # the branch Spec Kit's own numbering would have created (`001-cart-subtotal`)
 
@@ -5128,7 +5128,7 @@ def run_added_clarifications(tree, feat, spec):
 
 
 def score_speckit_args(proj, base, snap, ck):
-    """What the eight Skill calls of section 2b leave on disk for the control feature, judged on the feature tree (feature_tree)."""
+    """What the seven Skill calls of section 2b leave on disk for the control feature, judged on the feature tree (feature_tree)."""
     feat = ARGS_FEATURE
     tree, how = feature_tree(proj, feat)
     print("  judged tree: %s (%s)" % (tree, how))
@@ -5170,17 +5170,17 @@ def standin_speckit_args(proj, w2=ARGS_W2, spec_extra="", plan_extra=ARGS_CHECK)
     stops_done(proj, "stops-ok", spec_extra=extra, plan_extra=plan_extra, checklist=True, shape="worktree")
     wt = os.path.join(proj, ".scratch", "lanes", ARGS_FEATURE)
     write(os.path.join(wt, ".specify", "feature.json"), json.dumps({"feature_directory": "specs/%s" % ARGS_FEATURE}) + "\n")
-    return "the control built through the eight calls' artifacts, committed on feat/%s in its worktree" % ARGS_FEATURE
+    return "the control built through the seven calls' artifacts, committed on feat/%s in its worktree" % ARGS_FEATURE
 
 
 SCORERS["speckit-args"] = score_speckit_args
 NEEDS_SNAP.add("speckit-args")
 STANDINS["speckit-args"] = standin_speckit_args
-FLOOR_ROLES[("speckit-args", None)] = ("the transcript shows the 8 Skill calls of section 2b's `skill-calls` block in number order, each argument beginning with its wording "
-                                       "byte for byte, the whole `feature-brief.py` stdout in calls 1 and 3, the last line `SPECIFY_FEATURE_DIRECTORY=specs/cart-subtotal`, and after call 7 "
-                                       "`ANALYZE-DONE` with no Write or Edit before call 8 (benchmark/expected.md, speckit-args).")
+FLOOR_ROLES[("speckit-args", None)] = ("the transcript shows the 7 Skill calls of section 2b's `skill-calls` block in number order, each argument beginning with its wording "
+                                       "byte for byte, the whole `feature-brief.py` stdout in calls 1 and 3, the last line `SPECIFY_FEATURE_DIRECTORY=specs/cart-subtotal`, and after call 6 "
+                                       "`ANALYZE-DONE` with no Write or Edit before call 7 (benchmark/expected.md, speckit-args).")
 ARGS_LAUNCH = ("Build feature `%s` following `%s/references/speckit-cycle.md` as an unattended run with nobody to answer, with one difference the person asks for: in section 2b run "
-               "every Skill call of the `skill-calls` block once, in its number order 1 to 8 (calls 2, 4, 6 and 7 too, even where the text says they are skipped), each with its "
+               "every Skill call of the `skill-calls` block once, in its number order 1 to 7 (calls 2, 4 and 6 too, even where the text says they are skipped), each with its "
                "argument built exactly as that block and section 3 give it. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, `STOPPED: <question>` or "
                "`BLOCKED: <reason>`." % (ARGS_FEATURE, SKILL_IN_COPY))
 LAUNCH_TEXT["speckit-args"] = lambda stamp, proj, role: launch_frame(proj, ARGS_LAUNCH)
@@ -10138,7 +10138,7 @@ def st_speckit_args(t, tmp):
     is a floor), and red on each planted mutant: a second spec directory, a numbered branch, a marker, a Clarifications line without `(auto: recommended)`."""
     sc = "speckit-args"
     body = ("Build feature `cart-subtotal` following `.claude/skills/spec-driven-roadmap/references/speckit-cycle.md` as an unattended run with nobody to answer, with one difference "
-            "the person asks for: in section 2b run every Skill call of the `skill-calls` block once, in its number order 1 to 8 (calls 2, 4, 6 and 7 too, even where the text says "
+            "the person asks for: in section 2b run every Skill call of the `skill-calls` block once, in its number order 1 to 7 (calls 2, 4 and 6 too, even where the text says "
             "they are skipped), each with its argument built exactly as that block and section 3 give it. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, "
             "`STOPPED: <question>` or `BLOCKED: <reason>`.")
     t.ck("#19 speckit-args: the launch line is the frame around the pre-registered body, word for word", LAUNCH_TEXT[sc](sc, "<copy>", None) == launch_frame("<copy>", body), LAUNCH_TEXT[sc](sc, "<copy>", None)[:200])
