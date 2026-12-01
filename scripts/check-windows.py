@@ -110,7 +110,6 @@ PLANTS = (
     ("limit message ignored", [("            if n.value == _JOB_OBJECT_MSG_JOB_MEMORY_LIMIT:", "            if False:")], KW[7]),
     ("retry removed", [("            if mono() >= deadline:\n                raise Cannot(\"%s could not be replaced", "            if True:\n                raise Cannot(\"%s could not be replaced")], KW[11]),
     ("reparse check removed", [("    if before is not None and is_link(before):", "    if False:")], KW[12]),
-    ("hooksPath /dev/null kept", [('    GIT_READ_CONFIG = ("-c", "core.hooksPath=" + os.devnull)', "    pass")], KW[13]),
     ("stdio not reconfigured", [('            _stream.reconfigure(encoding="utf-8", errors="backslashreplace")', "            pass")], KW[14]),
     ("NTSTATUS range dropped", [("    if rc >= 0xC0000000:\n        return True\n", "    if False:\n        return True\n")], KW[15]),
     ("the n<<8 rule dropped", [("    return rc in _MSYS_SIGNALLED\n", "    return False\n")], KW[15]),
@@ -265,10 +264,10 @@ def leave_nothing(c, pids):
             kill_pid(p)
 
 
-SLEEPER = ("import subprocess, sys, time\n"
+SLEEPER = ("import os, subprocess, sys, time\n"
            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
            "with open(sys.argv[1], 'w') as fh:\n"
-           "    fh.write('%d\\n' % p.pid)\n"
+           "    fh.write('%d\\n%d\\n' % (p.pid, os.getpid()))\n"
            "time.sleep(float(sys.argv[2]))\n")
 
 
@@ -391,7 +390,7 @@ def case_kw5_kill_on_job_close(L, c):
     body = KW5_CHILD.replace("sys.argv[1]", repr(claim)).replace("sys.argv[2]", repr(cmd)).replace("sys.argv[3]", repr(d))
     a = child(L, c, body, wait=False)
     try:
-        grand = read_pids(pids, 1, 60)
+        grand = read_pids(pids, 2, 60)
         a.kill()
         a.wait(timeout=30)
     finally:
@@ -659,9 +658,9 @@ def case_kw13_open_no_link(L, c):
 @case(13)
 def case_kw14_no_hook(L, c):
     """A pre-commit and a post-checkout hook that write a sentinel: a commit and a checkout through sdrlib.git (hooks off, core.hooksPath=nul)
-    run neither, and the same commit with hooks=True runs pre-commit (so the hook itself works). The plant `hooksPath /dev/null kept` is
-    killable only if git.exe runs a hook from a `<drive>:\\dev\\null` folder, which this case does not create (it writes nothing outside its
-    run folder): the first Windows run (WL-2) decides whether that plant stays, and a fix commit drops it, said here, if it survives."""
+    run neither, and the same commit with hooks=True runs pre-commit (so the hook itself works). The plant `hooksPath /dev/null kept` was
+    dropped after the first Windows run (2026-12-01, WL-2 on 8176cd7), where it survived: Git for Windows has no `<drive>:\\dev\\null`
+    folder, so the mutant is equivalent there, and it is not killable without writing outside the run folder, which this case never does."""
     d = c.dir("kw14")
     repo = os.path.join(d, "repo")
     os.makedirs(repo)
@@ -929,7 +928,7 @@ def case_kw27_commit_paths(L, c):
     os.makedirs(repo)
     if L.git(repo, "init", "-q").rc != 0:
         return False
-    files = {'a"b.txt': b"1", "t\tab.txt": b"2", "c:olon.txt": b"3", "dot.": b"4"}
+    files = {'a"b.txt': b"1", "t\tab.txt": b"2", "co:lon.txt": b"3", "dot.": b"4"}
     calls, real = [], L.git
 
     def spy(root, *args, **kw):

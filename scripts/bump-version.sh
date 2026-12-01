@@ -406,9 +406,9 @@ release_gate() {
     fi
 
     # The Windows lane, LAST (after every other step): check-windows.py's replay and the shipped self-tests run by the native Windows Python
-    # (scripts/windows-lane.sh), when one answers; its logs go under the git common directory. Without one the release is NOT fully audited.
+    # (scripts/windows-lane.sh), when one answers within 60 s; its logs go under the git common directory. Without one the release is NOT fully audited.
     local winpy="${SDR_WIN_PY:-$(command -v py.exe 2>/dev/null)}"
-    if [ -n "$winpy" ] && [ -x "$winpy" ] && "$winpy" -3 -c "import sys" >/dev/null 2>&1; then
+    if [ -n "$winpy" ] && [ -x "$winpy" ] && timeout 60 "$winpy" -3 -c "import sys" >/dev/null 2>&1; then
         bash "$REPO_ROOT/scripts/windows-lane.sh" "$REPO_ROOT" "$(env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_PREFIX git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir)/sdr/windows-lane" "$winpy" || ok=1
     else
         printf '\n! %s\n' "native Windows Python not reachable — the Windows cases did not run: this release is NOT fully audited (Windows is optional, so this is a warning, not a refusal)." >&2

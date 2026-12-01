@@ -2531,7 +2531,8 @@ def commit_paths(repo, files, ref, message):
     """Test support: a commit on `ref` holding `files` ({git path: bytes}) on top of what `ref` holds, built through the object store and
     the index alone (hash-object -w, update-index --add --cacheinfo, write-tree, commit-tree, update-ref), never touching the working
     tree, every git call with `-c core.protectNTFS=false`, so a name such as `"`, `:` or a trailing dot is committed whatever the machine's
-    default. A selftest calls it inside `git_isolation`. Returns the new commit's sha; any git failure is Cannot."""
+    default. A letter then `:` at the start of a component is a drive prefix git refuses on Windows whatever protectNTFS
+    says. A selftest calls it inside `git_isolation`. Returns the new commit's sha; any git failure is Cannot."""
     nt = ("-c", "core.protectNTFS=false")
 
     def run_git(*args, **kw):

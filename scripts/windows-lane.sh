@@ -24,7 +24,8 @@
 # and is class H. The raw logs never leave the run folder, which is removed at the end.
 #
 # Exit: 0 every step green, 1 a step red, 2 could not start (usage, a script under scripts/ that differs from HEAD, no PowerShell, no
-# temporary folder), 3 class H (a case-sensitive run folder, a missing or inconsistent .rc file, a redaction that left a form behind).
+# temporary folder, no replay key for WL-2), 3 class H (a case-sensitive run folder, a Windows user name or profile leaf that could not
+# be read for the redaction, a missing or inconsistent .rc file, a redaction that left a form behind).
 # Every line printed names the run folder `<win-temp>/<run name>` and files relative to it or to the repository.
 set -uo pipefail
 
@@ -73,6 +74,14 @@ if ! [[ "$RUN" =~ ^sdr-win-[a-z0-9-]+-[0-9TZ]+-[0-9]+$ ]] || [ -e "$W" ]; then
     exit 2
 fi
 LOGS="$OUT/$RUN"
+# The stderr of a command run on the run folder, shown with the run folder as `<win-temp>/<run name>` (never its raw path).
+w_err() {
+    local l
+    while IFS= read -r l; do
+        l="${l//"$W"/$SHOWN}"
+        printf '%s\n' "${l//"$WTU"/<win-temp>}" >&2
+    done
+}
 CMD="$(command -v cmd.exe || true)"
 
 cleanup() {
@@ -84,14 +93,14 @@ cleanup() {
         [ -n "$CMD" ] && "$CMD" /c rmdir "$(wslpath -w "$l")" < /dev/null > /dev/null 2>&1
         [ -L "$l" ] && rm -f -- "$l" 2>/dev/null
     done < <(find "$W" -type l 2>/dev/null)
-    rm -rf -- "$W"
+    rm -rf -- "$W" 2>&1 >/dev/null | w_err
     if [ -e "$W" ]; then
         printf 'windows-lane: %s could not be removed entirely; remove it by its exact path\n' "$SHOWN" >&2
     fi
 }
 trap cleanup EXIT
 
-mkdir "$W" "$W/tmp" "$W/home" "$W/src" "$W/out" || exit 2
+mkdir "$W" "$W/tmp" "$W/home" "$W/src" "$W/out" 2>&1 >/dev/null | w_err || exit 2
 : > "$W/home/gitconfig"
 
 # The run folder must be case-insensitive, as Windows folders are: a case-sensitive one (a WSL per-directory flag) would pass the
@@ -101,15 +110,15 @@ if [ ! -e "$W/tmp/A" ]; then
     printf 'windows-lane: class H: the run folder %s is case-sensitive, so no step ran\n' "$SHOWN" >&2
     exit 3
 fi
-rm -f -- "$W/tmp/a"
+rm -f -- "$W/tmp/a" 2>&1 >/dev/null | w_err
 
-env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_PREFIX git -C "$ROOT" archive --format=tar HEAD | tar -x -C "$W/src" || {
+env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_PREFIX git -C "$ROOT" archive --format=tar HEAD | { tar -x -C "$W/src" 2>&1 >/dev/null | w_err; } || {
     printf 'windows-lane: git archive of HEAD into %s/src failed\n' "$SHOWN" >&2
     exit 2
 }
 
 # wrun.py: the Windows side of each step (its text is the harness's reviewed copy, pasted byte for byte).
-cat > "$W/wrun.py" <<'SDR_WRUN_PY_EOF'
+cat 2>&1 > "$W/wrun.py" <<'SDR_WRUN_PY_EOF' | w_err
 """wrun.py - the Windows side of the Windows lane's harness (WINDOWS-PORT.md §4.1 and R2.10). Runs under Windows Python (py.exe), never on POSIX.
 
     py -<v> -B -I wrun.py [--cwd DIR] <rc file> <ceiling seconds> <src dir> <script> [args...]
@@ -346,6 +355,10 @@ SDR_WRUN_PY_EOF
 UNAME="$(pwsh_line '$env:USERNAME')"
 ULEAF="$(pwsh_line 'Split-Path -Leaf $env:USERPROFILE')"
 USHORT="$(pwsh_line '(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:USERPROFILE).ShortPath | Split-Path -Leaf')"
+if [ -z "$UNAME" ] || [ -z "$ULEAF" ]; then   # the redaction would fail open: stop before anything runs or is copied (class H)
+    printf 'windows-lane: class H: the Windows user name or the leaf of its profile path could not be read, so the logs of %s could not be redacted and no step ran\n' "$SHOWN" >&2
+    exit 3
+fi
 
 wx() {   # name, py version (3.13|3.12), ceiling seconds, script and args (a name under the tree's scripts/)
     local n="$1" v="$2" c="$3"
@@ -527,7 +540,11 @@ import json, sys
 table = json.load(open(sys.argv[1], encoding="utf-8"))
 listed = set(sys.argv[2].split())
 print("\n".join(k for k in table if k.startswith("windows-") and k not in listed))
-' "$TABLE" "$script_keys")"
+' "$TABLE" "$script_keys")" || replay_keys=""
+if [ -z "$replay_keys" ]; then
+    printf 'windows-lane: the Windows table names no replay key (a windows- key --script-keys does not print), or it could not be read, so nothing ran\n' >&2
+    exit 2
+fi
 
 printf 'windows-lane: run folder %s, interpreter %s\n' "$SHOWN" "$(basename "$WINPY")"
 for v in 3.13 3.12; do

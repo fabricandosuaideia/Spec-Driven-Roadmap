@@ -713,6 +713,11 @@ def selftest():
         expect("--script-keys prints every key but windows-kernel in table order, never posixOnlyScripts, and an unreadable table is exit 2, never an empty list",
                rc_k == 0 and out_k == "windows-b\nwindows-a\n" and mainrun(["--table", os.path.join(tmp, "absent.json"), "--script-keys"])[:2] == (2, "")
                and mainrun(["--table", write_table("broken.json", {"windows-a": "x"}), "--script-keys"])[:2] == (2, ""))
+        twin_log = os.path.join(tmp, "twin.log")
+        with open(twin_log, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("  ok   r1\n  ok   r2\nNOT RUN on POSIX (junction): twin\n0 failed\n")
+        expect("--coverage is exit 1 when the only uncovered item is a NOT RUN on POSIX case in neither required nor machineDependentCases",
+               mainrun(["--table", tpath, "--coverage", "windows-a", "--output-file", twin_log])[0] == 1)
         malformed = [dict(wspec, ceilingS=None), dict(wspec, ceilingS=90), dict(wspec, ceilingS=3660), dict(wspec, ceilingS=0), dict(wspec, ceilingS=True),
                      dict(wspec, measureS=1800), dict(wspec, measureS=3600, ceilingRow="LEDGER 1"), dict(wspec, ceilingRow=""), dict(wspec, ceilingRow=" ")]
         malformed[0].pop("ceilingS")
