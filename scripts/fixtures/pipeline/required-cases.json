@@ -888,7 +888,7 @@
    "install.ps1: a planted call operator of an install command is caught",
    "install.ps1: a planted iex of an install command is caught",
    "install.ps1: a fresh install prints a pointer to the seeder's preflight and none of the removed words",
-   "branch coverage: install.ps1 has the 107 conditionals the table was written for (a branch added or removed needs a scenario)",
+   "branch coverage: install.ps1 has the 117 conditionals the table was written for (a branch added or removed needs a scenario)",
    "install.ps1: --check --diff on a copy with a pipe where a payload file was returns (no hang) and says it is not a regular file",
    "install.ps1: a planted installer that diffs the pipe hangs (the case sees it: the bound is hit)",
    "install.ps1: a lock that is a file: refused, called 'file or link' (not 'folder'), the exact removal command is printed, and pasting it removes the lock (path with a space)",
@@ -908,7 +908,15 @@
    "install.ps1: a planted installer that prints python3 whatever was detected is caught (the next step names python3 although only python exists)",
    "install.ps1: a planted installer without the containment of a --global link in HOME writes through the link (the case sees it)",
    "install.ps1: a planted installer without the link test of the folders above the installed copy writes through the link (the case sees it)",
-   "install.ps1: with only `python` on PATH the next step prints `python`, the interpreter that was detected (not python3)"
+   "install.ps1: with only `python` on PATH the next step prints `python`, the interpreter that was detected (not python3)",
+   "install.ps1: Get-Real by Windows PowerShell 5.1's walk of Target (run here with the mode test replaced): a folder, absolute, relative and chained links and 16 links deep resolve to the folder; a loop, a dangling link and 17 links deep resolve to nothing",
+   "install.ps1: Get-Real on PowerShell 7 (ResolveLinkTarget): absolute, relative, chained and 17-deep links resolve to the folder; a loop resolves to nothing",
+   "install.ps1: a planted 5.1 walk that keeps a link it cannot follow (17 deep) returns a path for it (the case sees it)",
+   "install.ps1: a PATH entry Get-Real cannot resolve is dropped, a resolvable one is kept (the filter fails closed)",
+   "install.ps1: a current folder Get-Real cannot resolve stops the installer before PATH is filtered (exit 1, said)",
+   "install.ps1: a planted filter that keeps an entry Get-Real cannot resolve keeps it (the case sees it)",
+   "install.ps1: a planted installer that does not stop on a current folder it cannot resolve goes on to filter PATH (the case sees it)",
+   "install.ps1: from a location that is not a folder (Env:) the current-folder refusal is skipped and the PATH filter goes on, as a -Global install needs; from a filesystem folder Get-Real cannot resolve it still stops (exit 1, said)"
   ],
   "needsVocabulary": [
    "install.ps1: a planted run of the package runner is caught by the sentinel",

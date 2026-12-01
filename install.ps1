@@ -182,8 +182,12 @@ function Get-Real {
         return $null
     } catch { return $null }
 }
-$cwdReal = Get-Real (Get-Location).Path
-if (-not $cwdReal) { Write-Fail 'The current folder could not be resolved (a link this PowerShell cannot follow?), so nothing from it can be kept off PATH - aborting.'; exit 1 }
+# A current location that is not a folder (Env:, HKCU:, Cert: ...) cannot be a PATH entry: $cwdReal stays $null and the comparison below is skipped.
+$cwdReal = $null
+if ((Get-Location).Provider.Name -eq 'FileSystem') {
+    $cwdReal = Get-Real (Get-Location).Path
+    if (-not $cwdReal) { Write-Fail 'The current folder could not be resolved (a link this PowerShell cannot follow?), so nothing from it can be kept off PATH - aborting.'; exit 1 }
+}
 $env:PATH = (@($env:PATH -split [IO.Path]::PathSeparator | Where-Object {
     $e = $_
     if (-not ($e -and [IO.Path]::IsPathRooted($e))) { return $false }
