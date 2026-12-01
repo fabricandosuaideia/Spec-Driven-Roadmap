@@ -9,8 +9,13 @@
 a release. The self-test builds a tree in its own temporary directory (a copy of the script, three minimal version declarations and
 a STUB for each file `release_gate()` names, see below), so the real checks are not in that tree and do not run here: a stub records
 that it was called and exits 0, or 1 when the case wants a red gate. The list of stubs is read from the script under test: the
-`$REPO_ROOT/scripts/...` paths inside `release_gate` that end .py, .mjs or .js. A step of that form added to the gate later is
-stubbed too. A step that runs, unguarded, a file of another form under `$REPO_ROOT` finds no such file in the throwaway tree, and
+`$REPO_ROOT/scripts/...` paths inside `release_gate` that end .py, .mjs, .js or .sh (scripts/windows-lane.sh: its stub logs its call like
+the python one). A step of that form added to the gate later is stubbed too. Every throwaway tree is a git repository (`git init`, no
+commit), because the gate's first statement asks git for the common directory its self-test logs go under; every run of the script sets
+SDR_WIN_PY to a stub that answers `-3 -c "import sys"` with exit 0 and logs nothing, so the gate's Windows line is a gate line with a call
+and no real Windows Python is ever started here. The python stub prints the one key STUB_KEY when asked `--script-keys`, so the coverage
+line of the gate is called once, and it writes the gate run's directory (`.../sdr/selftest-logs/run.<random>/`) as `run.*/` in what it
+logs and compares, so a call of one run can be turned red in another. A step that runs, unguarded, a file of another form under `$REPO_ROOT` finds no such file in the throwaway tree, and
 the green cases fail when the gate counts that failure. A step that makes no stub call here (it is behind a file test the throwaway
 tree does not satisfy, or it runs something that is not a stub): when its line ends `|| ok=1`, its own gate-line case fails (no
 call is found for it, or the script does not end at one); written any other way (`|| { ok=1; }`, say) no case notices it. A program
@@ -72,8 +77,9 @@ NOT covered, and not claimed (this lists what is known; it does not claim to be 
   case is NOT run, and the summary can still be `0 failed`.
 - A gate that fails open only in bump mode, on a line after the first, is not noticed: the lines after the first are tried without
   their suffix in gate-only mode alone.
-- "Writes nothing" under `--gate-only` is judged by the sha256 of the files of the tree: a rewrite with the same bytes, a change of
-  mode or time, an empty directory and a write outside the tree are not seen.
+- "Writes nothing in the working tree" under `--gate-only` is judged by the sha256 of the files of the tree, `<git dir>/sdr/` left
+  out, where the gate writes its run directory on purpose: a rewrite with the same bytes, a change of mode or time, an empty directory
+  and a write outside the tree are not seen.
 - After a bump only the three versions and the marketplace's own are read back; the rest of each file is not compared.
 - That the gate runs after the three writes is judged on `SKILL.md` alone (what a python stub reads when it is called), not on the
   two manifests.
@@ -84,6 +90,7 @@ handlers were installed (see above).
 
 import argparse
 import hashlib
+import importlib.util as _ilu
 import os
 import re
 import shutil
@@ -92,6 +99,17 @@ import subprocess
 import sys
 import tempfile
 import time
+
+# sdrlib, loaded by path: this script is not one of its importers; it takes the library's git isolation (its throwaway trees are git
+# repositories) and nothing else.
+sys.dont_write_bytecode = True  # the library is loaded for its helper; no .pyc beside it
+_sdrlib_spec = _ilu.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
+try:
+    sdrlib = _ilu.module_from_spec(_sdrlib_spec)
+    _sdrlib_spec.loader.exec_module(sdrlib)
+except Exception as _exc:  # a missing or broken library is "could not run" (exit 2), never a traceback with the exit 1 that elsewhere means a finding
+    sys.stderr.write("cannot import sdrlib: %s\n" % _exc)
+    sys.exit(2)
 
 DECLARATIONS = ("SKILL.md", os.path.join(".claude-plugin", "plugin.json"), os.path.join(".claude-plugin", "marketplace.json"))
 RERUN = "bash scripts/bump-version.sh --gate-only"   # written out here on purpose: the test must not follow a reworded script
@@ -104,13 +122,17 @@ STEP_TIMEOUT_S = 120                                 # the ceiling of one run of
 # release-entry step reads the version the bump just wrote). The comment line carries the text the gate's scan looks for, so the self-test
 # loop finds at least one script and runs it.
 PY_STUB = """import os
+import re
 import sys
 # add_argument("--selftest"
 name = os.path.basename(__file__)
+args = [re.sub(r"/sdr/selftest-logs/run\\.[^/]*/", "/sdr/selftest-logs/run.*/", a) for a in sys.argv[1:]]
 log = os.environ.get("BUMP_STUB_LOG")
 if log:
     with open(log, "a", encoding="utf-8") as fh:
-        fh.write(name + " " + " ".join(sys.argv[1:]) + "\\n")
+        fh.write(name + " " + " ".join(args) + "\\n")
+if "--script-keys" in args:
+    print("@STUB_KEY@")
 seen, skill = os.environ.get("BUMP_STUB_SEEN"), os.environ.get("BUMP_STUB_SKILL")
 if seen and skill:
     import re
@@ -118,9 +140,20 @@ if seen and skill:
         m = re.search(r'^\\s*version: "([^"]+)"', fh.read(), re.M)
     with open(seen, "a", encoding="utf-8") as fh:
         fh.write((m.group(1) if m else "?") + "\\n")
-red = os.environ.get("BUMP_STUB_RED") == name and os.environ.get("BUMP_STUB_RED_ARGS") == " ".join(sys.argv[1:])
+red = os.environ.get("BUMP_STUB_RED") == name and os.environ.get("BUMP_STUB_RED_ARGS") == " ".join(args)
 sys.exit(1 if red else 0)
 """
+# What stands in for a shell file the gate runs (scripts/windows-lane.sh): it logs its call like the python stub and exits as the case asks.
+SH_STUB = """#!/usr/bin/env bash
+name="$(basename "$0")"
+args="$*"
+if [ -n "${BUMP_STUB_LOG:-}" ]; then printf '%s %s\\n' "$name" "$args" >> "$BUMP_STUB_LOG"; fi
+if [ "${BUMP_STUB_RED:-}" = "$name" ] && [ "${BUMP_STUB_RED_ARGS:-}" = "$args" ]; then exit 1; fi
+exit 0
+"""
+STUB_KEY = "windows-stub"     # the one key the python stub prints for --script-keys (written into the stub where make_tree writes it)
+WIN_PY_STUB = "win-py-stub"   # SDR_WIN_PY of every run: one fixed file under the parent, exit 0 for `-3 -c "import sys"`, no log line
+WIN_PY_TEXT = "#!/bin/sh\nexit 0\n"
 JS_STUB = """import { appendFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -202,12 +235,12 @@ def _release_signals(old):
 
 
 def gate_files(script_text):
-    """The paths under scripts/ ending .py, .mjs or .js that `release_gate()` of the given script names (comments removed), sorted."""
+    """The paths under scripts/ ending .py, .mjs, .js or .sh that `release_gate()` of the given script names (comments removed), sorted."""
     m = re.search(r"^release_gate\(\) \{\n(.*?)^\}\n", script_text, re.M | re.S)
     if not m:
         return []
     code = "\n".join(l for l in m.group(1).splitlines() if not l.lstrip().startswith("#"))
-    return sorted(set(re.findall(r"\$REPO_ROOT/(scripts/[\w./-]+\.(?:py|mjs|js))", code)))
+    return sorted(set(re.findall(r"\$REPO_ROOT/(scripts/[\w./-]+\.(?:py|mjs|js|sh))", code)))
 
 
 def gate_lines(script_text):
@@ -222,11 +255,29 @@ def may_make(line, call, root):
     """Whether the gate line could be the one that made the call (name, raw arguments): every argument of the call is written on the line, and the
     line names the file or starts a file it holds in a variable (`python3 "$scr" ...`). A superset on purpose: for the forms the gate has today the
     call the line really makes is in it, and any other call in it is counted by its own, untouched line. A line for which no call is found fails
-    its case, and so does one whose own call is not among those found (the case requires that the script ended at a red call)."""
+    its case, and so does one whose own call is not among those found (the case requires that the script ended at a red call).
+    Besides a token written as it is on the line: `"$REPO_ROOT"/<rest>` matches a line holding `"$REPO_ROOT/<rest>"`, STUB_KEY a line holding
+    `"$wkey"`, a token holding the run directory (`/sdr/selftest-logs/run.*/`) a line holding `"$sdrlogs/`, `"$REPO_ROOT"/.git/sdr/windows-lane`
+    a line holding `--git-common-dir)/sdr/windows-lane`, and the SDR_WIN_PY stub's path a line holding `"$winpy"`."""
     name, args = call
     tokens = args.replace(root, ROOT_TOKEN).split()   # the root first, whole: it may hold a space
     by_variable = re.search(r"(?:python3|node)(?: -\w+)* \"\$\w+\"", line) is not None
-    return (name in line or by_variable) and all(t in line for t in tokens)
+    return (name in line or by_variable) and all(_token_on(t, line) for t in tokens)
+
+
+def _token_on(t, line):
+    """Whether the logged argument `t` (the root already replaced) is written on the gate line, in any of the forms `may_make` lists."""
+    if t in line:
+        return True
+    if t.startswith(ROOT_TOKEN + "/") and '"$REPO_ROOT/%s"' % t[len(ROOT_TOKEN) + 1:] in line:
+        return True
+    if t == STUB_KEY and '"$wkey"' in line:
+        return True
+    if "/sdr/selftest-logs/run.*/" in t and '"$sdrlogs/' in line:
+        return True
+    if t == ROOT_TOKEN + "/.git/sdr/windows-lane" and "--git-common-dir)/sdr/windows-lane" in line:
+        return True
+    return os.path.basename(t) == WIN_PY_STUB and '"$winpy"' in line
 
 
 def _write(path, text):
@@ -235,9 +286,11 @@ def _write(path, text):
         fh.write(text)
 
 
-def make_tree(parent, script, version, stubs):
-    """A fresh tree under parent: the script, the three declarations at `version`, one stub per gate file. Returns its root."""
-    root = tempfile.mkdtemp(prefix="tree-", dir=parent)
+def make_tree(parent, script, version, stubs, repository=True):
+    """A fresh tree under parent: the script, the three declarations at `version`, one stub per gate file, and (unless `repository` is
+    False) `git init`, with no commit: `rev-parse --git-common-dir` answers on an empty repository. Returns its real path (so `$REPO_ROOT`,
+    git's absolute answer and the root the cases replace are one string)."""
+    root = os.path.realpath(tempfile.mkdtemp(prefix="tree-", dir=parent))
     os.makedirs(os.path.join(root, "scripts"))
     shutil.copyfile(script, os.path.join(root, "scripts", "bump-version.sh"))
     _write(os.path.join(root, "SKILL.md"),
@@ -247,15 +300,20 @@ def make_tree(parent, script, version, stubs):
            "{\n  \"metadata\": {\n    \"version\": \"%s\"\n  },\n  \"plugins\": [\n    {\n      \"name\": \"x\",\n      \"version\": \"%s\"\n    }\n  ]\n}\n"
            % (MARKET_OWN_VERSION, version))
     for rel in stubs:
-        _write(os.path.join(root, *rel.split("/")), PY_STUB if rel.endswith(".py") else JS_STUB)
+        _write(os.path.join(root, *rel.split("/")), PY_STUB.replace("@STUB_KEY@", STUB_KEY) if rel.endswith(".py") else SH_STUB if rel.endswith(".sh") else JS_STUB)
     _write(os.path.join(root, *GUARDS_FIXTURE.split("/")), "# stub\n")
+    if repository:
+        subprocess.run(["git", "init", "-q", root], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True)
     return root
 
 
 def digests(root):
-    """sha256 of every file of the tree, by relative path: what `writes nothing` is judged by (a new or missing file shows too)."""
+    """sha256 of every file of the tree, by relative path, `<root>/.git/sdr/` left out (the gate writes its run directory there by design;
+    everything else of `.git` is compared): what `writes nothing in the working tree` is judged by (a new or missing file shows too)."""
     out = {}
-    for base, _dirs, files in os.walk(root):
+    for base, dirs, files in os.walk(root):
+        if os.path.relpath(base, root) == ".git" and "sdr" in dirs:
+            dirs.remove("sdr")
         for f in files:
             p = os.path.join(base, f)
             with open(p, "rb") as fh:
@@ -346,16 +404,18 @@ def _run_group(argv, env, cwd, out_path):
     return proc.returncode, out, others
 
 
-def run_script(root, parent, args, red=False):
+def run_script(root, parent, args, red=False, win_py=None):
     """Run the tree's copy of the script. Returns (exit code, stdout + stderr, the names of the stubs the gate called, in order). `red` is False (a green
-    gate), True (the call RED_STUB's own gate line makes) or one call (name, raw arguments). The calls themselves are kept in LAST_CALLS."""
+    gate), True (the call RED_STUB's own gate line makes) or one call (name, raw arguments). The calls themselves are kept in LAST_CALLS.
+    SDR_WIN_PY is always set: to the parent's stub (WIN_PY_STUB), or to `win_py` (a case's missing file): never a real Windows Python."""
     log = os.path.join(parent, "stub-calls-%s.log" % os.path.basename(root))
     if os.path.exists(log):
         os.remove(log)
     seen = os.path.join(parent, "stub-seen-%s.log" % os.path.basename(root))
     if os.path.exists(seen):
         os.remove(seen)
-    env = dict(os.environ, BUMP_STUB_LOG=log, BUMP_STUB_SEEN=seen, BUMP_STUB_SKILL=os.path.join(root, DECLARATIONS[0]))
+    env = dict(os.environ, BUMP_STUB_LOG=log, BUMP_STUB_SEEN=seen, BUMP_STUB_SKILL=os.path.join(root, DECLARATIONS[0]),
+               SDR_WIN_PY=win_py if win_py is not None else os.path.join(parent, WIN_PY_STUB))
     env.pop("BUMP_STUB_RED", None)
     env.pop("BUMP_STUB_RED_ARGS", None)
     if red:
@@ -388,6 +448,8 @@ RUNS = {"all": 0, "not judged": 0, "left a process": []}   # what run_script saw
 def _selftest(parent, script):
     """The cases; the failed ones' names. A run of the script that passes its ceiling ends them at once, as one failed case: a script that hung once is taken to hang again, and each time would cost the ceiling."""
     failures = []
+    _write(os.path.join(parent, WIN_PY_STUB), WIN_PY_TEXT)
+    os.chmod(os.path.join(parent, WIN_PY_STUB), 0o755)
     try:
         _cases(parent, script, failures)
     except _Ceiling as e:
@@ -412,8 +474,8 @@ def _cases(parent, script, failures):
     if failures:
         return
 
-    def tree(version="1.2.3"):
-        return make_tree(parent, script, version, stubs)
+    def tree(version="1.2.3", repository=True):
+        return make_tree(parent, script, version, stubs, repository)
 
     # A bump: all three written, the marketplace's own version left alone, and the gate run AFTER the writes (each python stub saw the new version).
     root = tree()
@@ -470,7 +532,7 @@ def _cases(parent, script, failures):
     after = digests(root)
     expect("--gate-only leaves the three files byte-identical and exits 0 on a green stub gate",
            rc == 0 and all(after.get(d) == before[d] for d in DECLARATIONS) and BUMPED not in out and RERUN not in out, "rc=%s\n%s" % (rc, out))
-    expect("--gate-only writes nothing at all (every file of the tree has the sha256 it had, none added, none removed)", after == before,
+    expect("--gate-only writes nothing in the working tree (every file of the tree outside <git dir>/sdr/ has the sha256 it had, none added, none removed)", after == before,
            "changed: %s" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k)))
     expect("--gate-only runs the gate (the consistency stub and the red-capable stub were called)",
            "check-consistency.py" in called and RED_STUB in called, "called=%s" % called)
@@ -483,8 +545,55 @@ def _cases(parent, script, failures):
     before = digests(root)
     rc, out, called = run_script(root, parent, ["--gate-only"], red=True)
     expect("--gate-only on a red stub gate exits 1, says a release check failed and prints the re-run command", rc == 1 and COUNTED in out and RERUN in out, "rc=%s\n%s" % (rc, out))
-    expect("--gate-only on a red stub gate does not say a version was bumped, and wrote nothing", BUMPED not in out and digests(root) == before, out)
+    expect("--gate-only on a red stub gate does not say a version was bumped, and wrote nothing in the working tree", BUMPED not in out and digests(root) == before, out)
     expect("a red gate still runs the steps after the red one", [RED_STUB, ""] in LAST_CALLS and LAST_CALLS.index([RED_STUB, ""]) < len(LAST_CALLS) - 1, "calls=%s" % LAST_CALLS)
+
+    # The gate's self-test logs: one run directory under <git common dir>/sdr/selftest-logs, removed at the gate's end, green or red; a tree
+    # that is not a git repository is refused before the first step.
+    root = tree(repository=False)
+    before = digests(root)
+    rc, out, called = run_script(root, parent, ["--gate-only"])
+    expect("--gate-only in a tree that is not a git repository is refused before the first step: exit 1, the re-run command printed, no stub called, nothing written",
+           rc == 1 and RERUN in out and not called and digests(root) == before, "rc=%s called=%s\n%s" % (rc, called, out[-400:]))
+    logs_dir = os.path.join(tree_root_of_green, ".git", "sdr", "selftest-logs")
+    cov = [c for c in green_calls if "--coverage" in c[1]]
+    green_left = sorted(os.listdir(logs_dir)) if os.path.isdir(logs_dir) else None
+    root = tree()
+    rc_red, out_red, _called = run_script(root, parent, ["--gate-only"], red=True)
+    red_dir = os.path.join(root, ".git", "sdr", "selftest-logs")
+    red_left = sorted(os.listdir(red_dir)) if os.path.isdir(red_dir) else None
+    expect("the gate's self-test logs go to one run directory under <git common dir>/sdr/selftest-logs, which the gate removes at its end, green or red "
+           "(the coverage call's --output-file is under it, and the directory holds no entry after the run)",
+           len(cov) == 1 and (tree_root_of_green + "/.git/sdr/selftest-logs/run.*/stub.log") in cov[0][1].split() and green_left == [] and rc_red == 1 and red_left == [],
+           "coverage calls %s; left after green %s, after red %s" % (cov, green_left, red_left))
+
+    # The Windows step: the lane stub is called with the repository, the lane's directory under the git common directory and the Windows python;
+    # a missing Windows python is a warning, never a refusal; a bump runs it too; a linked worktree's directory is the common one.
+    lane = [c for c in green_calls if c[0] == "windows-lane.sh"]
+    expect("the gate's last step starts windows-lane.sh with the repository, <git common dir>/sdr/windows-lane and the Windows python (SDR_WIN_PY) when it answers",
+           len(lane) == 1 and lane[0][1].split() == [tree_root_of_green, tree_root_of_green + "/.git/sdr/windows-lane", os.path.join(parent, WIN_PY_STUB)]
+           and green_calls[-1] == lane[0], "calls=%s" % green_calls[-3:])
+    root = tree()
+    rc, out, called = run_script(root, parent, ["--gate-only"], win_py=os.path.join(parent, "no-such-windows-python"))
+    expect("with SDR_WIN_PY a missing file the Windows lane does not run, the gate says the release is NOT fully audited, and the other steps decide (exit 0)",
+           rc == 0 and "windows-lane.sh" not in called and "native Windows Python not reachable" in out and "NOT fully audited" in out, "rc=%s\n%s" % (rc, out[-400:]))
+    root = tree()
+    rc, out, called = run_script(root, parent, ["9.9.9"])
+    expect("a bump (not --gate-only) runs the Windows lane stub too and ends green with the three declarations written",
+           rc == 0 and "windows-lane.sh" in called and declared(root)[0] == ["9.9.9"] * 3, "rc=%s called=%s\n%s" % (rc, called, out[-400:]))
+    main_tree = tree()
+    ident = ["-c", "user.name=x", "-c", "user.email=x@x", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "-C", main_tree] + ident + ["add", "-A"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True)
+    subprocess.run(["git", "-C", main_tree] + ident + ["commit", "-q", "-m", "throwaway"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True)
+    linked = os.path.join(parent, "linked-%s" % os.path.basename(main_tree))
+    subprocess.run(["git", "-C", main_tree, "worktree", "add", "-q", linked], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, check=True)
+    common = subprocess.run(["git", "-C", linked, "rev-parse", "--path-format=absolute", "--git-common-dir"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace").strip()
+    rc, out, called = run_script(linked, parent, ["--gate-only"])
+    lane = [c for c in LAST_CALLS if c[0] == "windows-lane.sh"]
+    expect("in a linked worktree the Windows lane's directory is exactly <git common dir>/sdr/windows-lane (an existing common directory, not the worktree's .git file)",
+           rc == 0 and os.path.isdir(common) and len(lane) == 1 and lane[0][1].split()[1:2] == [common + "/sdr/windows-lane"]
+           and not os.path.isdir(os.path.join(linked, ".git")), "rc=%s common=%s lane=%s\n%s" % (rc, common, lane, out[-300:]))
 
     # Every call of a green gate, red alone: the gate exits 1 and prints the re-run command. A stub that is red on one call is green on its other ones.
     root = tree()
@@ -588,7 +697,8 @@ def selftest(script):
                     parent = tempfile.mkdtemp(prefix="check-bump-version-selftest-")
                 finally:
                     _release_signals(old)
-                failures = _selftest(parent, script)
+                with sdrlib.git_isolation(parent):
+                    failures = _selftest(parent, script)
                 print("\n%d failed" % len(failures), flush=True)
                 rc = 1 if failures else 0
             finally:

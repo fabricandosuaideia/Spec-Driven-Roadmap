@@ -1,7 +1,10 @@
 # Layer: maintainer
 """The case gate: a counted `0 failed` is not a pass unless the cases this lane added are among the lines that were counted.
 
-    require_cases.py <key> [<key> ...] [--output-file F --rc N]
+    require_cases.py [--table T] <key> [<key> ...] [--output-file F --rc N]
+    require_cases.py --table T --coverage <key> --output-file F
+    require_cases.py --table T --script-keys
+    require_cases.py --table T --ceiling <key> [--wall S ...]
     require_cases.py --selftest
 
 For each key, required-cases.json holds the command, the regex the LAST non-empty line of its output must match, the prefix of a
@@ -24,9 +27,37 @@ when the suite printed its line `NOT RUN (no local vocabulary): <name>` AND the 
 `, <K> not run (no local vocabulary)` and the exit code is 0 when present + K equals total. With the list, a NOT RUN line in the output is
 a failure (the suite judged without the file this run holds); in a release (SDR_RELEASE=1) any K is one. A name under `needsVocabulary`
 that is not a required case is a table that cannot be read (exit 2), and so is a broken list.
+
+`--table T` reads another table of the same schema (default required-cases.json). The Windows table
+(required-cases-windows.json: the table that holds `windows-kernel` or a key starting `windows-`; a top-level member not starting
+`windows-`, such as `posixOnlyScripts`, is no key) judges a log captured on native Windows by three disjoint sets per key: the
+required names, `posixOnlyCases` (cannot exist on Windows: each must print its NOT RUN line) and `machineDependentCases` (an ok line or
+exactly its NOT RUN line passes). Every NOT RUN line there matches NOT_RUN_WINDOWS (group 1 the facility, group 2 the case). Refused (rc 1,
+the names listed): (1) a line starting `NOT RUN` that does not match it; (2) a NOT RUN case in neither set, or with another facility;
+(3) a posix-only case that printed an ok line; (4) a posix-only case with no NOT RUN line; (5) a required case that printed NOT RUN or has
+no ok line; (6) a machine-dependent case with neither; (7) a K on the last line (`, K not run on native Windows`) other than the number of
+NOT RUN lines; (8) a name with both an ok (or FAIL) line and a NOT RUN line. One `machine-dependent: <case>: ran` or `...: NOT RUN
+(<facility>)` line per machine-dependent case comes before the summary, which stays last. A name's ok line is the key's prefix line and,
+in the four plant keys (PLANT_KEYS), a `  planted <pid>: ...: killed` line for `planted <pid>`; its FAIL line is `  FAIL <name>` (alone
+or followed by two spaces), `  FAIL plant <pid> did not hold` for `plant held: <pid>` in the four Tally keys (TALLY_KEYS), and the
+`: SURVIVED` line in the plant keys; the only normalisations, in judgement and in coverage alike, are the Tally `  (timing retry
+used)` suffix and a name the key lists under `nameRegex`. In the default table a `NOT RUN on native Windows` line is a refusal (a
+posix_only that fired on POSIX), and a name with an ok or FAIL line and a `NOT RUN on POSIX` line is refusal (8).
+Every reader refuses the table when it loads it (exit 2, nothing judged): a posixOnlyCases or machineDependentCases value outside
+FACILITIES, a name in two sets, and, in the Windows table only, a key with no `ceilingS` (an integer multiple of 60 in 60..3600), a
+`measureS` other than 3600, `measureS` beside `ceilingRow`, or a `ceilingRow` that is not a non-empty string.
+`--coverage <key> --output-file <Linux log>` lists every ok-line name of a Linux run that is in none of the three sets, and every
+`NOT RUN on POSIX` case in neither required nor machineDependentCases; rc 1 when any, the line
+`require_cases: <key>: coverage: <N> ok-line names of the Linux run, <U> not in the Windows table` last; a missing or empty log is exit 2.
+`--script-keys` prints every key but `windows-kernel`, one per line, in table order (exit 2 when the table cannot be read, never an
+empty list in its place). `--ceiling <key>` prints `<ceilingS> <measureS or 0>`; with `--wall S` (once or more) it prints 1.5 x the
+largest wall rounded up to a multiple of 60, never below ceilingS and never above 3600 (then followed by ` capped`). An unknown key, an
+unreadable table or a wall that is not a positive number is exit 2.
 """
 
+import fractions
 import json
+import math
 import os
 import re
 import subprocess
@@ -49,6 +80,20 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 TABLE = os.path.join(HERE, "required-cases.json")
 TIMEOUT_S = 900
 MAX_ECHO = 40   # the FAIL lines of a judged output printed again before the summary, at most
+WINDOWS_KERNEL = "windows-kernel"   # the Windows table's key for check-windows.py (WL-2); every other key is a shipped selftest (WL-3)
+# The closed list of facilities a NOT RUN on native Windows may name: a table holding any other value is refused when it is loaded.
+FACILITIES = ("Win32 file name: double quote", "Win32 file name: tab", "Win32 file name: colon", "Win32 file name: bytes that are not UTF-16",
+              "Win32 file name: trailing dot or space", "case-insensitive file system", "drive letters", "SIGTERM from another process",
+              "POSIX permission bits", "POSIX output",
+              "git ref name with a double quote", "console control event", "NTFS lone-surrogate name", "symlink privilege", "memory cap enforcer",
+              "/proc", "fifo", "pty", "os.wait4", "dir_fd", "SIGHUP", "SIGKILL", "SIGQUIT SIGUSR1 SIGUSR2", "systemd-run", "/bin/sh")
+NOT_RUN_WINDOWS = re.compile(r"^NOT RUN on native Windows \(([^()]+)\): (.+)$")
+NOT_RUN_POSIX = re.compile(r"^NOT RUN on POSIX \(([^()]+)\): (.+)$")
+NOT_RUN_COUNT = re.compile(r", (\d+) not run on native Windows$")
+PLANT_KEYS = ("windows-speckit-gate", "windows-speckit-seed", "windows-lessons", "windows-feature-brief")   # their plants print a kill line
+TALLY_KEYS = ("windows-bench-gate", "windows-bench-workers", "windows-hardware-probe", "windows-gate-facts")  # Tally.plant's FAIL form
+TIMING_RETRY = "  (timing retry used)"
+CEILING_CAP = 3600
 
 
 def load(path=TABLE):
@@ -93,6 +138,11 @@ def verdict(table, keys, output, rc, state="present", release=False):
     """(the lines to print, exit code) for one judged output and the keys it serves: the FAIL echo, then per key its problems and its summary."""
     out, code = fail_echo(output), 0
     for key in keys:
+        if key.startswith("windows-"):
+            present, total, failed, problems, md_lines = windows_judge(key, table[key], output, rc)
+            out += problems + md_lines + [summary(key, present, total, failed, 0)]
+            code = code if present == total and failed == 0 else 1
+            continue
         present, total, failed, problems, skipped = judge(key, table[key], output, rc, state, release)
         out += problems + [summary(key, present, total, failed, skipped)]
         code = code if present + skipped == total and failed == 0 else 1
@@ -103,6 +153,218 @@ def execute(spec):
     """(output, exit code) of a key's command in the repository root, within the key's budget."""
     p = run_group(spec["command"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=budget(spec))
     return p.stdout.decode("utf-8", "replace"), p.returncode
+
+
+def is_windows_table(table):
+    """True for the Windows table: it holds `windows-kernel` or a key starting `windows-`."""
+    return any(k == WINDOWS_KERNEL or k.startswith("windows-") for k in table)
+
+
+def table_keys(table):
+    """The keys of a table: every member of the default table; in the Windows table only the members starting `windows-` (posixOnlyScripts is no key)."""
+    return [k for k in table if k.startswith("windows-")] if is_windows_table(table) else list(table)
+
+
+def _is_sixty(v):
+    return isinstance(v, int) and not isinstance(v, bool) and 60 <= v <= CEILING_CAP and v % 60 == 0
+
+
+def table_problems(table):
+    """[why] for a table no reader may judge by: a facility outside FACILITIES, a name in two of the three sets, and (Windows table only) a
+    ceiling field outside its rule. Each names the key and the name or the field."""
+    out = []
+    windows = is_windows_table(table)
+    for key in table_keys(table):
+        spec = table[key]
+        if not isinstance(spec, dict):
+            out.append("%s: not an object" % key)
+            continue
+        required = set(spec.get("cases", ()))
+        sets = {}
+        for field in ("posixOnlyCases", "machineDependentCases"):
+            names = spec.get(field, {})
+            if not isinstance(names, dict):
+                out.append("%s: %s is not an object" % (key, field))
+                continue
+            sets[field] = set(names)
+            for name, facility in names.items():
+                if facility not in FACILITIES:
+                    out.append("%s: %s: %r: the facility %r is not in the closed list" % (key, field, name, facility))
+        both = (required & sets.get("posixOnlyCases", set())) | (required & sets.get("machineDependentCases", set())) | (
+            sets.get("posixOnlyCases", set()) & sets.get("machineDependentCases", set()))
+        for name in sorted(both):
+            out.append("%s: %r is in two of the three sets" % (key, name))
+        if not windows:
+            continue
+        if not _is_sixty(spec.get("ceilingS")):
+            out.append("%s: ceilingS %r is not an integer multiple of 60 in 60..%d" % (key, spec.get("ceilingS"), CEILING_CAP))
+        if "measureS" in spec and spec["measureS"] != CEILING_CAP:
+            out.append("%s: measureS %r is not %d" % (key, spec["measureS"], CEILING_CAP))
+        if "measureS" in spec and "ceilingRow" in spec:
+            out.append("%s: measureS and ceilingRow together (a measured key still marked for measuring)" % key)
+        if "ceilingRow" in spec and not (isinstance(spec["ceilingRow"], str) and spec["ceilingRow"].strip()):
+            out.append("%s: ceilingRow is empty" % key)
+    return out
+
+
+def load_checked(path):
+    """(table, None) or (None, why): the table read and refused as `table_problems` says."""
+    try:
+        table = load(path)
+    except (OSError, ValueError) as exc:
+        return None, "cannot read %s: %s" % (path, exc)
+    problems = table_problems(table)
+    if problems:
+        return None, "the table %s is refused, nothing is judged: %s" % (path, "; ".join(problems))
+    return table, None
+
+
+def _normal(name, spec):
+    """A name as judgement and coverage read it: the Tally timing-retry suffix removed, and a name a `nameRegex` entry matches read as that entry."""
+    if name.endswith(TIMING_RETRY):
+        name = name[:-len(TIMING_RETRY)]
+    for listed, rx in (spec.get("nameRegex") or {}).items():
+        if re.fullmatch(rx, name):
+            return listed
+    return name
+
+
+def ok_names(key, spec, lines):
+    """{normalised name} of every ok line of the output: the key's prefix lines and, in the four plant keys, `  planted <pid>: ...: killed` (for `planted <pid>`)."""
+    found = set()
+    for ln in lines:
+        if ln.startswith(spec["prefix"]):
+            found.add(_normal(ln[len(spec["prefix"]):], spec))
+        elif key in PLANT_KEYS and ln.startswith("  planted ") and ln.endswith(": killed"):
+            found.add("planted " + ln[len("  planted "):].split(": ", 1)[0])
+    return found
+
+
+def has_fail_line(key, spec, lines, name):
+    """True when the output holds a FAIL line for `name` in one of the forms of the FAIL-line rule (looked up by name, never parsed out)."""
+    forms = ["  FAIL " + name]
+    if key in TALLY_KEYS and name.startswith("plant held: "):
+        forms.append("  FAIL plant %s did not hold" % name[len("plant held: "):])
+    for ln in lines:
+        text = ln[:-len(TIMING_RETRY)] if ln.endswith(TIMING_RETRY) else ln
+        if any(text == f or text.startswith(f + "  ") for f in forms):
+            return True
+        if key in PLANT_KEYS and name.startswith("planted ") and ln.startswith("  " + name + ": ") and ": SURVIVED" in ln:
+            return True
+    return False
+
+
+def windows_judge(key, spec, output, rc):
+    """(present, total, failed, problems, machine-dependent lines) for one Windows log: the eight refusals of the module docstring."""
+    lines = output.split("\n")
+    nonempty = [ln for ln in lines if ln.strip()]
+    required = list(spec["cases"])
+    posix_only, machine = spec.get("posixOnlyCases", {}), spec.get("machineDependentCases", {})
+    said, problems = {}, []
+    for ln in lines:
+        if not ln.startswith("NOT RUN"):
+            continue
+        m = NOT_RUN_WINDOWS.match(ln)
+        if not m:
+            problems.append("refused (1): a NOT RUN line in another format: %r" % ln)
+            continue
+        said.setdefault(m.group(2), []).append(m.group(1))
+    oks = ok_names(key, spec, lines)
+    for case, facilities in sorted(said.items()):
+        listed = posix_only.get(case, machine.get(case))
+        if listed is None:
+            problems.append("refused (2): NOT RUN for a case the table does not list: %s" % case)
+        elif any(f != listed for f in facilities):
+            problems.append("refused (2): %s said NOT RUN (%s), the table lists (%s)" % (case, ", ".join(facilities), listed))
+        if case in oks or has_fail_line(key, spec, lines, case):
+            problems.append("refused (8): %s has a verdict line and a NOT RUN line" % case)
+    for case in posix_only:
+        if case in oks:
+            problems.append("refused (3): the posix-only case %s printed an ok line" % case)
+        if case not in said:
+            problems.append("refused (4): the posix-only case %s printed no NOT RUN line" % case)
+    present = 0
+    for case in required:
+        if case in said:
+            problems.append("refused (5): the required case %s said NOT RUN" % case)
+        elif case in oks:
+            present += 1
+        else:
+            problems.append("missing case: " + case)
+    md_lines = []
+    for case, facility in machine.items():
+        if case in oks and case not in said:
+            md_lines.append("require_cases: %s: machine-dependent: %s: ran" % (key, case))
+        elif case in said and case not in oks:
+            md_lines.append("require_cases: %s: machine-dependent: %s: NOT RUN (%s)" % (key, case, facility))
+        elif case not in said:
+            problems.append("refused (6): the machine-dependent case %s has neither an ok line nor its NOT RUN line" % case)
+    count = NOT_RUN_COUNT.search(nonempty[-1]) if nonempty else None
+    lines_said = sum(len(v) for v in said.values())
+    if count is None or int(count.group(1)) != lines_said:
+        problems.append("refused (7): the last line's K is %s, and %d NOT RUN lines were printed" % (count.group(1) if count else "absent", lines_said))
+    failed = sum(1 for ln in lines if ln.startswith("  FAIL ") or ln.startswith("  ✗ "))
+    failed += len([p for p in problems if p.startswith("refused")])
+    if rc != 0:
+        failed += 1
+        problems.append("the command exited %s, not 0" % rc)
+    last = nonempty[-1] if nonempty else ""
+    if not last or not re.search(spec["final"], last):
+        failed += 1
+        problems.append("the last line %r does not match %s" % (last, spec["final"]))
+    return present, len(required), failed, problems, md_lines
+
+
+def posix_side_problems(lines, spec):
+    """The default table's two NOT RUN rules: a `NOT RUN on native Windows` line (a posix_only that fired on POSIX), and refusal (8) for a name
+    with an ok or FAIL line and a `NOT RUN on POSIX` line. `NOT RUN on POSIX` lines satisfy nothing."""
+    out = []
+    for ln in lines:
+        if ln.startswith("NOT RUN on native Windows"):
+            out.append("refused: a NOT RUN on native Windows line on POSIX: %r" % ln)
+        m = NOT_RUN_POSIX.match(ln)
+        if m and ((spec["prefix"] + m.group(2)) in lines or any(x == "  FAIL " + m.group(2) or x.startswith("  FAIL " + m.group(2) + "  ") for x in lines)):
+            out.append("refused (8): %s has a verdict line and a NOT RUN on POSIX line" % m.group(2))
+    return out
+
+
+def coverage(key, spec, output):
+    """(lines to print, exit code): every ok-line name of a Linux run in none of the three sets, and every `NOT RUN on POSIX` case in neither
+    required nor machineDependentCases; the summary line last."""
+    lines = output.split("\n")
+    known = set(spec["cases"]) | set(spec.get("posixOnlyCases", {})) | set(spec.get("machineDependentCases", {}))
+    names = ok_names(key, spec, lines)
+    missing = sorted(n for n in names if n not in known)
+    twins = sorted(m.group(2) for m in (NOT_RUN_POSIX.match(ln) for ln in lines) if m
+                   and m.group(2) not in set(spec["cases"]) | set(spec.get("machineDependentCases", {})))
+    out = ["require_cases: %s: coverage: not in the Windows table: %s" % (key, n) for n in missing]
+    out += ["require_cases: %s: coverage: a NOT RUN on POSIX case in neither required nor machineDependentCases: %s" % (key, n) for n in twins]
+    out.append("require_cases: %s: coverage: %d ok-line names of the Linux run, %d not in the Windows table" % (key, len(names), len(missing) + len(twins)))
+    return out, 1 if missing or twins else 0
+
+
+def script_keys(table):
+    """The keys WL-3 runs: every key of the table but windows-kernel, in table order (posixOnlyScripts is no key)."""
+    return [k for k in table_keys(table) if k != WINDOWS_KERNEL]
+
+
+def ceiling_line(spec, walls):
+    """`<ceilingS> <measureS or 0>`, or with walls the measured ceiling: 1.5 x the largest wall rounded up to a multiple of 60, never below
+    ceilingS, never above CEILING_CAP (then ` capped`)."""
+    if not walls:
+        return "%d %d" % (spec["ceilingS"], spec.get("measureS", 0))
+    raw = int(math.ceil(fractions.Fraction(3, 2) * max(walls) / 60)) * 60
+    n = max(raw, spec["ceilingS"])
+    return "%d capped" % CEILING_CAP if n > CEILING_CAP else "%d" % n
+
+
+def _positive(text):
+    """The wall `text` as a Fraction, or None when it is not a positive finite number."""
+    try:
+        v = fractions.Fraction(text)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return v if v > 0 else None
 
 
 NOT_RUN = "NOT RUN (no local vocabulary)"      # the loader's fixed text (main() refuses a loader that says otherwise)
@@ -139,6 +401,9 @@ def judge(key, spec, output, rc, state="present", release=False):
         else:
             problems.append("missing case: " + n)
     failed = sum(1 for ln in lines if ln.startswith("  FAIL ") or ln.startswith("  ✗ "))
+    for problem in posix_side_problems(lines, spec):
+        failed += 1
+        problems.append(problem)
     if state != "absent" and any(NOT_RUN in ln for ln in lines):
         failed += 1
         problems.append("the suite printed a %s line while the local vocabulary is %s: it judged without the file this run holds" % (NOT_RUN, state))
@@ -154,30 +419,86 @@ def judge(key, spec, output, rc, state="present", release=False):
     return present, len(names), failed, problems, skipped
 
 
+USAGE = ("usage: require_cases.py [--table T] <key> [<key> ...] [--output-file F --rc N] | --table T --coverage <key> --output-file F"
+         " | --table T --script-keys | --table T --ceiling <key> [--wall S ...] | --selftest")
+
+
+def parse_args(argv):
+    """({flag: value}, [keys]) or (None, why). Flags with a value: --table, --output-file, --rc, --coverage, --ceiling, --wall (repeatable)."""
+    opts, keys, i = {"--wall": []}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--script-keys":
+            opts[a] = True
+        elif a in ("--table", "--output-file", "--rc", "--coverage", "--ceiling", "--wall"):
+            if i + 1 >= len(argv):
+                return None, "%s needs a value" % a
+            if a == "--wall":
+                opts[a].append(argv[i + 1])
+            elif a in opts:
+                return None, "%s given twice" % a
+            else:
+                opts[a] = argv[i + 1]
+            i += 1
+        elif a.startswith("-"):
+            return None, "unknown option %s" % a
+        else:
+            keys.append(a)
+        i += 1
+    return (opts, keys), None
+
+
 def main(argv):
     if argv[:1] == ["--selftest"]:
         return selftest()
-    out_file = rc_given = None
-    args = list(argv)
-    if "--output-file" in args:
-        i = args.index("--output-file")
-        out_file = args[i + 1] if i + 1 < len(args) else None
-        del args[i:i + 2]
-    if "--rc" in args:
-        i = args.index("--rc")
-        rc_given = args[i + 1] if i + 1 < len(args) else None
-        del args[i:i + 2]
-    if not args or any(a.startswith("-") for a in args):
-        print("usage: require_cases.py <key> [<key> ...] [--output-file F --rc N] | --selftest", file=sys.stderr)
+    parsed, why = parse_args(list(argv))
+    if parsed is None:
+        print("require_cases: %s\n%s" % (why, USAGE), file=sys.stderr)
         return 2
-    keys = args
-    try:
-        table = load()
-    except (OSError, ValueError) as exc:
-        print("require_cases: cannot read %s: %s" % (TABLE, exc), file=sys.stderr)
+    opts, keys = parsed
+    path = opts.get("--table", TABLE)
+    modes = [m for m in ("--script-keys", "--coverage", "--ceiling") if m in opts]
+    if len(modes) > 1 or (modes and keys) or (not modes and not keys) or (opts["--wall"] and modes != ["--ceiling"]):
+        print(USAGE, file=sys.stderr)
         return 2
+    table, why = load_checked(path)
+    if table is None:
+        print("require_cases: %s" % why, file=sys.stderr)
+        return 2
+    if modes == ["--script-keys"]:
+        for k in script_keys(table):
+            print(k)
+        return 0
+    if modes == ["--ceiling"]:
+        key = opts["--ceiling"]
+        walls = [_positive(w) for w in opts["--wall"]]
+        if key not in table_keys(table) or not isinstance(table[key], dict) or "ceilingS" not in table[key] or None in walls:
+            print("require_cases: --ceiling %s: no such key with a ceilingS in %s, or a wall that is not a positive number (%s)"
+                  % (key, path, " ".join(opts["--wall"])), file=sys.stderr)
+            return 2
+        print(ceiling_line(table[key], walls))
+        return 0
+    if modes == ["--coverage"]:
+        key = opts["--coverage"]
+        if key not in table_keys(table) or "--output-file" not in opts:
+            print("require_cases: --coverage %s: no such key in %s, or no --output-file" % (key, path), file=sys.stderr)
+            return 2
+        try:
+            with open(opts["--output-file"], encoding="utf-8") as fh:
+                output = fh.read()
+        except (OSError, ValueError) as exc:
+            print("require_cases: --coverage %s: cannot read the Linux log: %s" % (key, exc), file=sys.stderr)
+            return 2
+        if not output.strip():
+            print("require_cases: --coverage %s: the Linux log %s is empty: nothing to cover (never a pass)" % (key, opts["--output-file"]), file=sys.stderr)
+            return 2
+        lines, code = coverage(key, table[key], output)
+        for ln in lines:
+            print(ln)
+        return code
+    out_file, rc_given = opts.get("--output-file"), opts.get("--rc")
     try:
-        spec, why = shared_spec(table, keys)
+        spec, why = shared_spec({k: table[k] for k in table_keys(table)}, keys)
     except (KeyError, TypeError) as exc:
         spec, why = None, "the table cannot be read for these keys: %s: %s" % (type(exc).__name__, exc)
     if spec is None:
@@ -294,6 +615,134 @@ def selftest():
         expect("the table has the seven keys", set(table) >= {"check-pipeline", "plan-pipeline", "status-block", "write-agents", "check-roadmap", "conversion-guards", "installers"})
     except (OSError, ValueError):
         expect("the table can be read", False)
+    # The Windows table: three sets per key, one NOT RUN format, eight refusals, coverage, the closed facility list and the ceiling fields.
+    # Every table here is an argument or a file this selftest writes, so no case depends on what the real Windows table holds.
+    import contextlib
+    import io
+    import shutil
+    import tempfile
+    wspec = {"command": ["python3", "x"], "final": r"^done, (?P<notrun>\d+) not run on native Windows$", "prefix": "  ok   ",
+             "cases": ["r1", "r2"], "posixOnlyCases": {"p1": "fifo"}, "machineDependentCases": {"m1": "symlink privilege"}, "ceilingS": 780}
+    nr_p1 = "NOT RUN on native Windows (fifo): p1\n"
+    wgood = "  ok   r1\n  ok   r2\n" + nr_p1 + "  ok   m1\ndone, 1 not run on native Windows\n"
+
+    def wj(out, rc=0, key="windows-x", spec=wspec):
+        return windows_judge(key, spec, out, rc)
+
+    def refused(res, n):
+        return any(p.startswith("refused (%d)" % n) for p in res[3]) and res[2] >= 1
+
+    def mainrun(argv):
+        o, e = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
+            rc = main(argv)
+        return rc, o.getvalue(), e.getvalue()
+
+    expect("an unlisted NOT RUN line is a refusal, never a pass",
+           refused(wj(wgood.replace("done, 1", "NOT RUN on native Windows (fifo): zz\ndone, 2")), 2)
+           and refused(wj(wgood.replace(nr_p1, "NOT RUN on native Windows (pty): p1\n")), 2))
+    expect("a posix-only case that printed ok is a refusal", refused(wj(wgood.replace(nr_p1, "  ok   p1\n").replace("done, 1", "done, 0")), 3))
+    expect("a listed posix-only case with no NOT RUN line, or a NOT RUN line in any other format, is a refusal",
+           refused(wj(wgood.replace(nr_p1, "").replace("done, 1", "done, 0")), 4)
+           and refused(wj(wgood.replace(nr_p1, "NOT RUN (fifo): p1\n").replace("done, 1", "done, 0")), 1)
+           and refused(wj(wgood.replace(nr_p1, "NOT RUN on POSIX (fifo): p1\n").replace("done, 1", "done, 0")), 1))
+    md_nr = wj(wgood.replace("  ok   m1\n", "NOT RUN on native Windows (symlink privilege): m1\n").replace("done, 1", "done, 2"))
+    expect("K must equal the NOT RUN lines; a machine-dependent case passes as ok or as its NOT RUN line and the summary names which",
+           refused(wj(wgood.replace("done, 1", "done, 0")), 7) and refused(wj(wgood.replace("done, 1 not run on native Windows", "done")), 7)
+           and wj(wgood)[4] == ["require_cases: windows-x: machine-dependent: m1: ran"]
+           and md_nr[2] == 0 and md_nr[4] == ["require_cases: windows-x: machine-dependent: m1: NOT RUN (symlink privilege)"]
+           and refused(wj(wgood.replace("  ok   m1\n", "")), 6))
+    expect("the default table refuses a NOT RUN on native Windows line",
+           judge("k", spec, good.replace("\n0 failed", "NOT RUN on native Windows (fifo): b case\n\n0 failed"), 0)[2] >= 1
+           and judge("k", spec, "NOT RUN on POSIX (junction): a twin\n" + good, 0)[:3] == (2, 2, 0))
+    tally = dict(wspec, machineDependentCases={"m1": "symlink privilege", "plant held: P1": "symlink privilege"})
+    tally_nr = "NOT RUN on native Windows (symlink privilege): plant held: P1\n"
+    tally_log = wgood.replace("done, 1", tally_nr + "done, 2")
+    both = wgood.replace("  ok   m1\n", "  ok   m1\nNOT RUN on native Windows (symlink privilege): m1\n").replace("done, 1", "done, 2")
+    expect("a name with an ok line and a NOT RUN line is a refusal, in either table, and so is one with a FAIL line in each form of the FAIL-line rule "
+           "(a Tally `FAIL plant <pid> did not hold  [...]` line for `plant held: <pid>` included); a machine-dependent one is never reported ran",
+           refused(wj(both), 8) and not [x for x in wj(both)[4] if x.endswith(": ran")]
+           and refused(wj(both.replace("  ok   m1\n", "  FAIL m1\n")), 8)
+           and refused(wj(both.replace("  ok   m1\n", "  FAIL m1  [why]\n")), 8)
+           and wj(tally_log, key="windows-bench-gate", spec=tally)[2] == 0
+           and refused(wj(tally_log.replace(tally_nr, tally_nr + "  FAIL plant P1 did not hold  [a [bracketed] detail]\n"), key="windows-bench-gate", spec=tally), 8)
+           and judge("k", spec, good.replace("  ok   a case\n", "  ok   a case\nNOT RUN on POSIX (junction): a case\n"), 0)[2] >= 1)
+    cov_spec = dict(wspec, nameRegex={"r2 run N": r"r2 run \d+"})
+    cov_log = "  ok   r1\n  ok   r2 run 7  (timing retry used)\n  ok   new one\nNOT RUN on POSIX (junction): twin\nNOT RUN on POSIX (junction): m1\n0 failed\n"
+    plant_spec = dict(wspec, cases=["planted G-1"])
+    cov_lines, cov_rc = coverage("windows-x", dict(cov_spec, cases=["r1", "r2 run N"]), cov_log)
+    expect("a Linux ok-line name in none of the three sets fails coverage, and so does a NOT RUN on POSIX name in neither required nor machineDependentCases; "
+           "a planted <pid> kill line is that name's ok line in the four plant keys; the timing retry suffix and a listed nameRegex are the only "
+           "normalisations, in judgement and in coverage alike",
+           cov_rc == 1 and cov_lines[-1] == "require_cases: windows-x: coverage: 3 ok-line names of the Linux run, 2 not in the Windows table"
+           and any(ln.endswith("not in the Windows table: new one") for ln in cov_lines) and any(ln.endswith(": twin") for ln in cov_lines)
+           and coverage("windows-speckit-gate", plant_spec, "  planted G-1: a defect: killed\n")[1] == 0
+           and coverage("windows-speckit-gate", dict(plant_spec, cases=[]), "  planted G-1: a defect: killed\n")[1] == 1
+           and coverage("windows-x", plant_spec, "  planted G-1: a defect: killed\n")[1] == 0
+           and coverage("windows-x", plant_spec, "  planted G-1: a defect: killed\n")[0][-1].endswith("0 ok-line names of the Linux run, 0 not in the Windows table")
+           and wj("  ok   r1\n  ok   r2 run 9  (timing retry used)\n" + nr_p1 + "  ok   m1\ndone, 1 not run on native Windows\n",
+                  spec=dict(cov_spec, cases=["r1", "r2 run N"]))[:3] == (2, 2, 0)
+           and wj("  ok   r1\n  ok   r2 extra\n" + nr_p1 + "  ok   m1\ndone, 1 not run on native Windows\n", spec=dict(cov_spec, cases=["r1", "r2 run N"]))[0] == 1)
+    facility_rows = (table_problems({"windows-x": dict(wspec, posixOnlyCases={"p1": "a facility nobody listed"})}) != []
+                     and table_problems({"windows-x": dict(wspec, machineDependentCases={"r1": "symlink privilege"})}) != []
+                     and table_problems({"windows-x": wspec}) == [])
+    tmp = tempfile.mkdtemp(prefix="require-cases-selftest-")
+    try:
+        def write_table(name, table):
+            p = os.path.join(tmp, name)
+            with open(p, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(table, fh)
+            return p
+        wtable = {"windows-kernel": dict(wspec, ceilingS=1260), "windows-b": dict(wspec, measureS=3600), "posixOnlyScripts": {},
+                  "windows-a": dict(wspec, ceilingS=60)}
+        tpath = write_table("w.json", wtable)
+        log = os.path.join(tmp, "x.log")
+        with open(log, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(wgood)
+        rc_t, out_t, _e = mainrun(["--table", tpath, "windows-a", "--output-file", log, "--rc", "0"])
+        expect("a key read from --table is judged against that table",
+               rc_t == 0 and out_t.splitlines()[-1] == "require_cases: windows-a: 2 of 2 required cases present, 0 failed"
+               and mainrun(["--table", tpath, "windows-a", "--output-file", log, "--rc", "3"])[0] == 1)
+        expect("a --table key is unknown to the default table",
+               mainrun(["windows-a", "--output-file", log, "--rc", "0"])[0] == 2 and mainrun(["--table", tpath, "posixOnlyScripts", "--output-file", log, "--rc", "0"])[0] == 2)
+        bad_fac = write_table("f.json", dict(wtable, **{"windows-a": dict(wspec, ceilingS=60, posixOnlyCases={"p1": "nope"})}))
+        rc_f, out_f, err_f = mainrun(["--table", bad_fac, "windows-a", "--output-file", log, "--rc", "0"])
+        expect("a facility outside the closed list refuses the table when it is loaded, and nothing is judged",
+               facility_rows and rc_f == 2 and out_f == "" and "nope" in err_f)
+        rc_k, out_k, _e = mainrun(["--table", tpath, "--script-keys"])
+        expect("--script-keys prints every key but windows-kernel in table order, never posixOnlyScripts, and an unreadable table is exit 2, never an empty list",
+               rc_k == 0 and out_k == "windows-b\nwindows-a\n" and mainrun(["--table", os.path.join(tmp, "absent.json"), "--script-keys"])[:2] == (2, "")
+               and mainrun(["--table", write_table("broken.json", {"windows-a": "x"}), "--script-keys"])[:2] == (2, ""))
+        twin_log = os.path.join(tmp, "twin.log")
+        with open(twin_log, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("  ok   r1\n  ok   r2\nNOT RUN on POSIX (junction): twin\n0 failed\n")
+        expect("--coverage is exit 1 when the only uncovered item is a NOT RUN on POSIX case in neither required nor machineDependentCases",
+               mainrun(["--table", tpath, "--coverage", "windows-a", "--output-file", twin_log])[0] == 1)
+        malformed = [dict(wspec, ceilingS=None), dict(wspec, ceilingS=90), dict(wspec, ceilingS=3660), dict(wspec, ceilingS=0), dict(wspec, ceilingS=True),
+                     dict(wspec, measureS=1800), dict(wspec, measureS=3600, ceilingRow="LEDGER 1"), dict(wspec, ceilingRow=""), dict(wspec, ceilingRow=" ")]
+        malformed[0].pop("ceilingS")
+        refused_all = all(table_problems({"windows-a": m}) and mainrun(["--table", write_table("m%d.json" % i, {"windows-a": m}), "--script-keys"])[:2] == (2, "")
+                          for i, m in enumerate(malformed))
+        default_ok = False
+        try:
+            default_ok = table_problems(load()) == [] and judge("k", spec, good, 0)[:3] == (2, 2, 0)
+        except (OSError, ValueError):
+            pass
+        expect("a ceiling field out of its rule refuses the Windows table when it is loaded (a key with no ceilingS, a ceilingS that is not a multiple of 60 in "
+               "60..3600, a measureS other than 3600, measureS beside ceilingRow, a ceilingRow with no text), and nothing is judged; posixOnlyScripts needs no "
+               "ceilingS, and the default table, which holds no ceiling field, loads and judges unchanged",
+               refused_all and table_problems(wtable) == [] and default_ok and table_problems({"windows-a": dict(wspec, ceilingRow="LEDGER 9")}) == [])
+        c = lambda *a: mainrun(["--table", tpath, "--ceiling"] + list(a))[:2]
+        expect("--ceiling prints the key's ceilingS and its measureS or 0; with --wall it prints 1.5 x the largest wall rounded up to 60, never below ceilingS "
+               "and never above 3600, followed by \" capped\" when 3600 bound it; an unknown key, an unreadable table or a wall that is not a positive number is "
+               "exit 2, never a default",
+               c("windows-kernel") == (0, "1260 0\n") and c("windows-b") == (0, "780 3600\n")
+               and c("windows-b", "--wall", "1000", "--wall", "1561.2") == (0, "2400\n") and c("windows-b", "--wall", "100") == (0, "780\n")
+               and c("windows-b", "--wall", "2401") == (0, "3600 capped\n") and c("windows-b", "--wall", "2400") == (0, "3600\n")
+               and c("windows-zz")[0] == 2 and c("posixOnlyScripts")[0] == 2 and c("windows-b", "--wall", "0")[0] == 2 and c("windows-b", "--wall", "x")[0] == 2
+               and c("windows-b", "--wall", "-5")[0] == 2 and mainrun(["--table", os.path.join(tmp, "absent.json"), "--ceiling", "windows-b"])[0] == 2)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d failed" % failed)
     return 1 if failed else 0
 
