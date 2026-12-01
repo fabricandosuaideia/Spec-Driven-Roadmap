@@ -1360,11 +1360,12 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
 # Conditionals of each installer (a line that starts with if/elif/elseif/case/switch/while/for/foreach/try/catch, and every line with && or ||
 # / -and / -or that is not a comment or printed text): a change of the count means a branch was added or removed, and the table above
 # (and the scenarios behind it) has to be looked at again. Not a proof that every branch is in the table: the tripwire for the day one is not.
-CONDITIONALS = {"install.sh": 120, "install.ps1": 107}
+CONDITIONALS = {"install.sh": 120, "install.ps1": 117}
 UNREACHABLE = (  # branches no run can reach, with the reason (the coverage check names them, so they are never mistaken for covered ones)
     ("install.ps1: the unreadable-folder branches (could not be read completely, could not be verified, the previous copy could not be removed)", "the snap-packaged PowerShell of this host cannot start as another user, so the case is skipped and said so; install.sh's three are reached"),
     ("install.ps1: could not move the old copy aside / could not put the new one in place; install.sh the same", "needs a failing rename on a writable parent: no portable way to make one in this suite (not run)"),
     ("install.ps1: an archive that holds a link: refused", "Expand-Archive writes a zip member that is marked as a link out as a plain file (the case hostile_archives checks that no link comes out); the refusal is a belt for a host that would create one"),
+    ("install.ps1: Get-Real's walk of Target (a link followed through Target, relative to its folder, at most 16 deep) and the current folder that cannot be resolved: refused", "unreachable on PowerShell 7: the walk is the Windows PowerShell 5.1 branch (no ResolveLinkTarget there); a whole run from a filesystem folder that ResolveLinkTarget cannot resolve is not made here (not run), and a location that is not a folder (Env:, HKCU:) skips the refusal by design; get_real_cases runs the walk, the refusal and the Env: skip extracted from install.ps1 on this host"),
     ("install.sh / install.ps1: a local change, no terminal: refused", "the guard before it already refuses an existing install without a terminal and without --force/--check, so this one is reached only when the terminal opens once and not the second time"),
 )
 
@@ -2540,6 +2541,98 @@ def ps_function_cases(tmp):
     expect("install.ps1: Test-Links is false for a plain tree and true for a tree with a symbolic link (the hard link is not seen on this host: said)", out["plain"] == "FALSE" and out["link"] == "TRUE", str(out))
 
 
+GET_REAL_MODE = "$i.PSObject.Methods['ResolveLinkTarget']"   # the test that picks PowerShell 7's ResolveLinkTarget; `$false` in its place runs Windows PowerShell 5.1's walk of Target
+PATH_BLOCK = re.compile(r"\$cwdReal = \$null\n.*?\n\}\) -join \[IO\.Path\]::PathSeparator\)\n", re.S)
+
+
+def get_real_results(pw, text, root, walk):
+    """{name: what Get-Real (extracted from `text`) returns for root/<name>} ('' for $null); with walk=True the ResolveLinkTarget test is replaced by `$false`, so
+    the 5.1 branch runs on this PowerShell 7 (its Target is the link text, as 5.1's is)."""
+    fn = re.search(r"function Get-Real \{.*?\n\}\n", text, re.S).group(0)
+    if walk:
+        assert fn.count(GET_REAL_MODE) == 1, "the mode test of Get-Real is not there once"
+        fn = fn.replace(GET_REAL_MODE, "$false")
+    lit = "'" + root.replace("'", "''") + "'"
+    script = fn + "\nforeach ($n in (Get-ChildItem -LiteralPath %s -Force | Sort-Object Name)) { $r = Get-Real $n.FullName; $n.Name + '=' + [string]$r }" % lit
+    r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=STATE["tmp"])
+    return dict(ln.split("=", 1) for ln in r.stdout.splitlines() if "=" in ln)
+
+
+def path_block_run(pw, text, cwd, path, location=None):
+    """The current-folder lines and the PATH filter of `text`, run with a Get-Real that cannot resolve any path holding `unresolvable`; returns (exit code, output).
+    With `location` (a PowerShell location such as `Env:`) the block runs there after Set-Location, with install.ps1's own Get-Real."""
+    block = PATH_BLOCK.search(text).group(0)
+    if location:
+        getreal = re.search(r"function Get-Real \{.*?\n\}\n", text, re.S).group(0) + "Set-Location %s\n" % location
+    else:
+        getreal = "function Get-Real { param([string]$p) if ($p -like '*unresolvable*') { return $null }; return $p.TrimEnd('/') }\n"
+    script = ("function Write-Fail { param($m) Write-Host \"ERROR $m\" }\n" + getreal +
+              "$Dest = '/nowhere/.claude/skills/x'\n$env:PATH = %s\n" % ("'" + path.replace("'", "''") + "'") + block + "'PATH=' + $env:PATH\n")
+    r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=cwd)
+    return r.returncode, r.stdout + r.stderr
+
+
+def get_real_cases(tmp):
+    """Get-Real on links (#17): PowerShell 7 resolves through ResolveLinkTarget; Windows PowerShell 5.1 has no such method and walks Target, which this host
+    cannot run as 5.1, so the walk is run here by replacing the mode test with `$false` (the full installer reaches it only on 5.1: said in UNREACHABLE). Both
+    must FAIL CLOSED: a link that cannot be followed is $null, a PATH entry whose path is $null is dropped, a current folder whose path is $null stops the installer."""
+    pw = shutil.which("pwsh") or shutil.which("powershell")
+    if not pw:
+        return
+    text = open(os.path.join(ROOT, "install.ps1"), encoding="utf-8").read()
+    root = os.path.join(tmp, "gr")
+    os.makedirs(os.path.join(root, "real"))
+    os.makedirs(os.path.join(tmp, "gr-sub"))
+    real = os.path.realpath(os.path.join(root, "real"))
+    os.symlink(real, os.path.join(root, "abs"))                                     # an absolute target
+    os.symlink("real", os.path.join(root, "rel"))                                   # a relative target: against the link's folder, never the current one
+    os.symlink(os.path.join("..", "gr", "real"), os.path.join(tmp, "gr-sub", "up"))
+    os.symlink(os.path.join(tmp, "gr-sub", "up"), os.path.join(root, "chain"))      # a link to a link
+    os.symlink("loop-b", os.path.join(root, "loop-a"))
+    os.symlink("loop-a", os.path.join(root, "loop-b"))
+    os.symlink("nowhere", os.path.join(root, "dangle"))
+    prev = "real"
+    for k in range(1, 18):                                                          # deep-01 .. deep-17: deep-k is k links from real
+        name = "deep-%02d" % k
+        os.symlink(prev, os.path.join(root, name))
+        prev = name
+    walk = get_real_results(pw, text, root, walk=True)
+    want = {"real": real, "abs": real, "rel": real, "chain": real, "deep-16": real, "loop-a": "", "dangle": "", "deep-17": ""}
+    expect("install.ps1: Get-Real by Windows PowerShell 5.1's walk of Target (run here with the mode test replaced): a folder, absolute, relative and chained links and 16 links deep resolve to the folder; a loop, a dangling link and 17 links deep resolve to nothing",
+           all(walk.get(k) == v for k, v in want.items()), "got %s" % {k: walk.get(k) for k in want})
+    native = get_real_results(pw, text, root, walk=False)
+    want7 = {"real": real, "abs": real, "rel": real, "chain": real, "deep-17": real, "loop-a": ""}
+    expect("install.ps1: Get-Real on PowerShell 7 (ResolveLinkTarget): absolute, relative, chained and 17-deep links resolve to the folder; a loop resolves to nothing",
+           all(native.get(k) == v for k, v in want7.items()), "got %s" % {k: native.get(k) for k in want7})
+    planted = text.replace("        return $null\n    } catch { return $null }", "        return $i.FullName.TrimEnd('\\', '/')\n    } catch { return $null }", 1)
+    pwalk = get_real_results(pw, planted, root, walk=True) if planted != text else {}
+    expect("install.ps1: a planted 5.1 walk that keeps a link it cannot follow (17 deep) returns a path for it (the case sees it)", planted != text and pwalk.get("deep-17", "") != "", "got %r" % pwalk.get("deep-17"))
+    cwd = os.path.join(tmp, "gr-cwd")
+    os.makedirs(cwd)
+    entries = os.pathsep.join([os.path.join(root, "unresolvable"), os.path.join(root, "real")])
+    rc, out = path_block_run(pw, text, cwd, entries)
+    kept = re.search(r"^PATH=(.*)$", out, re.M)
+    expect("install.ps1: a PATH entry Get-Real cannot resolve is dropped, a resolvable one is kept (the filter fails closed)",
+           rc == 0 and kept is not None and kept.group(1) == os.path.join(root, "real"), out[-300:])
+    cwd2 = os.path.join(tmp, "gr-unresolvable-cwd")
+    os.makedirs(cwd2)
+    rc, out = path_block_run(pw, text, cwd2, entries)
+    expect("install.ps1: a current folder Get-Real cannot resolve stops the installer before PATH is filtered (exit 1, said)",
+           rc == 1 and "The current folder could not be resolved" in out and "PATH=" not in out, out[-300:])
+    rc_fs, out_fs = rc, out
+    plant_r = text.replace("    if (-not $r) { return $false }\n", "", 1)
+    rc, out = path_block_run(pw, plant_r, cwd, entries)
+    expect("install.ps1: a planted filter that keeps an entry Get-Real cannot resolve keeps it (the case sees it)", plant_r != text and os.path.join(root, "unresolvable") in out, out[-300:])
+    plant_c = re.sub(r"\n *if \(-not \$cwdReal\) \{[^\n]*\n", "\n", text, count=1)
+    rc, out = path_block_run(pw, plant_c, cwd2, entries)
+    expect("install.ps1: a planted installer that does not stop on a current folder it cannot resolve goes on to filter PATH (the case sees it)", plant_c != text and "PATH=" in out, out[-300:])
+    rc_env, out_env = path_block_run(pw, text, cwd, entries, location="Env:")
+    kept_env = re.search(r"^PATH=(.*)$", out_env, re.M)
+    expect("install.ps1: from a location that is not a folder (Env:) the current-folder refusal is skipped and the PATH filter goes on, as a -Global install needs; from a filesystem folder Get-Real cannot resolve it still stops (exit 1, said)",
+           rc_env == 0 and "could not be resolved" not in out_env and kept_env is not None and kept_env.group(1) == os.path.join(root, "real") and rc_fs == 1 and "The current folder could not be resolved" in out_fs,
+           "Env: rc %s: %s | filesystem rc %s: %s" % (rc_env, out_env[-300:], rc_fs, out_fs[-300:]))
+
+
 
 
 SCRATCH_PREFIX = "check-installers-"
@@ -2949,6 +3042,7 @@ def suite(hold=None):
             special_file_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             unreadable_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             ps_function_cases(tmp)
+            get_real_cases(tmp)
             expect("the two installers report the same set for pipes, sockets and user files that look like a cache", LINK_SETS.get("special-sh") == LINK_SETS.get("special-ps1") and len(LINK_SETS.get("special-sh", ())) == 6, "sh %s\nps1 %s" % (sorted(LINK_SETS.get("special-sh", ())), sorted(LINK_SETS.get("special-ps1", ()))))
             expect("the two installers report the same set of local changes for links, empty folders and added files (%d entries)" % len(LINK_SETS.get("sh", ())),
                    LINK_SETS.get("sh") == LINK_SETS.get("ps1") and len(LINK_SETS.get("sh", ())) == 4, "sh %s\nps1 %s" % (sorted(LINK_SETS.get("sh", ())), sorted(LINK_SETS.get("ps1", ()))))

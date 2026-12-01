@@ -164,13 +164,35 @@ if ($Global) {
 
 $DestShown = Get-Shown $Dest
 # The PATH keeps an entry only when it is rooted, is not the current folder (compared by RESOLVED identity: `.`, a doubled separator, `sub\..` and a link to it are the
-# same folder) and is not inside the installed copy.
-function Get-Real { param([string]$p) try { $i = Get-Item -LiteralPath $p -Force -ErrorAction Stop; if ($i.LinkType) { $t = $i.ResolveLinkTarget($true); if ($t) { return $t.FullName.TrimEnd('\', '/') } }; return $i.FullName.TrimEnd('\', '/') } catch { return $null } }
-$cwdReal = Get-Real (Get-Location).Path
+# same folder) and is not inside the installed copy. A link (a junction or a symbolic link) is followed to its final target: on PowerShell 7 by ResolveLinkTarget; Windows
+# PowerShell 5.1 (.NET Framework) has no such method, so there its Target is followed, a relative one against the link's folder, at most 16 links deep. A path that cannot be
+# resolved is $null, and the guard FAILS CLOSED on it: a PATH entry that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer.
+function Get-Real {
+    param([string]$p)
+    try {
+        $i = Get-Item -LiteralPath $p -Force -ErrorAction Stop
+        if (-not $i.LinkType) { return $i.FullName.TrimEnd('\', '/') }
+        if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if ($t) { return $t.FullName.TrimEnd('\', '/') }; return $null }
+        for ($n = 0; $n -lt 16; $n++) {
+            $t = [string](@($i.Target)[0]) -replace '^\\(?:\?\?|\\\?)\\(?=[A-Za-z]:)', ''
+            if (-not $t) { return $null }
+            $i = Get-Item -LiteralPath ([IO.Path]::GetFullPath([IO.Path]::Combine([IO.Path]::GetDirectoryName($i.FullName.TrimEnd('\', '/')), $t))) -Force -ErrorAction Stop
+            if (-not $i.LinkType) { return $i.FullName.TrimEnd('\', '/') }
+        }
+        return $null
+    } catch { return $null }
+}
+# A current location that is not a folder (Env:, HKCU:, Cert: ...) cannot be a PATH entry: $cwdReal stays $null and the comparison below is skipped.
+$cwdReal = $null
+if ((Get-Location).Provider.Name -eq 'FileSystem') {
+    $cwdReal = Get-Real (Get-Location).Path
+    if (-not $cwdReal) { Write-Fail 'The current folder could not be resolved (a link this PowerShell cannot follow?), so nothing from it can be kept off PATH - aborting.'; exit 1 }
+}
 $env:PATH = (@($env:PATH -split [IO.Path]::PathSeparator | Where-Object {
     $e = $_
     if (-not ($e -and [IO.Path]::IsPathRooted($e))) { return $false }
     $r = Get-Real $e
+    if (-not $r) { return $false }
     if ($r -and $cwdReal -and ($r -eq $cwdReal -or $r.StartsWith($cwdReal + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))) { return $false }
     $f = [IO.Path]::GetFullPath($e).TrimEnd('\', '/')
     -not ($f -eq $Dest.TrimEnd('\', '/') -or $f.StartsWith($Dest.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))
