@@ -50,6 +50,10 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    ONCE through `PYTHONDONTWRITEBYTECODE=1 python3 <skill>/scripts/gate-run.py --root <R>` and use that one verdict (a red is final: never re-run it to green). The receipt is
    written by the builder's PROVE step (`gate-run.py --receipt <feature>`), never by you. **Put in `## Notes` the command you ran and its exit code and last output line** for
    the test run, each example of V4 and each mutant of V5: a statement without a command is not evidence.
+   **A feature listed in `walk.features`** of main's `docs/process/pipeline.json` is also walked: follow `references/browser-walk.md`
+   (start the app on a free port, drive each acceptance scenario of `spec.md` in the browser tool, one screenshot per scenario into the git
+   directory's `sdr/walk/<feature>/`, stop the app by its process id) and write the `**Walked**` line. A browser tool you cannot reach is no
+   skip: write `could not walk: <why>` in `## Notes` and reply FAIL, so the owner sees it.
 3. **V3 One row per requirement.** For every `FR-###` of `spec.md`, open the named test and ask: would it FAIL if the claim were false? Write one
    row of `## Criteria`. A test that cannot fail (it asserts nothing, mocks the thing under test, or only checks that a call happened) is a row
    `Holds` = `no` with a finding naming it.
@@ -122,6 +126,7 @@ the gate passes (copy the template, never the example's values):
 **Head**: <7 to 40 hex: the last commit you verified>
 **Code hash**: <the line printed by speckit-gate.py hash>
 **Gate**: `<the gate command>` exit <n>
+**Walked**: <only for a feature in walk.features: the URL> <n> scenarios, <m> screenshots
 **Round**: <1>
 
 ## Criteria
@@ -276,6 +281,7 @@ main-not-configured
 head-not-in-branch
 head-before-code-change
 symlink-refused
+walk-missing
 ```
 
 | key | what it means and what to do |
@@ -310,6 +316,7 @@ symlink-refused
 | `head-not-in-branch` `head-before-code-change` | branch mode: the report's Head is not a commit of the branch's own range (it is main's commit, an older one, another branch's, or one a rebase left out of the history: verify again after a rebase); the code changed between Head and HEAD with the hash still matching (Head set too early). A commit after Head that touches only artifacts (the report, the receipt, a feature's markdown, the constitution) is free |
 | `symlink-refused` | `specs/`, the feature directory, `checklists/` or one of the files the gate reads is a symbolic link: nothing is read through it. Replace it with a regular file |
 | `frozen-unverifiable` | frozen mode: the report's Head is not in main's history, or the verified commits are gone, or the extra requirements above fail; for those the text says: merge with a fast-forward or `--no-ff`, or re-verify on main. A squash or a rebase-merge reads as not done, on purpose. Or the checkout is detached at an older commit of main and `specs/<feature>` there is not the tree main's tip has: the text then says to check out the main branch and ask the gate there (nothing is wrong with the feature; the gate was asked from a commit that no longer shows what main has) |
+| `walk-missing` | main's `docs/process/pipeline.json` lists this feature in `walk.features` and the report has no `**Walked**` line, or the line is not `**Walked**: <url> <n> scenarios, <m> screenshots` with `<n>` a number of 1 or more and `<m>` equal to `<n>`. Walk it (V2) and write the line. The gate checks the line, never the screenshots: like `**Gate**`, the line is your claim, and the screenshots are the owner's evidence. A feature with no screen is taken out of `walk.features` by the owner, never by an agent |
 
 Warnings never refuse and print as `WARNING <word>: <detail>`; the words, one per line:
 

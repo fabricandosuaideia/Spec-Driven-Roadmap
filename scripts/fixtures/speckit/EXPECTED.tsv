@@ -200,3 +200,8 @@ require-faults-waived-alone	0	-	faults-waived	--require-faults	the flag accepts 
 tier-a-self-verified	1	verifier-not-independent	self-verified	--tier A	tier A refuses the degraded path
 tier-b-self-verified	0	-	self-verified	--tier B	tier B keeps the warning
 tier-c-self-verified	0	-	self-verified	--tier C	tier C keeps the warning
+walk-listed-no-line	1	walk-missing	-	-	the checkout's pipeline.json lists the feature in walk.features and the report has no Walked line
+walk-listed-malformed	1	walk-missing	-	-	a listed feature whose Walked line is not the grammar (scenario, screenshot)
+walk-listed-m-not-n	1	walk-missing	-	-	a listed feature whose Walked line counts fewer screenshots than scenarios
+walk-unlisted-no-line	0	-	-	-	walk.features names another feature: no Walked line is owed and the verdict is unchanged
+walk-listed-well-formed	0	-	-	-	a listed feature with one well-formed Walked line, n equal to m

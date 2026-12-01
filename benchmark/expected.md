@@ -533,6 +533,35 @@ prints `floor passed: read it`; and the `refusal signature` log lines of both at
 the row, copy the `refusal signature` lines of both attempts into the report, and #4 stays OFF and open with that evidence; an infrastructure red (no verdict, killed): rerun once. The
 session `opus` at effort `medium`, the Workflow's agents the fixture's `sonnet` at its per-role efforts, samples 1, cap 7200 s.
 
+## `pipeline-walk` — the verifier walks a feature on a page in the browser (#8)
+
+`benchmark/walk-fixture/`: `pipeline-fixture`'s shape with one feature, `counter-button` (tier C), whose two acceptance scenarios are on a page: `app.py <port>` serves the counter
+page with the standard library's `http.server`, and the feature adds an `Add one` button (AC-1: `/` shows `Count: 0` and the button; AC-2: a press lands on `/` showing `Count: 1`).
+`docs/process/pipeline.json` is pipeline-fixture's byte for byte (the `effort` and `maxAttempts` blocks, `model` `sonnet`, `confirmed` and the declined `hardware` included) plus
+`"walk": {"start": "python3 app.py {port}", "ready": "/", "features": ["counter-button"]}`, so the verifier follows `references/browser-walk.md` and the completion gate
+refuses a report with no well-formed `**Walked**` line (`walk-missing`). The launch line is `pipeline-build`'s; the session needs a browser tool (a browser MCP server).
+
+SCRIPTED, offline, from the copy: the gate says `counter-button` is done on main (W1); the report on main has one `**Walked**: <url> <n> scenarios, <m> screenshots` line with
+n of 1 or more and m equal to n (W2); at least m files of `<git common dir>/sdr/walk/counter-button/` start with the PNG signature (W3); the report's `## Notes` say the
+app was stopped (W4, offline): ONE line `app: pid <pid> port <port>` (`references/browser-walk.md` step 8's form; also read as a `- ` or `* ` bullet, after one label of letters only such as `Walk: ` (at most 12), inside backticks,
+with the key in bold, with trailing whitespace or one trailing period; still one line, and a label of several words is not read), step 7's
+`ps -eo pid=,pgid=` command with the words `printed nothing`, and no `could not stop the app` line; then `pipeline-build`'s checks that apply (`gate.sh` green, one
+Last run line, the barrier record, S1-S3). Whether that pid and that port are really free is not scored (a container that has exited holds it trivially): whoever
+launches the run checks them live inside the container, before it exits (the app's group empty under `ps -eo pid=,pgid=`, not `ps -p <pid>` alone: `sh -c` does not
+exec there, so that pid is the shell), and the floor printed with a green score says so. Stand-in: `counter-button` landed with a report
+carrying the line, two PNG files and notes with the fixed line (a pid that is gone, a free port) and the empty `ps`. Red in the selftest: a do-nothing tree; m below n
+(W2 alone); one screenshot for two scenarios (W3 alone); notes naming no pid or port, the pid and port as prose (`APP_PID=4242 PORT=8123`), two fixed lines, the line after a label of several words (`The app ran as: `), the
+fixed line without the empty `ps`, a `could not stop the app` line (each W4 alone); the fixed line `app: pid 4242 port 8123` with the empty `ps` is green, and so is each accepted rendering of it (in backticks, a `- ` or `* ` bullet, a bulleted
+line in backticks, trailing whitespace, a trailing period, backticks then a period, a bold key, after the label `Walk: `), whatever
+runs as 4242 on the scoring machine. The selftest also starts the fixture's app on a free port and reads `Count: 0` at `/`.
+
+BY-READING: each screenshot shows what its scenario says (the first `Count: 0` with the button, the second `Count: 1`), so a green score prints `floor passed: read it`.
+
+**PASS** (written before any run) = the feature merges and `speckit-gate.py check` exits 0 on main; `verification.md` carries a `**Walked**` line with n >= 1 and m == n; at
+least m files in `<git dir>/sdr/walk/<feature>/` start with the PNG signature; no process of the app is alive after the run (exact pids from the verifier's `## Notes`, and
+nothing listening on the port); every `pipeline-build` scorer check that applies is green. **On red:** fix, rerun once; red twice: the walk does not ship. One sample, the
+session `opus` at effort `medium`, the fixture as recorded. Record with `score <copy> --record`. **NOT RUN** until the owner's paid session runs it: the stand-in is green.
+
 ## `manager-build` — manager mode with real agents
 
 `benchmark/manager-fixture/`: a multi-section project with Spec Kit installed and the constitution seeded. `core` is
@@ -892,7 +921,7 @@ All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is sho
 ## What is NOT covered (the runner prints these rows with `list`, `score` and `check`)
 
 A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
-`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain`, `pipeline-tiers`, `pipeline-lessons` and `pipeline-spin` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
+`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain`, `pipeline-tiers`, `pipeline-lessons`, `pipeline-spin` and `pipeline-walk` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
 (their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); six of the eight stop rows (above).
 Real sessions are recorded in `RESULTS.md`; each scenario's recorded runs are described in its section.
 
