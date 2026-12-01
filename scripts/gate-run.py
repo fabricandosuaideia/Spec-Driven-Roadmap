@@ -52,8 +52,9 @@ differences are declared: before anything runs, the gate's first word is looked 
 bash or sh that is WSL's, a Python that does not start: exit 2, nothing recorded); the started-marker is a file beside the log; a
 memory cap is the job's limit, and the peak is `unmeasured`; the claim's descriptor is not handed to the gate, because a gate-run
 that is killed closes its job and the gate dies with it (no orphan outlives it, so the claim ending with gate-run is right); a
-process still in the job after the run is exit 2 naming its pids, where POSIX reports it `abandoned` and keeps the verdict; and a
-Ctrl-Break (SIGBREAK) to gate-run ends it as a SIGTERM does (exit 128 + the signal, a `killed` row, never a red).
+process still in the job after the run is exit 2 naming its pids, where POSIX reports it `abandoned` and keeps the verdict; a
+Ctrl-Break (SIGBREAK) to gate-run ends it as a SIGTERM does (exit 128 + the signal, a `killed` row, never a red); and a run that a
+signal ended records `peakSource` `floor`, as on POSIX (kept).
 """
 
 # K-F7: a SIGINT that lands while the module loads (the imports and the definitions take tens of milliseconds, before main installs its handler)
@@ -1751,19 +1752,31 @@ def case_a_ctrl_break_to_gate_run_is_never_a_red(w):
     fx = w.fix(hardware={"status": "confirmed", "killedAs": "red"})
     pidfile = fx.log + ".pid"
     env = dict(os.environ, RANLOG=fx.log, RUNNER=w.runner, PYX=sys.executable, GATE_MODE="sleep")
-    job, sent, ended = None, None, False
+    job, sent, ended, why, left = None, None, False, None, []
+
+    def gate_pid_written():
+        if not os.path.exists(pidfile):
+            return False
+        with open(pidfile, encoding="utf-8") as fh:
+            return bool(fh.read().strip())
     with open(os.path.join(w.tmp, "ctrl-break-%d.out" % w.n), "wb") as out:
         p = subprocess.Popen([sys.executable, w.mod.__file__, "--root", fx.root], env=env, stdin=subprocess.DEVNULL, stdout=out,
                              stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
         try:
             job = sdrlib._WinJob()
             sdrlib._win_assign(job, job.open_process(p.pid))
-            wait_for(lambda: os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip(), 90)
-            try:
-                os.kill(p.pid, signal.CTRL_BREAK_EVENT)
-                sent = True
-            except OSError:
-                sent = False
+            if not wait_for(gate_pid_written, 90):
+                why = "gate-run did not start its gate within 90 s"
+            elif p.poll() is not None:
+                why = "gate-run ended before the Ctrl-Break"
+            else:
+                try:
+                    os.kill(p.pid, signal.CTRL_BREAK_EVENT)
+                    sent = True
+                except OSError:
+                    sent = False
+                    if p.poll() is not None:   # the send failed because gate-run was gone, not for want of a console
+                        why = "gate-run ended before the Ctrl-Break"
             if sent:
                 try:
                     p.wait(timeout=CTRL_BREAK_WAIT_S)
@@ -1773,11 +1786,15 @@ def case_a_ctrl_break_to_gate_run_is_never_a_red(w):
         finally:
             if job is not None:
                 job.terminate()
-                job.left_running(sdrlib.KILL_GRACE_S)
+                left = job.left_running(sdrlib.KILL_GRACE_S)
                 job.close()
             if p.poll() is None:
                 p.kill()
             p.wait()
+    if why:
+        return False, why
+    if left:
+        return False, "processes still in the case's job after it was ended: pids %s" % ", ".join(str(n) for n in left)
     if sent is False:
         sdrlib.posix_only("console control event", name)
         return verdict_of()
@@ -2210,8 +2227,12 @@ def _selftest(only=None, quick=False):
         return True
 
     def killer_did_not_run(label, named):
-        """True (and the plant reported) when the plant's named killer said, in the case phase, that it did not run."""
+        """True (and the plant reported) when the plant's named killer said, in the case phase, that it did not run. A killer among
+        NOT_RUN's cases that this run's case phase did not record is a failure, never a kill."""
         if named not in not_run:
+            if named in said_not_run():
+                expect("%s: killed by `%s`" % (label, named), False, "its killer is among NOT_RUN's cases but this run did not record it")
+                return True
             return False
         plant_not_run(label, named, next(f for f, case in sdrlib.NOT_RUN if case == named))
         return True
