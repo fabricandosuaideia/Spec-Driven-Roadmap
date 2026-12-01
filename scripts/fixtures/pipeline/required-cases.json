@@ -296,6 +296,7 @@
    "lessons is printed in the args, null when it is not set",
    "walk is accepted as an object with start holding {port}, ready a path and features a list of names, and refused otherwise, by name",
    "walk is printed by --check-config, off when it is not set",
+   "an invalid walk is printed `walk: invalid (see PROBLEM)` by --check-config, never `on` and never `off`, beside its PROBLEM line and exit 1",
    "--check-config --roadmap warns about a walk feature the roadmap does not have, and the exit code ignores it"
   ]
  },

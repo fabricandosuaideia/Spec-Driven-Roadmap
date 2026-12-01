@@ -10,7 +10,10 @@ verdict, never an agent's own word.
 
 Exit codes: 0 the feature is done; 1 it is not done (one `refused: <key>: <detail>` line per reason, every reason, never
 only the first); 2 the gate could not decide (no specs/ directory, no feature directory, no Spec Kit install, a file it
-cannot read, a usage error). 2 is never a pass, and no flag turns "gated nothing" into 0.
+cannot read, a usage error). 2 is never a pass, and no flag turns "gated nothing" into 0. That includes `walk.features`: the
+`docs/process/pipeline.json` it is read from (main's committed copy in branch mode, the checkout's under --parse-only) that is not JSON or
+not an object, or a `walk` that is not an object with a list `features`, is exit 2 for EVERY feature, listed or not, because the gate cannot
+tell whether this one is listed. A missing `walk` key is no walk (so is a missing file under --parse-only); frozen mode reads no walk at all.
 
 What it reads, per feature, under `specs/<feature>/`: `spec.md`, `plan.md`, `tasks.md`, `checklists/requirements.md`,
 `verification.md` (this skill's own report: one English-keyed verdict line, a criteria table read by header name),
