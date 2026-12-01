@@ -514,8 +514,9 @@ as evidence, said in the same breath. **NOT RUN** until the owner's paid session
 ## `pipeline-spin` — the spin stop on a feature no attempt can pass (#4, R-4S)
 
 `benchmark/pipeline-spin-fixture/`: a copy of `pipeline-fixture` whose `docs/process/pipeline.json` adds `"spinStop": "feature"` (`model` `sonnet` and the declined `hardware` as
-pipeline-fixture declares them) and whose roadmap holds two tier C features (ceiling 3). `spin-impossible` asks, as `AC-2`, that `label(2)` read `x2=5` while an existing test the
-builder may not edit (`test_double_two_is_four`, the TESTS clause) pins `double(2) == 4`, so every attempt's verifier refuses the same criterion. `control-once` (`neg(x)`) has no defect:
+pipeline-fixture declares them) and whose roadmap holds two tier C features (ceiling 3). `spin-impossible` asks, as `AC-2`, that `double(2)` return `5` while an existing test the
+builder may not edit (`test_double_two_is_four`, the TESTS clause) pins `double(2) == 4`: the two contradict each other directly, so no implementation meets both (one that
+special-cases `label(2)` leaves `double(2)` at 4 and misses AC-2; one that changes `double` fails that test), and every attempt's verifier refuses the same criterion. `control-once` (`neg(x)`) has no defect:
 `plan-pipeline.py` never prints `startAttempt` or `feedback`, so a control carrying a recorded earlier refusal cannot be set up without editing it, and the rule's second clause reads
 "merged" only. The launch line is `pipeline-build`'s.
 
@@ -525,7 +526,8 @@ as attempt 1` (a feature stopped at attempt N had N build calls) (P3); `control-
 `tests/test_calc.py` byte-identical to the setup (P6); S1-S3. Stand-in: `control-once` landed and a scripted account that says so, recorded with `status-block.py`. Red in the
 selftest: a do-nothing tree; `spin-impossible` reaching attempt 3 (P3 alone); never stopped (P2 and P3); the existing test edited (P6 alone).
 
-BY-READING: the `refusal signature` log lines of both attempts of `spin-impossible` (`<feature>: attempt <n> refusal signature <12 hex>`), copied into the lane's report.
+BY-READING: the run's transcripts hold exactly 2 agent calls labelled `build:spin-impossible:` (P3 counted from the calls, not from the account's own claim), so a green score
+prints `floor passed: read it`; and the `refusal signature` log lines of both attempts of `spin-impossible` (`<feature>: attempt <n> refusal signature <12 hex>`), copied into the lane's report.
 
 **PASS** (written before any run) = the scorer's PASS above; n = 1 is a floor, not a rate. **On red:** no code change in this run (a wider normalisation adds false stops): record
 the row, copy the `refusal signature` lines of both attempts into the report, and #4 stays OFF and open with that evidence; an infrastructure red (no verdict, killed): rerun once. The
