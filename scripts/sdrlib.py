@@ -20,13 +20,14 @@ What is in it:
   markdown     fence, table and section readers, and `load_sibling`
   time         monotonic for every duration; the wall clock only for a day label (`SDR_TODAY` fixes it)
 
-Python 3.11 or later, standard library only. A script imports it through the bootstrap block below and therefore also runs
+Python 3.11 or later, standard library only (ctypes on native Windows; those paths are tested by scripts/check-windows.py). A script imports it through the bootstrap block below and therefore also runs
 under `python3 -I`.
 """
 
 import contextlib
 import datetime
 import errno
+import fnmatch
 import fractions
 import hashlib
 import importlib.util
@@ -63,6 +64,14 @@ except Exception as _exc:
     _sys.exit(2)
 # --- end bootstrap ---
 '''
+
+WINDOWS = os.name == "nt"   # native Windows: the platform layer dispatches on it (the section `native Windows` at the end); POSIX bodies are unchanged
+if WINDOWS:  # a pipe in cp1252 cannot print a non-ASCII line: every importer prints UTF-8 on native Windows (a lone surrogate as \udcff)
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, ValueError, OSError):  # no stream (pythonw), or one that cannot be reconfigured: left as it is
+            pass
 
 # Exit codes: 0 pass; 1 refused, not done, red; 2 could not decide (usage, not a repository, unreadable input,
 # infrastructure). 2 is never read as a pass.
@@ -144,10 +153,11 @@ class Terminated(BaseException):
         self.signum = signum
 
 
-def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGINT")):
+def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK")):
     """Install a one-shot handler for each of `names`: the first signal restores the previous handlers (a second one is
     the default action again) and raises Terminated(signum) in the main thread. Returns a function that restores the previous
-    handlers; called twice it does nothing the second time. Outside the main thread nothing is installed."""
+    handlers; called twice it does nothing the second time. Outside the main thread nothing is installed. A name this platform lacks is
+    skipped (SIGHUP on native Windows, SIGBREAK on POSIX)."""
     previous = {}
 
     def restore():
@@ -210,15 +220,25 @@ def signals_holdable():
 
 
 @contextlib.contextmanager
-def signals_held(names=("SIGTERM", "SIGHUP", "SIGINT")):
+def signals_held(names=("SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK")):
     """Hold the signals `names` back for the duration of the block (they stay pending and are delivered, so the handler runs, when the
     block ends). For a phase that writes a record and must finish it. Where the mask cannot be set nothing is held. It is a per-thread
     mask: called outside the main thread or while another thread of this process is alive (`signals_holdable` False) it refuses at entry,
     before anything is held, with Cannot (exit 2, state `doubtful`) naming the other live threads, instead of holding nothing in silence
-    (where the system has no `/proc/self/task`, a thread not started through `threading` is not seen)."""
+    (where the system has no `/proc/self/task`, a thread not started through `threading` is not seen). On native Windows, which has no
+    signal mask, the handler of each named signal is swapped for a recorder for the block (`_SpawnHold`), and each recorded signal is raised
+    once when the block ends."""
     if not signals_holdable():
         raise Cannot("signals cannot be held while another thread of this process is alive (%s): a per-thread mask lets the signal through "
                      "(measured)" % other_thread_names())
+    if WINDOWS:
+        hold = _SpawnHold(names, start=False)
+        try:
+            hold.start()
+            yield
+        finally:
+            hold.release()
+        return
     sigs = {getattr(signal, n) for n in names if hasattr(signal, n)}
     try:
         old = signal.pthread_sigmask(signal.SIG_BLOCK, sigs)
@@ -231,7 +251,7 @@ def signals_held(names=("SIGTERM", "SIGHUP", "SIGINT")):
         signal.pthread_sigmask(signal.SIG_SETMASK, old)
 
 
-SPAWN_HELD = ("SIGINT", "SIGTERM", "SIGHUP")   # held by `_SpawnHold` from before a command's fork until its kill guard (#2)
+SPAWN_HELD = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")   # held by `_SpawnHold` from before a command's fork until its kill guard (#2)
 
 
 class _SpawnHold(object):
@@ -383,7 +403,7 @@ class Reading(object):
 
 
 def killed_by_sigkill(rc):
-    return rc in (137, -signal.SIGKILL)
+    return rc in (137, -getattr(signal, "SIGKILL", 9))
 
 
 def is_infrastructure_rc(rc):
@@ -410,13 +430,16 @@ def read_rc(rc, kind="command", summary_ok=None, killed_as="infrastructure"):
     kind="command" (a gate, a barrier, a mutant, a set-up command): 0 pass; an infrastructure code (see
       is_infrastructure_rc: any negative number, 129..192, 124; SIGKILL 137/-9 and SIGTERM 143/-15 are the usual) is exit 2
       `infrastructure: killed`, never a red, unless the owner's `hardware.killedAs` is `red` (then 1); anything else
-      non-zero is an ordinary failure, 1.
+      non-zero is an ordinary failure, 1. On native Windows also infrastructure: `n << 8` for n in 1..64 (Git's sh reporting a program that
+      died of a signal or of an NTSTATUS it maps to one) and 0xC0000000 and up (an NTSTATUS, no shell): `_win_command_killed`.
     kind="script" (one of our scripts): 0 passes; an exit 1 counts as a refusal only when the script's last output line
       was its summary line (summary_ok), else it is read as 2 (a syntax error, a truncated script and a traceback outside
       main() all exit 1); any other code, a signal's included, is 2."""
     if kind == "command":
         if rc == 0:
             return Reading(EXIT_OK)
+        if WINDOWS and _win_command_killed(rc):
+            return _killed_reading(rc, killed_as)
         if is_infrastructure_rc(rc):
             if killed_as == "red":
                 return Reading(EXIT_REFUSED, "killed (exit %s), read as red by hardware.killedAs" % rc)
@@ -474,7 +497,9 @@ def _spawn(argv, cwd, env, timeout, lock, shell, input_text):
     (a signal outside SIGINT/SIGTERM/SIGHUP whose Python handler raises as Popen returns leaves the child running, as before). SIGINT, SIGTERM and SIGHUP with a
     Python handler are held (`_SpawnHold`) from before the fork until the kill guard, then delivered inside it, so the group is killed;
     nothing is held in a thread that is not the main one, nor for a signal with no Python handler (a default SIGTERM ends the process at once
-    and leaves the starting child running, as before)."""
+    and leaves the starting child running, as before). On native Windows: `_win_spawn` (a Job Object, see the section `native Windows`)."""
+    if WINDOWS:
+        return _win_spawn(argv, cwd, env, timeout, lock, shell, input_text)
     pass_fds = ()
     env = project_env(env) if shell else dict(env if env is not None else os.environ)
     if lock is not None:
@@ -599,7 +624,10 @@ def loadavg():
 def find_enforcer():
     """An argv prefix that can start a memory-limited scope, or None. Found by RUNNING it (`systemd-run [--user] --scope
     -q -p MemoryMax=1G -p MemorySwapMax=0 true`): a `systemd-run` that is installed and cannot start a scope here is not an
-    enforcer, and `shutil.which` cannot tell the two apart."""
+    enforcer, and `shutil.which` cannot tell the two apart. On native Windows: JOB_ENFORCER after a probe that creates a Job Object with
+    a memory limit of CAP_PROBED_BYTES (None when that fails)."""
+    if WINDOWS:
+        return _win_find_enforcer()
     exe = shutil.which("systemd-run")
     if not exe:
         return None
@@ -622,7 +650,10 @@ def cap_is_size(cap):
 
 
 def physical_memory_bytes():
-    """The machine's physical memory in bytes (sysconf, else MemTotal), or None where neither can be read."""
+    """The machine's physical memory in bytes (sysconf, else MemTotal), or None where neither can be read. Native Windows:
+    GlobalMemoryStatusEx."""
+    if WINDOWS:
+        return _win_physical_memory()
     try:
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     except (ValueError, OSError, AttributeError):
@@ -673,11 +704,14 @@ def capped_argv(cap, argv):
     RuntimeError("cap-unenforceable"), and so does one whose enforcer refuses THIS cap: any cap other than the 1G that
     find_enforcer proved is probed here (`systemd-run <scope args> true`) before a command is handed to it, because a failure of the
     enforcer itself reads as the command's exit 1. A cap is enforced or refused, never run without. The cap `none` is not
-    handled here (a caller that runs uncapped says so)."""
+    handled here (a caller that runs uncapped says so). On native Windows the cap is validated the same way and `argv` comes back
+    unchanged: the cap is the memory limit of run_capped's Job Object."""
     n = cap_bytes(cap)
     enforcer = find_enforcer()
     if enforcer is None:
         raise RuntimeError(CAP_UNENFORCEABLE)
+    if WINDOWS:
+        return list(argv)
     prefix = scope_argv(enforcer, cap)
     if n != CAP_PROBED_BYTES:
         try:
@@ -768,7 +802,14 @@ def run_capped(cmd, cwd, env, cap, timeout_s, log_path, marker=False, pass_fds=(
     command lives, even when this process is killed).
     SIGINT, SIGTERM and SIGHUP with a Python handler are held (`_SpawnHold`) from before the fork until the kill guard, then delivered
     inside it, so the command's process group is killed; nothing is held in a thread that is not the main one, nor for a signal with no
-    Python handler (a default SIGTERM ends the process at once and leaves the starting command running, as before)."""
+    Python handler (a default SIGTERM ends the process at once and leaves the starting command running, as before).
+    On native Windows (`_win_run_capped`): the first word is checked first (`check_first_word`), the command runs under Git for Windows'
+    sh (`gate_shell`) in a Job Object that is terminated after a normal exit too, a cap is the job's memory limit and a hit of it reads
+    `infrastructure: killed` (rc 137) whatever the exit code, the marker is a file next to the log (in the temporary directory when the
+    log is a file object), `peakRssKiB` is None with `peakSource` `unmeasured`, and `pass_fds` are dropped (the claim then lives as long as
+    this process: KILL_ON_JOB_CLOSE ends the command with it)."""
+    if WINDOWS:
+        return _win_run_capped(cmd, cwd, env, cap, timeout_s, log_path, marker, pass_fds)
     argv = ["/bin/sh", "-c", cmd]
     mark = None
     if marker:
@@ -839,6 +880,8 @@ GIT_SCRUB = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE
              "GIT_NAMESPACE", "GIT_WORK_TREE", "GIT_COMMON_DIR")
 GIT_BASE_CONFIG = ("-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "advice.graftFileDeprecated=false")
 GIT_READ_CONFIG = ("-c", "core.hooksPath=/dev/null")
+if WINDOWS:  # git.exe reads /dev/null as <drive>:\dev\null; its null device is `nul`
+    GIT_READ_CONFIG = ("-c", "core.hooksPath=" + os.devnull)
 _GIT_PATH = []
 
 
@@ -1091,7 +1134,10 @@ def is_artifact(path, mode=None):
 def _worktree_mode(root, path):
     """The `mode` of a path in the working tree for `excluded`: REGULAR_FILE for a plain, non-executable file reached through no symlink,
     b"?" for anything else that exists (a symlink anywhere on the way, a directory, a socket, a file with an execute bit: committed it is
-    100755, which is code), None for a path that is gone."""
+    100755, which is code), None for a path that is gone. On native Windows a junction is a link too, and a name Windows cannot hold
+    (`win_name_problem`) is b"?" without touching the disk."""
+    if WINDOWS and win_name_problem(path):
+        return b"?"
     full = root
     parts = path.split("/")
     for i, comp in enumerate(parts):
@@ -1100,7 +1146,7 @@ def _worktree_mode(root, path):
             st = os.lstat(full)
         except OSError:
             return None
-        if stat.S_ISLNK(st.st_mode) or (i < len(parts) - 1 and not stat.S_ISDIR(st.st_mode)):
+        if is_link(st) or (i < len(parts) - 1 and not stat.S_ISDIR(st.st_mode)):
             return b"?"
     return REGULAR_FILE if stat.S_ISREG(st.st_mode) and not st.st_mode & 0o111 else b"?"
 
@@ -1217,7 +1263,10 @@ def _write_all(fd, data):
 def write_atomic(path, data):
     """Replace path with data (bytes or str): temporary file, fsync, rename, fsync of the directory. Interrupted (SIGINT
     included) it leaves the old file and removes its temporary. It does NOT create the parent directory: the caller does
-    (a missing directory raises FileNotFoundError, which `guard` reports as exit 2)."""
+    (a missing directory raises FileNotFoundError, which `guard` reports as exit 2). On native Windows a replace refused because another
+    program holds the target open is retried for REPLACE_RETRY_S, then exit 2 naming the file; the old file stays whole."""
+    if WINDOWS:
+        return _win_write_atomic(path, data)
     if isinstance(data, str):
         data = data.encode("utf-8")
     d = os.path.dirname(os.path.abspath(path))
@@ -1248,7 +1297,7 @@ def read_json(path, default=None):
     failure, never a silence)."""
     try:
         # O_NONBLOCK and a judgement on the OPEN descriptor: a FIFO at the name must not make the read wait for a writer (F4)
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(path, os.O_RDONLY | _NONBLOCK | getattr(os, "O_CLOEXEC", 0))
     except (FileNotFoundError, NotADirectoryError):
         return default
     except OSError as exc:
@@ -1356,13 +1405,16 @@ def _last_newline_end(fd, size):
     return 0
 
 
-_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)   # where there is no such flag (Windows) a link is not told apart
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)   # where there is no such flag (Windows) a link is not told apart: `open_no_link` tells it there
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)   # native Windows has no FIFO in its file system; the S_ISREG check after the open refuses the rest
 
 
 def _open_regular(path, flags, what, one_link=False):
     """os.open(`path`) that never follows a symbolic link (the process may run as root: a link planted at the name must not be written
     through) and returns a descriptor on a regular file only (and, with `one_link`, one nobody else has a hard link to). Anything
-    else is exit 2, said in words, before anything was written."""
+    else is exit 2, said in words, before anything was written. On native Windows the open is `open_no_link` (a junction is refused too)."""
+    if WINDOWS:
+        return _win_open_regular(path, flags, what, one_link)
     try:
         fd = os.open(path, flags | _NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o644)
     except OSError as exc:
@@ -1430,6 +1482,8 @@ def _append_lock(path, held_by, wait=None):
     except SdrExit as exc:
         if exc.state in ("lock-timeout", "lock-unavailable"):
             raise
+        if WINDOWS:  # a mandatory byte lock on the data file would refuse append's own second handle to it: <path>.lock instead
+            return lock(path + ".lock", wait, info=False)
         return lock(path, wait, info=False)  # not in a repository: the file's own lock
 
 
@@ -1501,7 +1555,7 @@ class LockToken(object):
 
 def boot_id():
     try:
-        with open("/proc/sys/kernel/random/boot_id") as fh:
+        with open("/proc/sys/kernel/random/boot_id", encoding="utf-8") as fh:
             return fh.read().strip()
     except OSError:
         return "unknown"
@@ -1510,7 +1564,11 @@ def boot_id():
 def lock(path, timeout, info=True):
     """Take the kernel lock on `path` and WAIT (monotonic `timeout` seconds) instead of refusing. A timeout is exit 2,
     state `lock-timeout`, never a refusal of the work. The same thread taking it again re-enters (a script that holds a
-    lock may append); another thread waits. The file holds a pid and boot id for the log only and is never removed by age."""
+    lock may append); another thread waits. The file holds a pid and boot id for the log only and is never removed by age. An exception
+    after the lock was taken (writing the info line, a signal's handler) releases it before it reaches the caller: no descriptor is left
+    holding a lock nobody can release. On native Windows: `_win_lock` (msvcrt, `open_no_link`, the info line without os.pwrite)."""
+    if WINDOWS:
+        return _win_lock(path, timeout, info)
     path = os.path.abspath(path)
     key = (os.path.realpath(path), threading.get_ident())
     held = _HELD.get(key)
@@ -1542,15 +1600,21 @@ def lock(path, timeout, info=True):
                 os.close(fd)
                 raise SdrExit(EXIT_CANNOT, "lock %s not taken within %ss" % (path, timeout), "lock-timeout")
             time.sleep(0.02)
-    if info:
-        try:
-            os.ftruncate(fd, 0)
-            os.pwrite(fd, ("pid %d boot %s\n" % (os.getpid(), boot_id())).encode("ascii"), 0)
-        except OSError:
-            pass
-    tok = LockToken(path, fd)
-    tok.key = key
-    _HELD[key] = tok
+    try:
+        if info:
+            try:
+                os.ftruncate(fd, 0)
+                os.pwrite(fd, ("pid %d boot %s\n" % (os.getpid(), boot_id())).encode("ascii"), 0)
+            except OSError:
+                pass
+        tok = LockToken(path, fd)
+        tok.key = key
+        _HELD[key] = tok
+    except BaseException:  # lock(): a raise after the lock was taken releases it (flock)
+        _HELD.pop(key, None)
+        _unflock(fd)
+        os.close(fd)
+        raise
     return tok
 
 
@@ -1558,7 +1622,10 @@ def inherited(path):
     """The proof for a script started under a lock: SDR_LOCK_FD must be a descriptor on THIS lock file (same device and
     inode) AND flock(LOCK_EX|LOCK_NB) on it must succeed (the inherited descriptor passes; a fresh descriptor on the same
     inode gets EAGAIN while the holder lives; a descriptor on an unrelated file passes the flock and fails the inode
-    test). None when the variable is absent. Anything else is exit 2, never an acquire."""
+    test). None when the variable is absent. Anything else is exit 2, never an acquire. On native Windows a lock is never handed to a
+    child, so the variable set at all is exit 2."""
+    if WINDOWS and os.environ.get(LOCK_ENV) is not None:
+        raise SdrExit(EXIT_CANNOT, "%s is set, and handing a lock to a child process is not available on native Windows" % LOCK_ENV, "lock-forged")
     v = os.environ.get(LOCK_ENV)
     if v is None:
         return None
@@ -1752,7 +1819,7 @@ def history_rows(root):
     closed, never a green)."""
     path = gate_history_path(root)
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW | getattr(os, "O_CLOEXEC", 0))  # a FIFO at the name never waits for a writer (F4)
+        fd = os.open(path, os.O_RDONLY | _NONBLOCK | _NOFOLLOW | getattr(os, "O_CLOEXEC", 0))  # a FIFO at the name never waits for a writer (F4)
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise OSError(errno.EINVAL, "%s is not a regular file (a FIFO, a device or a directory): move it away" % path)  # closed below, said by the outer handler
@@ -2134,3 +2201,894 @@ def load_sibling(filename, modname):
             raise SdrExit(EXIT_CANNOT, "cannot load %s: %s" % (filename, exc))
         _SIBLINGS[filename] = mod
     return _SIBLINGS[filename]
+
+
+# ---------------------------------------------------------------------------
+# --- native Windows (ctypes, stdlib only) ---
+# The platform layer. Every function here that has a POSIX meaning is a dispatch on WINDOWS whose POSIX side is the behaviour this
+# module always had; the Windows side either does what the POSIX path guarantees or stops with exit 2 and says why. The ctypes
+# declarations are built on first use, and only on native Windows (`_win_api`): a POSIX run never loads kernel32. The Windows cases are
+# scripts/check-windows.py's (they run only on native Windows); the POSIX side of each dispatch is check-kernel.py's.
+# ---------------------------------------------------------------------------
+
+NOT_RUN = []                 # the (facility, case) pairs that posix_only (on Windows) and windows_only (on POSIX) reported, each once
+REPLACE_RETRY_S = 2          # write_atomic on Windows: how long a replace refused by another program's open handle is retried (pre-decided)
+REPLACE_STEP_S = 0.02
+FIRST_WORD_PROBE_S = 30      # the start probe of a gate's interpreter (python, python3, py) inside the gate shell
+JOB_ENFORCER = ["windows-job-object"]   # find_enforcer on Windows: a Job Object's memory limit (never an argv: capped_argv returns argv)
+SHELL_MISSING = "shell-missing: install Git for Windows (Claude Code on Windows needs it too)"
+WIN_STARTED_SCRIPT = 'printf s >>"$2" || exit 126; exec "$0" -c "$1"'   # the started-marker on Windows: a file, written by the gate shell
+_WIN_FORBIDDEN = '<>:"|?*\\'
+_WIN_RESERVED = frozenset(["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"] + ["COM%d" % i for i in range(1, 10)] + ["LPT%d" % i for i in range(1, 10)])
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_O_BINARY = getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0)
+_MSYS_SIGNALLED = frozenset(n << 8 for n in range(1, 65))
+_FIRST_WORD_UNCHECKED = frozenset("=\"'$`(){}<>|&;!")
+_WSL_WORDS = ("bash", "sh", "wsl")
+_PY_WORDS = ("python", "python3", "py")
+_SH_SYSTEM32 = re.compile(r"/c/windows/system32(?:/|$)")
+_SH_STOREAPPS = re.compile(r"/c/users/[^/]+/appdata/local/microsoft/windowsapps(?:/|$)")
+_CREATE_SUSPENDED = 0x00000004
+_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_CREATE_NO_WINDOW = 0x08000000
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200
+_JOB_OBJECT_MSG_JOB_MEMORY_LIMIT = 10
+_GATE_SHELL = []
+_WIN_API = []
+
+
+def _killed_reading(rc, killed_as):
+    """The reading of a command that was killed (read_rc's rule, for the Windows codes of `_win_command_killed`)."""
+    if killed_as != "red":
+        return Reading(EXIT_CANNOT, "infrastructure: killed")
+    return Reading(EXIT_REFUSED, "killed (exit %s), which hardware.killedAs reads as red" % rc)
+
+
+def _win_command_killed(rc):
+    """read_rc(kind="command") on native Windows: Git's sh reports a program that died of a signal, or of an NTSTATUS it maps to one, as
+    `n << 8` (n in 1..64: 2816 for an access violation, 512 for a Ctrl-C exit, 2304 for `kill -9 $$`); a program run with no shell reports the
+    NTSTATUS itself (0xC0000000 and up). Both are deaths, never a judgement; a program's own exit through sh is cut to 8 bits, so no ordinary
+    exit lands here. Declared, not fixed: sh reports a stack overflow, a fast fail and several other NTSTATUS codes as 127, which stays an
+    ordinary failure (a red), as 127 is on POSIX."""
+    if not isinstance(rc, int) or isinstance(rc, bool):
+        return False
+    if rc >= 0xC0000000:
+        return True
+    return rc in _MSYS_SIGNALLED
+
+
+def win_name_problem(rel):
+    """None when the git-style relative path `rel` (str or bytes, `/`-separated) names a file native Windows can hold, else one sentence
+    naming the component and the rule: a character of <>:"|?*\\ or a control character, a trailing dot or space (Win32 drops it), a stem
+    (the part before the first dot) that Windows reserves for a device (CON, PRN, AUX, NUL, COM1-9, LPT1-9, CONIN$, CONOUT$, any case), or a
+    lone surrogate (a git name that is not UTF-8 has no faithful Windows name). POSIX: None without looking."""
+    if not WINDOWS:
+        return None   # win_name_problem: a POSIX name is never judged
+    return _win_name_problem(rel)
+
+
+def _win_name_problem(rel):
+    text = rel.decode("utf-8", "surrogateescape") if isinstance(rel, bytes) else rel
+    for comp in text.split("/"):
+        if any(0xD800 <= ord(ch) <= 0xDFFF for ch in comp):
+            return "the component %r is not valid UTF-8 or holds a lone surrogate: it has no faithful Windows name" % comp
+        bad = [ch for ch in comp if ch in _WIN_FORBIDDEN or 1 <= ord(ch) <= 31]
+        if bad:
+            return "the component %r holds %r, which a Windows file name cannot hold" % (comp, bad[0])
+        if comp[-1:] in (".", " "):
+            return "the component %r ends in a dot or a space, which Windows drops from a file name" % comp
+        stem = comp.split(".", 1)[0].upper()
+        if stem in _WIN_RESERVED:
+            return "the component %r is named like the Windows device %s" % (comp, stem)
+    return None
+
+
+def exact_name(path):
+    """True when the name of `path` is in its directory exactly as written (False when the directory cannot be listed). Called only as
+    `os.path.lexists(p) and not exact_name(p)`: on native Windows `Spec.md` asked as `spec.md` exists (the file system ignores case) and is
+    not the file asked for. POSIX: True without listing."""
+    if not WINDOWS:
+        return True   # exact_name: a POSIX name is exact
+    try:
+        return os.path.basename(path) in os.listdir(os.path.dirname(path) or ".")
+    except OSError:
+        return False
+
+
+def rel_shown(path, root):
+    """`path` relative to `root` as git spells it, with `/` on every system (a no-op replace on POSIX)."""
+    return os.path.relpath(path, root).replace(os.sep, "/")
+
+
+def names_matching(directory, pattern):
+    """[join(directory, name)] for every name in `directory` matching the shell pattern CASE-SENSITIVELY, as git and Linux read it
+    (`ROADMAP-*.md` never takes `roadmap-history.md`, which glob does on native Windows), with glob's hidden-name rule (a name starting with
+    `.` matches only a pattern starting with `.`); [] when `directory` cannot be listed. On POSIX it equals glob.glob(join(directory,
+    pattern)) for a pattern with no directory part (check-kernel K-W3)."""
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    return [os.path.join(directory, n) for n in names if fnmatch.fnmatchcase(n, pattern) and (not n.startswith(".") or pattern.startswith("."))]
+
+
+def posix_only(facility, case):
+    """A case that cannot exist on native Windows: there it prints `NOT RUN on native Windows (<facility>): <case>` (the only printer of
+    that line), appends (facility, case) to NOT_RUN and returns True, so the case returns at once; a pair already reported is neither
+    printed nor appended again (still True). `facility` is one of the closed list of the Windows case table. POSIX: False, nothing printed
+    or appended."""
+    if not WINDOWS:
+        return False   # posix_only: on POSIX the case runs
+    pair = (facility, case)
+    if pair in NOT_RUN:
+        return True   # posix_only: said once
+    print("NOT RUN on native Windows (%s): %s" % (facility, case), flush=True)
+    NOT_RUN.append(pair)
+    return True
+
+
+def windows_only(reason, case):
+    """The mirror of posix_only, for a case that exists only on native Windows: on POSIX it prints `NOT RUN on POSIX (<reason>): <case>`,
+    appends (reason, case) to NOT_RUN once and returns True (counted neither ok nor failed); on Windows it returns False and prints
+    nothing."""
+    if WINDOWS:
+        return False   # windows_only: on Windows the case runs
+    pair = (reason, case)
+    if pair in NOT_RUN:
+        return True   # windows_only: said once
+    print("NOT RUN on POSIX (%s): %s" % (reason, case), flush=True)
+    NOT_RUN.append(pair)
+    return True
+
+
+def not_run_suffix():
+    """What every selftest appends to the line it prints last: on native Windows `, K not run on native Windows` (K = len(NOT_RUN), 0
+    included); on POSIX the empty string, so the Linux last line stays byte for byte."""
+    if not WINDOWS:
+        return ""   # not_run_suffix: the POSIX last line is unchanged
+    return ", %d not run on native Windows" % len(NOT_RUN)
+
+
+def is_link(st_or_path):
+    """True for a symbolic link and, on native Windows, for any reparse point (a junction too, which os.lstat does not call a link).
+    Takes an os.stat_result from lstat, or a path (lstat'ed here; a path that cannot be read is False)."""
+    st = st_or_path
+    if not isinstance(st, os.stat_result):
+        try:
+            st = os.lstat(st_or_path)
+        except (OSError, ValueError):
+            return False
+    if WINDOWS:
+        return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
+    return stat.S_ISLNK(st.st_mode)
+
+
+def open_no_link(path, flags, mode=0o644):
+    """os.open that never goes through a link at the name: POSIX with O_NOFOLLOW (a link is OSError ELOOP). Native Windows, where that flag
+    does not exist: the name must not be a reparse point before the open (a symbolic link or a junction is OSError ELOOP), and after it
+    the descriptor's (st_dev, st_ino) must be the name's (else the descriptor is closed and OSError ELOOP). Declared limit on Windows: a
+    link put at the name between the open and a later rename is a race POSIX does not have."""
+    if WINDOWS:
+        return _win_open_no_link(path, flags, mode)
+    return os.open(path, flags | _NOFOLLOW | getattr(os, "O_CLOEXEC", 0), mode)
+
+
+def _win_open_no_link(path, flags, mode):
+    try:
+        before = os.lstat(path)
+    except FileNotFoundError:
+        before = None
+    if before is not None and is_link(before):
+        raise OSError(errno.ELOOP, "a link (a symbolic link or a junction) is at the name: it is not opened", path)
+    fd = os.open(path, flags | _O_BINARY, mode)
+    try:
+        st = os.fstat(fd)
+        after = os.lstat(path)
+        same = before if before is not None else after
+        if is_link(after) or (st.st_dev, st.st_ino) != (same.st_dev, same.st_ino) or (st.st_dev, st.st_ino) != (after.st_dev, after.st_ino):
+            raise OSError(errno.ELOOP, "the name changed while it was opened (a link was put there): it is not used", path)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _win_open_regular(path, flags, what, one_link):
+    try:
+        fd = open_no_link(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise Cannot("%s is a link (a symbolic link or a junction): it is not written through (%s). Move it away and run again" % (what, path))
+        raise
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or (st.st_nlink != 1 and one_link):
+        os.close(fd)
+        raise Cannot("%s is not a regular file%s (%s). Move it away and run again" % (what, " with one link" if one_link else "", path))
+    return fd
+
+
+def _win_replace(tmp, path):
+    """os.replace, retried while another program holds the target open (PermissionError), for REPLACE_RETRY_S; then Cannot naming it."""
+    deadline = mono() + REPLACE_RETRY_S
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if mono() >= deadline:
+                raise Cannot("%s could not be replaced: another program holds it open (retried for %s s); the old file is intact" % (path, REPLACE_RETRY_S))
+            time.sleep(REPLACE_STEP_S)
+
+
+def _win_write_atomic(path, data):
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    tmp = _tmp_name(os.path.abspath(path))
+    d = os.path.dirname(os.path.abspath(path))
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o644)
+        try:
+            _write_all(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        _win_replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    fsync_dir(d)
+
+
+def _win_lock(path, timeout, info):
+    """lock() on native Windows: msvcrt's byte-0 lock (released by the system when the process dies, like flock; a MANDATORY lock, so
+    another process reading the file meets PermissionError), the file opened through open_no_link, and the info line written with lseek
+    and write (os.pwrite does not exist there). A raise after the lock was taken releases it."""
+    path = os.path.abspath(path)
+    key = (os.path.realpath(path), threading.get_ident())
+    again = _HELD.get(key)
+    if again is not None:
+        again.depth += 1
+        return again
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        fd = open_no_link(path, os.O_RDWR | os.O_CREAT)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise SdrExit(EXIT_CANNOT, "the lock file %s is a link (a symbolic link or a junction): it is not opened. Move it away and run again" % path, "lock-unavailable")
+        raise
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        os.close(fd)
+        raise SdrExit(EXIT_CANNOT, "the lock file %s is not a regular file with one link: it is not opened. Move it away and run again" % path, "lock-unavailable")
+    until = mono() + max(timeout, 0)
+    while True:
+        try:
+            _flock(fd)
+            break
+        except OSError as exc:
+            if exc.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
+                os.close(fd)
+                raise SdrExit(EXIT_CANNOT, "the file system refuses the lock %s: %s" % (path, exc), "lock-unavailable")
+            if mono() >= until:
+                os.close(fd)
+                raise SdrExit(EXIT_CANNOT, "lock %s not taken within %ss" % (path, timeout), "lock-timeout")
+            time.sleep(0.02)
+    try:
+        if info:
+            line = ("pid %d boot %s\n" % (os.getpid(), boot_id())).encode("ascii")
+            try:
+                os.ftruncate(fd, 0)
+                os.lseek(fd, 0, os.SEEK_SET)
+                _write_all(fd, line)
+            except OSError:
+                pass
+        tok = LockToken(path, fd)
+        tok.key = key
+        _HELD[key] = tok
+    except BaseException:   # lock(): a raise after the lock was taken releases it (msvcrt)
+        _HELD.pop(key, None)
+        _unflock(fd)
+        os.close(fd)
+        raise
+    return tok
+
+
+def junction(link, target):
+    """Test support: a directory junction at `link` to the directory `target` (`cmd.exe /c mklink /J`, no privilege needed); is_link
+    reports it. Native Windows only: on POSIX it raises Cannot."""
+    if not WINDOWS:
+        raise Cannot("a junction exists only on native Windows")
+    p = subprocess.run(["cmd.exe", "/c", "mklink", "/J", link, target], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if p.returncode != 0 or not is_link(link):
+        raise Cannot("mklink /J %s %s failed (exit %s): %s" % (link, target, p.returncode, _decode(p.stdout).strip()))
+    return link
+
+
+def fake_program(directory, name, mark):
+    """Test support: a program `name` in `directory` that appends `ran` to the file `mark` each time it runs. Native Windows: a pair,
+    `<name>.cmd` (cmd.exe, os.system, shutil.which + CreateProcess) and `<name>`, a `#!/bin/sh` script (Git's sh); POSIX: the `#!/bin/sh`
+    script alone, mode 0755. Then the reachability check: shutil.which(name) on this process's PATH must find it in `directory`, else
+    Cannot, said loud (a fake the test does not reach would let a case pass on the real program). Returns the path found."""
+    script = os.path.join(directory, name)
+    with open(script, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("#!/bin/sh\necho ran >> '%s'\n" % (mark.replace("\\", "/") if WINDOWS else mark))
+    if WINDOWS:
+        with open(script + ".cmd", "w", encoding="utf-8", newline="\n") as fh:
+            fh.write('@echo ran>>"%s"\n' % mark)
+    else:
+        os.chmod(script, 0o755)
+    found = shutil.which(name)
+    if not found or os.path.normcase(os.path.realpath(os.path.dirname(found))) != os.path.normcase(os.path.realpath(directory)):
+        raise Cannot("fake_program: %s is not reached: on this PATH %s finds %s, not the fake in %s" % (name, name, found, directory))
+    return found
+
+
+def commit_paths(repo, files, ref, message):
+    """Test support: a commit on `ref` holding `files` ({git path: bytes}) on top of what `ref` holds, built through the object store and
+    the index alone (hash-object -w, update-index --add --cacheinfo, write-tree, commit-tree, update-ref), never touching the working
+    tree, every git call with `-c core.protectNTFS=false`, so a name such as `"`, `:` or a trailing dot is committed whatever the machine's
+    default. A selftest calls it inside `git_isolation`. Returns the new commit's sha; any git failure is Cannot."""
+    nt = ("-c", "core.protectNTFS=false")
+
+    def run_git(*args, **kw):
+        r = git(repo, *(nt + args), **kw)
+        if r.rc != 0:
+            raise Cannot("commit_paths: git %s failed: %s" % (args[0], r.err))
+        return r.text
+    for rel, data in sorted(files.items()):
+        blob = run_git("hash-object", "-w", "--stdin", input=data)
+        run_git("update-index", "--add", "--cacheinfo", "100644,%s,%s" % (blob, rel))
+    tree = run_git("write-tree")
+    parent = git(repo, *(nt + ("rev-parse", "--verify", "--quiet", ref + "^{commit}")))
+    head = ["-p", parent.text] if parent.rc == 0 and parent.text else []
+    sha = run_git("commit-tree", tree, *head, "-m", message)
+    run_git("update-ref", ref, sha)
+    return sha
+
+
+def gate_shell():
+    """The shell a project's command runs under. POSIX: /bin/sh. Native Windows: Git for Windows' own `<root>\\bin\\sh.exe` and nothing
+    else, `<root>` being the third parent of `git --exec-path` (never a literal mingw64 or ucrt64, never usr\\bin\\sh.exe, never cmd.exe);
+    exit 2 `shell-missing` when git is missing, when there is no bin\\sh.exe under that root, or when the root is under %SystemRoot% or
+    %LOCALAPPDATA%\\Microsoft\\WindowsApps; then, once per process, `command -v` of sh, bash, cat, grep and sed inside it must each print a
+    path outside /c/Windows/System32 and the WindowsApps folder (compared case-insensitively), else exit 2 `shell-broken`."""
+    if not WINDOWS:
+        return "/bin/sh"
+    if not _GATE_SHELL:
+        _GATE_SHELL.append(_win_gate_shell())
+    return _GATE_SHELL[0]
+
+
+def shell_argv(cmd):
+    """The one place a project's command becomes an argv: [gate_shell(), "-c", cmd] (["/bin/sh", "-c", cmd] on POSIX)."""
+    return [gate_shell(), "-c", cmd]
+
+
+def _git_root_of(execpath):
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.normpath(execpath))))
+
+
+def _win_refused_root(root):
+    """True when `root` is under %SystemRoot% or under the folder the Store keeps its aliases in (neither is Git for Windows)."""
+    bases = [os.environ.get("SystemRoot") or ""]
+    if os.environ.get("LOCALAPPDATA"):
+        bases.append(os.path.join(os.environ["LOCALAPPDATA"], "Microsoft", "WindowsApps"))
+    r = os.path.normcase(os.path.abspath(root))
+    for base in bases:
+        if base:
+            b = os.path.normcase(os.path.abspath(base))
+            if r == b or r.startswith(b.rstrip("\\/") + os.sep):
+                return True
+    return False
+
+
+def _win_gate_shell():
+    try:
+        git_exe = git_bin()
+    except SdrExit:
+        raise Cannot("%s: git is not on PATH" % SHELL_MISSING)
+    try:
+        p = subprocess.run([git_exe, "--exec-path"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_env(),
+                           timeout=FIRST_WORD_PROBE_S)
+        execpath = _decode(p.stdout).strip() if p.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        execpath = ""
+    if not execpath:
+        raise Cannot("%s: `git --exec-path` of %s gave no answer" % (SHELL_MISSING, git_exe))
+    root = _git_root_of(execpath)
+    if _win_refused_root(root):
+        raise Cannot("%s: the git found (%s) is under %%SystemRoot%% or WindowsApps, which is not Git for Windows" % (SHELL_MISSING, git_exe))
+    sh = os.path.join(root, "bin", "sh.exe")
+    if not os.path.isfile(sh):
+        raise Cannot("%s: there is no bin\\sh.exe under %s (from `git --exec-path`)" % (SHELL_MISSING, root))
+    _win_shell_tools(sh)
+    return sh
+
+
+def _win_shell_tools(sh):
+    """Inside the chosen shell, sh, bash, cat, grep and sed each resolve to a path outside System32 and WindowsApps, else Cannot shell-broken."""
+    script = 'for t in sh bash cat grep sed; do p=$(command -v "$t") || p=; printf "%s=%s\\n" "$t" "$p"; done'
+    try:
+        p = subprocess.run([sh, "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=FIRST_WORD_PROBE_S, creationflags=_CREATE_NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Cannot("shell-broken: %s does not run: %s" % (sh, exc))
+    seen = dict(ln.split("=", 1) for ln in _decode(p.stdout).replace("\r", "").split("\n") if "=" in ln)
+    for tool in ("sh", "bash", "cat", "grep", "sed"):
+        where = seen.get(tool, "")
+        if not where.startswith("/") or _SH_SYSTEM32.match(where.lower()) or _SH_STOREAPPS.match(where.lower()):
+            raise Cannot("shell-broken: inside %s, `%s` resolves to %r, not to a program of Git for Windows" % (sh, tool, where))
+
+
+def check_first_word(cmd, cwd=None, env=None):
+    """On native Windows, before a project's command runs (run_capped does it first): W, the first whitespace-separated word of `cmd`,
+    taken literally. Not checked (the command runs as it always did; a broken one is then a red, as on POSIX): W holds `=` or one of
+    "'$`(){}<>|&;!, or W is a builtin or a reserved word of the shell (`command -v` prints no `/`). Otherwise `command -v -- W` runs in
+    the gate shell, in the command's own directory and environment: non-zero is exit 2 `gate-command-missing` (nothing runs, nothing is
+    recorded); W without a trailing `.exe` being bash, sh or wsl and resolving under /c/Windows/System32 or the WindowsApps folder is exit
+    2 `gate-runs-in-wsl`; W being python, python3 or py has `W -c "import sys"` run there for at most FIRST_WORD_PROBE_S, and a non-zero
+    exit is exit 2 `gate-interpreter-broken`. Each is raised as Cannot whose message starts with its key. POSIX: None without looking."""
+    if not WINDOWS:
+        return None   # check_first_word: POSIX runs the command as it is
+    return _win_check_first_word(cmd, cwd, env)
+
+
+def _win_check_first_word(cmd, cwd, env):
+    words = cmd.split()
+    if not words:
+        return None
+    w = words[0]
+    if any(ch in _FIRST_WORD_UNCHECKED for ch in w):
+        return None   # first word: an unchecked form runs as today
+    sh = gate_shell()
+    run_env = project_env(env)
+    run_env.pop(LOCK_ENV, None)
+    try:
+        p = subprocess.run([sh, "-c", "command -v -- " + w], cwd=cwd, env=run_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=FIRST_WORD_PROBE_S, creationflags=_CREATE_NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Cannot("shell-broken: the gate shell could not look up '%s': %s" % (w, exc))
+    lines = [ln.strip() for ln in _decode(p.stdout).replace("\r", "").split("\n") if ln.strip()]
+    if p.returncode != 0:
+        raise Cannot("gate-command-missing: '%s' is not found in Git for Windows' sh: nothing ran and nothing was recorded" % w)
+    where = lines[0] if lines else ""
+    if "/" not in where:
+        return None   # a builtin or a reserved word
+    base = re.sub(r"(?i)\.exe$", "", w).lower()
+    low = where.lower()
+    if base in _WSL_WORDS and (_SH_SYSTEM32.match(low) or _SH_STOREAPPS.match(low)):
+        raise Cannot("gate-runs-in-wsl: '%s' is %s: this would run the gate in WSL, not on native Windows; nothing ran" % (w, where))
+    if base in _PY_WORDS:
+        try:
+            q = subprocess.run([sh, "-c", w + ' -c "import sys"'], cwd=cwd, env=run_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, timeout=FIRST_WORD_PROBE_S, creationflags=_CREATE_NO_WINDOW)
+            rc, said = q.returncode, _decode(q.stdout)
+        except subprocess.TimeoutExpired:
+            rc, said = None, "it did not answer within %s s" % FIRST_WORD_PROBE_S
+        except OSError as exc:
+            rc, said = None, str(exc)
+        if rc != 0:
+            first = next((ln.strip() for ln in said.replace("\r", "").split("\n") if ln.strip()), "")
+            raise Cannot("gate-interpreter-broken: '%s' (%s) does not start Python (exit %s): %s; nothing ran" % (w, where, rc, first))
+    return None
+
+
+class _Api(object):
+    """The ctypes declarations of the Windows calls, built once by _win_api."""
+
+
+def _win_api():
+    """The kernel32 calls and structures the platform layer uses, declared once. Native Windows only (never called on POSIX)."""
+    if _WIN_API:
+        return _WIN_API[0]
+    import ctypes
+    from ctypes import wintypes
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_ulonglong) for n in ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                                                       "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+    class BASIC_LIMIT(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t), ("MaximumWorkingSetSize", ctypes.c_size_t),
+                    ("ActiveProcessLimit", wintypes.DWORD), ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class EXTENDED_LIMIT(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", BASIC_LIMIT), ("IoInfo", IO_COUNTERS), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    class BASIC_ACCOUNTING(ctypes.Structure):
+        _fields_ = [("TotalUserTime", ctypes.c_longlong), ("TotalKernelTime", ctypes.c_longlong), ("ThisPeriodTotalUserTime", ctypes.c_longlong),
+                    ("ThisPeriodTotalKernelTime", ctypes.c_longlong), ("TotalPageFaultCount", wintypes.DWORD),
+                    ("TotalProcesses", wintypes.DWORD), ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
+
+    class PID_LIST(ctypes.Structure):
+        _fields_ = [("NumberOfAssignedProcesses", wintypes.DWORD), ("NumberOfProcessIdsInList", wintypes.DWORD),
+                    ("ProcessIdList", ctypes.c_size_t * 1024)]
+
+    class COMPLETION_PORT(ctypes.Structure):
+        _fields_ = [("CompletionKey", ctypes.c_void_p), ("CompletionPort", wintypes.HANDLE)]
+
+    class THREADENTRY32(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ThreadID", wintypes.DWORD),
+                    ("th32OwnerProcessID", wintypes.DWORD), ("tpBasePri", wintypes.LONG), ("tpDeltaPri", wintypes.LONG), ("dwFlags", wintypes.DWORD)]
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD)] + [
+            (n, ctypes.c_ulonglong) for n in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile", "ullTotalVirtual",
+                                              "ullAvailVirtual", "ullAvailExtendedVirtual")]
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    H, D, B = wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL
+    for name, res, args in (("CreateJobObjectW", H, (ctypes.c_void_p, wintypes.LPCWSTR)),
+                            ("SetInformationJobObject", B, (H, ctypes.c_int, ctypes.c_void_p, D)),
+                            ("QueryInformationJobObject", B, (H, ctypes.c_int, ctypes.c_void_p, D, ctypes.c_void_p)),
+                            ("AssignProcessToJobObject", B, (H, H)),
+                            ("TerminateJobObject", B, (H, wintypes.UINT)),
+                            ("OpenProcess", H, (D, B, D)),
+                            ("TerminateProcess", B, (H, wintypes.UINT)),
+                            ("CloseHandle", B, (H,)),
+                            ("CreateToolhelp32Snapshot", H, (D, D)),
+                            ("Thread32First", B, (H, ctypes.c_void_p)),
+                            ("Thread32Next", B, (H, ctypes.c_void_p)),
+                            ("OpenThread", H, (D, B, D)),
+                            ("ResumeThread", D, (H,)),
+                            ("CreateIoCompletionPort", H, (H, H, ctypes.c_void_p, D)),
+                            ("GetQueuedCompletionStatus", B, (H, ctypes.POINTER(D), ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p), D)),
+                            ("QueryFullProcessImageNameW", B, (H, D, wintypes.LPWSTR, ctypes.POINTER(D))),
+                            ("GlobalMemoryStatusEx", B, (ctypes.c_void_p,))):
+        fn = getattr(k, name)
+        fn.restype, fn.argtypes = res, args
+    api = _Api()
+    api.ctypes, api.wintypes, api.k32 = ctypes, wintypes, k
+    api.EXTENDED_LIMIT, api.BASIC_ACCOUNTING, api.PID_LIST = EXTENDED_LIMIT, BASIC_ACCOUNTING, PID_LIST
+    api.COMPLETION_PORT, api.THREADENTRY32, api.MEMORYSTATUSEX = COMPLETION_PORT, THREADENTRY32, MEMORYSTATUSEX
+    api.INVALID = ctypes.c_void_p(-1).value
+    _WIN_API.append(api)
+    return api
+
+
+def _win_error(what):
+    api = _win_api()
+    return Cannot("%s failed: %s" % (what, api.ctypes.WinError(api.ctypes.get_last_error())))
+
+
+class _WinJob(object):
+    """One Job Object: KILL_ON_JOB_CLOSE always (never a breakaway flag), JOB_OBJECT_LIMIT_JOB_MEMORY with a completion port when a limit is
+    given. `close` ends whatever is still in it (KILL_ON_JOB_CLOSE)."""
+
+    def __init__(self, limit=None):
+        self.api = api = _win_api()
+        self.handle = api.k32.CreateJobObjectW(None, None)
+        self.port = None
+        self.hit = False
+        self.opened = []
+        if not self.handle:
+            raise _win_error("CreateJobObject")
+        try:
+            info = api.EXTENDED_LIMIT()
+            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if limit is not None:
+                info.BasicLimitInformation.LimitFlags |= _JOB_OBJECT_LIMIT_JOB_MEMORY
+                info.JobMemoryLimit = limit
+            if not api.k32.SetInformationJobObject(self.handle, 9, api.ctypes.byref(info), api.ctypes.sizeof(info)):
+                raise _win_error("SetInformationJobObject (limits)")
+            if limit is not None:
+                self.port = api.k32.CreateIoCompletionPort(api.INVALID, None, None, 1)
+                if not self.port:
+                    raise _win_error("CreateIoCompletionPort")
+                assoc = api.COMPLETION_PORT(self.handle, self.port)
+                if not api.k32.SetInformationJobObject(self.handle, 7, api.ctypes.byref(assoc), api.ctypes.sizeof(assoc)):
+                    raise _win_error("SetInformationJobObject (completion port)")
+        except BaseException:
+            self.close()
+            raise
+
+    def open_process(self, pid):
+        """A handle on the (suspended, so never reused) process `pid` with the rights the job needs."""
+        h = self.api.k32.OpenProcess(0x0100 | 0x0001 | 0x0400, False, pid)   # PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_INFORMATION
+        if not h:
+            raise _win_error("OpenProcess")
+        self.opened.append(h)
+        return h
+
+    def memory_hit(self):
+        """True once a JOB_OBJECT_MSG_JOB_MEMORY_LIMIT message was read from the job's port (drained without waiting)."""
+        c = self.api.ctypes
+        while self.port is not None and not self.hit:
+            n, key, ov = self.api.wintypes.DWORD(0), c.c_void_p(), c.c_void_p()
+            if not self.api.k32.GetQueuedCompletionStatus(self.port, c.byref(n), c.byref(key), c.byref(ov), 0):
+                break
+            if n.value == _JOB_OBJECT_MSG_JOB_MEMORY_LIMIT:
+                self.hit = True
+        return self.hit
+
+    def active(self):
+        acct = self.api.BASIC_ACCOUNTING()
+        c = self.api.ctypes
+        if not self.api.k32.QueryInformationJobObject(self.handle, 1, c.byref(acct), c.sizeof(acct), None):
+            return None
+        return acct.ActiveProcesses
+
+    def pids(self):
+        lst = self.api.PID_LIST()
+        c = self.api.ctypes
+        if not self.api.k32.QueryInformationJobObject(self.handle, 3, c.byref(lst), c.sizeof(lst), None):
+            return []
+        return [int(lst.ProcessIdList[i]) for i in range(lst.NumberOfProcessIdsInList)]
+
+    def terminate(self, code=137):
+        """TerminateJobObject with 137, so read_rc stays the one reader (a kill is `infrastructure: killed`)."""
+        if self.handle:
+            self.api.k32.TerminateJobObject(self.handle, code)
+
+    def left_running(self, wait_s):
+        """After a terminate: [] once the job holds no process (conhost.exe included) within `wait_s`; else the pids still in it, conhost.exe
+        left out by its image name (the twin of POSIX's `abandoned`)."""
+        end = mono() + wait_s
+        while True:
+            n = self.active()
+            if n == 0:
+                return []
+            if mono() >= end:
+                return [pid for pid in self.pids() if _win_image(pid) != "conhost.exe"]
+            time.sleep(POLL_S)
+
+    def close(self):
+        k = self.api.k32
+        for h in self.opened:
+            k.CloseHandle(h)
+        self.opened = []
+        if self.port:
+            k.CloseHandle(self.port)
+            self.port = None
+        if self.handle:
+            k.CloseHandle(self.handle)
+            self.handle = None
+
+
+def _win_image(pid):
+    """The lowercased image name of `pid`, or '?'."""
+    api = _win_api()
+    h = api.k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return "?"
+    try:
+        buf = api.ctypes.create_unicode_buffer(1024)
+        n = api.wintypes.DWORD(1024)
+        if api.k32.QueryFullProcessImageNameW(h, 0, buf, api.ctypes.byref(n)):
+            return os.path.basename(buf.value).lower()
+        return "?"
+    finally:
+        api.k32.CloseHandle(h)
+
+
+def _win_assign(job, handle):
+    """The suspended process into the job; a failure is Cannot (the caller terminates the process: the command never ran)."""
+    if not job.api.k32.AssignProcessToJobObject(job.handle, handle):
+        raise _win_error("AssignProcessToJobObject")
+
+
+def _win_resume(pid):
+    """Resume the main thread of the suspended process `pid` (found through a Toolhelp thread snapshot); a resume that does not return 1
+    (the suspend count it had) is Cannot."""
+    api = _win_api()
+    c, k = api.ctypes, api.k32
+    snap = k.CreateToolhelp32Snapshot(0x00000004, 0)   # TH32CS_SNAPTHREAD
+    if not snap or snap == api.INVALID:
+        raise _win_error("CreateToolhelp32Snapshot")
+    try:
+        te = api.THREADENTRY32()
+        te.dwSize = c.sizeof(te)
+        ok = k.Thread32First(snap, c.byref(te))
+        while ok and te.th32OwnerProcessID != pid:
+            ok = k.Thread32Next(snap, c.byref(te))
+        if not ok:
+            raise Cannot("the started process %d has no thread to resume" % pid)
+        th = k.OpenThread(0x0002, False, te.th32ThreadID)   # THREAD_SUSPEND_RESUME
+        if not th:
+            raise _win_error("OpenThread")
+        try:
+            was = k.ResumeThread(th)
+        finally:
+            k.CloseHandle(th)
+        if was != 1:
+            raise Cannot("ResumeThread of process %d returned %s, not 1: the command did not start as it should" % (pid, was))
+    finally:
+        k.CloseHandle(snap)
+
+
+def _win_kill(proc):
+    """TerminateProcess of a process that is not (or not yet) in a job, then collect it."""
+    try:
+        proc.kill()
+        proc.wait(timeout=KILL_GRACE_S)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _win_start(argv, popen_kw, limit):
+    """(proc, job): `argv` started SUSPENDED, in a new process group, with no window (its own hidden console: the user's Ctrl-C never
+    reaches it), put in a fresh Job Object (KILL_ON_JOB_CLOSE; the memory limit when `limit` is given) and only then resumed, so nothing
+    of the command runs outside the job. A failure of the job, the assignment or the resume terminates the process (it never ran) and
+    raises. The caller holds the signals (_SpawnHold) from before this call to the first statement of its guard."""
+    proc = subprocess.Popen(argv, creationflags=_CREATE_SUSPENDED | _CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW, **popen_kw)
+    job = None
+    try:
+        job = _WinJob(limit)
+        handle = job.open_process(proc.pid)
+        _win_assign(job, handle)
+        _win_resume(proc.pid)
+    except BaseException:
+        _win_kill(proc)
+        if job is not None:
+            job.close()
+        raise
+    return proc, job
+
+
+def _win_spawn(argv, cwd, env, timeout, lock, shell, input_text):
+    """_spawn on native Windows: a lock is never handed to a child (Cannot); a project's command (shell) runs under the gate shell; the
+    process runs in its own Job Object, which is terminated after it ends, on a timeout and on any exception once it is bound to the guard."""
+    if lock is not None:
+        raise Cannot("handing a lock to a child process is not available on native Windows")
+    env = dict(env if env is not None else os.environ) if not shell else project_env(env)
+    env.pop(LOCK_ENV, None)
+    if shell:
+        argv = shell_argv(argv)
+    popen_kw = dict(cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    guard_hold = _SpawnHold(start=False)
+    try:
+        guard_hold.start()
+        proc, job = _win_start(argv, popen_kw, None)
+    except BaseException:
+        guard_hold.release()
+        raise
+    timed_out = escaped = False
+    try:
+        guard_hold.release()  # the first statement inside the guard: a signal held since before the start unwinds through the job's end
+        try:
+            out, err = proc.communicate(input=input_text.encode("utf-8") if input_text else None, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            job.terminate(137)
+            try:
+                out, err = proc.communicate(None, KILL_GRACE_S)
+            except subprocess.TimeoutExpired as late:
+                escaped = True
+                out, err = (late.output, late.stderr)
+                for f in (proc.stdin, proc.stdout, proc.stderr):
+                    try:
+                        f.close()
+                    except (OSError, ValueError, AttributeError):
+                        pass
+        job.terminate(137)
+        escaped = escaped or bool(job.left_running(KILL_GRACE_S))
+    except BaseException:
+        try:
+            guard_hold.release()
+        finally:
+            job.terminate(137)
+            job.close()
+        raise
+    job.close()
+    return proc.returncode, _decode(out), _decode(err), timed_out, escaped
+
+
+def _win_new_marker(directory):
+    """A new empty file in `directory`, created with O_EXCL under a random name: the gate shell writes one byte to it once it runs."""
+    for _ in range(100):
+        p = os.path.join(directory, ".started-%d-%s" % (os.getpid(), os.urandom(6).hex()))
+        try:
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
+        except FileExistsError:
+            continue
+        os.close(fd)
+        return p
+    raise Cannot("no started-marker file could be created in %s" % directory)
+
+
+def _win_run_capped(cmd, cwd, env, cap, timeout_s, log_path, marker, pass_fds):
+    """run_capped on native Windows (see its docstring). `pass_fds` is dropped: the job ends with this process (KILL_ON_JOB_CLOSE), which
+    is the lifetime a handed-over claim had on POSIX. A process still in the job after its end and KILL_GRACE_S is exit 2, naming it."""
+    check_first_word(cmd, cwd, env)
+    sh = gate_shell()
+    argv = [sh, "-c", cmd]
+    mark_path = None
+    if marker:
+        mark_dir = tempfile.gettempdir() if hasattr(log_path, "fileno") else os.path.dirname(os.path.abspath(log_path))
+        mark_path = _win_new_marker(mark_dir)
+        argv = [sh, "-c", WIN_STARTED_SCRIPT, sh.replace("\\", "/"), cmd, mark_path.replace("\\", "/")]
+    limit = None
+    try:
+        if cap is not None:
+            argv = capped_argv(cap, argv)   # the cap validated as on POSIX; the job enforces it
+            limit = cap_bytes(cap)
+        env = project_env(env)
+        env.pop(LOCK_ENV, None)
+        t0, load0 = mono(), loadavg()
+        timed_out = capped_out = False
+        left = []
+        try:
+            with (contextlib.nullcontext(log_path) if hasattr(log_path, "fileno") else open(log_path, "wb")) as logfh:
+                popen_kw = dict(cwd=cwd, env=env, stderr=subprocess.STDOUT, stdout=logfh, stdin=subprocess.DEVNULL)
+                guard_hold = _SpawnHold(start=False)
+                try:
+                    guard_hold.start()
+                    proc, job = _win_start(argv, popen_kw, limit)
+                except BaseException:
+                    guard_hold.release()
+                    raise
+                try:
+                    guard_hold.release()  # the first statement inside the guard: a signal held since before the start unwinds through the job's end
+                    deadline = None if timeout_s is None else mono() + timeout_s
+                    while True:
+                        if job.memory_hit():
+                            capped_out = True
+                            break
+                        if proc.poll() is not None:
+                            break
+                        if deadline is not None and mono() >= deadline:
+                            timed_out = True
+                            break
+                        time.sleep(POLL_S)
+                    if job.memory_hit():
+                        capped_out = True
+                    job.terminate(137)       # no descendant outlives the run, normal exit included
+                    rc = proc.wait()
+                    left = job.left_running(KILL_GRACE_S)
+                except BaseException:
+                    try:
+                        guard_hold.release()
+                    finally:
+                        job.terminate(137)
+                        job.close()
+                    raise
+                job.close()
+        except OSError as exc:
+            raise Cannot("the command could not start: %s" % exc)
+        if left:
+            raise Cannot("the command ended but %d process(es) of its job are still running after it was terminated (pids %s)"
+                         % (len(left), ", ".join(str(p) for p in left)))
+        load1, duration = loadavg(), mono() - t0
+        if capped_out:
+            rc = 137   # the job's memory limit was hit: the allocation failed instead of a kill, so the command's own exit is not its verdict
+        reading = read_rc(rc, "command") if not timed_out else Reading(EXIT_CANNOT, "timeout after %ss" % timeout_s)
+        res = {"rc": rc, "reading": reading, "durationS": duration, "timedOut": timed_out, "peakRssKiB": None, "peakSource": "unmeasured",
+               "logBytes": _size_of(log_path), "load": None if load0 is None or load1 is None else [load0, load1]}
+        if mark_path is not None:
+            res["started"] = os.path.getsize(mark_path) > 0
+        return res
+    finally:
+        if mark_path is not None:
+            try:
+                os.unlink(mark_path)
+            except OSError:
+                pass
+
+
+def _win_find_enforcer():
+    """find_enforcer on native Windows: a Job Object with a memory limit of CAP_PROBED_BYTES can be made and closed."""
+    try:
+        job = _WinJob(CAP_PROBED_BYTES)
+    except (SdrExit, OSError, AttributeError, ValueError):
+        return None
+    job.close()
+    return JOB_ENFORCER
+
+
+def _win_physical_memory():
+    try:
+        api = _win_api()
+        m = api.MEMORYSTATUSEX()
+        m.dwLength = api.ctypes.sizeof(m)
+        if api.k32.GlobalMemoryStatusEx(api.ctypes.byref(m)):
+            return int(m.ullTotalPhys)
+    except (OSError, AttributeError, ValueError):
+        pass
+    return None

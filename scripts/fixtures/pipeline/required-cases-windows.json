@@ -1,0 +1,46 @@
+{
+ "windows-kernel": {
+  "command": [
+   "python3",
+   "-B",
+   "scripts/check-windows.py"
+  ],
+  "final": "^check-windows: cases defined (\\d+), executed \\1, mutants killed (\\d+) of \\2, (?P<notrun>\\d+) not run on native Windows$",
+  "prefix": "  ok   ",
+  "cases": [
+   "run_capped: a command and the grandchild it starts are both gone after a normal exit (job terminated, ActiveProcesses 0)",
+   "run_capped: a timeout kills the whole job and reads `timeout after Ns`",
+   "a SIGINT raised (signal.raise_signal) inside a patched Popen after the process exists is held and raised inside the guard; the job is gone (#2 on Windows)",
+   "the command is suspended until it is in the job: a child it would start before assignment never exists",
+   "killing the caller (TerminateProcess) kills the gate through KILL_ON_JOB_CLOSE; a second gate-run claim then succeeds",
+   "gate_shell picks `<root>\\bin\\sh.exe` from `git --exec-path`; inside it `command -v bash cat grep sed` resolve under the Git root even with a directory holding a fake WindowsApps-style `bash.exe` first on the Windows PATH; a fake Git whose `--exec-path` root has no `bin\\sh.exe` is exit 2 `shell-missing`; nothing falls back to cmd.exe",
+   "the started-marker: a shell that never ran gives started False and exit 2 infrastructure, never a red",
+   "a memory cap hit reads infrastructure: killed even when the command exits 1 (Q-W2 a)",
+   "msvcrt lock: a second process gets lock-timeout within its wait; the lock is free after the holder is terminated",
+   "lock() writes its info line without os.pwrite",
+   "read_json and history_rows read a regular file and refuse a directory, exit 2",
+   "write_atomic retries a target another process holds open and succeeds when it is closed; a target held past the retry is exit 2 and the old file is intact",
+   "open_no_link refuses a junction and (when the privilege exists, else NOT RUN said loud) a symbolic link at the name",
+   "a git read through sdrlib.git runs no hook",
+   "stdout as a pipe in cp1252: a non-ASCII summary line is written, exit as the script decided",
+   "through `run_capped` and `<root>\\bin\\sh.exe`, a program ending with 0xC0000005, 0xC000013A, 0xC0000017 and 0xC000001D reads `infrastructure: killed`; one ending with 0xC00000FD reads exit 127, an ordinary failure (the declared limit); exit 1 reads a failure; `TerminateJobObject(137)` reads killed",
+   "signals_held holds a SIGINT raised in the block and delivers it after; with another thread alive it is exit 2 doubtful",
+   "run(lock=token) is exit 2 on Windows; SDR_LOCK_FD set is exit 2",
+   "append outside a git repository on Windows locks `<path>.lock`, writes the line, and a second process waits for it then appends",
+   "a gate whose first word does not resolve in the gate shell is exit 2 gate-command-missing and records nothing; a `python3` shim that exits 1 is exit 2 gate-interpreter-broken",
+   "win_name_problem names each Windows-forbidden form (colon, double quote, tab, trailing dot, trailing space, nul.md, nul.tar.gz, COM1, CONIN$, a lone surrogate) and accepts docs/sub/x.md, a.b/c.md, null.md and U+2028 in a name; every sdrlib site B5w-1's scan guards (§C.1) answers as its ledger row says for such a name",
+   "exact_name is False for Spec.md asked as spec.md, True for the exact name, False for a missing file (which its callers never ask: lexists first)",
+   "rel_shown writes docs/ROADMAP.md with a slash",
+   "names_matching does not take roadmap-history.md for ROADMAP-*.md, and keeps glob's hidden-name rule",
+   "posix_only prints the one-format NOT RUN line, returns True, appends (facility, case) to NOT_RUN, and the case runs none of its body; a second call with the same pair prints nothing and appends nothing; not_run_suffix ends with \", K not run on native Windows\" for K = 0 and K = 2; windows_only returns False, prints nothing and appends nothing",
+   "junction makes a junction is_link reports; fake_program is reached through shell_argv, os.system and shutil.which + CreateProcess, and a fake that is not on PATH fails the reachability check loud",
+   "commit_paths commits a double quote, a tab, a colon and a trailing dot through the index alone, every git call it makes carries -c core.protectNTFS=false, the working tree is untouched, and git diff --name-only -z lists them byte for byte",
+   "a lock() that raises after taking the lock leaves it free (msvcrt)"
+  ],
+  "posixOnlyCases": {},
+  "machineDependentCases": {
+   "open_no_link refuses a junction and (when the privilege exists, else NOT RUN said loud) a symbolic link at the name: the symbolic-link half": "symlink privilege"
+  },
+  "ceilingS": 1260
+ }
+}
