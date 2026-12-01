@@ -162,12 +162,13 @@ def say(line, stream=None):
 def kind_of(path):
     """`absent`, `symlink`, `dir`, `file` or `other` (a FIFO, a socket, a device), without following a link."""
     try:
-        mode = os.lstat(path).st_mode
+        st = os.lstat(path)
     except FileNotFoundError:
         return "absent"
     except OSError:
         return "other"
-    if stat.S_ISLNK(mode):
+    mode = st.st_mode
+    if sdrlib.is_link(st):
         return "symlink"
     if stat.S_ISDIR(mode):
         return "dir"
@@ -235,7 +236,7 @@ def disk_files(root, tops):
         for d, dirs, files in os.walk(os.path.join(root, *top.split("/")), followlinks=False):
             rel = os.path.relpath(d, root).replace(os.sep, "/")
             out += ["%s/%s" % (rel, n) for n in files]
-            out += ["%s/%s" % (rel, n) for n in dirs if os.path.islink(os.path.join(d, n))]
+            out += ["%s/%s" % (rel, n) for n in dirs if sdrlib.is_link(os.path.join(d, n))]
     return sorted(out)
 
 
@@ -338,7 +339,7 @@ def yml_is_empty(text):
 
 
 def test_like(names):
-    return [n for n in names if any(fnmatch.fnmatch(n, p) for p in TEST_NAME_PATTERNS)]
+    return [n for n in names if any(fnmatch.fnmatchcase(n, p) for p in TEST_NAME_PATTERNS)]
 
 
 def specs_findings(root):
@@ -1977,7 +1978,7 @@ def case_fix_gitignore_refuses_a_link():
         os.symlink(sentinel, os.path.join(root, ".gitignore"))
         code, out, _e = seed(root, "preflight", "--fix-gitignore")
         expect(code == 1 and refused(out) == ["feature-json-tracked"] and "cannot fix: .gitignore is a" in out, "a .gitignore that is a link gave %d %s" % (code, refused(out)))
-        expect(os.path.islink(os.path.join(root, ".gitignore")) and open(sentinel).read() == "keep me\n", "the link or its target was changed")
+        expect(sdrlib.is_link(os.path.join(root, ".gitignore")) and open(sentinel, encoding="utf-8").read() == "keep me\n", "the link or its target was changed")
     with_project(go, ignore=False)
 
 
@@ -2003,7 +2004,7 @@ def case_fix_gitignore_takes_the_lock():
         commit(root, ".gitignore")
         lock_file = sdrlib.lock_path(root, "seed")
         code = ("import sys; sys.path.insert(0, %r); import sdrlib; sdrlib.lock(sys.argv[1], 30); print('ready', flush=True); sys.stdin.read()" % SCRIPTS_DIR)
-        child = subprocess.Popen([sys.executable, "-I", "-c", code, lock_file], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        child = subprocess.Popen([sys.executable, "-I", "-c", code, lock_file], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         try:
             expect(child.stdout.readline().strip() == "ready", "the child did not take the lock")
             before = read(root, ".gitignore")
@@ -2230,7 +2231,7 @@ def case_not_a_git_repository_is_exit_2():
         inner = os.path.join(project(tmp), "docs")
         code, out, _e = seed(inner, "preflight")
         expect(code == 2, "a subdirectory of a repository is no project root: gave %d" % code)
-        proc = subprocess.run([sys.executable, "-I", SELFTEST_FILE, "preflight", "--root", "/nonexistent-dir-for-g"], capture_output=True, text=True)
+        proc = subprocess.run([sys.executable, "-I", SELFTEST_FILE, "preflight", "--root", "/nonexistent-dir-for-g"], capture_output=True, text=True, encoding="utf-8")
         expect(proc.returncode == 2 and "speckit-seed: cannot preflight: not a git repository" in proc.stdout and "Traceback" not in proc.stderr, "the real process gave %d %s" % (proc.returncode, proc.stdout))
 
 
@@ -2806,7 +2807,7 @@ def case_pointer_leaves_alone_a_stale_worktree_entry_whose_path_is_a_dangling_li
         git(root, "worktree", "add", "-q", "--detach", "--no-checkout", path, "HEAD")
         shutil.rmtree(path)
         os.symlink(missing, path)
-        expect(os.path.islink(path) and not os.path.exists(path) and len(worktrees(root)) == 2, "the fixture is not a registered entry behind a dangling link: %s" % worktrees(root))
+        expect(sdrlib.is_link(path) and not os.path.exists(path) and len(worktrees(root)) == 2, "the fixture is not a registered entry behind a dangling link: %s" % worktrees(root))
         with git_calls() as calls:
             clear_stale_worktrees(root)
         expect(("worktree", "list", "--porcelain") in calls, "the function did not read the worktree list: %s" % calls)
@@ -2814,7 +2815,7 @@ def case_pointer_leaves_alone_a_stale_worktree_entry_whose_path_is_a_dangling_li
         expect(not asked, "the removal of an entry whose path is a dangling link was asked of git: %s" % asked)
         left = worktrees(root)
         expect(len(left) == 2 and any("speckit-seed-main-dangling" in x for x in left), "the entry behind a dangling link is no longer registered: %s" % left)
-        expect(os.path.islink(path) and os.readlink(path) == missing and not os.path.lexists(missing), "the link or its missing target was touched")
+        expect(sdrlib.is_link(path) and os.readlink(path) == missing and not os.path.lexists(missing), "the link or its missing target was touched")
     with_project(go)
 
 
@@ -2914,7 +2915,7 @@ def case_pointer_refuses_a_bad_existing_file_and_a_missing_install():
         os.symlink(sentinel, os.path.join(root, FEATURE_JSON))
         code, out, _e = seed(root, "pointer", "demo")
         expect(code == 1 and refused(out) == ["pointer-shared"], "a symlinked pointer gave %d %s" % (code, out))
-        expect(os.path.islink(os.path.join(root, FEATURE_JSON)) and open(sentinel).read() == '{"feature_directory":"specs/demo"}\n', "the link or its target was changed")
+        expect(sdrlib.is_link(os.path.join(root, FEATURE_JSON)) and open(sentinel, encoding="utf-8").read() == '{"feature_directory":"specs/demo"}\n', "the link or its target was changed")
         os.remove(os.path.join(root, FEATURE_JSON))
         os.mkfifo(os.path.join(root, FEATURE_JSON))
         code, out, _e = seed(root, "pointer", "demo")
@@ -2939,7 +2940,7 @@ def case_seed_takes_the_lock():
     def go(root, tmp):
         lock_file = sdrlib.lock_path(root, "seed")
         code = ("import sys; sys.path.insert(0, %r); import sdrlib; sdrlib.lock(sys.argv[1], 30); print('ready', flush=True); sys.stdin.read()" % SCRIPTS_DIR)
-        child = subprocess.Popen([sys.executable, "-I", "-c", code, lock_file], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        child = subprocess.Popen([sys.executable, "-I", "-c", code, lock_file], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         try:
             expect(child.stdout.readline().strip() == "ready", "the child did not take the lock")
             with environ(SDR_LOCK_WAIT_S="0.4"):
@@ -3208,10 +3209,10 @@ def case_constitution_removes_its_own_stale_temporaries_only():
         expect(code == 0 and "written" in out.splitlines(), "constitution gave %d %s" % (code, out))
         left = sorted(os.listdir(mem))
         expect(left == [".tmp-1-0a1b2c3dd", ".tmp-7-aaaaaaaa", ".tmp-8-bbbbbbbb", ".tmp-notmine", "constitution.md", "notes.txt"], "the wrong files were removed: %s" % left)
-        expect(open(os.path.join(tmp, "sentinel.txt")).read() == "sentinel\n", "a link's target was touched")
+        expect(open(os.path.join(tmp, "sentinel.txt"), encoding="utf-8").read() == "sentinel\n", "a link's target was touched")
         spec = os.path.join(root, ".specify")
         expect(not os.path.exists(os.path.join(spec, ".tmp-5-aabbccdd")), "the pointer's stale temporary in .specify/ was not swept")
-        expect(os.path.islink(os.path.join(spec, ".tmp-6-aabbccdd")) and os.path.exists(os.path.join(spec, "deeper", ".tmp-5-aabbccdd")), "a link or a deeper file was removed from .specify/")
+        expect(sdrlib.is_link(os.path.join(spec, ".tmp-6-aabbccdd")) and os.path.exists(os.path.join(spec, "deeper", ".tmp-5-aabbccdd")), "a link or a deeper file was removed from .specify/")
     with_project(go, tracked=False)
 
     def a_link_is_not_a_stale_temporary(root, tmp):
@@ -3235,7 +3236,7 @@ def case_constitution_refuses_unsafe_files():
         os.symlink(os.path.join(tmp, "sentinel.md"), os.path.join(root, CONSTITUTION))
         code, out, _e = constitution(root)
         expect(code == 1 and refused(out) == ["constitution-unsafe"], "a constitution that is a link gave %d %s" % (code, out))
-        expect(os.path.islink(os.path.join(root, CONSTITUTION)) and open(os.path.join(tmp, "sentinel.md")).read() == "sentinel text\n", "the link or its target was changed")
+        expect(sdrlib.is_link(os.path.join(root, CONSTITUTION)) and open(os.path.join(tmp, "sentinel.md"), encoding="utf-8").read() == "sentinel text\n", "the link or its target was changed")
     with_project(link, tracked=False)
 
     def fifo(root, tmp):
@@ -3527,7 +3528,7 @@ def case_a_corrupted_sdrlib_is_exit_2():
     with Tmp() as tmp:
         shutil.copy(SELFTEST_FILE, os.path.join(tmp, "speckit-seed.py"))
         put(tmp, "sdrlib.py", "def broken(:\n")
-        proc = subprocess.run([sys.executable, "-I", os.path.join(tmp, "speckit-seed.py"), "preflight", "--root", tmp], capture_output=True, text=True)
+        proc = subprocess.run([sys.executable, "-I", os.path.join(tmp, "speckit-seed.py"), "preflight", "--root", tmp], capture_output=True, text=True, encoding="utf-8")
         expect(proc.returncode == 2 and "cannot import sdrlib" in proc.stderr and "Traceback" not in proc.stderr, "a corrupted kernel gave %d %r" % (proc.returncode, proc.stderr))
 
 
@@ -3622,7 +3623,7 @@ PLANTS = [
     ('F4-PD-28', 'preflight fetches a URL with urllib', '    refusals = []\n    if fix:\n        why = fix_gitignore(root)\n', '    refusals = []\n    import urllib.request as _u\n    _u.urlopen("http://127.0.0.1:9/")\n    if fix:\n        why = fix_gitignore(root)\n', ('no_command_starts_a_process_or_reaches_a_network',)),
     ('F4-PD-29', 'preflight reaches a host with http.client', '    refusals = []\n    if fix:\n        why = fix_gitignore(root)\n', '    refusals = []\n    import http.client as _h\n    _h.HTTPConnection("127.0.0.1", 9).request("GET", "/")\n    if fix:\n        why = fix_gitignore(root)\n', ('no_command_starts_a_process_or_reaches_a_network',)),
     ('F4-PD-30', 'preflight replaces itself with another program through os.execv', '    refusals = []\n    if fix:\n        why = fix_gitignore(root)\n', '    refusals = []\n    os.execv("/bin/true", ["true"])\n    if fix:\n        why = fix_gitignore(root)\n', ('no_command_starts_a_process_or_reaches_a_network',)),
-    ("F4-PD-33", "an untracked symlink to a directory is not seen", '            out += ["%s/%s" % (rel, n) for n in dirs if os.path.islink(os.path.join(d, n))]\n', "            pass\n", ("preflight_ignored_and_untracked_install_files",)),
+    ("F4-PD-33", "an untracked symlink to a directory is not seen", '            out += ["%s/%s" % (rel, n) for n in dirs if sdrlib.is_link(os.path.join(d, n))]\n', "            pass\n", ("preflight_ignored_and_untracked_install_files",)),
     ("F4-PD-34", "--check removes the stale temporary (it must be read-only)", "        if args.check:\n            plan = plan_constitution(root)\n            if plan[\"old\"] is None", "        if args.check:\n            remove_stale_temps(os.path.dirname(os.path.join(root, CONSTITUTION)))\n            plan = plan_constitution(root)\n            if plan[\"old\"] is None", ("constitution_removes_its_own_stale_temporaries_only",)),
     ('F5-PD-1', 'no usable copy: any file that holds a token is taken for the template (the old fallback)', '    return ref is not None and normalised(old) == ref\n', '    return (ref is None and PLACEHOLDER_RE.search(old) is not None) or (ref is not None and normalised(old) == ref)\n', ('constitution_without_a_usable_template_copy_never_replaces',)),
     ('F5-PD-2', 'a template copy that is a link is followed and trusted', '    if kind != "file":\n        return None, "is a %s, not a regular file" % kind\n', '    if False:\n        return None, "is a %s, not a regular file" % kind\n', ('constitution_without_a_usable_template_copy_never_replaces',)),

@@ -36,6 +36,7 @@ import argparse
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -82,13 +83,25 @@ def render(name):
             % (name, desc, effort, body.format(budget=BUDGET)))
 
 
+def is_link(path):
+    """sdrlib.is_link, inline (this script imports no sdrlib at run time): a symbolic link and, on native Windows, any reparse point (a
+    junction too, which os.path.islink does not see). A path that cannot be read is False, as os.path.islink answers."""
+    try:
+        st = os.lstat(path)
+    except (OSError, ValueError):
+        return False
+    if os.name == "nt":
+        return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISLNK(st.st_mode)
+
+
 def plan(root):
     """[(name, path, state)] with state in {missing, current, differs, link}. A symbolic link at the name, dangling or not, is `link`: it is the person's
     (an agent file can be shared between projects by one), so it is never written through and never read as missing."""
     out = []
     for name in AGENTS:
         path = os.path.join(root, ".claude", "agents", name + ".md")
-        if os.path.islink(path):
+        if is_link(path):
             state = "link"
         elif not os.path.exists(path):
             state = "missing"
@@ -102,7 +115,7 @@ def plan(root):
 def linked_dir(root):
     """The first of `.claude` and `.claude/agents` that is a symbolic link, or None: a write below a link lands wherever the link points."""
     for rel in (".claude", os.path.join(".claude", "agents")):
-        if os.path.islink(os.path.join(root, rel)):
+        if is_link(os.path.join(root, rel)):
             return rel
     return None
 
@@ -122,8 +135,8 @@ def write(root, check_only=False):
                     fh.write(render(name))
                 state = "written"
             except FileExistsError:
-                state = "link" if os.path.islink(path) else "differs"
-        print("%-18s %s  (%s)" % (name, state, os.path.relpath(path, root)))
+                state = "link" if is_link(path) else "differs"
+        print("%-18s %s  (%s)" % (name, state, os.path.relpath(path, root).replace(os.sep, "/")))
         final.append((name, state))
     differs = [n for n, s in final if s == "differs"]
     links = [n for n, s in final if s == "link"]
@@ -151,12 +164,12 @@ def selftest():
             rc = write(tmp)
         files = sorted(os.listdir(os.path.join(tmp, ".claude", "agents")))
         expect("all three are written", rc == 0 and files == sorted(n + ".md" for n in AGENTS))
-        text = open(os.path.join(tmp, ".claude", "agents", "roadmap-builder-a.md")).read()
+        text = open(os.path.join(tmp, ".claude", "agents", "roadmap-builder-a.md"), encoding="utf-8").read()
         expect("frontmatter opens the file", text.startswith("---\nname: roadmap-builder-a\n"))
         expect("tier A builds at xhigh", "\neffort: xhigh\n" in text)
         expect("the model is inherited, never downgraded here", "\nmodel: inherit\n" in text)
         expect("the context budget is in the body", "offset and limit" in text)
-        v = open(os.path.join(tmp, ".claude", "agents", "roadmap-verifier.md")).read()
+        v = open(os.path.join(tmp, ".claude", "agents", "roadmap-verifier.md"), encoding="utf-8").read()
         expect("the verifier changes no code", "you change no code" in v and "\neffort: high\n" in v)
         expect("the verifier body names verifier.md", "references/verifier.md" in v)
         # a reference an agent names must be a file of the skill this script ships in
@@ -165,11 +178,11 @@ def selftest():
         expect("every references/<file> an agent names is a file of this skill, and the verifier names exactly verifier.md",
                named == ["verifier.md"] and all(os.path.isfile(os.path.join(refs_dir, f)) for f in named))
         edited = os.path.join(tmp, ".claude", "agents", "roadmap-builder.md")
-        with open(edited, "a") as fh:
+        with open(edited, "a", encoding="utf-8", newline="\n") as fh:
             fh.write("\nmy own note\n")
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = write(tmp)
-        expect("an edited agent is never overwritten", rc == 1 and "my own note" in open(edited).read())
+        expect("an edited agent is never overwritten", rc == 1 and "my own note" in open(edited, encoding="utf-8").read())
         os.remove(edited)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = write(tmp, check_only=True)
@@ -194,17 +207,17 @@ def selftest():
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             rc = write(root2)
         expect("a dangling link at an agent's name is left alone: nothing is created where it points, it is still a link, the other two are written, exit 1",
-               rc == 1 and not os.path.exists(victim) and os.path.islink(os.path.join(agents2, "roadmap-builder.md")) and not os.path.exists(os.path.join(agents2, "roadmap-builder.md"))
+               rc == 1 and not os.path.exists(victim) and is_link(os.path.join(agents2, "roadmap-builder.md")) and not os.path.exists(os.path.join(agents2, "roadmap-builder.md"))
                and sorted(os.listdir(agents2)) == ["roadmap-builder-a.md", "roadmap-builder.md", "roadmap-verifier.md"] and "symbolic links" in err.getvalue() and "roadmap-builder" in err.getvalue())
         root3, agents3 = fresh("linked-file")
         other = os.path.join(outside, "shared.md")
-        with open(other, "w") as fh:
+        with open(other, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("shared by hand\n")
         os.symlink(other, os.path.join(agents3, "roadmap-verifier.md"))
         os.symlink(os.path.join(agents2, "roadmap-builder-a.md"), os.path.join(agents3, "roadmap-builder-a.md"))  # a link to a file that holds the template: still a link
         rc = quiet(root3)
         expect("a link to a file is never written through whatever the file holds, and is reported as a link, not as `current`",
-               rc == 1 and open(other).read() == "shared by hand\n" and all(os.path.islink(os.path.join(agents3, n)) for n in ("roadmap-verifier.md", "roadmap-builder-a.md"))
+               rc == 1 and open(other, encoding="utf-8").read() == "shared by hand\n" and all(is_link(os.path.join(agents3, n)) for n in ("roadmap-verifier.md", "roadmap-builder-a.md"))
                and [r[2] for r in plan(root3)] == ["link", "missing" if not os.path.exists(os.path.join(agents3, "roadmap-builder.md")) else "current", "link"])
         for what, rel in (("`.claude/agents`", os.path.join(".claude", "agents")), ("`.claude`", ".claude")):
             root4 = os.path.join(tmp, "dirlink-" + str(len(rel)))
@@ -236,6 +249,12 @@ def selftest():
 
 
 def main(argv=None):
+    if os.name == "nt":  # sdrlib's import-time line, inline: this script imports no sdrlib (UTF-8 on a Windows pipe, a lone surrogate as \udcff)
+        for _stream in (sys.stdout, sys.stderr):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (AttributeError, ValueError):  # a redirected stream (a selftest's StringIO) has no reconfigure
+                pass
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", help="the project root")
     ap.add_argument("--check", action="store_true", help="report what would be written, write nothing")

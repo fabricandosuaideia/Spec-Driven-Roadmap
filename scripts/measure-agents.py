@@ -498,7 +498,7 @@ def report(s, top, base=None):
 
 def _write(path, lines):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         for d in lines:
             fh.write(json.dumps(d) + "\n")
 
@@ -536,7 +536,7 @@ def selftest():
             _turn("m3", "2026-08-01T10:00:00Z", 0, 0, 999999, 5),
         ])
         wf = os.path.join(root, sess, "subagents", "workflows", "wf_1")
-        meta = lambda name, desc: json.dump({"agentType": "workflow-subagent", "description": desc}, open(os.path.join(wf, name + ".meta.json"), "w"))
+        meta = lambda name, desc: json.dump({"agentType": "workflow-subagent", "description": desc}, open(os.path.join(wf, name + ".meta.json"), "w", encoding="utf-8", newline="\n"))
         # The run's journal says it started at 14:00:00Z and lasted 8 minutes. Inside that interval: two builders
         # (120 s and 0 s; the first ends on a StructuredOutput that carries `pass`, which must NOT count: it is no
         # verifier), and three verifiers (360 s, said refuse; 60 s, said pass; 60 s, said pass). Outside it, in the
@@ -566,14 +566,14 @@ def selftest():
                    "startTime": 1789048800000,
                    "logs": ["[roadmap-pipeline] feat-x: attempt 1 refused", "[roadmap-pipeline] feat-x: attempt 2 passed",
                             "[roadmap-pipeline] feat-x: attempt 3 passed verification, refused by the gate", "feat-x: merged"]},
-                  open(os.path.join(root, sess, "workflows", "wf_1.json"), "w"))
+                  open(os.path.join(root, sess, "workflows", "wf_1.json"), "w", encoding="utf-8", newline="\n"))
         # a decoy: a file shaped like a journal inside the transcripts' own folder, which is not one
         json.dump({"workflowName": "decoy", "agentCount": 99, "durationMs": 3600000, "startTime": 1789048800000},
-                  open(os.path.join(root, sess, "subagents", "workflows", "wf_9.json"), "w"))
+                  open(os.path.join(root, sess, "subagents", "workflows", "wf_9.json"), "w", encoding="utf-8", newline="\n"))
         sub = os.path.join(root, sess, "subagents")
         _write(os.path.join(sub, "agent-c.jsonl"), [_turn("d1", "2026-09-10T13:00:00Z", 0, 200, 0, 1)])
         json.dump({"agentType": "Explore", "description": "find things"},
-                  open(os.path.join(sub, "agent-c.meta.json"), "w"))
+                  open(os.path.join(sub, "agent-c.meta.json"), "w", encoding="utf-8", newline="\n"))
 
         w = DEFAULT_WEIGHTS
         s = summarise(measure([root], "2026-09-01", None, w), w)
@@ -631,7 +631,7 @@ def selftest():
             n[0] += 1
             name = "agent-%d" % n[0]
             _write(os.path.join(wf2, name + ".jsonl"), [_turn("x%d" % n[0], "2026-09-10T14:00:00Z", 0, 100, 0, 1, reply=reply)])
-            json.dump({"agentType": "workflow-subagent", "description": desc}, open(os.path.join(wf2, name + ".meta.json"), "w"))
+            json.dump({"agentType": "workflow-subagent", "description": desc}, open(os.path.join(wf2, name + ".meta.json"), "w", encoding="utf-8", newline="\n"))
         agent2("build:f:1", {"ready": False, "summary": "", "blockers": ["x"]})
         agent2("build:f:2", {"ready": True, "summary": "", "blockers": []})
         agent2("build:f:3", None)
@@ -664,6 +664,12 @@ def selftest():
 # --------------------------------------------------------------------------- main
 
 def main(argv=None):
+    if os.name == "nt":  # sdrlib's import-time line, inline: this script imports no sdrlib (UTF-8 on a Windows pipe, a lone surrogate as \udcff)
+        for _stream in (sys.stdout, sys.stderr):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (AttributeError, ValueError):  # a redirected stream (a selftest's StringIO) has no reconfigure
+                pass
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--project", default=".", help="the repository whose sessions to read (default: cwd)")
     ap.add_argument("--transcripts", action="append", default=[],
@@ -712,7 +718,7 @@ def main(argv=None):
     if args.save_baseline:
         s["window"] = [args.since, args.until]
         os.makedirs(os.path.dirname(os.path.abspath(args.save_baseline)), exist_ok=True)
-        with open(args.save_baseline, "w", encoding="utf-8") as fh:
+        with open(args.save_baseline, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(s, fh, indent=1)
         print("\nbaseline written: %s" % args.save_baseline)
     return 0

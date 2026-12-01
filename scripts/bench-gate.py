@@ -148,7 +148,7 @@ def noisy_count(rows, cpus):
 def pressure(path=PRESSURE_FILE):
     """`some avg10` of the CPU pressure file, or None when it cannot be read (most platforms, many containers)."""
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             for ln in f:
                 if ln.startswith("some "):
                     for tok in ln.split():
@@ -170,7 +170,7 @@ def process_table():
         if not name.isdigit():
             continue
         try:
-            with open("/proc/%s/stat" % name) as f:
+            with open("/proc/%s/stat" % name, encoding="utf-8") as f:
                 rest = f.read().rsplit(")", 1)[1].split()
             table[int(name)] = (int(rest[1]), int(rest[2]))
         except (OSError, IndexError, ValueError):
@@ -275,7 +275,7 @@ def may_kill_marked(pid, token, skip):
 
 def is_alive(pid):
     try:
-        with open("/proc/%d/stat" % pid) as f:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return False
@@ -668,7 +668,7 @@ def run_main(argv, inject=True):
 
 def alive(pid):
     try:
-        with open("/proc/%d/stat" % pid) as f:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return False
@@ -740,7 +740,7 @@ def _selftest_f3(t, expect, py, tmp):
                  "import time; time.sleep(0.3)\n"
                  "print('self-alive ancestors', [m.is_alive(p) for p in up])\n")
         pf = os.path.join(tmp, "f3-probe.py")
-        with open(pf, "w") as fh:
+        with open(pf, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(probe)
         cmd = "sh -c '\"$0\" \"$1\" \"$2\"; true' \"$0\" \"$1\" \"$2\"; true"
         pr = subprocess.run(["sh", "-c", cmd, sys.executable, pf, os.path.abspath(__file__)], env=dict(os.environ), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
@@ -808,7 +808,7 @@ def _selftest_f3(t, expect, py, tmp):
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
     t.plant("H-F3-R2F4d", p.returncode == 2 and b"serial" not in p.stdout)
     pf = os.path.join(tmp, "pressure")
-    with open(pf, "w") as fh:
+    with open(pf, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("some avg10=1_0 avg60=0.00 avg300=0.00 total=0\n")
     t.plant("H-F3-R2F4e", pressure(pf) is None)
 
@@ -953,9 +953,9 @@ def _selftest_body(t):
     lock = os.path.join(tempfile.gettempdir(), "bench-gate-selftest-lock-%d" % os.getpid())
     try:
         sdrlib.git(repo, "init", "-q")
-        with open(os.path.join(repo, "ok.sh"), "w") as f:
+        with open(os.path.join(repo, "ok.sh"), "w", encoding="utf-8", newline="\n") as f:
             f.write("sleep 1\n")  # alone 1 s, two at once about 1 s: the margin against `twice alone` is a whole second
-        with open(os.path.join(repo, "shared.sh"), "w") as f:
+        with open(os.path.join(repo, "shared.sh"), "w", encoding="utf-8", newline="\n") as f:
             f.write("mkdir %s 2>/dev/null || exit 7\nsleep 2\nrmdir %s\n" % (lock, lock))  # the two runs overlap unless one starts 2 s after the other
         sdrlib.git(repo, "add", "-A")
         sdrlib.git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
@@ -1003,7 +1003,7 @@ def _selftest_body(t):
     took = sdrlib.mono() - t0
     expect("a gate sleeping past --timeout-s is `timeout`, exit 2, returned promptly",
            rc == 2 and "infrastructure: timeout" in out and took < 20, "%s %.1fs %s" % (rc, took, out))
-    child = int(open(pidfile).read().strip()) if os.path.exists(pidfile) else 0
+    child = int(open(pidfile, encoding="utf-8").read().strip()) if os.path.exists(pidfile) else 0
     for _ in range(20):
         if not alive(child):
             break
@@ -1017,10 +1017,10 @@ def _selftest_body(t):
         proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
                                  "sleep 8 & echo $! > %s; wait" % pidfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         for _ in range(100):
-            if os.path.exists(pidfile) and open(pidfile).read().strip():
+            if os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip():
                 break
             threading.Event().wait(0.1)
-        child = int(open(pidfile).read().strip()) if os.path.exists(pidfile) and open(pidfile).read().strip() else 0
+        child = int(open(pidfile, encoding="utf-8").read().strip()) if os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip() else 0
         proc.send_signal(sig)
         try:
             sout, _serr = proc.communicate(timeout=20)
@@ -1048,10 +1048,10 @@ def _selftest_body(t):
     proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
                              "\"%s\" -c \"%s\"; sleep 30" % (py, prog)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     for _ in range(100):
-        if os.path.exists(escape) and open(escape).read().strip():
+        if os.path.exists(escape) and open(escape, encoding="utf-8").read().strip():
             break
         threading.Event().wait(0.1)
-    escapee = int(open(escape).read().strip()) if os.path.exists(escape) and open(escape).read().strip() else 0
+    escapee = int(open(escape, encoding="utf-8").read().strip()) if os.path.exists(escape) and open(escape, encoding="utf-8").read().strip() else 0
     was_alive = escapee > 0 and alive(escapee)
     proc.send_signal(signal.SIGTERM)
     try:
@@ -1094,7 +1094,7 @@ def _selftest_body(t):
     crashed, leftovers = [], []
     try:
         sdrlib.git(rrepo, "init", "-q")
-        with open(os.path.join(rrepo, "hold.sh"), "w") as f:
+        with open(os.path.join(rrepo, "hold.sh"), "w", encoding="utf-8", newline="\n") as f:
             f.write("touch \"$1\"\nsleep 20\n")
         sdrlib.git(rrepo, "add", "-A")
         sdrlib.git(rrepo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
@@ -1220,13 +1220,13 @@ def _selftest_body(t):
     log = os.path.join(tmp, "warm.log")
     rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s" % log, "--runs", "1", "--warmup", "2"])
     expect("--warmup 2 runs the gate twice more, untimed, and the report does not warn of a cold start",
-           rc == 0 and open(log).read().count("x") == 3 and "cold start" not in out, out)
+           rc == 0 and open(log, encoding="utf-8").read().count("x") == 3 and "cold start" not in out, out)
     expect("without --warmup the report says run 1 may include a cold start", "run 1 may include a cold start" in
            run_main(["--root", tmp, "--gate", slow, "--runs", "1"])[1])
 
     log = os.path.join(tmp, "kill.log")
     rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s; kill -9 $$" % log, "--runs", "3"])
-    expect("a killed run ends the measurement: the gate ran once, not three times", rc == 2 and open(log).read().count("x") == 1, out)
+    expect("a killed run ends the measurement: the gate ran once, not three times", rc == 2 and open(log, encoding="utf-8").read().count("x") == 1, out)
     mixed = [{"kind": "serial", "seconds": 1.0, "codes": [0], "load": [0.1, 0.1], "class": "ok"},
              {"kind": "parallel", "seconds": 0.5, "codes": [3, 0], "load": [0.1, 0.1], "class": "failed"}]
     expect("verdict: one failed run among good ones makes it unmeasured, with a reason", verdict(mixed, 0.1)[0] == "unmeasured"
@@ -1316,7 +1316,7 @@ def _selftest_refusal(expect, t, tmp, slow, fx):
             cfg = {"confirmed": True, "gate": "true"}
             if hardware is not None:
                 cfg["hardware"] = hardware
-            with open(os.path.join(repo, CONFIG), "w") as f:
+            with open(os.path.join(repo, CONFIG), "w", encoding="utf-8", newline="\n") as f:
                 json.dump(cfg, f)
             sdrlib.git(repo, "add", "-A")
             sdrlib.git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")

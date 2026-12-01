@@ -873,7 +873,7 @@ def make_project(base, label):
              "notes/sentinel.txt": SENTINEL, "docs/ROADMAP.md": "# R\n"}
     for rel, text in files.items():
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
-        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+        with open(os.path.join(root, rel), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
     git(root, "init", "-q", "-b", "main")
     commit(root, "base")
@@ -1000,12 +1000,12 @@ def _checks(base):
     cases += [("text-test-weakening: bypass %d is refused: %s" % (i, json.dumps(t, ensure_ascii=True)), dict(text="Write one test per acceptance criterion before the code."),
                dict(text=t), "refused: %s:" % key) for i, (t, key) in enumerate(BYPASSES, 1)]
     for rel, data in (("notes/two.txt", "one\ntwo"), ("notes/empty.txt", ""), (".git/x.py", "x = 1\n")):
-        with open(os.path.join(r, *rel.split("/")), "w", encoding="utf-8") as fh:
+        with open(os.path.join(r, *rel.split("/")), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(data)
     os.symlink("calc.py", os.path.join(r, "src", "link.py"))
     outside = os.path.join(base, "outside-%d" % n[0])
     os.makedirs(outside)
-    with open(os.path.join(outside, "x.py"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(outside, "x.py"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("x = 1\n")
     os.symlink(outside, os.path.join(r, "linked"))
     feats = iter(["k%d" % i for i in range(1, 199)])
@@ -1052,7 +1052,7 @@ def _checks(base):
     got.append(("scope: past L-999 no id is left", rc == 1 and "refused: scope: the store's highest id is L-999" in o and tree_hashes(r) == before))
     r = proj()
     found = os.path.join(base, "findings-%d.json" % n[0])
-    with open(found, "w", encoding="utf-8") as fh:
+    with open(found, "w", encoding="utf-8", newline="\n") as fh:
         json.dump({"calc-add": [{"attempt": 1, "by": "verifier", "text": "criterion: not met: AC-1"}]}, fh)
     ok_items = [{"feature": "calc-add", "signal": "weak_test", "source": "tests/test_calc.py:1", "text": TEXT}]
     bad_items = ok_items + [{"feature": "calc-mul", "signal": "weak_test", "source": "tests/test_calc.py:1", "text": TEXT}]
@@ -1190,7 +1190,7 @@ def _checks(base):
     add(r, "b", TEXT)
     call(["penalize", "--root", r, "--id", "L-001", "--feature", "c", "--source", "src/calc.py:1"])
     feed = os.path.join(base, "feed-%d.json" % n[0])
-    with open(feed, "w", encoding="utf-8") as fh:
+    with open(feed, "w", encoding="utf-8", newline="\n") as fh:
         json.dump([{"feature": "d", "signal": "gate_failure", "source": "src/calc.py:2", "text": "Run the whole gate once before you hand over."}], fh)
     call(["record", "--root", r, "--from", feed])
     call(["prune", "--root", r, "--today", "2027-06-01"])

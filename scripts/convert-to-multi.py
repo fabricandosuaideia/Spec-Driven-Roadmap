@@ -128,7 +128,7 @@ def info(msg):
 def write_journal(backup, data):
     """Atomic: a half-written journal is a backup --rollback refuses to use."""
     tmp = os.path.join(backup, JOURNAL + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(data, fh, indent=2)
     os.replace(tmp, os.path.join(backup, JOURNAL))
 
@@ -146,7 +146,7 @@ def run_git(root, *args):
     try:
         p = subprocess.run(
             ["git", "-C", str(root)] + list(args),
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, timeout=30, encoding="utf-8",
         )
         return p.returncode, p.stdout.strip()
     except (OSError, subprocess.SubprocessError):
@@ -420,7 +420,7 @@ def preconditions(root, chosen_slug=None):
             "section NOT YET DECOMPOSED and strand the backlog. Regenerate it from "
             "the roadmap's execution-order block first (feature names only, one per "
             "line), then re-run.")
-    if os.path.islink(roadmap) or os.path.islink(txt):
+    if sdrlib.is_link(roadmap) or sdrlib.is_link(txt):
         fail("docs/ROADMAP.md or docs/roadmap.txt is a symlink — the backup would "
              "follow it and the rollback would replace it with a regular file. "
              "Resolve the link first.")
@@ -560,7 +560,7 @@ def read_feature_state(root, name):
     calls `refused` in branch mode (this checkout is on a feature branch) that `merged_and_done` finds done on the main branch."""
     try:
         run = subprocess.run([sys.executable, GATE_SCRIPT, "status", name, "--root", root],
-                             cwd=os.path.dirname(GATE_SCRIPT), capture_output=True, text=True, timeout=120)
+                             cwd=os.path.dirname(GATE_SCRIPT), capture_output=True, text=True, timeout=120, encoding="utf-8")
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, "status could not run (%s)" % type(exc).__name__
     if run.returncode == 0:
@@ -587,7 +587,7 @@ def merged_and_done(root, name):
     it asks the main branch through, and a kill would leave that worktree registered in the project's repository."""
     try:
         proc = subprocess.Popen([sys.executable, SEED_SCRIPT, "pointer", name, "--root", root, "--state"],
-                                cwd=os.path.dirname(SEED_SCRIPT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                cwd=os.path.dirname(SEED_SCRIPT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
         try:
             out, _err = proc.communicate(timeout=SEED_TIMEOUT_S)
         except subprocess.TimeoutExpired:
@@ -761,9 +761,9 @@ def do_convert(ctx, dry_run):
                         % (src, dst, out or code))
             else:
                 os.rename(src, dst)
-        with open(ctx["index"], "w", encoding="utf-8") as fh:
+        with open(ctx["index"], "w", encoding="utf-8", newline="\n") as fh:
             fh.write(index_text)
-        with open(new_md, "w", encoding="utf-8") as fh:
+        with open(new_md, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(remaining)
 
         # Post-conditions. The extractor is trusted only after the result is
@@ -811,14 +811,14 @@ BARE_BACKUP = ("ROADMAP.md", "roadmap.txt", JOURNAL)
 
 def backup_oddities(backup):
     """What in the backup is not one of BARE_BACKUP as a regular file (empty: a bare backup, safe to remove)."""
-    if os.path.islink(backup) or not os.path.isdir(backup):
+    if sdrlib.is_link(backup) or not os.path.isdir(backup):
         return ["%s/ is a link or not a directory" % BACKUP_DIR]
     odd = []
     for name in sorted(os.listdir(backup)):
         path = os.path.join(backup, name)
         if name not in BARE_BACKUP:
-            odd.append("%s/%s%s" % (BACKUP_DIR, name, "/" if os.path.isdir(path) and not os.path.islink(path) else ""))
-        elif os.path.islink(path) or not os.path.isfile(path):
+            odd.append("%s/%s%s" % (BACKUP_DIR, name, "/" if os.path.isdir(path) and not sdrlib.is_link(path) else ""))
+        elif sdrlib.is_link(path) or not os.path.isfile(path):
             odd.append("%s/%s is a link or not a regular file" % (BACKUP_DIR, name))
     return odd + ["%s/%s is missing" % (BACKUP_DIR, n) for n in BARE_BACKUP if n not in os.listdir(backup)]
 

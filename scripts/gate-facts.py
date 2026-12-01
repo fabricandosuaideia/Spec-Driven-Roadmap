@@ -723,7 +723,7 @@ def checked_copy(a):
     The copy must be a directory strictly inside the system temp directory or --state-dir, not a symlink, holding no file git tracks;
     --roadmap-file is a plain file name (no separator, no `..`, not absolute) of a regular file that is not a symlink."""
     raw = os.path.abspath(a.roadmap_copy)
-    if os.path.islink(raw):
+    if sdrlib.is_link(raw):
         raise sdrlib.Cannot("--roadmap-copy %s is a symlink: pass the directory itself" % a.roadmap_copy)
     if not os.path.isdir(raw):
         raise sdrlib.Cannot("--roadmap-copy %s is not a directory" % a.roadmap_copy)
@@ -747,7 +747,7 @@ def checked_copy(a):
             raise sdrlib.Cannot("--roadmap-copy %s holds %d roadmaps (%s): name one with --roadmap-file" % (a.roadmap_copy, len(found), ", ".join(found) or "none"))
         chosen = found[0]
     path = os.path.join(d, chosen)
-    if os.path.islink(path):
+    if sdrlib.is_link(path):
         raise sdrlib.Cannot("--roadmap-file %s is a symlink" % chosen)
     if not os.path.isfile(path):
         raise sdrlib.Cannot("--roadmap-file %s is not a file of the copy" % chosen)
@@ -1135,7 +1135,7 @@ def git_ok(repo, *args):
 
 
 def write_cfg(repo, cfg):
-    with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(cfg, fh)
 
 
@@ -1157,7 +1157,7 @@ def make_repo(tmp, name, cfg):
 
 def write_cfgfile(tmp, name, cfg):
     p = os.path.join(tmp, name)
-    with open(p, "w", encoding="utf-8") as fh:
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(cfg if isinstance(cfg, str) else json.dumps(cfg))
     return p
 
@@ -1165,7 +1165,7 @@ def write_cfgfile(tmp, name, cfg):
 def write_state(tmp, name, rec, raw=None):
     d = os.path.join(tmp, name)
     os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, RECORD_FILE), "w", encoding="utf-8") as fh:
+    with open(os.path.join(d, RECORD_FILE), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(raw if raw is not None else json.dumps(rec))
     return d
 
@@ -1214,7 +1214,7 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
     """Cases added by the fixes of the second refuter pass (H-F2). Sentinel files stand in for every file an attack could reach."""
     def wr(name, text):
         pth = os.path.join(tmp, name)
-        with open(pth, "w", encoding="utf-8") as fh:
+        with open(pth, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         return pth
 
@@ -1306,28 +1306,28 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
     rc, out, _ = run(["main-record", "--root", repo, "--sha", tip, "--log", L("unittest-ran12.txt"), "--state-dir", sd])
     t.case("main-record: the same counts again are recorded (a re-run at a new tip)", rc == 0 and last(out).startswith("gate-facts: main-record recorded"), out)
     rc, out, _ = run(["main-record", "--root", repo, "--sha", tip, "--log", wr("ut15.txt", "Ran 15 tests in 0.1s\n\nOK\n"), "--state-dir", sd])
-    with open(os.path.join(sd, RECORD_FILE)) as fh:
+    with open(os.path.join(sd, RECORD_FILE), encoding="utf-8") as fh:
         t.case("main-record: higher counts raise the baseline", rc == 0 and json.load(fh)["ran"] == 15, out)
     sdx = write_state(tmp, "rf2-other", base(99, 0, command="make other"))
     rc, out, _ = run(["main-record", "--root", repo, "--sha", tip, "--log", L("unittest-ran8.txt"), "--state-dir", sdx])
     t.case("main-record: a record of ANOTHER gate command is replaced whatever its counts", rc == 0 and last(out).startswith("gate-facts: main-record recorded"), out)
     sdc = write_state(tmp, "rf2-corrupt", None, raw="{oops")
     rc, out, _ = run(["main-record", "--root", repo, "--sha", tip, "--log", L("unittest-ran8.txt"), "--state-dir", sdc])
-    with open(os.path.join(sdc, RECORD_FILE)) as fh:
+    with open(os.path.join(sdc, RECORD_FILE), encoding="utf-8") as fh:
         kept = fh.read()
     t.case("main-record: a record that cannot be read is NOT replaced: exit 2 naming the file and the `rebaseline` repair, the bytes unchanged",
            rc == 2 and RECORD_FILE in out + _ and "rebaseline" in out + _ and kept == "{oops", out + _)
     t.plant("H-REV-6", rc == 2 and kept == "{oops")
     rc, out, _ = run(["main-record", "--root", repo, "--sha", tip, "--log", L("unittest-ran8.txt"), "--state-dir", sdc])
     t.case("main-record: a lower count after corruption cannot be recorded either (still exit 2, nothing written)", rc == 2 and not out.startswith("gate-facts: main-record recorded")
-           and open(os.path.join(sdc, RECORD_FILE)).read() == "{oops")
+           and open(os.path.join(sdc, RECORD_FILE), encoding="utf-8").read() == "{oops")
 
     # ---- H-F8: main-record trusts its caller's exit 0, except for a log whose own runner summary reports failing tests
     pyrepo = make_repo(tmp, "f8-pytest", {"confirmed": True, "gate": "pytest", "gateExpect": {"format": "pytest"}})
     pytip = sdrlib.gitq(pyrepo, "rev-parse", "HEAD")
     sdf = os.path.join(tmp, "f8-state")
     rc, out, _ = run(["main-record", "--root", pyrepo, "--sha", pytip, "--log", wr("f8-green.txt", "======= 5 passed in 0.1s =======\n"), "--state-dir", sdf])
-    t.case("main-record: a pytest log that says `5 passed` is recorded (ran 5)", rc == 0 and json.load(open(os.path.join(sdf, RECORD_FILE)))["ran"] == 5, out)
+    t.case("main-record: a pytest log that says `5 passed` is recorded (ran 5)", rc == 0 and json.load(open(os.path.join(sdf, RECORD_FILE), encoding="utf-8"))["ran"] == 5, out)
     kept = digest_of(os.path.join(sdf, RECORD_FILE))
     rc, out, _ = run(["main-record", "--root", pyrepo, "--sha", pytip, "--log", wr("f8-red.txt", "======= 1 failed, 6 passed in 0.1s =======\n"), "--state-dir", sdf])
     t.case("main-record: `1 failed, 6 passed` is refused with exit 1 even though a caller that read exit 0 would have raised the baseline to 7; the record is unchanged",
@@ -1353,7 +1353,7 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
     rc, out, _ = run(["main-record", "--root", utrepo, "--sha", ututip, "--log", wr("f8-ok.txt", "3 failed login attempts were rejected, as the test expects\nRan 9 tests in 0.1s\n\nOK\n"),
                       "--state-dir", sdu])
     t.case("main-record: a green log that prints `3 failed login attempts` in the middle of its own output is recorded (only a runner's whole-line summary counts)",
-           rc == 0 and json.load(open(os.path.join(sdu, RECORD_FILE)))["ran"] == 9, out)
+           rc == 0 and json.load(open(os.path.join(sdu, RECORD_FILE), encoding="utf-8"))["ran"] == 9, out)
     t.plant("H-F8-narrow", rc == 0)
     plain = make_repo(tmp, "f8-plain", {"confirmed": True, "gate": "make check"})
     rc, out, _ = run(["main-record", "--root", plain, "--sha", sdrlib.gitq(plain, "rev-parse", "HEAD"), "--log", wr("f8-plain.txt", "all good\n"), "--state-dir", os.path.join(tmp, "f8-plain-state")])
@@ -1374,7 +1374,7 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
     sent = os.path.join(tmp, "sentinel")
     os.makedirs(sent)
     victim = os.path.join(sent, "victim.md")
-    with open(victim, "w") as fh:
+    with open(victim, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("# victim\nnot a roadmap\n")
     vsum = digest_of(victim)
     spd = ["speed", "--seconds", "700", "--source", "measured", "--noisy-runs", "0", "--threshold-s", "600"]
@@ -1385,7 +1385,7 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
         return dst
 
     def tree_sum(d):
-        return sorted((n, digest_of(os.path.join(d, n))) for n in os.listdir(d) if os.path.isfile(os.path.join(d, n)) and not os.path.islink(os.path.join(d, n)))
+        return sorted((n, digest_of(os.path.join(d, n))) for n in os.listdir(d) if os.path.isfile(os.path.join(d, n)) and not sdrlib.is_link(os.path.join(d, n)))
 
     c1 = fresh("rf1-a")
     snap1 = tree_sum(c1)
@@ -1426,9 +1426,9 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
     rc, out, err = run(spd + ["--roadmap-copy", own])
     t.plant("H-F2-RF1d", rc == 2 and "not a fresh copy" in err and tree_sum(own) == ownsum, "rc %s %s%s" % (rc, out, err))
     c4 = fresh("rf1-d")
-    with open(os.path.join(c4, "ROADMAP.md")) as fh:
+    with open(os.path.join(c4, "ROADMAP.md"), encoding="utf-8") as fh:
         broken_text = fh.read().replace("**risk tier** — C", "**risk tier** — A", 1)
-    with open(os.path.join(c4, "ROADMAP.md"), "w") as fh:
+    with open(os.path.join(c4, "ROADMAP.md"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(broken_text)
     snap4 = tree_sum(c4)
     rc, out, err = run(spd + ["--roadmap-copy", c4])
@@ -1462,7 +1462,7 @@ def _selftest_f3(t, fx, tmp):
 
     def sentinel(name):
         pth = os.path.join(sent, name)
-        with open(pth, "w") as fh:
+        with open(pth, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("sentinel %s: not a roadmap\n" % name)
         return pth
 
@@ -1562,7 +1562,7 @@ def _selftest_f4(t, fx, tmp):
 
     def sentinel(name, text=None):
         pth = os.path.join(sent, name)
-        with open(pth, "w") as fh:
+        with open(pth, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text if text is not None else "sentinel %s: not a roadmap\n" % name)
         return pth
 
@@ -1587,7 +1587,7 @@ def _selftest_f4(t, fx, tmp):
         moved = c + ".moved"
 
         def swap(step, p, stage=stage, c=c, victim=victim, moved=moved):
-            if step == stage and os.path.isdir(c) and not os.path.islink(c):
+            if step == stage and os.path.isdir(c) and not sdrlib.is_link(c):
                 os.rename(c, moved)
                 os.symlink(victim, c)
         SEAM.append(swap)
@@ -1675,7 +1675,7 @@ def _selftest_f4(t, fx, tmp):
     try:
         modes = {}
         for nm, mode in (("m640.md", 0o640), ("m755.md", 0o755), ("m600.md", 0o600)):
-            with open(os.path.join(c, nm), "w") as fh:
+            with open(os.path.join(c, nm), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("old\n")
             os.chmod(os.path.join(c, nm), mode)
             write_plain(dfd, nm, b"new\n")
@@ -1731,7 +1731,7 @@ def _selftest_f4(t, fx, tmp):
         secrets.token_hex = real_hex
         os.close(dfd)
     t.case("write_plain: a temporary name already taken (a symlink to a victim) is skipped for another one, the victim is unchanged and the planted link is left alone",
-           wrote and digest_of(vic) == hv and os.path.islink(os.path.join(c, ".gate-facts-aaaa")) and len(calls) == 2, "calls %s" % calls[-2:])
+           wrote and digest_of(vic) == hv and sdrlib.is_link(os.path.join(c, ".gate-facts-aaaa")) and len(calls) == 2, "calls %s" % calls[-2:])
     t.plant("H-F4-R2F2h", digest_of(vic) == hv)
     names = set()
     for _i in range(5):
@@ -1762,8 +1762,8 @@ def _selftest_f4(t, fx, tmp):
         os.remove(os.path.join(c, "ROADMAP.md"))
         os.symlink(vic, os.path.join(c, "ROADMAP.md"))
         restore(dfd, os.path.join(c, "ROADMAP.md"), b"restored\n")
-        r1 = (os.path.islink(os.path.join(c, "ROADMAP.md")), open(os.path.join(c, "ROADMAP.md"), "rb").read(), digest_of(vic) == hv)
-        with open(os.path.join(c, "extra.txt"), "w") as fh:
+        r1 = (sdrlib.is_link(os.path.join(c, "ROADMAP.md")), open(os.path.join(c, "ROADMAP.md"), "rb").read(), digest_of(vic) == hv)
+        with open(os.path.join(c, "extra.txt"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write("created by the run\n")
         restore(dfd, os.path.join(c, "extra.txt"), None)
         restore(dfd, os.path.join(c, "never-existed.txt"), None)
@@ -1777,7 +1777,7 @@ def _selftest_f4(t, fx, tmp):
     # ---- insert_texts reads through the descriptor without following a link: a roadmap or a build-order file that is a symlink is refused
     for which in ("roadmap", "build-order"):
         c = fresh("f4-insert-%s" % which)
-        victim = sentinel("insert-%s.md" % which, open(os.path.join(fx, "roadmap", "docs", "ROADMAP.md" if which == "roadmap" else "roadmap.txt")).read())
+        victim = sentinel("insert-%s.md" % which, open(os.path.join(fx, "roadmap", "docs", "ROADMAP.md" if which == "roadmap" else "roadmap.txt"), encoding="utf-8").read())
         hv = digest_of(victim)
         target = os.path.join(c, "ROADMAP.md" if which == "roadmap" else "roadmap.txt")
         os.remove(target)
@@ -1850,10 +1850,10 @@ def _selftest(t, fx, tmp):
     t.case("counts: a CRLF log counts the same", "ran=8 skipped=0" in run(["counts", "--log", crlf, "--config", cfg_ut])[1])
     thousands = os.path.join(tmp, "thousands.txt")
     cth = write_cfgfile(tmp, "th.json", {"gateExpect": {"ran": r"Total: ([0-9,.]+) tests", "skipped": r"(\d+) skipped"}})
-    with open(thousands, "w") as fh:
+    with open(thousands, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("Total: 1,234 tests, 0 skipped\n")
     t.case("counts: a thousands separator is read (1,234)", "ran=1234 skipped=0" in run(["counts", "--log", thousands, "--config", cth])[1])
-    with open(thousands, "w") as fh:
+    with open(thousands, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("Total: 1.5 tests, 0 skipped\n")
     rc, out, _ = run(["counts", "--log", thousands, "--config", cth])
     t.case("counts: a count that is not an integer is a refusal, never a guess", rc == 1 and "counts refused unreadable" in last(out), out)
@@ -1867,7 +1867,7 @@ def _selftest(t, fx, tmp):
     rc, out, _ = run(["counts", "--log", garbage, "--config", cfg_ut])
     t.case("counts: binary garbage is `refused unreadable`, exit 1, no traceback", rc == 1 and "counts refused unreadable" in last(out), out)
     empty = os.path.join(tmp, "empty.txt")
-    open(empty, "w").close()
+    open(empty, "w", encoding="utf-8", newline="\n").close()
     rc, out, _ = run(["counts", "--log", empty, "--config", cfg_ut])
     t.case("counts: an empty log is `refused unreadable`, exit 1", rc == 1 and "counts refused unreadable" in last(out), out)
     rc, out, _ = run(["counts", "--log", os.path.join(tmp, "absent.txt"), "--config", cfg_ut])
@@ -1959,13 +1959,13 @@ def _selftest(t, fx, tmp):
     tip = sdrlib.gitq(repo, "rev-parse", "HEAD")
     rc, out, _ = run(["main-record", "--root", repo, "--sha", tip, "--log", L("unittest-ran12.txt"), "--state-dir", sd])
     t.case("main-record: the tip with a counted log is recorded, exit 0", rc == 0 and last(out) == "gate-facts: main-record recorded %s" % tip[:8], out)
-    with open(os.path.join(sd, RECORD_FILE)) as fh:
+    with open(os.path.join(sd, RECORD_FILE), encoding="utf-8") as fh:
         rec = json.load(fh)
     t.case("main-record: the record holds the branch, the full sha, the command's hash and the counts",
            rec == {"main": "main", "sha": tip, "commandSha256": sha, "ran": 12, "skipped": 0, "xfail": 0}, str(rec))
     sdsk = os.path.join(tmp, "repo-state-skipped")
     run(["main-record", "--root", repo, "--sha", tip, "--log", L("unittest-ran8-skipped2.txt"), "--state-dir", sdsk])
-    with open(os.path.join(sdsk, RECORD_FILE)) as fh:
+    with open(os.path.join(sdsk, RECORD_FILE), encoding="utf-8") as fh:
         rsk = json.load(fh)
     t.case("main-record: the skipped count is stored with the tests that ran (8 ran, 2 skipped)", rsk["ran"] == 8 and rsk["skipped"] == 2, str(rsk))
     rc, out, _ = run(["main-owed", "--root", repo, "--state-dir", sd])
@@ -1979,7 +1979,7 @@ def _selftest(t, fx, tmp):
     rc, out, _ = run(["main-record", "--root", repo, "--sha", tip, "--log", L("unittest-ran12.txt"), "--state-dir", sd2])
     rec2 = {}
     if os.path.exists(os.path.join(sd2, RECORD_FILE)):
-        with open(os.path.join(sd2, RECORD_FILE)) as fh:
+        with open(os.path.join(sd2, RECORD_FILE), encoding="utf-8") as fh:
             rec2 = json.load(fh)
     t.plant("H-PD-29", rc == 0 and rec2.get("commandSha256") == sha and rec2.get("ran") == 12, "rc %s %s" % (rc, rec2))
     rc, out, err = run(["main-record", "--root", repo, "--sha", tip, "--log", L("unittest-ran12.txt"), "--gate", "true"])
@@ -2008,7 +2008,7 @@ def _selftest(t, fx, tmp):
     t.case("main-owed: after a new commit on main it is `owed older`, exit 1", rc == 1 and last(out).startswith("gate-facts: main-owed owed older"), out)
     # an ancestor of the tip may be recorded under its full sha; the tip is then owed
     rc, out, _ = run(["main-record", "--root", repo, "--sha", tip[:10], "--log", L("unittest-ran12.txt"), "--state-dir", sd3])
-    with open(os.path.join(sd3, RECORD_FILE)) as fh:
+    with open(os.path.join(sd3, RECORD_FILE), encoding="utf-8") as fh:
         t.case("main-record: an abbreviated sha of an ancestor of the tip is recorded under its full sha", rc == 0 and json.load(fh)["sha"] == tip, out)
     # the gate command changes on main: the record of the old command is not proof
     write_cfg(repo, {"confirmed": True, "gate": "make check", "gateExpect": UT})
@@ -2044,17 +2044,17 @@ def _selftest(t, fx, tmp):
     rbsd = os.path.join(tmp, "rb-state")
     run(["main-record", "--root", rbrepo, "--sha", rbtip, "--log", L("unittest-ran12.txt"), "--state-dir", rbsd])
     rbfile = os.path.join(rbsd, RECORD_FILE)
-    with open(rbfile) as fh:
+    with open(rbfile, encoding="utf-8") as fh:
         before = fh.read()
     rc, out, _ = run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd])
-    with open(rbfile) as fh:
+    with open(rbfile, encoding="utf-8") as fh:
         t.case("rebaseline: with no terminal it is exit 2 `refused: a terminal is required` and the record is unchanged",
                rc == 2 and "refused: a terminal is required" in out and fh.read() == before, out)
     rc, out = pty_run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd], typed="yes")
-    with open(rbfile) as fh:
+    with open(rbfile, encoding="utf-8") as fh:
         t.case("rebaseline: at a terminal a wrong phrase changes nothing, exit 2", rc == 2 and fh.read() == before, out)
     rc, out = pty_run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd], typed="lower the baseline to ran 8 skipped 0")
-    with open(rbfile) as fh:
+    with open(rbfile, encoding="utf-8") as fh:
         after = json.load(fh)
     t.case("rebaseline: the typed phrase lowers the stored counts to 8 and keeps the sha, exit 0",
            rc == 0 and after["ran"] == 8 and after["skipped"] == 0 and after["sha"] == rbtip and "gate-facts: rebaseline rebaselined ran=8 skipped=0" in out, "%s %s\n%s" % (rc, after, out))
@@ -2063,7 +2063,7 @@ def _selftest(t, fx, tmp):
     sdfix = write_state(tmp, "rb-corrupt", None, raw="{oops")
     rc, out = pty_run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", sdfix], typed="lower the baseline to ran 8 skipped 0")
     try:
-        with open(os.path.join(sdfix, RECORD_FILE)) as fh:
+        with open(os.path.join(sdfix, RECORD_FILE), encoding="utf-8") as fh:
             fixed = json.load(fh)
     except ValueError:
         fixed = {}
@@ -2118,7 +2118,7 @@ def _selftest(t, fx, tmp):
             evidence = fh.read()
     t.case("rebaseline: the repair first renames the corrupt record to main-gate.json.corrupt-<UTC time>, holding the original bytes, and says so",
            rc == 0 and len(kept) == 1 and evidence == b"{oops" and re.fullmatch(RECORD_FILE + r"\.corrupt-[0-9]{8}T[0-9]{6}Z", kept[0]) is not None
-           and kept[0] in out and json.load(open(os.path.join(d, RECORD_FILE)))["ran"] == 8, "%s %s %s\n%s" % (rc, kept, evidence, out))
+           and kept[0] in out and json.load(open(os.path.join(d, RECORD_FILE), encoding="utf-8"))["ran"] == 8, "%s %s %s\n%s" % (rc, kept, evidence, out))
     t.plant("H-F7-R2F3a", rc == 0 and evidence == b"{oops")
     # the record is read again inside the lock: a main-record that lands while the person types is not overwritten by a stale copy
     class Typist(object):
@@ -2143,7 +2143,7 @@ def _selftest(t, fx, tmp):
     newer = {"main": "main", "sha": "f" * 40, "commandSha256": command_sha(GATE), "ran": 20, "skipped": 0, "xfail": None}
     with contextlib.redirect_stdout(io.StringIO()):
         rc_r = cmd_rebaseline(ns, stdin=Typist(lambda: sdrlib.write_json(os.path.join(rb_sd, RECORD_FILE), newer)), stdout=Typist(lambda: None))
-    with open(os.path.join(rb_sd, RECORD_FILE)) as fh:
+    with open(os.path.join(rb_sd, RECORD_FILE), encoding="utf-8") as fh:
         after = json.load(fh)
     t.case("rebaseline: the record is read again inside the lock, so a main-record written while the person typed keeps its sha (only the counts are lowered)",
            rc_r == 0 and after["sha"] == "f" * 40 and after["ran"] == 8, "%s %s" % (rc_r, after))
@@ -2152,18 +2152,18 @@ def _selftest(t, fx, tmp):
     other = dict(newer, commandSha256=command_sha("make other"))
     with contextlib.redirect_stdout(io.StringIO()):
         rc_r = cmd_rebaseline(ns, stdin=Typist(lambda: sdrlib.write_json(os.path.join(rb_sd, RECORD_FILE), other)), stdout=Typist(lambda: None))
-    with open(os.path.join(rb_sd, RECORD_FILE)) as fh:
+    with open(os.path.join(rb_sd, RECORD_FILE), encoding="utf-8") as fh:
         after = json.load(fh)
     t.case("rebaseline: a record that became another gate command's while the person typed is refused, exit 1, nothing changed", rc_r == 1 and after == other, "%s %s" % (rc_r, after))
     p = os.path.join(tmp, "f7-q", RECORD_FILE)
     os.makedirs(os.path.dirname(p))
     names = []
     for body in ("one", "two", "three"):
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(body)
         names.append(quarantine(p))
     t.case("quarantine: three records quarantined at once get three different names and each keeps its own bytes (an evidence file is never overwritten)",
-           len(set(names)) == 3 and [open(n).read() for n in names] == ["one", "two", "three"] and not os.path.exists(p), str(names))
+           len(set(names)) == 3 and [open(n, encoding="utf-8").read() for n in names] == ["one", "two", "three"] and not os.path.exists(p), str(names))
     t.plant("H-F7-R2F3b", len(set(names)) == 3)
     # R2F6: two writers, 60 times, the baseline never goes down
     rec_sd = os.path.join(tmp, "f7-race")
@@ -2182,7 +2182,7 @@ def _selftest(t, fx, tmp):
                 pr.kill()
                 pr.communicate()
             rcs.append(pr.returncode)
-        with open(os.path.join(rec_sd, RECORD_FILE)) as fh:
+        with open(os.path.join(rec_sd, RECORD_FILE), encoding="utf-8") as fh:
             final = json.load(fh)["ran"]
         down += 1 if final != 10 else 0
         bad_rc += 1 if rcs[0] != 0 or rcs[1] not in (0, 1) else 0
@@ -2235,16 +2235,16 @@ def _selftest(t, fx, tmp):
     rm = os.path.join(tmp, "rm-docs")
     shutil.copytree(os.path.join(fx, "roadmap", "docs"), rm)
     rc, out, _ = run(["speed", "--seconds", "700", "--source", "measured", "--noisy-runs", "0", "--threshold-s", "600", "--roadmap-copy", rm])
-    with open(os.path.join(rm, "roadmap.txt")) as fh:
+    with open(os.path.join(rm, "roadmap.txt"), encoding="utf-8") as fh:
         first = fh.read().splitlines()[0].strip()
-    with open(os.path.join(rm, "ROADMAP.md")) as fh:
+    with open(os.path.join(rm, "ROADMAP.md"), encoding="utf-8") as fh:
         roadmap_after = fh.read()
     t.plant("H-PD-36", rc == 0 and "dry-check: check-roadmap.py on the copy: 0 failed" in out and first == "gate-speed" and "### gate-speed" in roadmap_after, out[-600:])
     rc, out, _ = run(["speed", "--seconds", "700", "--source", "measured", "--noisy-runs", "0", "--threshold-s", "600", "--roadmap-copy", rm])
     t.case("speed: inserting the same entry twice is refused (name taken), exit 1", rc == 1 and "name-taken" in out, out[-300:])
     broken = os.path.join(tmp, "rm-broken")
     shutil.copytree(rm, broken)
-    with open(os.path.join(broken, "ROADMAP.md"), "w") as fh:
+    with open(os.path.join(broken, "ROADMAP.md"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(roadmap_after.replace("risk tier** — B - raised: it changes how every test runs", "risk tier** — B"))
     ok, failed, _out = dry_check(broken, os.path.join(broken, "ROADMAP.md"))
     t.case("speed: the dry-check has teeth (a tier above its floor with no `raised` reason fails check-roadmap.py)", not ok and failed not in ("0", "?"), failed)
@@ -2255,7 +2255,7 @@ def _selftest(t, fx, tmp):
     shutil.copy(os.path.join(fx, "roadmap", "docs", "roadmap.txt"), os.path.join(ghost, "docs", "roadmap.txt"))
     commit_all(ghost, "docs")
     rc, out, err = run(["speed", "--seconds", "700", "--source", "measured", "--noisy-runs", "0", "--threshold-s", "600", "--roadmap-copy", os.path.join(ghost, "docs")])
-    with open(os.path.join(ghost, "docs", "ROADMAP.md")) as fh:
+    with open(os.path.join(ghost, "docs", "ROADMAP.md"), encoding="utf-8") as fh:
         untouched = "gate-speed" not in fh.read()
     t.case("speed: a directory holding a file git tracks is refused (the owner's files are never edited), exit 2", rc == 2 and "git tracks" in err and untouched, out + err)
 

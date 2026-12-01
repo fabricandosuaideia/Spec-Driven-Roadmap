@@ -49,7 +49,6 @@ except Exception as _exc:
 
 import argparse
 import difflib
-import glob
 import importlib.util
 import os
 import re
@@ -108,7 +107,7 @@ CR = _load_checker()
 def roadmap_files(root):
     docs = os.path.join(root, "docs")
     single = os.path.join(docs, "ROADMAP.md")
-    sections = sorted(p for p in glob.glob(os.path.join(docs, "ROADMAP-*.md"))
+    sections = sorted(p for p in sdrlib.names_matching(docs, "ROADMAP-*.md")
                       if os.path.basename(p) != "ROADMAP-INDEX.md")
     return ([single] if os.path.isfile(single) else []) + sections
 
@@ -298,7 +297,7 @@ def locate(root, name):
         known += names
         homes += [(path, raw, vis)] * names.count(name)
     if len(homes) > 1:
-        where = sorted(set(os.path.relpath(h[0], root) for h in homes))
+        where = sorted(set(sdrlib.rel_shown(h[0], root) for h in homes))
         raise sdrlib.Cannot("`%s` has %d `### %s` entries (%s): a feature name must be unique across the roadmap; nothing was printed"
                             % (name, len(homes), name, ", ".join(where) if len(where) > 1 else "all in " + where[0]))
     if homes:
@@ -504,13 +503,13 @@ def unit_ids(value):
 def specify_brief(root, name, path, text, fields):
     parts = ["# Specify input: `%s`" % name,
              "_From `%s`, printed by feature-brief.py --for specify. It is the WHAT of the feature only: no contract, no size, no "
-             "task estimate, no implementation. The roadmap file stays the source of truth._" % os.path.relpath(path, root), ""]
+             "task estimate, no implementation. The roadmap file stays the source of truth._" % sdrlib.rel_shown(path, root), ""]
     missing = "(the entry carries no such field)"
     parts += ["## Objective", "", entry_text(fields, "objective") or missing, ""]
     units = entry_text(fields, "scope-unit")
     parts += ["## Scope-units covered", "", units or missing, ""]
     parts += ["## Depends on (features already built)", "", entry_text(fields, "depends") or missing, ""]
-    qa = [qa_line(i) for i in question_items(text, name, os.path.relpath(path, root))]
+    qa = [qa_line(i) for i in question_items(text, name, sdrlib.rel_shown(path, root))]
     qa = [q for q in qa if q]
     parts += ["## Clarifications", "", "### Session %s" % sdrlib.today(), ""] + (qa or ["(no answered question for this feature)"]) + [""]
     _sp, _led, index_text = ledger_text(root)
@@ -523,7 +522,7 @@ def specify_brief(root, name, path, text, fields):
 
 
 def plan_brief(root, name, path, text, fields):
-    rel = os.path.relpath(path, root)
+    rel = sdrlib.rel_shown(path, root)
     parts = ["# Plan input: `%s`" % name,
              "_From `%s`, printed by feature-brief.py --for plan. What `plan`, `tasks` and `implement` need and `specify` must not "
              "see; the roadmap file stays the source of truth._" % rel, ""]
@@ -536,7 +535,7 @@ def plan_brief(root, name, path, text, fields):
         parts += ["None (the entry consumes no external contract)."]
     elif sp.endswith("ROADMAP-INDEX.md"):
         parts += ["Entry says: %s" % consumed, ""] + (contract_blocks(status_text, consumed) or [
-            "None matched `%s` — open `## Boundary Contracts` in %s." % (consumed, os.path.relpath(sp, root))])
+            "None matched `%s` — open `## Boundary Contracts` in %s." % (consumed, sdrlib.rel_shown(sp, root))])
     else:
         parts += ["Entry says: %s" % consumed, "", "(no ROADMAP-INDEX.md: the contract text is in the roadmap file)"]
     cfg = sdrlib.config(root)
@@ -563,12 +562,12 @@ def brief(root, name, mode=None):
     fields = next(f for n, f, _b in CR.parse_features(vis) if n == name)
     if entry_text(fields, "objective") is None:
         raise sdrlib.Cannot("`%s` in %s has no readable objective (no `- **objective** — <one sentence>` line, or it is empty): the brief would carry nothing to build from\n%s"
-                            % (name, os.path.relpath(path, root), EXPECTED_FORMAT))
+                            % (name, sdrlib.rel_shown(path, root), EXPECTED_FORMAT))
     if mode == "specify":
         return specify_brief(root, name, path, text, fields), path
     if mode == "plan":
         return plan_brief(root, name, path, text, fields), path
-    rel = lambda p: os.path.relpath(p, root)
+    rel = lambda p: sdrlib.rel_shown(p, root)
     parts = ["# Brief: `%s`" % name,
              "_From `%s`, printed by feature-brief.py. It is the roadmap's own text, cut to this "
              "feature; the roadmap file stays the source of truth._" % rel(path),
@@ -946,7 +945,7 @@ def fixture_tree(tmp):
     """A real git repository: two roadmap files, pipeline.json on main (the gate and its hint), one commit."""
     os.makedirs(os.path.join(tmp, "docs", "process"))
     for rel, text in (("docs/ROADMAP-INDEX.md", FIXTURE_INDEX), ("docs/ROADMAP-app.md", FIXTURE_APP), ("docs/process/pipeline.json", GOOD_CONFIG)):
-        with open(os.path.join(tmp, *rel.split("/")), "w", encoding="utf-8") as fh:
+        with open(os.path.join(tmp, *rel.split("/")), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
     sdrlib.git(tmp, "init", "-q", "-b", "main")
     sdrlib.git(tmp, "add", "-A")
@@ -1273,7 +1272,7 @@ def selftest():
         fixture_tree(root)
         results = checks(root)
         os.makedirs(os.path.join(nogit, "docs"))
-        with open(os.path.join(nogit, "docs", "ROADMAP-app.md"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(nogit, "docs", "ROADMAP-app.md"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(FIXTURE_APP)
         script = SELFTEST_FILE
         run_spec = sdrlib.run(script, ["app-tag", "--root", root, "--for", "specify"], timeout=60)
@@ -1289,6 +1288,13 @@ def selftest():
             ("`--for plan` outside a git repository is exit 2 and says so, never an empty gate", run_nogit.rc == 2 and "Traceback" not in run_nogit.err),
             ("an unknown feature is exit 2 with close names", run_missing.rc == 2 and "app-tag" in run_missing.err),
         ]
+        with_log = os.path.join(tmp, "with-log")
+        os.makedirs(os.path.join(with_log, "docs"))
+        for n, body in (("ROADMAP-app.md", FIXTURE_APP), ("roadmap-history.md", "# Roadmap history\n\n### app-old\n\nnarrative\n")):
+            with open(os.path.join(with_log, "docs", n), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(body)
+        results.append(("roadmap_files does not read docs/roadmap-history.md as a section",
+                        roadmap_files(with_log) == [os.path.join(with_log, "docs", "ROADMAP-app.md")]))
         for name, ok in results:
             print(("  ok   " if ok else "  FAIL ") + name)
             n_ok += ok

@@ -658,6 +658,15 @@ def probe_answers(mod, names, base, quick=False):
     finally:
         os.environ.clear()
         os.environ.update(saved_env)
+    # is_link (gate-facts' link checks): a regular file, a symbolic link to it, a dangling link and a missing name, by path and by lstat
+    ldir = os.path.join(base, "links")
+    os.makedirs(ldir)
+    with open(os.path.join(ldir, "file"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("x\n")
+    os.symlink("file", os.path.join(ldir, "link"))
+    os.symlink("absent", os.path.join(ldir, "dangling"))
+    A["is_link"] = _plain([(P.is_link(os.path.join(ldir, n)), P.is_link(os.lstat(os.path.join(ldir, n))) if os.path.lexists(os.path.join(ldir, n)) else None)
+                           for n in ("file", "link", "dangling", "missing")], base)
     return A
 
 

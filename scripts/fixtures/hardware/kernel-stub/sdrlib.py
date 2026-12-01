@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -328,6 +329,18 @@ def hardware(root):
     return {"status": hw.get("status"), "workers": hw.get("workers", "default"), "isolation": hw.get("isolation", "none"),
             "memCap": {k: cap.get(k, "none") for k in ("gate", "barrier", "mutant", "setup")},
             "killedAs": killed}
+
+
+def is_link(st_or_path):
+    """The real library's POSIX answer: True for a symbolic link (an os.stat_result from lstat, or a path lstat'ed here; a path that
+    cannot be read is False). The native Windows reparse-point half is not restated (lane H's probes run on POSIX)."""
+    st = st_or_path
+    if not isinstance(st, os.stat_result):
+        try:
+            st = os.lstat(st_or_path)
+        except (OSError, ValueError):
+            return False
+    return stat.S_ISLNK(st.st_mode)
 
 
 _SIBLINGS = {}

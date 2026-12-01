@@ -67,7 +67,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 
 def git(root, *argv):
-    r = subprocess.run(["git", "-C", root] + list(argv), capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", root] + list(argv), capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
         note = sdrlib.git_refusal_note(r.stderr)
         raise RuntimeError("git %s failed: %s%s" % (argv[0], r.stderr.strip(), "\ntriage-probe: " + note if note else ""))
@@ -239,7 +239,7 @@ def fails(tree, test, runs, absent=None):
     A command whose runner or module is missing did not run the test either: it is an error on every tree."""
     n = 0
     for _ in range(runs):
-        r = subprocess.run(test, shell=True, cwd=tree, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(test, shell=True, cwd=tree, capture_output=True, text=True, errors="replace", encoding="utf-8")
         missing = runner_missing(test, r.returncode, r.stdout + r.stderr)
         if missing is not None:
             raise RuntimeError(MISSING_RUNNER % (r.returncode, missing))
@@ -363,7 +363,7 @@ def selftest():
 
     def commit(msg, files):
         for path, body in files.items():
-            with open(os.path.join(repo, path), "w") as fh:
+            with open(os.path.join(repo, path), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(body)
         subprocess.run(["git", "-C", repo, "add", "-A"], check=True, env=env)
         subprocess.run(["git", "-C", repo, "commit", "-qm", msg], check=True, env=env)
@@ -402,7 +402,7 @@ def selftest():
             g = lambda *a: subprocess.run(["git", "-C", repo2] + list(a), check=True, env=env, capture_output=True)
             subprocess.run(["git", "init", "-q", "-b", "main", repo2], check=True)
             def put(path, body, msg):
-                with open(os.path.join(repo2, path), "w") as fh:
+                with open(os.path.join(repo2, path), "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(body)
                 g("add", "-A"); g("commit", "-qm", msg)
                 return git(repo2, "rev-parse", "HEAD")
@@ -446,7 +446,7 @@ def selftest():
             h = lambda *a: subprocess.run(["git", "-C", repo3] + list(a), check=True, env=env, capture_output=True)
             subprocess.run(["git", "init", "-q", "-b", "main", repo3], check=True)
             def put3(path, body, msg):
-                with open(os.path.join(repo3, path), "w") as fh:
+                with open(os.path.join(repo3, path), "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(body)
                 h("add", "-A"); h("commit", "-qm", msg)
                 return git(repo3, "rev-parse", "HEAD")
@@ -520,7 +520,7 @@ def selftest():
                                ("helper.py", "OK = True\n"),
                                ("test_imp.py", "import unittest\nimport helper\n\n\nclass T(unittest.TestCase):\n"
                                                "    def test_ok(self):\n        self.assertTrue(helper.OK)\n")):
-                with open(os.path.join(repo4, path), "w") as fh:
+                with open(os.path.join(repo4, path), "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(body)
             k("add", "-A"); k("commit", "-qm", "base")
             p0 = git(repo4, "rev-parse", "HEAD")
@@ -575,7 +575,7 @@ def selftest():
         fake = tempfile.mkdtemp(prefix="triage-probe-selftest-uv-")
         try:
             uv = os.path.join(fake, "uv")
-            with open(uv, "w") as fh:
+            with open(uv, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("#!/bin/sh\nshift\nwhile [ \"${1#--}\" != \"$1\" ]; do shift; done\n"
                          "command -v \"$1\" >/dev/null 2>&1 && exec \"$@\"\n"
                          "echo \"error: Failed to spawn: \\`$1\\`\" >&2\nexit 2\n")

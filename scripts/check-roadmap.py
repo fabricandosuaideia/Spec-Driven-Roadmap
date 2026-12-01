@@ -25,7 +25,6 @@ roadmap file that cannot be read or is not UTF-8 text): no verdict was reached.
 """
 
 import argparse
-import glob
 import os
 import re
 import subprocess
@@ -41,6 +40,18 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
     except (AttributeError, ValueError):  # pragma: no cover - pre-3.7 or a pipe
         pass
+
+# sdrlib, loaded by path (addendum B.1): this script is older than the library and is not one of its importers; it takes the library's
+# name helpers (names_matching, rel_shown). After the loop above, so on native Windows sdrlib's own reconfigure runs last and wins.
+import importlib.util as _ilu
+sys.dont_write_bytecode = True  # the library is loaded for its helpers; no .pyc beside it
+_sdrlib_spec = _ilu.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
+try:
+    sdrlib = _ilu.module_from_spec(_sdrlib_spec)
+    _sdrlib_spec.loader.exec_module(sdrlib)
+except Exception as _exc:  # a missing or broken library is "could not run" (exit 2), never a traceback with the exit 1 that elsewhere means a finding
+    sys.stderr.write("cannot import sdrlib: %s\n" % _exc)
+    sys.exit(2)
 
 
 
@@ -361,7 +372,7 @@ def check_ledger(rm, text, root=None, path=None):
         # to it, so an unanswered theme reaches every one of them.
         idx = os.path.join(os.path.dirname(path), "ROADMAP-INDEX.md")
         if os.path.isfile(idx):
-            looked_in = os.path.relpath(idx, root or os.path.dirname(path))
+            looked_in = sdrlib.rel_shown(idx, root or os.path.dirname(path))
             with open(idx, encoding="utf-8") as fh:
                 led = block(fh.read(), "## Cross-Cutting Decisions")
             source = looked_in
@@ -421,7 +432,7 @@ def check_ledger(rm, text, root=None, path=None):
     # on correct output teaches people to stop reading it, which is the same
     # damage as an empty green pointed the other way.
     if source != rm and path:
-        for sib in sorted(glob.glob(os.path.join(os.path.dirname(path), "ROADMAP*.md"))):
+        for sib in sorted(sdrlib.names_matching(os.path.dirname(path), "ROADMAP*.md")):
             if os.path.abspath(sib) == os.path.abspath(path):
                 continue
             try:
@@ -806,7 +817,7 @@ def selftest():
             d = os.path.join(tmp, "p%d" % len(os.listdir(tmp)))
             os.makedirs(os.path.join(d, "docs"))
             for f in files:
-                open(os.path.join(d, "docs", f), "w").close()
+                open(os.path.join(d, "docs", f), "w", encoding="utf-8", newline="\n").close()
             for f in built:
                 os.makedirs(os.path.join(d, "specs", f))
             del RESULTS[:]
@@ -897,6 +908,25 @@ def selftest():
         rc, out, err = cli(b"### auth\n- **objective** \xff\xfe\x80 bytes\n")
         expect("a non-UTF-8 roadmap is 'could not run' (exit 2), a plain line, no traceback",
                rc == 2 and "Traceback" not in err and "cannot read docs/ROADMAP.md" in err and out == "")
+
+        def lint(files):
+            d = os.path.join(tmp, "t%d" % len(os.listdir(tmp)))
+            os.makedirs(os.path.join(d, "docs"))
+            for name, body in files.items():
+                with open(os.path.join(d, "docs", name), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(body)
+            p = subprocess.run([sys.executable, "-B", me, "--root", d], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=120)
+            return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+        entry = "### app-one\n- Objective: one thing\n"
+        rc, out, err = lint({"ROADMAP-app.md": entry, "roadmap-history.md": "# Roadmap history\n\n## 2026-10-01 - a run\n\nnarrative\n"})
+        expect("a section roadmap beside docs/roadmap-history.md: only the roadmap is linted",
+               rc in (0, 1) and "docs/ROADMAP-app.md" in out.splitlines() and "roadmap-history" not in out and "Traceback" not in err)
+        rc, out, err = lint({"ROADMAP-app.md": entry, "ROADMAP-INDEX.md": "# Index\n", "roadmap-app.txt": "app-one\n"})
+        shown = [l for l in (out + err).splitlines() if "docs" in l]
+        expect("every path check-roadmap prints is written with a slash",
+               rc in (0, 1) and "docs/ROADMAP-app.md" in out.splitlines() and "docs/ROADMAP-INDEX.md" in out and bool(shown)
+               and not any("\\" in l for l in shown))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         del RESULTS[:]
@@ -920,8 +950,8 @@ def main():
         if not os.path.isdir(docs):
             print("no docs/ at %s — nothing to check" % root, file=sys.stderr)
             return 2
-        paths = sorted(glob.glob(os.path.join(docs, "ROADMAP.md"))
-                       + [p for p in glob.glob(os.path.join(docs, "ROADMAP-*.md"))
+        paths = sorted(sdrlib.names_matching(docs, "ROADMAP.md")
+                       + [p for p in sdrlib.names_matching(docs, "ROADMAP-*.md")
                           if not p.endswith("ROADMAP-INDEX.md")])
     if not paths:
         print("no roadmap found under docs/ — nothing to check", file=sys.stderr)
@@ -929,7 +959,7 @@ def main():
 
     all_feats = {}
     for path in paths:
-        rm = os.path.relpath(path, root)
+        rm = sdrlib.rel_shown(path, root)
         try:
             with open(path, encoding="utf-8") as fh:
                 text = fh.read()
@@ -994,7 +1024,7 @@ def main():
         if legible:
             check_context_flag(rm, feats)
             check_tiers(rm, feats)
-        check_txt_agreement(rm, feats, txt, os.path.relpath(tp, root))
+        check_txt_agreement(rm, feats, txt, sdrlib.rel_shown(tp, root))
         check_size(rm, text)
     check_global_names(root, all_feats)
     check_case_collisions(root)

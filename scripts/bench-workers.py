@@ -688,7 +688,7 @@ class Tally:
 
 def alive(pid):
     try:
-        with open("/proc/%d/stat" % pid) as f:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return False
@@ -813,7 +813,7 @@ def _project(tmp, name, gate, setup=""):
     repo = os.path.join(tmp, name)
     os.makedirs(os.path.join(repo, "docs", "process"))
     sdrlib.git(repo, "init", "-q", "-b", "main")
-    with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w") as f:
+    with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"confirmed": True, "gate": gate, "setup": setup}, f)
     sdrlib.git(repo, "add", "-A")
     sdrlib.git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
@@ -1338,7 +1338,7 @@ def _selftest(t, fx, tmp):
                and not os.path.exists(marker), out)
     t.plant("H-A-RF6", rc == 2 and not os.path.exists(marker))
     unconf = _project(tmp, "unconfirmed", "true")
-    with open(os.path.join(unconf, "pipeline.json"), "w") as f:
+    with open(os.path.join(unconf, "pipeline.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"confirmed": False, "gate": "true"}, f)
     rc, out, _ = pty_run(["run"] + _flags(unconf, "default,2", 1, cap="1G") + ["--config", os.path.join(unconf, "pipeline.json")])
     t.case("run: an unconfirmed gate is refused", rc == 1 and "the gate is not confirmed" in out, out)
@@ -1369,7 +1369,7 @@ def _selftest(t, fx, tmp):
                and "cpus" in rec["fingerprint"])
         rc2, out2 = plain_run(["show", "--root", scal])
         t.case("show: prints the sweep and the decision", rc2 == 0 and ("suggestion: %s" % rec["decision"]["suggestion"]) in out2, out2)
-        runs_seen = open(marker).read().count("run workers=")
+        runs_seen = open(marker, encoding="utf-8").read().count("run workers=")
         t.case("sweep: ran exactly N = %d gate runs (warm-up included)" % n_scal, runs_seen == n_scal, str(runs_seen))
     else:
         t.skip("sweep on the scaling fake", "find_enforcer() is None here: a sweep never runs uncapped")
@@ -1403,7 +1403,7 @@ def _selftest(t, fx, tmp):
     pidfile = os.path.join(tmp, "hung.pid")
     hung = _project(tmp, "hung", "sleep 60 & echo $! > %s; wait" % pidfile)
     rc, out, _ = pty_run(["run"] + _flags(hung, "default,2", 1, "1", "5", "2G"), typed=phrase(run_count(["default", 2], 1), 1))
-    child = int(open(pidfile).read().strip()) if os.path.exists(pidfile) else 0
+    child = int(open(pidfile, encoding="utf-8").read().strip()) if os.path.exists(pidfile) else 0
     for _i in range(20):
         if not alive(child):
             break
@@ -1431,7 +1431,7 @@ def _selftest(t, fx, tmp):
                        ("{not json", "{not json")):
         sd = os.path.join(tmp, "show-%d" % len(wrong))
         os.makedirs(sd)
-        with open(os.path.join(sd, RECORD), "w") as f:
+        with open(os.path.join(sd, RECORD), "w", encoding="utf-8", newline="\n") as f:
             f.write(doc)
         rc, out = plain_run(["show", "--root", scal, "--state-dir", sd])
         wrong.append(rc == 2 and "Traceback" not in out and (RECORD in out))
@@ -1445,13 +1445,13 @@ def _selftest(t, fx, tmp):
         sigrepo = _project(tmp, "sig%d" % sig, "sleep 8 & echo $! > %s; wait" % sigpid)
 
         def hit(pid, sig=sig, sigpid=sigpid):
-            if os.path.exists(sigpid) and open(sigpid).read().strip():
+            if os.path.exists(sigpid) and open(sigpid, encoding="utf-8").read().strip():
                 os.kill(pid, sig)
                 return True
             return False
         rc, out, _ = pty_run(["run"] + _flags(sigrepo, "default,2", 3, "60", "5", "2G"), typed=phrase(run_count(["default", 2], 3), 60),
                              env=dict(os.environ, TMPDIR=sigtmp), after_typed=hit, limit_s=60)
-        child = int(open(sigpid).read().strip()) if os.path.exists(sigpid) and open(sigpid).read().strip() else 0
+        child = int(open(sigpid, encoding="utf-8").read().strip()) if os.path.exists(sigpid) and open(sigpid, encoding="utf-8").read().strip() else 0
         for _i in range(30):
             if not alive(child):
                 break
@@ -1483,21 +1483,21 @@ def _selftest(t, fx, tmp):
     leak = _project(tmp, "leak", "%s %s 0.3 %s" % (py, os.path.join(fx, "fake-gate-scaling.py"), os.path.join(tmp, "leak.marker")))
     rc, out, _ = pty_run(["run"] + _flags(leak, "default,2", 3, "20", "5", "2G"), typed=phrase(run_count(["default", 2], 3), 20),
                          env=dict(os.environ, SDR_TEST_WORKERS="7"))
-    seen = open(os.path.join(tmp, "leak.marker")).read().split("\n") if os.path.exists(os.path.join(tmp, "leak.marker")) else []
+    seen = open(os.path.join(tmp, "leak.marker"), encoding="utf-8").read().split("\n") if os.path.exists(os.path.join(tmp, "leak.marker")) else []
     t.case("sweep: an SDR_TEST_WORKERS already in the person's environment never reaches a `default` run (the warm-up and every default pass read `unset`)",
            seen.count("run workers=unset") == 4 and seen.count("run workers=2") == 3 and "run workers=7" not in seen, str(seen))
     t.plant("H-A-RF3b", seen.count("run workers=unset") == 4 and "run workers=7" not in seen)
     tree = _project(tmp, "tree", "sh -c 'cat which.txt >> %s; sleep 0.1'" % os.path.join(tmp, "tree.marker"))
-    with open(os.path.join(tree, "which.txt"), "w") as f:
+    with open(os.path.join(tree, "which.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("main\n")
     sdrlib.git(tree, "add", "-A")
     sdrlib.git(tree, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "which")
     sdrlib.git(tree, "checkout", "-q", "-b", "other")
-    with open(os.path.join(tree, "which.txt"), "w") as f:
+    with open(os.path.join(tree, "which.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("other\n")
     sdrlib.git(tree, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "other")
     rc, out, _ = pty_run(["run"] + _flags(tree, "default,2", 3, "20", "5", "2G"), typed=phrase(run_count(["default", 2], 3), 20))
-    said = open(os.path.join(tmp, "tree.marker")).read().split() if os.path.exists(os.path.join(tmp, "tree.marker")) else []
+    said = open(os.path.join(tmp, "tree.marker"), encoding="utf-8").read().split() if os.path.exists(os.path.join(tmp, "tree.marker")) else []
     t.case("sweep: it runs the MAIN branch's tree even when HEAD is another branch (every run read `main`, none `other`)",
            len(said) == 7 and set(said) == {"main"}, str(said) + out)
     # a budget that cuts a run short stops it there: nothing past the deadline is timed
@@ -1513,18 +1513,18 @@ def _selftest(t, fx, tmp):
         t.case("plan: %s %s is exit 2, a number above 0 and finite is required" % (flag, val), rc == 2 and "finite number above 0" in out and "Traceback" not in out, out)
     # an aborted sweep never replaces a finished record: it is written beside it
     finished = os.path.join(sdrlib.store_dir(ign), RECORD)
-    before = open(finished).read()
+    before = open(finished, encoding="utf-8").read()
     rc, out, _ = pty_run(["run"] + _flags(ign, "default,2,4", 6, "20", "0.01", "2G"), typed=phrase(run_count(["default", 2, 4], 6), 20))
     beside = sdrlib.read_json(os.path.join(sdrlib.store_dir(ign), INCOMPLETE_RECORD))
     t.case("sweep: a budget-aborted sweep keeps the complete workers.json byte for byte and writes the aborted one beside it",
-           rc == 2 and "incomplete: budget" in out and open(finished).read() == before and beside and beside["decision"]["verdict"] == "incomplete"
+           rc == 2 and "incomplete: budget" in out and open(finished, encoding="utf-8").read() == before and beside and beside["decision"]["verdict"] == "incomplete"
            and "is kept in" in out, "rc %s\n%s" % (rc, out))
-    t.plant("H-A-RF8", open(finished).read() == before and beside is not None)
+    t.plant("H-A-RF8", open(finished, encoding="utf-8").read() == before and beside is not None)
     # the kernel raises its exit 2 as the base class `SdrExit` (not `Cannot`) for a corrupt file: an unreadable record is still never overwritten and `show` still names it
     corrupt_dir = os.path.join(tmp, "corrupt-state")
     os.makedirs(corrupt_dir)
     corrupt = os.path.join(corrupt_dir, RECORD)
-    with open(corrupt, "w") as f:
+    with open(corrupt, "w", encoding="utf-8", newline="\n") as f:
         f.write("{not json")
     rc_c, out_c = plain_run(["show", "--state-dir", corrupt_dir])
     t.case("prior_is_complete: a corrupt record counts as finished (never overwritten), an absent one and an incomplete one do not; `show` of a corrupt one is exit 2 naming it",

@@ -1174,7 +1174,7 @@ def _selftest_body(t):
     # under --json stdout is ONE JSON object on every path, error paths included
     ok_args = ["--proc-root", p("proc-ok"), "--sys-root", p("sys-ok")]
     corrupt = tempfile.mkdtemp(prefix="hp-selftest-")
-    with open(os.path.join(corrupt, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(corrupt, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         f.write("{not json")
     bad_json = []
     for label, argv, want_rc in (("an incomplete reading", ["read", "--proc-root", p("proc-meminfo-dir"), "--sys-root", p("sys-ok")], 2),
@@ -1403,13 +1403,13 @@ def _selftest_records(t, p, tmp):
 
     def write_cfg(name, cfg):
         path = os.path.join(tmp, name)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(cfg, f)
         return path
 
     def commit_cfg(repo, cfg):
         os.makedirs(os.path.join(repo, "docs", "process"), exist_ok=True)
-        with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w") as f:
+        with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(cfg, f)
         sdrlib.git(repo, "add", "-A")
         return sdrlib.git(repo, *ident, "commit", "-q", "-m", "cfg").rc
@@ -1435,7 +1435,7 @@ def _selftest_records(t, p, tmp):
     def with_record(mutate):
         d = json.loads(json.dumps(rec))
         mutate(d)
-        with open(rec_path, "w") as f:
+        with open(rec_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(d, f)
         return run_main(["check", "--root", repo] + machine_args)
     rc, out, _ = with_record(lambda d: d["fingerprint"].update(cpus=d["fingerprint"]["cpus"] + 1))
@@ -1450,7 +1450,7 @@ def _selftest_records(t, p, tmp):
     t.plant("H-PD-6", rc == 0 and "confirmed and fresh" in out)
     rc, out, _ = with_record(lambda d: d.update(hardwareKeySha256="0" * 64))
     t.case("check: a changed hardware key asks again", rc == 1 and "asking owed: the hardware key changed since the fingerprint was recorded" in out, out)
-    with open(rec_path, "w") as f:
+    with open(rec_path, "w", encoding="utf-8", newline="\n") as f:
         f.write("{not json")
     rc, out, err = run_main(["check", "--root", repo] + machine_args)
     t.case("check: a corrupt record is exit 2 and names the file, not 'no record'", rc == 2 and RECORD in err and "asking owed" not in out, err)
@@ -1460,7 +1460,7 @@ def _selftest_records(t, p, tmp):
            rc == 1 and "hardware-probe: asking owed: no fingerprint is recorded for this clone" in out, out)
 
     prop = os.path.join(tmp, "proposed.json")
-    with open(prop, "w") as f:
+    with open(prop, "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(good, hardware=dict(good["hardware"], status="proposed")), f)
     st = os.path.join(tmp, "state")
     rc, out, _ = run_main(["record", "--config", prop, "--state-dir", st] + machine_args)
@@ -1565,7 +1565,7 @@ def _selftest_records(t, p, tmp):
     gate_cmd = "true"
     fp = machine(argparse.Namespace(proc_root=p("proc-ok"), sys_root=p("sys-ok"), wslconfig=None, wslconfig_values=None))[1]
     os.makedirs(st, exist_ok=True)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"fingerprint": fp, "gateSha256": hashlib.sha256(gate_cmd.encode()).hexdigest(), "peakKiB": 9 * 1048576}, f)
     capped = write_cfg("capped.json", dict(good, hardware=dict(full, memCap={"gate": "1G", "barrier": "1G", "mutant": "1G", "setup": "1G"})))
     rc, out, _ = run_main(["check", "--config", capped, "--state-dir", st] + machine_args)
@@ -1595,7 +1595,7 @@ def selftest_propose(t, p):
 def _selftest_propose(t, p, tmp):
     machine_args = ["--proc-root", p("proc-ok"), "--sys-root", p("sys-ok")]
     cfg = os.path.join(tmp, "pipeline.json")
-    with open(cfg, "w") as f:
+    with open(cfg, "w", encoding="utf-8", newline="\n") as f:
         json.dump({"gate": "true"}, f)
     st = os.path.join(tmp, "state")
     os.makedirs(st)
@@ -1638,7 +1638,7 @@ def _selftest_propose(t, p, tmp):
         ident = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
         sdrlib.git(d, *ident, "commit", "-q", "--allow-empty", "-m", "x")
         if cfg_text is not None:
-            with open(os.path.join(d, "docs", "process", "pipeline.json"), "w") as fh:
+            with open(os.path.join(d, "docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(cfg_text)
             sdrlib.git(d, "add", "-A")
             sdrlib.git(d, *ident, "commit", "-q", "-m", "cfg")
@@ -1691,32 +1691,32 @@ def _selftest_propose(t, p, tmp):
     sha = hashlib.sha256(b"true").hexdigest()
     rec = {"id": "sw1", "fingerprint": fp, "gateSha256": sha, "peakKiB": 2097152,
            "decision": {"verdict": "suggestion", "suggestion": 4, "spread": 0.3}}
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(rec, f)
     rc, o, _ = run_main(base)
     t.case("propose: a matching sweep relabels workers `MEASURED by sweep` and gives the recorded peak as a lower bound",
            rc == 0 and "propose workers: 4; MEASURED by sweep sw1 on this fingerprint, spread 0.3 s" in o
            and "propose memCap gate: at least 2097152 KiB" in o and lint_marked(o) == [], o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, decision={"verdict": "suggestion", "suggestion": 4, "spread": 0.3, "noisy": 3}), f)
     rc, o, _ = run_main(base)
     t.case("propose: the MEASURED workers line carries the sweep's noisy count", rc == 0 and ", noisy runs 3" in o, o)
     t.plant("H-REV-5b", ", noisy runs 3" in o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, decision={"verdict": "no-recommendation", "noisy": 14}), f)
     rc, o, _ = run_main(base)
     t.case("propose: a no-recommendation sweep also shows its noisy count", rc == 0 and "no-recommendation, noisy runs 14" in o, o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, fingerprint=dict(fp, cpus=fp["cpus"] + 3)), f)
     rc, o, _ = run_main(base)
     t.case("propose: a sweep for another fingerprint is ignored and said so",
            "a sweep exists for another machine or command: not used" in o and "MEASURED by sweep" not in o, o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, gateSha256="0" * 64), f)
     rc, o, _ = run_main(base)
     t.case("propose: a sweep for another gate command is ignored and said so",
            "a sweep exists for another machine or command: not used" in o and "MEASURED by sweep" not in o, o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, decision=[1, 2]), f)
     rc, o, e = run_main(base)
     t.case("propose: a sweep record whose decision is not an object is not used, with no traceback", rc == 0 and "Traceback" not in e

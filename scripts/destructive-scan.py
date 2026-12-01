@@ -306,13 +306,13 @@ def selftest():
         for rel, text in files.items():
             full = os.path.join(d, rel)
             os.makedirs(os.path.dirname(full), exist_ok=True)
-            with open(full, "w", encoding="utf-8", newline="") as fh:
+            with open(full, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
         if delegation is not None:
             quiet = ["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"]
             cfg = os.path.join(d, sdrlib.CONFIG_PATH)
             os.makedirs(os.path.dirname(cfg), exist_ok=True)
-            with open(cfg, "w", encoding="utf-8") as fh:
+            with open(cfg, "w", encoding="utf-8", newline="\n") as fh:
                 json.dump({"confirmed": True, "manager": {"delegation": delegation}}, fh)
             for args in (["init", "-q"], ["symbolic-ref", "HEAD", "refs/heads/main"], ["add", "-A"], ["commit", "-q", "-m", "base"]):
                 r = sdrlib.git(d, *(quiet + args))

@@ -478,7 +478,7 @@ def cmd_receipt(root, args, command, T):
     if not same:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         sdrlib.write_atomic(path, data)
-    emit(args, dict(receipt, path=os.path.relpath(path, root)), None, "receipt %s for %s (code hash %s)" % ("kept" if same else "written", feature, code[:19]))
+    emit(args, dict(receipt, path=sdrlib.rel_shown(path, root)), None, "receipt %s for %s (code hash %s)" % ("kept" if same else "written", feature, code[:19]))
     return sdrlib.EXIT_OK
 
 
@@ -794,14 +794,14 @@ class World(object):
     def __init__(self, mod, tmp):
         self.mod, self.tmp, self.n, self.crashed = mod, tmp, 0, False
         self.runner = os.path.join(tmp, "runner.py")
-        with open(self.runner, "w", encoding="utf-8") as fh:
+        with open(self.runner, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(RUNNER)
         self.bins = {}
         for tag, body in (("ok", FAKE_SCOPE_OK), ("no", FAKE_SCOPE_NO), ("capfail", FAKE_SCOPE_CAPFAIL), ("startfail", FAKE_SCOPE_STARTFAIL),
                           ("nothing", FAKE_SCOPE_RUNSNOTHING)):
             d = os.path.join(tmp, "bin-" + tag)
             os.makedirs(d)
-            with open(os.path.join(d, "systemd-run"), "w") as fh:
+            with open(os.path.join(d, "systemd-run"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(body)
             os.chmod(os.path.join(d, "systemd-run"), 0o755)
             self.bins[tag] = d
@@ -859,7 +859,7 @@ class World(object):
                 os.environ[k] = v
         try:
             if child:
-                p = subprocess.run([sys.executable, self.mod.__file__, "--root", fx.root] + argv, capture_output=True, text=True)
+                p = subprocess.run([sys.executable, self.mod.__file__, "--root", fx.root] + argv, capture_output=True, text=True, encoding="utf-8")
                 return p.returncode, p.stdout, p.stderr
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -1125,10 +1125,10 @@ def case_a_corrupted_gate_stage_is_exit_2_and_runs_nothing_more(w):
     fx = w.fix()
     path = fx.stage_file()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("[1, 2]\n")
     rc, out, err = fx.run()
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("{not json")
     rc2, out2, _e = fx.run()
     return verdict_of(not_an_object=rc == 2, not_json=rc2 == 2, nothing_ran=fx.ran() == [], status_exit2=fx.run("--status")[0] == 2)
@@ -1143,8 +1143,8 @@ def case_the_refusals_before_any_run(w):
     elsewhere = os.path.join(w.tmp, "not-a-repo")
     os.makedirs(elsewhere)
     nogit = nogate.w.call(nogate, ["--root", elsewhere], {}) if False else None
-    p = subprocess.run([sys.executable, w.mod.__file__, "--root", elsewhere], capture_output=True, text=True)
-    p2 = subprocess.run([sys.executable, w.mod.__file__, "--root", os.path.join(w.tmp, "missing-dir")], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, w.mod.__file__, "--root", elsewhere], capture_output=True, text=True, encoding="utf-8")
+    p2 = subprocess.run([sys.executable, w.mod.__file__, "--root", os.path.join(w.tmp, "missing-dir")], capture_output=True, text=True, encoding="utf-8")
     notmain = w.fix()
     notmain.git("branch", "-m", "main", "trunk")
     r4 = notmain.run()
@@ -1162,9 +1162,9 @@ def case_a_corrupted_sdrlib_is_exit_2(w):
     d = os.path.join(w.tmp, "corrupt")
     os.makedirs(d)
     shutil.copy(w.mod.__file__, os.path.join(d, "gate-run.py"))
-    with open(os.path.join(d, "sdrlib.py"), "w") as fh:
+    with open(os.path.join(d, "sdrlib.py"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("def broken(:\n")
-    p = subprocess.run([sys.executable, os.path.join(d, "gate-run.py"), "--help"], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, os.path.join(d, "gate-run.py"), "--help"], capture_output=True, text=True, encoding="utf-8")
     return verdict_of(exit2=p.returncode == 2, says="cannot import sdrlib" in p.stderr, no_traceback="Traceback" not in p.stderr)
 
 
@@ -1378,7 +1378,7 @@ def wait_for(pred, seconds, step=0.1):
 
 def pid_alive(pid):
     try:
-        with open("/proc/%d/stat" % pid) as fh:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as fh:
             return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return False
@@ -1426,7 +1426,7 @@ def case_two_gate_runs_at_once_run_the_gate_once(w):
         a = w.spawn(fx, [], {"GATE_MODE": "hold", "GATE_GO": go})
         started = wait_for(lambda: os.path.exists(go + ".started"), 90)
         rc_b, out_b, err_b = fx.child(GATE_MODE="green")
-        open(go, "w").close()
+        open(go, "w", encoding="utf-8", newline="\n").close()
         out_a = a.communicate(timeout=90)[0].decode("utf-8", "replace")
         ran_after_a = fx.ran()
         rc_c, out_c, _e = fx.child(GATE_MODE="green")
@@ -1438,7 +1438,7 @@ def case_two_gate_runs_at_once_run_the_gate_once(w):
         d.communicate(timeout=30)
         # K-F5 (R2F7): the claim is held by the gate too, so it outlives a gate-run that was killed and cannot release it
         rc_orphan, out_orphan, _e3 = fx.child(GATE_MODE="green", RANLOG=fx.log + ".e")
-        open(go2, "w").close()
+        open(go2, "w", encoding="utf-8", newline="\n").close()
         for _ in range(150):
             rc_e, out_e, _e2 = fx.child(GATE_MODE="green", RANLOG=fx.log + ".e")
             if "gate-already-running" not in out_e:
@@ -1449,8 +1449,8 @@ def case_two_gate_runs_at_once_run_the_gate_once(w):
             if proc is not None and proc.poll() is None:
                 proc.kill()
                 proc.communicate()
-        open(go, "w").close()
-        open(go + "2", "w").close()
+        open(go, "w", encoding="utf-8", newline="\n").close()
+        open(go + "2", "w", encoding="utf-8", newline="\n").close()
     return verdict_of(a_started=started, second_refused=rc_b == 2 and "gate-already-running" in out_b, a_green=a.returncode == 0 and "GREEN" in out_a,
                       gate_ran_once_while_held=ran_after_a == ["gate hold workers=None"], released_after_the_run=rc_c == 0,
                       sigkilled_holder_keeps_the_claim_while_its_gate_lives=rc_orphan == 2 and "gate-already-running" in out_orphan,
@@ -1511,8 +1511,8 @@ def case_sigterm_and_sighup_end_the_gate_and_say_so(w):
             fx = w.fix()
             pidfile = fx.log + ".pid"
             p = w.spawn(fx, [], {"GATE_MODE": "sleep"})
-            got = wait_for(lambda: os.path.exists(pidfile) and open(pidfile).read().strip(), 90)
-            gate_pid = int(open(pidfile).read()) if got else 0
+            got = wait_for(lambda: os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip(), 90)
+            gate_pid = int(open(pidfile, encoding="utf-8").read()) if got else 0
             pids.append(gate_pid)
             p.send_signal(sig)
             text = p.communicate(timeout=90)[0].decode("utf-8", "replace")
@@ -1533,7 +1533,7 @@ def case_a_descendant_that_left_the_group_is_reported_not_killed(w):
     esc = None
     try:
         rc, o, e = fx.child(GATE_MODE="escape")
-        esc = int(open(fx.log + ".esc").read())
+        esc = int(open(fx.log + ".esc", encoding="utf-8").read())
         h, st = fx.history(), fx.stages()
         survived = pid_alive(esc)
     finally:
@@ -1575,10 +1575,10 @@ def case_an_incomplete_or_forged_stage_is_exit_2_never_a_green(w):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     got = {}
     for label, body in (("tiny_green", {"T": T, "exit": 0}), ("string_exit", {"T": T, "exit": "x"}), ("bool_exit", {"T": T, "exit": True}), ("no_exit", {"T": T})):
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(body, fh)
         got[label] = (fx.child("--status"), fx.child("--receipt", "calc"), fx.child())
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump({"T": T, "exit": 1}, fh)
     red = fx.child("--status")
     bad = all(r[0] == 2 and "Traceback" not in r[1] + r[2] and ("incomplete" in r[1] + r[2] or "cannot be read as a green" in r[1] + r[2]) for trio in got.values() for r in trio)
@@ -1685,7 +1685,7 @@ def case_main_called_in_process_passes_a_signal_on(w):
         restore()
         pidfile = fx.log + ".pid"
         if os.path.exists(pidfile):
-            reap(int(open(pidfile).read() or 0))
+            reap(int(open(pidfile, encoding="utf-8").read() or 0))
     return verdict_of(the_callers_handler_ends_the_caller=outcome == "terminated")
 
 
@@ -1709,7 +1709,7 @@ def case_a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red(w):
         restore()
         pidfile = fx.log + ".pid"
         if os.path.exists(pidfile):
-            reap(int(open(pidfile).read() or 0))
+            reap(int(open(pidfile, encoding="utf-8").read() or 0))
     rows = fx.history()
     row = rows[-1] if rows else {}
     _T, _c, key = fx.tree_key()
@@ -1781,7 +1781,7 @@ def case_a_green_stage_needs_its_log_hash_and_old_claims_are_pruned(w):
             "exit": 0, "logSha256": "ab" * 32}
     got = {}
     for label, body in (("whole", full), ("no_log_hash", {k: v for k, v in full.items() if k != "logSha256"}), ("empty_log_hash", dict(full, logSha256=""))):
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(body, fh)
         got[label] = fx.child("--status")
     os.unlink(path)
@@ -1789,7 +1789,7 @@ def case_a_green_stage_needs_its_log_hash_and_old_claims_are_pruned(w):
     os.makedirs(cdir, exist_ok=True)
     old, fresh, held = (os.path.join(cdir, n + ".claim") for n in ("old", "fresh", "held"))
     for f in (old, fresh, held):
-        open(f, "w").close()
+        open(f, "w", encoding="utf-8", newline="\n").close()
     for f in (old, held):
         os.utime(f, (1000000000, 1000000000))  # 2001: older than any age limit
     token = sdrlib.lock(held, 0)
@@ -1827,7 +1827,7 @@ def _script_up_to(w, cut_at, tail):
     d = tempfile.mkdtemp(prefix="early-", dir=w.tmp)
     shutil.copy(os.path.join(os.path.dirname(w.mod.__file__), "sdrlib.py"), d)
     path = os.path.join(d, "gate-run.py")
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(src[:src.index(cut_at) + len(cut_at)] + tail)
     return path
 
@@ -1837,16 +1837,16 @@ def case_a_sigint_while_the_module_loads_is_exit_130_with_one_line(w):
     no traceback, and writes nothing; one sent after the module loaded and before main's own handler is the guard's `interrupted` (also 130, no traceback)."""
     early = _script_up_to(w, "# --- end bootstrap ---", "\nimport os as _o, time as _t\n_o.kill(_o.getpid(), 2)\n_t.sleep(30)\nraise SystemExit(0)\n")
     t0 = time.monotonic()
-    r1 = subprocess.run([sys.executable, "-I", early], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    r1 = subprocess.run([sys.executable, "-I", early], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, encoding="utf-8")
     quick = time.monotonic() - t0 < 25
     src = open(w.mod.__file__, encoding="utf-8").read()
     last_line = "    return sdrlib.guard(NAME, " + "main)"   # split: the replacement below must not rewrite this very line
     d = tempfile.mkdtemp(prefix="late-", dir=w.tmp)
     shutil.copy(os.path.join(os.path.dirname(w.mod.__file__), "sdrlib.py"), d)
     late = os.path.join(d, "gate-run.py")
-    with open(late, "w", encoding="utf-8") as fh:
+    with open(late, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(src.replace(last_line, "    return sdrlib.guard(NAME, lambda: (os.kill(os.getpid(), 2), time.sleep(30)))"))
-    r2 = subprocess.run([sys.executable, "-I", late], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    r2 = subprocess.run([sys.executable, "-I", late], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, encoding="utf-8")
     return verdict_of(early_exit_130=r1.returncode == 130, early_says_it_never_started="interrupted before it started" in r1.stdout and r1.stdout.count("\n") == 1,
                       early_no_traceback="Traceback" not in r1.stderr + r1.stdout, early_did_not_run_on=quick,
                       late_exit_130=r2.returncode == 130, late_is_the_guards_line=r2.stdout.strip().splitlines()[-1:] == ["gate-run: interrupted"],
@@ -2131,7 +2131,7 @@ def _selftest(only=None, quick=False):
                 expect("%s: the plant's anchor is in the source exactly once" % label, False, bad)
                 continue
             path = os.path.join(plantdir, "gate-run.py")
-            with open(path, "w", encoding="utf-8") as fh:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text + rest)
             try:
                 mutated = load_module(path, "p%d" % total[0])
@@ -2160,9 +2160,9 @@ def _selftest(only=None, quick=False):
             if bad:
                 expect("%s: the plant's anchor is in sdrlib.py exactly once" % label, False, bad)
                 continue
-            with open(os.path.join(plantdir, "sdrlib.py"), "w", encoding="utf-8") as fh:
+            with open(os.path.join(plantdir, "sdrlib.py"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
-            with open(os.path.join(plantdir, "gate-run.py"), "w", encoding="utf-8") as fh:
+            with open(os.path.join(plantdir, "gate-run.py"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(whole)
             try:
                 ok, detail, _crashed = execute(load_module(os.path.join(plantdir, "gate-run.py"), "l%d" % total[0]), tmp, names[named])
@@ -2171,7 +2171,7 @@ def _selftest(only=None, quick=False):
             expect("%s: killed by `%s`" % (label, named), not ok, "the named case still passes")
             killed[0] += 1 if not ok else 0
         if not only and not quick:
-            r = subprocess.run([sys.executable, here, "--selftest-never-runs-here"], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, here, "--selftest-never-runs-here"], capture_output=True, text=True, encoding="utf-8")
             expect("an unknown option is exit 2 with the summary line, never a traceback", r.returncode == 2 and "gate-run:" in r.stdout and "Traceback" not in r.stderr, (r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

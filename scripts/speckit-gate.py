@@ -279,7 +279,7 @@ def read_text(path):
 
 def read_if(path):
     """read_text, or None when the path does not exist at all. A symbolic link is Unreadable: the gate reads regular files only."""
-    if os.path.islink(path):
+    if sdrlib.is_link(path):
         raise Unreadable(sdrlib.EXIT_CANNOT, "cannot gate: %s is a symbolic link (the gate reads regular files inside the repository only)" % clean(path))
     return read_text(path) if os.path.lexists(path) else None
 
@@ -290,11 +290,11 @@ def symlinks_below(root, fdir):
     found = []
     cdir = os.path.join(fdir, "checklists")
     paths = [os.path.join(root, "specs"), fdir, cdir] + [os.path.join(fdir, n) for n in ("spec.md", "plan.md", "tasks.md", "verification.md", "gate-receipt.json")]
-    if os.path.isdir(cdir) and not os.path.islink(cdir) and not os.path.islink(fdir):
+    if os.path.isdir(cdir) and not sdrlib.is_link(cdir) and not sdrlib.is_link(fdir):
         paths += [os.path.join(cdir, n) for n in sorted(os.listdir(cdir))]
     for path in paths:
-        if os.path.islink(path):
-            found.append(os.path.relpath(path, root))
+        if sdrlib.is_link(path):
+            found.append(sdrlib.rel_shown(path, root))
     return found
 
 
@@ -3654,7 +3654,7 @@ def sparse_without(w, pattern):
     path = w.g("rev-parse", "--git-path", "info/sparse-checkout")
     path = path if os.path.isabs(path) else os.path.join(w.root, path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("/*\n!%s\n" % pattern)
     w.g("read-tree", "-mu", "HEAD")
 
@@ -4454,7 +4454,7 @@ PLANTS = [
     ("G-PD-147", "a box that is not at the head turns a done task into an open one", "        if b[0] == \"done\" and not any(k == \"open\" for k, _i in later):\n", "        if b[0] == \"done\":\n", ("scenario_tasks_form_done_box_then_open_box",)),
     ("G-PD-148", "a footnote in a list item is a box", "        elif len(inner) <= 3:\n            out.append((\"mark\"", "        elif len(inner) <= 3 and False:\n            out.append((\"mark\"", ("scenario_tasks_form_table_row_other_second_cell",)),
     ("G-PD-149", "a symbolic link is read", "    links = symlinks_below(root, fdir)\n", "    links = []\n", ("a_symbolic_link_is_never_followed",)),
-    ("G-PD-150", "a link as the report is read through by status", "    if os.path.islink(path):\n        raise Unreadable", "    if False:\n        raise Unreadable", ("a_symbolic_link_is_never_followed",)),
+    ("G-PD-150", "a link as the report is read through by status", "    if sdrlib.is_link(path):\n        raise Unreadable", "    if False:\n        raise Unreadable", ("a_symbolic_link_is_never_followed",)),
     ("G-PD-151", "the size bound is 400 MiB", "MAX_BYTES = 4 * 1024 * 1024", "MAX_BYTES = 400 * 1024 * 1024", ("a_file_over_the_size_bound_is_exit_2",)),
     ("G-PD-152", "a Head on a side branch or main's own commit passes", "        if not inside or not from_base or full == mb:\n", "        if False:\n", ("matrix_35_the_reports_head_must_be_the_branchs_own_code_commit",)),
     ("G-PD-153", "a Head older than a code change passes", "        elif b.code == \"fresh\" and kernel(sdrlib.code_hash, root, full, tip) != sdrlib.EMPTY:\n", "        elif False:\n", ("matrix_35_the_reports_head_must_be_the_branchs_own_code_commit",)),
