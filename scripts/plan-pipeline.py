@@ -622,6 +622,48 @@ def lessons_policy(cfg):
     return True if cfg.get("lessons") is True else None
 
 
+def walk_problems(cfg):
+    """#8, the browser walk (`walk`, the owner's alone, off unless set): its SHAPE only, each problem a sentence that begins `walk `. An object; `start` a
+    string that holds `{port}`; `ready` a string that starts with `/`; `features` a list of non-empty strings. A `walk` that is present and null is refused
+    too: the completion gate reads every present value and stops (exit 2) on one that is not an object with a list `features`. Whether each name is a
+    feature of the roadmap is `--check-config --roadmap <file>`'s warning, never a problem here."""
+    if not isinstance(cfg, dict) or "walk" not in cfg:
+        return []
+    walk = cfg["walk"]
+    if not isinstance(walk, dict):
+        return ["walk takes an object with start, ready and features; not: %r" % (walk,)]
+    out = []
+    start, ready, feats = walk.get("start"), walk.get("ready"), walk.get("features")
+    if not isinstance(start, str) or "{port}" not in start:
+        out.append("walk start takes the command that starts the app, a string holding {port} (it becomes a free port); not: %r" % (start,))
+    if not isinstance(ready, str) or not ready.startswith("/"):
+        out.append("walk ready takes the path that answers 200 when the app is up, a string starting with /; not: %r" % (ready,))
+    if not isinstance(feats, list) or not all(isinstance(f, str) and f.strip() for f in feats):
+        out.append("walk features takes a list of feature names (non-empty strings); not: %r" % (feats,))
+    return out
+
+
+def walk_policy(cfg):
+    """The features `walk` lists, after walk_problems accepted it; [] when it is not set."""
+    walk = cfg.get("walk") if isinstance(cfg, dict) else None
+    return list(walk.get("features") or []) if isinstance(walk, dict) and isinstance(walk.get("features"), list) else []
+
+
+def walk_roadmap_warnings(root, roadmap_rel, cfg):
+    """`--check-config --roadmap <file>`: one WARNING line per name of walk.features that is not a `### <name>` entry of that roadmap (a name the
+    verifier would never meet), or one line when the roadmap cannot be read. Never a problem: the exit code ignores them."""
+    names = walk_policy(cfg)
+    if not names or not roadmap_rel:
+        return []
+    path = os.path.join(root, roadmap_rel)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            entries = set(n for n, _f, _b in CR.parse_features(fh.read()))
+    except (OSError, ValueError) as exc:
+        return ["WARNING  walk features: the roadmap %s cannot be read (%s), so its names were not checked" % (roadmap_rel, exc)]
+    return ["WARNING  walk features names %s, which is not a feature of %s: no verifier walks it" % (n, roadmap_rel) for n in names if n not in entries]
+
+
 def plan(root, roadmap_rel, cfg):
     launch = launch_refusals(root, cfg)
     roadmap = os.path.join(root, roadmap_rel)
@@ -725,7 +767,7 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 # would have dropped it without a word.
 CONFIG_KEYS = ("confirmed", "gate", "barrierGate", "barrierEvery", "gateOrder", "mergeGate", "verifier", "selfMutate", "model", "models",
                "testHint", "setup", "postMerge", "push", "mainBranch", "lanes", "checklist", "effort", "maxAttempts",
-               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate", "spinStop", "lessons")
+               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate", "spinStop", "lessons", "walk")
 VERIFIER_KEYS = ("sensor", "survivor", "rounds")
 # Keys of `manager` that mean something. A key outside this list was silently ignored before 3.41.0, which
 # is how a setting that does nothing gets trusted: "passes" was a local patch of one project, and is
@@ -873,6 +915,8 @@ def config_problems(cfg):
     # reads like "on" and is not would leave it off in silence
     if cfg.get("lessons") is not None and not isinstance(cfg["lessons"], bool):
         out.append("lessons takes true or false; not: %r" % (cfg["lessons"],))
+    # #8, the browser walk: the owner's alone, off unless set; its shape only (walk_problems)
+    out += walk_problems(cfg)
     mgr = cfg.get("manager")
     if mgr is not None and not isinstance(mgr, dict):
         out.append("manager takes an object; not: %r" % (mgr,))
@@ -2119,6 +2163,40 @@ x
                and l_on["lessons"] is True and "lessons" not in DEFAULT_CONFIG
                and "lessons: off (the default)" in lout_off.splitlines() and "lessons: on (yours alone): the recorder writes docs/process/lessons.json" in lout_on.splitlines())
 
+        # #8: the browser walk is the owner's key, off unless set; its shape is checked here, its names against a roadmap by --check-config --roadmap
+        walk_good = {"start": "python3 app.py {port}", "ready": "/", "features": ["n-next"]}
+        walk_ok = [p for v in (walk_good, dict(walk_good, features=[]), dict(walk_good, ready="/health", start="npm run dev -- --port {port}"))
+                   for p in config_problems(dict(cfgm, walk=v)) if p.startswith("walk")] + [p for p in config_problems(cfgm) if p.startswith("walk")]
+        walk_bad = {"null": (None, "walk takes an object"), "a list": (["n-next"], "walk takes an object"), "a word": ("on", "walk takes an object"),
+                    "no {port}": (dict(walk_good, start="python3 app.py 8000"), "walk start takes"), "start missing": ({"ready": "/", "features": []}, "walk start takes"),
+                    "ready with no slash": (dict(walk_good, ready="health"), "walk ready takes"), "ready a number": (dict(walk_good, ready=200), "walk ready takes"),
+                    "features a word": (dict(walk_good, features="n-next"), "walk features takes"), "an empty name": (dict(walk_good, features=["n-next", " "]), "walk features takes"),
+                    "a name that is a number": (dict(walk_good, features=[1]), "walk features takes")}
+        walk_said = {k: [p for p in config_problems(dict(cfgm, walk=v)) if p.startswith("walk")] for k, (v, _w) in walk_bad.items()}
+        said_walk = refusal({"walk": dict(walk_good, start="python3 app.py")})
+        expect("walk is accepted as an object with start holding {port}, ready a path and features a list of names, and refused otherwise, by name",
+               not walk_ok and "walk" in CONFIG_KEYS
+               and all(len(walk_said[k]) == 1 and walk_said[k][0].startswith(w) for k, (_v, w) in walk_bad.items())
+               and all(p.startswith("walk ") for ps in walk_said.values() for p in ps)
+               and "walk start takes" in said_walk)
+        cw_off, wout_off = check_with({})
+        cw_on, wout_on = check_with({"walk": walk_good})
+        expect("walk is printed by --check-config, off when it is not set",
+               cw_on == cw_off and "walk: off (the default)" in wout_off.splitlines() and "walk: on (yours alone): the verifier walks n-next in the browser" in wout_on.splitlines()
+               and "walk" not in DEFAULT_CONFIG and "walk" not in plan(root, road, cfgm)[0])
+        with open(cfgp, "w", encoding="utf-8") as fh:
+            json.dump(dict(written, walk=dict(walk_good, features=["n-next", "no-such-feature"])), fh)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rw = main(["--root", root, "--check-config", "--roadmap", road])  # through the command line, so a dropped --roadmap is seen
+        bare = io.StringIO()
+        with contextlib.redirect_stdout(bare):
+            rb = check_config(root, cfgp)
+        wl = [ln for ln in buf.getvalue().splitlines() if ln.startswith("WARNING  walk")]
+        expect("--check-config --roadmap warns about a walk feature the roadmap does not have, and the exit code ignores it",
+               rw == rb and len(wl) == 1 and "no-such-feature" in wl[0] and "n-next" not in wl[0]
+               and not [ln for ln in bare.getvalue().splitlines() if ln.startswith("WARNING  walk")])
+
         main_head = git(root, "rev-parse", "master")
         got = {}
         for rc_m in (0, 1, 2):
@@ -2176,7 +2254,7 @@ x
 WARNED = [0]  # warnings printed by the last check_config call
 
 
-def check_config(root, cfg_path):
+def check_config(root, cfg_path, roadmap_rel=None):
     """What the planner would refuse in pipeline.json, listed at once, without planning anything — the file's keys and values
     (config_problems) and the main branch it names — and whether the person confirmed it: the check an
     upgrade runs first, because a key that a locally patched copy of the skill read and this version does not is only
@@ -2255,6 +2333,9 @@ def check_config(root, cfg_path):
     if cfg.get("gateExpect") is None:
         WARNED[0] += 1
         print("WARNING  gateExpect is not declared: a green that ran fewer tests or skipped more would not be noticed")
+    for ln in walk_roadmap_warnings(root, roadmap_rel, cfg):
+        WARNED[0] += 1
+        print(ln)
     v = cfg.get("verifier") if isinstance(cfg.get("verifier"), dict) else {}
     try:
         pre_ok, pre_lines = preflight(root)
@@ -2265,6 +2346,7 @@ def check_config(root, cfg_path):
     print("hardware: %s" % ("confirmed or declined (hardware-probe.py check passes)" if hrc == 0 else "not confirmed (see above)"))
     print("spinStop: %s" % ("feature (yours alone)" if spin_stop_policy(cfg) else "off (the default)"))
     print("lessons: %s" % ("on (yours alone): the recorder writes docs/process/lessons.json" if lessons_policy(cfg) else "off (the default)"))
+    print("walk: %s" % ("on (yours alone): the verifier walks %s in the browser" % ", ".join(walk_policy(cfg)) if walk_policy(cfg) else "off (the default)"))
     print("noVerdict: %s" % (no_verdict_policy(cfg) or "not set (the pipeline's defaults: %(perFeature)d per feature, %(consecutive)d in a row)" % NO_VERDICT_DEFAULT))
     print("confirmed: %s%s" % (bool(cfg.get("confirmed")), "" if cfg.get("confirmed") else "  (nothing runs until the person confirms the gate)"))
     print("gateOrder: %s | mergeGate: %s | verifier.rounds: %s | verifier.sensor: %s | verifier.survivor: %s" % (
@@ -2298,7 +2380,7 @@ def main(argv=None):
     root = os.path.abspath(a.root)
     cfg_path = os.path.join(root, CONFIG)
     if a.check_config:
-        return check_config(root, cfg_path)
+        return check_config(root, cfg_path, a.roadmap)
     if a.init:
         if os.path.lexists(cfg_path):  # a dangling link exists too: writing would go through it
             print("%s exists; edit it rather than regenerating it" % CONFIG, file=sys.stderr)

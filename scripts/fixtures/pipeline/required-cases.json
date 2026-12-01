@@ -293,7 +293,10 @@
    "spinStop is accepted as false or \"feature\" and refused otherwise, by name",
    "spinStop is printed in the args, null when it is not set",
    "lessons is accepted as true or false and refused otherwise, by name",
-   "lessons is printed in the args, null when it is not set"
+   "lessons is printed in the args, null when it is not set",
+   "walk is accepted as an object with start holding {port}, ready a path and features a list of names, and refused otherwise, by name",
+   "walk is printed by --check-config, off when it is not set",
+   "--check-config --roadmap warns about a walk feature the roadmap does not have, and the exit code ignores it"
   ]
  },
  "status-block": {
