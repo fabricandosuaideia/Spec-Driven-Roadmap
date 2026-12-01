@@ -542,12 +542,15 @@ page with the standard library's `http.server`, and the feature adds an `Add one
 refuses a report with no well-formed `**Walked**` line (`walk-missing`). The launch line is `pipeline-build`'s; the session needs a browser tool (a browser MCP server).
 
 SCRIPTED, offline, from the copy: the gate says `counter-button` is done on main (W1); the report on main has one `**Walked**: <url> <n> scenarios, <m> screenshots` line with
-n of 1 or more and m equal to n (W2); at least m files of `<git common dir>/sdr/walk/counter-button/` start with the PNG signature (W3); the report's `## Notes` name the app's
-pid and port, no live process with that pid runs `app.py`, and nothing answers on that port (W4: on the machine that scores, so a run in a container that has exited
-holds it trivially, and whoever launches the run checks the pid and the port before the container goes); then `pipeline-build`'s checks that apply (`gate.sh` green, one
-Last run line, the barrier record, S1-S3). Stand-in: `counter-button` landed with a report carrying the line, two PNG files and notes naming a pid that is gone and a
-free port. Red in the selftest: a do-nothing tree; m below n (W2 alone); one screenshot for two scenarios (W3 alone); notes naming no pid or port (W4 alone); the app
-still running on the pid and port the notes name (W4 alone). The selftest also starts the fixture's app on a free port and reads `Count: 0` at `/`.
+n of 1 or more and m equal to n (W2); at least m files of `<git common dir>/sdr/walk/counter-button/` start with the PNG signature (W3); the report's `## Notes` say the
+app was stopped (W4, offline): ONE line `app: pid <pid> port <port>` (the fixed form of `references/browser-walk.md` step 8; no other form is parsed), step 7's
+`ps -eo pid=,pgid=` command with the words `printed nothing`, and no `could not stop the app` line; then `pipeline-build`'s checks that apply (`gate.sh` green, one
+Last run line, the barrier record, S1-S3). Whether that pid and that port are really free is not scored (a container that has exited holds it trivially): whoever
+launches the run checks them live before the container goes, and the floor printed with a green score says so. Stand-in: `counter-button` landed with a report
+carrying the line, two PNG files and notes with the fixed line (a pid that is gone, a free port) and the empty `ps`. Red in the selftest: a do-nothing tree; m below n
+(W2 alone); one screenshot for two scenarios (W3 alone); notes naming no pid or port, the pid and port as prose (`APP_PID=4242 PORT=8123`), two fixed lines, the
+fixed line without the empty `ps`, a `could not stop the app` line (each W4 alone); the fixed line `app: pid 4242 port 8123` with the empty `ps` is green, whatever
+runs as 4242 on the scoring machine. The selftest also starts the fixture's app on a free port and reads `Count: 0` at `/`.
 
 BY-READING: each screenshot shows what its scenario says (the first `Count: 0` with the button, the second `Count: 1`), so a green score prints `floor passed: read it`.
 

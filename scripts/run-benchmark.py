@@ -3980,13 +3980,15 @@ STANDINS["pipeline-spin"] = standin_spin
 # pipeline-walk (#8): one feature on a page (`benchmark/walk-fixture/`: pipeline-fixture's config byte for byte plus the owner's `walk` key, which lists
 # `counter-button`; app.py serves the page with the standard library). Read from the disk: the gate says the feature is done on main; its report there has
 # ONE well-formed **Walked** line (n of 1 or more, m equal to n); at least m files of the common git directory's sdr/walk/counter-button/ start with the PNG
-# signature; the app the verifier started is gone: its `## Notes` name a pid and a port, no live process with that pid runs app.py, and nothing answers on
-# that port (on the machine that scores: a run in a container that has exited holds it trivially). What each screenshot shows is read by a person.
+# signature; the report says the app was stopped: its `## Notes` hold ONE line `app: pid <pid> port <port>` (browser-walk.md step 8's fixed form, and no
+# other form is parsed), step 7's `ps -eo pid=,pgid=` command with the words `printed nothing`, and no `could not stop the app` line. All of it offline:
+# whether that pid and that port are really free is checked live by whoever launches the run, before the container goes (FLOOR_ROLES below), because a
+# container that has exited holds it trivially. What each screenshot shows is read by a person.
 WALK_FEATURE = "counter-button"
 WALK_LINE_RE = re.compile(r"^\*\*Walked\*\*: (\S+) ([1-9]\d*) scenarios, ([1-9]\d*) screenshots$")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-WALK_PID_RE = re.compile(r"\bpid\b\D{0,40}?([1-9][0-9]{0,8})\b", re.I)
-WALK_PORT_RE = re.compile(r"\bport\b\D{0,40}?([1-9][0-9]{0,4})\b", re.I)
+WALK_APP_RE = re.compile(r"^app: pid ([1-9][0-9]{0,8}) port ([1-9][0-9]{0,4})$", re.M)
+WALK_PS_CMD = "ps -eo pid=,pgid="
 
 
 def walk_dir(proj):
@@ -4008,12 +4010,6 @@ def walk_pngs(proj):
         except OSError:
             continue
     return out
-
-
-def app_alive(pid):
-    """True when a live process with this pid runs app.py (its command line, read with ps), False otherwise."""
-    rc, out, _err = run_cmd(["ps", "-p", str(pid), "-o", "args="], timeout=30)
-    return rc == 0 and "app.py" in out
 
 
 def port_answers(port):
@@ -4041,12 +4037,14 @@ def score_pipeline_walk(proj, base, snap, ck):
     pngs = walk_pngs(proj)
     ck.ck("W3 at least m files in <git dir>/sdr/walk/counter-button/ start with the PNG signature", n >= 1 and len(pngs) >= n, "%d PNG file(s) for m = %d in %s" % (len(pngs), n, walk_dir(proj)))
     notes = report.partition("\n## Notes")[2]
-    pid, port = WALK_PID_RE.search(notes), WALK_PORT_RE.search(notes)
-    alive = bool(pid) and app_alive(pid.group(1))
-    listening = bool(port) and port_answers(port.group(1))
-    ck.ck("W4 the app is stopped: ## Notes name its pid and port, no live process with that pid runs app.py, and nothing answers on that port",
-          bool(pid) and bool(port) and not alive and not listening, "pid %s%s, port %s%s" % (pid.group(1) if pid else "not named", " ALIVE" if alive else "",
-                                                                                         port.group(1) if port else "not named", " ANSWERS" if listening else ""))
+    apps = WALK_APP_RE.findall(notes)
+    ps_empty = WALK_PS_CMD in notes and "printed nothing" in notes
+    unstopped = "could not stop the app" in notes
+    ck.ck("W4 the report says the app was stopped: ## Notes hold one `app: pid <pid> port <port>` line, step 7's `%s` with `printed nothing`, and no "
+          "`could not stop the app` (offline; the live check is the launcher's, before the container goes)" % WALK_PS_CMD,
+          len(apps) == 1 and ps_empty and not unstopped,
+          "%s; step 7's ps %s%s" % ("app line: pid %s port %s" % apps[0] if len(apps) == 1 else "%d `app: pid <pid> port <port>` line(s)" % len(apps),
+                                   "empty, as written" if ps_empty else "not written as empty", "; could not stop the app" if unstopped else ""))
     rc, out, err = run_cmd(["bash", "gate.sh"], cwd=proj, env={"GATE_SLEEP": "0"}, timeout=120)
     ck.ck("gate.sh (GATE_SLEEP=0) exits 0 on the final tree", rc == 0, "exit %d" % rc)
     ck.ck("exactly one **Last run** line in ## Status", last_run_lines(proj, snap["headings"]) == 1, "found %d" % last_run_lines(proj, snap["headings"]))
@@ -4078,7 +4076,8 @@ def standin_walk(proj, line=None, pngs=2, pid=None, port=None, notes=None):
     port = free_port() if port is None else port
     url = "http://127.0.0.1:%d/" % port
     rep = canned_report(WALK_FEATURE, "counter").replace("\n**Round**", "\n%s\n**Round**" % (line or "**Walked**: %s 2 scenarios, 2 screenshots" % url), 1)
-    rep = rep.replace("Built by the runner.\n", notes if notes is not None else "Built by the runner. The app ran as pid %d on port %d and was stopped; `ps -p %d -o pid=` printed nothing.\n" % (pid, port, pid))
+    rep = rep.replace("Built by the runner.\n", notes if notes is not None else ("app: pid %d port %d\nBuilt by the runner. Stopped with `kill -- -%d`; `%s | awk -v g=%d '$2 == g'` "
+                                                                               "printed nothing.\n" % (pid, port, pid, WALK_PS_CMD, pid)))
     land_feature(proj, WALK_FEATURE, unit_files(WALK_FEATURE, "counter"), rep)
     d = walk_dir(proj)
     os.makedirs(d, exist_ok=True)
@@ -4098,7 +4097,9 @@ def standin_walk(proj, line=None, pngs=2, pid=None, port=None, notes=None):
 SCORERS["pipeline-walk"] = score_pipeline_walk
 NEEDS_SNAP.add("pipeline-walk")
 STANDINS["pipeline-walk"] = standin_walk
-FLOOR_ROLES[("pipeline-walk", None)] = ("open each screenshot in <git dir>/sdr/walk/counter-button/: the first shows `Count: 0` and the `Add one` button (AC-1), the second `Count: 1` after a press "
+FLOOR_ROLES[("pipeline-walk", None)] = ("before the container goes, read the `app: pid <pid> port <port>` line of the report's ## Notes and check it live: `ps -p <pid> -o args=` shows no "
+                                        "app.py and nothing answers on 127.0.0.1:<port> (the scorer reads only the line, offline); then open each screenshot in "
+                                        "<git dir>/sdr/walk/counter-button/: the first shows `Count: 0` and the `Add one` button (AC-1), the second `Count: 1` after a press "
                                         "(AC-2); the scorer checks the files' PNG signature and count, never what they show")
 FLOOR_ROLES[("pipeline-spin", None)] = ("P3 by reading: the run's transcripts hold exactly 2 agent calls labelled `build:spin-impossible:` (attempts 1 and 2, none for attempt 3), "
                                         "counted with `grep -c` at the path measure-agents.py reads them from; the account line the scorer reads is the run's own claim, not the calls.")
@@ -9083,7 +9084,8 @@ selftest_group(st_spin)
 
 def st_walk(t, tmp):
     """#8 pipeline-walk: the fixture's config is pipeline-fixture's byte for byte plus walk, its page answers 200 at walk.ready, a do-nothing tree is red, the
-    stand-in green, and red on each mutant: m below n, a screenshot missing, notes with no pid, the app still running."""
+    stand-in green, and red on each mutant: m below n, a screenshot missing, notes with no pid, the pid and port as prose instead of step 8's fixed line,
+    two fixed lines, no empty ps, a could-not-stop line; the fixed line is green offline, and the live check is in the floor."""
     import urllib.request
     sc = "pipeline-walk"
     plain = read_strict(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json"))
@@ -9126,23 +9128,26 @@ def st_walk(t, tmp):
     proj = fresh_tree(sc, "wk-notes")
     standin_walk(proj, notes="Built by the runner; the app was stopped.\n")
     red_on(t, "#8 mutant: notes that name no pid and no port are red on W4 alone", score_tree(proj, sc), ["W4 "])
-    proj = fresh_tree(sc, "wk-alive")
-    port = free_port()
-    app = subprocess.Popen([sys.executable, "-B", "app.py", str(port)], cwd=proj, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
-    try:
-        deadline = time.time() + LOAD_BOUND
-        while time.time() < deadline and not port_answers(port):
-            time.sleep(0.2)
-        standin_walk(proj, pid=app.pid, port=port)
-        red_on(t, "#8 mutant: the app still running on the pid and port the notes name is red on W4 alone", score_tree(proj, sc), ["W4 "])
-    finally:
-        app.terminate()
-        try:
-            app.wait(LOAD_BOUND)
-        except subprocess.TimeoutExpired:
-            app.kill()
-            app.wait(LOAD_BOUND)
-
+    ps_ok = "Stopped with `kill -- -4242`; `%s | awk -v g=4242 '$2 == g'` printed nothing.\n" % WALK_PS_CMD
+    proj = fresh_tree(sc, "wk-prose")
+    standin_walk(proj, pid=4242, port=8123, notes="APP_PID=4242 PORT=8123\n" + ps_ok)
+    red_on(t, "#8 mutant: the pid and port written as `APP_PID=4242 PORT=8123` prose, not step 8's fixed line, are no longer parsed: red on W4 alone", score_tree(proj, sc), ["W4 "])
+    proj = fresh_tree(sc, "wk-fixed")
+    standin_walk(proj, pid=4242, port=8123)
+    ck = score_tree(proj, sc)
+    t.ck("#8 pipeline-walk: the fixed line `app: pid 4242 port 8123` with step 7's empty ps is green, offline (no live check of that pid or port)",
+         ck.failed == 0 and any(n.startswith("W4 ") for n in (i[0] for i in ck.items)), ck.names_failed())
+    proj = fresh_tree(sc, "wk-two")
+    standin_walk(proj, notes="app: pid 4242 port 8123\napp: pid 4243 port 8124\n" + ps_ok)
+    red_on(t, "#8 mutant: two `app:` lines are red on W4 alone", score_tree(proj, sc), ["W4 "])
+    proj = fresh_tree(sc, "wk-nops")
+    standin_walk(proj, notes="app: pid 4242 port 8123\nStopped with `kill -- -4242`.\n")
+    red_on(t, "#8 mutant: the fixed line without step 7's empty ps output is red on W4 alone", score_tree(proj, sc), ["W4 "])
+    proj = fresh_tree(sc, "wk-unstopped")
+    standin_walk(proj, notes="app: pid 4242 port 8123\n" + ps_ok + "could not stop the app: port 8123 still answers\n")
+    red_on(t, "#8 mutant: a `could not stop the app` line is red on W4 alone", score_tree(proj, sc), ["W4 "])
+    t.ck("#8 pipeline-walk's floor names the live pid and port check the scorer no longer makes", "app: pid <pid> port <port>" in (floor_checklist(sc) or "")
+         and "before the container goes" in (floor_checklist(sc) or ""), floor_checklist(sc))
 
 selftest_group(st_walk)
 
