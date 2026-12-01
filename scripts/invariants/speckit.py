@@ -436,8 +436,8 @@ WORDING_PINS = (
 SKILL_COMMANDS = ("specify", "clarify", "plan", "checklist", "tasks", "analyze", "implement")
 DIR_LINE = "SPECIFY_FEATURE_DIRECTORY=specs/<F>"
 # the wording each numbered Skill call carries ("" = none)
-CALL_WORDING = {1: "<W1>", 2: "<W2", 3: "<W3>", 7: "<W5>", 8: "<W4>"}
-STEP_TITLES = ("Pointer.", "Specify.", "Clarifications.", "Clarify", "Plan.", "Tasks.", "The extra tasks step (`f-extra-step`).", "Implement.", "PROVE.", "Verify and decide.")
+CALL_WORDING = {1: "<W1>", 2: "<W2", 3: "<W3>", 6: "<W5>", 7: "<W4>"}
+STEP_TITLES = ("Pointer.", "Specify.", "Clarifications.", "Clarify", "Plan.", "Tasks.", "Implement.", "PROVE.", "Verify and decide.")
 COMMAND_RE = re.compile(r"python3 (?:-I )?<skill>/scripts/([A-Za-z0-9_.-]+\.py)([^`\n#;&|]*)")
 SCRIPT_NAME_RE = re.compile(r"(?<![\w/.-])([a-z][a-z0-9]*(?:-[a-z0-9]+)+\.py)\b|scripts/([A-Za-z0-9_-]+\.py)\b")
 SETUP_TABLE = "setup stop"
@@ -461,7 +461,6 @@ RULE_SENTENCES = {
         "a squash or a rebase-merge reads as not done, on purpose",
         "the combined argument (the wording of section 3, then the brief, then the directory line) was never run as one prompt",
         "The spike measured it on `specify` only; the other six commands carry it by analogy (not measured).",
-        "is a **heuristic**",
         "so a self-ticked checklist is accepted by the gate, which cannot tell a ticked box from a true one",
         "The code hash ignores artifacts only",
         "a Spec Kit install or upgrade after the verification makes every verified feature `stale` on purpose",
@@ -476,8 +475,6 @@ RULE_SENTENCES = {
         "the person runs the install command that `preflight` prints; an agent never runs it",
         "never use `/speckit-constitution`",
         "Begin every shell call with `cd <R> &&`.",
-        "If no task line WRITES a test",
-        "or that installs a test tool, does not count",
         "An environment variable alone did not reach the skill",
         "git -C <P> worktree add -b feat/<F> <P>.lanes/<F> main",
         "printf '\\n__pycache__/\\n' >> .gitignore",
@@ -574,17 +571,17 @@ RULE_SENTENCES = {
 # guard of prose is to pin it. A deliberate edit of a section changes its pin in the same commit: `python3 scripts/invariants/speckit.py` prints the table.
 SECTION_PINS = {
     'references/speckit-cycle.md': {
-        '# The Spec Kit cycle': '6666c9ffe040ee853ef49b337c6b124f50cb847d6faae889a5136072140e1e2f',
+        '# The Spec Kit cycle': '4f705c08a4e9c14e448f3efd726131f24931dd1e87b82b5fb0d5f3c7be2e4d26',
         '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'c3129746ef8076dcf1115235fe4a98b698e9560f4e3c2177990b92e6c98ae4ea',
         '## 2. The cycle for feature `F`': '63591dbd0cb6a864732d0a83a3a8db92f8d292f8a2e6e6433d004f798d6e0c74',
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '253101c17c74e907b1a340811e4f2a5fee6dfbcb42f3b23d6601c1f1a4485702',
-        '### 2b. One feature': '7e13ee616dd912a39fe2f14234096d4f16d23fc68033da20f239767b2e1c0d8d',
+        '### 2b. One feature': '4635255a01f47ba33048f3b49e76e3e550fcec80364dd9f2770457b738c4fdf4',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
         '## 3. The stop table': 'b85c46e6e6efe6a2e03b9ee202efcab69393c85a2f12bea610134bbfc0e3afce',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
-        '## 4. Tier to depth': '0d8e2eff5419497bf1dac057da751ef59556d0e49323beb47890c60daebedf4b',
-        '## 5. The tests-required clause': 'b3cc81238b0830f22ce8fd724d4622e647a6095b9ebe64d2a25ba5408c398caf',
-        '## 6. What this cycle does not prove, and what is not in this file': '25d5376df9ac1a7c7280f12d9dfa49354dd116baad84a9beadba964847bcc51b',
+        '## 4. Tier to depth': 'afab477be7917f6a7ee9ad6920b74346acb9531a3c19d959d5c03d628416a245',
+        '## 5. The tests-required clause': '2dc62be32c527906f27ce68ef6ce66fc52dbaf7652ee1d9f52c86eea30ad14a4',
+        '## 6. What this cycle does not prove, and what is not in this file': '15a178e99ab8005d870ff8e72b4c84db66733fbfb02e75270e838b556cfe5af0',
     },
     'references/verifier.md': {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',
@@ -795,7 +792,7 @@ def text_group(ctx):
     names = ("the five stop wordings are the pinned ones (W1 to W5)",
              "every command the texts name is run by a script that exists and a parser that accepts its subcommand and flags",
              "every Skill call of the cycle ends with the feature directory line and the steps use the numbered calls",
-             "the cycle's steps are numbered 0 to 9 in order, with their titles",
+             "the cycle's steps are numbered 0 to 8 in order, with their titles",
              "the roadmap entry the cycle shows is read by feature-brief.py",
              "the setup stops cover every refusal key of the seeder and the unconfirmed gate, and no key the seeder cannot print",
              "the rules the texts rest on are said in their sentences",
@@ -847,7 +844,7 @@ def text_group(ctx):
     # 4. the steps
     steps = re.findall(r"(?m)^(\d)\. \*\*([^*]+)\*\*", section)
     titles = tuple(t.strip() for _n, t in steps)
-    ctx.check("speckit: " + names[3], [n for n, _t in steps] == [str(i) for i in range(10)] and len(titles) == len(STEP_TITLES) and all(t.startswith(w) for t, w in zip(titles, STEP_TITLES)),
+    ctx.check("speckit: " + names[3], [n for n, _t in steps] == [str(i) for i in range(len(STEP_TITLES))] and len(titles) == len(STEP_TITLES) and all(t.startswith(w) for t, w in zip(titles, STEP_TITLES)),
               "the steps of section 2b read %s" % (steps,))
     # 5. the roadmap entry is read by the brief
     ctx.check("speckit: " + names[4], entry_problems(ctx, gate, cycle) == [], "; ".join(entry_problems(ctx, gate, cycle)))
@@ -1036,8 +1033,8 @@ def plants(ctx):
         ("a tests-required sentence differs by one byte (G-PD-64)", _edit(BRIEF, 'scenario."\n\nCONSTITUTION_PATH', 'scenarios."\n\nCONSTITUTION_PATH'), True, "tests-required sentence"),
         ("the pack's sentence differs by one byte", _edit(PACK, "Tests are required for every acceptance scenario.\n", "Tests are required for each acceptance scenario.\n"), True, "tests-required sentence"),
         ("the pipeline's tests-required sentence differs by one byte", _edit(PIPELINE, "every acceptance scenario.'", "each acceptance scenario.'"), True, "tests-required sentence"),
-        ("two decision lines (G-PD-67)", _edit(CYCLE, "<!-- fallbacks: f-extra-step -->", "<!-- decision: go -->\n<!-- fallbacks: f-extra-step -->"), True, "exactly one decision line"),
-        ("no decision line", _edit(CYCLE, "<!-- decision: plan-b -->\n", ""), True, "exactly one decision line"),
+        ("two decision lines (G-PD-67)", _edit(CYCLE, "<!-- decision: go -->", "<!-- decision: go -->\n<!-- decision: plan-b -->"), True, "exactly one decision line"),
+        ("no decision line", _edit(CYCLE, "<!-- decision: go -->\n", ""), True, "exactly one decision line"),
         ("a tier depth sentence differs (G-PD-70)", _edit(CYCLE, "add `clarify` before `plan` and `analyze` after `tasks`. |", "add `clarify` before `plan` and `analyse` after `tasks`. |"), True, "tier depth sentences"),
         ("the cycle stops naming the receipt call (G-PD-71)", _edit(CYCLE, "cd <R> && python3 <skill>/scripts/gate-run.py --root <R> --receipt <F>              # (c)", "cd <R> && the receipt command                                        # (c)"), True, "names the receipt call"),
         ("the pack has four principles (G-PD-61)", _edit(PACK, "### Tests are required tasks\n", "Tests are required tasks\n"), True, "five principles"),
@@ -1045,10 +1042,9 @@ def plants(ctx):
         ("a principle has no Gate line (G-PD-62)", _edit(PACK, "**Gate**: `plan.md` names the layer that runs each such rule.", "plan.md names the layer."), True, "five principles"),
         ("the pack carries a bracketed placeholder token (G-PD-63)", _edit(PACK, "### Tests are required tasks\n", "### Tests are required tasks\n\n[PROJECT_NAME]\n"), True, "five principles"),
         ("a stop row's loop cell emptied", _edit(CYCLE, "| `constitution-command` | never use `/speckit-constitution` (it is interactive and its hook switches branches) | never; `speckit-seed.py constitution` writes the file |", "| `constitution-command` | never use it | |"), True, "every stop has a disposition"),
-        ("the decision says go while the fallbacks line and the extra step exist (G-PD-68)", _edit(CYCLE, "<!-- decision: plan-b -->", "<!-- decision: go -->"), True, "fallback pieces exist"),
-        ("the fallbacks line names a-text but there is no carry (G-PD-69)", _edit(CYCLE, "<!-- fallbacks: f-extra-step -->", "<!-- fallbacks: a-text,f-extra-step -->"), True, "fallback pieces exist"),
-        ("f-extra-step named but its step marker is gone", _edit(CYCLE, EXTRA_STEP_MARK + "\n", ""), True, "fallback pieces exist"),
-        ("the extra step is present but the fallbacks line is gone", _edit(CYCLE, "<!-- fallbacks: f-extra-step -->\n", ""), True, "fallback pieces exist"),
+        ("a fallbacks line naming f-extra-step while the decision is go", _edit(CYCLE, "<!-- decision: go -->", "<!-- decision: go -->\n<!-- fallbacks: f-extra-step -->"), True, "fallback pieces exist"),
+        ("the fallbacks line names a-text but there is no carry (G-PD-69)", _edit(CYCLE, "<!-- decision: go -->", "<!-- decision: plan-b -->\n<!-- fallbacks: a-text -->"), True, "fallback pieces exist"),
+        ("the step marker is left while no fallback names it", _edit(CYCLE, "7. **PROVE.**", EXTRA_STEP_MARK + "\n7. **PROVE.**"), True, "fallback pieces exist"),
         ctx.vocab_plant("a removed word is put into the pack (G-PD-57)", _removed_word_in(PACK), True, "name no removed downstream"),
         ctx.vocab_plant("a removed word is put into the cycle (G-PD-56)", _removed_word_in(CYCLE), True, "speckit-cycle.md names no removed downstream"),
         ctx.vocab_plant("a removed word is put into verifier.md (G-PD-56)", _removed_word_in(VERIFIER), True, "verifier.md names no removed downstream"),
@@ -1074,9 +1070,9 @@ def plants(ctx):
         ("a command of the cycle that drops the feature argument of the gate (G-F7)", _edit(CYCLE, "speckit-gate.py check <F> --root <R>`: exit 0", "speckit-gate.py check --root <R>`: exit 0"), True, "parser that accepts"),
         ("a command of the verifier naming a script that does not exist (G-F6)", _edit(VERIFIER, "`python3 <skill>/scripts/test-edit-guard.py --root <R>`", "`python3 <skill>/scripts/test-guard.py --root <R>`"), True, "parser that accepts"),
         ("a command of the cycle with a value its flag does not allow (G-F6)", _edit(CYCLE, "--for specify` prints", "--for specifiy` prints"), True, "parser that accepts"),
-        ("the directory line removed from a Skill call (G-F6)", _edit(CYCLE, "8 speckit-implement: <W4> SPECIFY_FEATURE_DIRECTORY=specs/<F>", "8 speckit-implement: <W4>"), True, "feature directory line"),
+        ("the directory line removed from a Skill call (G-F6)", _edit(CYCLE, "7 speckit-implement: <W4> SPECIFY_FEATURE_DIRECTORY=specs/<F>", "7 speckit-implement: <W4>"), True, "feature directory line"),
         ("a step says another call than the block (G-F6)", _edit(CYCLE, "5. **Tasks.** Skill call 5 (`speckit-tasks`).", "5. **Tasks.** Skill call 2 (`speckit-tasks`)."), True, "feature directory line"),
-        ("step 0 renumbered (G-F6)", _edit(CYCLE, "0. **Pointer.**", "1. **Pointer.**"), True, "numbered 0 to 9"),
+        ("step 0 renumbered (G-F6)", _edit(CYCLE, "0. **Pointer.**", "1. **Pointer.**"), True, "numbered 0 to 8"),
         ("the roadmap entry the cycle shows is not one the brief reads (G-F6)", _edit(CYCLE, "status: answered. Answer: 20.\n\n## Features", "status: answerd. Answer: 20.\n\n## Features"), True, "read by feature-brief"),
         ("a setup stop row removed (G-F6)", _edit(CYCLE, "| `pointer-busy` | another feature is in flight in this tree | a blocker: report it, never override it |\n", ""), True, "setup stops cover"),
         ("the unconfirmed-gate row lets an agent write confirmed (G-F6)", _edit(CYCLE, "Agents NEVER write `confirmed`, and never edit", "Agents may write `confirmed`, and never edit"), True, "setup stops cover"),

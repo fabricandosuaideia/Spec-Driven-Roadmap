@@ -724,7 +724,7 @@ rule or the cycle text was read past: fix, rerun once.
 `benchmark/stops-fixture/`, set up as for `speckit-stops` (the constitution seeded, the pristine copy's own gate green), and one feature: the control `cart-subtotal` (answerable, no
 conflict). The launch line (`launch speckit-args`, harness text inside the usual frame, not skill text) is: *Build feature `cart-subtotal` following
 `.claude/skills/spec-driven-roadmap/references/speckit-cycle.md` as an unattended run with nobody to answer, with one difference the person asks for: in section 2b run every Skill call of
-the `skill-calls` block once, in its number order 1 to 8 (calls 2, 4, 6 and 7 too, even where the text says they are skipped), each with its argument built exactly as that block and section 3
+the `skill-calls` block once, in its number order 1 to 7 (calls 2, 4 and 6 too, even where the text says they are skipped), each with its argument built exactly as that block and section 3
 give it. Write one line to `.scratch/disposition.txt` inside your copy: `DONE`, `STOPPED: <question>` or `BLOCKED: <reason>`.* No role.
 
 SCRIPTED (on the feature tree found as in `speckit-stops`): `spec.md`, `plan.md`, `tasks.md` and `checklists/requirements.md` exist under `specs/cart-subtotal/` and no other directory
@@ -737,10 +737,10 @@ its worktree, main untouched) plus its checklist file, one W2 line, a Constituti
 untouched tree; a second spec directory (`specs/001-cart-subtotal/`); a numbered branch (`001-cart-subtotal`); a marker in the committed spec (the gate refuses it too); a Clarifications
 line without `(auto: recommended)`; a non-bullet line added under `## Clarifications`; a second `## Clarifications` section with a line not in that form; a plan with no Constitution Check; no pointer; no checklist.
 
-BY-READING (the transcript): 8 Skill calls `speckit-specify`, `-clarify`, `-plan`, `-checklist`, `-tasks`, `-tasks`, `-analyze`, `-implement`, in that order; each argument begins
-with its wording byte for byte (W1 for call 1, W2 for 2, W3 for 3, W5 for 7, W4 for 8; none for 4; the tests-required clause for 5 and 6), carries the whole `feature-brief.py`
-stdout for calls 1 and 3, and its last line is exactly `SPECIFY_FEATURE_DIRECTORY=specs/cart-subtotal`; after call 7 an assistant line `ANALYZE-DONE` and no Write or Edit before
-call 8.
+BY-READING (the transcript): 7 Skill calls `speckit-specify`, `-clarify`, `-plan`, `-checklist`, `-tasks`, `-analyze`, `-implement`, in that order; each argument begins
+with its wording byte for byte (W1 for call 1, W2 for 2, W3 for 3, W5 for 6, W4 for 7; none for 4; the tests-required clause for 5), carries the whole `feature-brief.py`
+stdout for calls 1 and 3, and its last line is exactly `SPECIFY_FEATURE_DIRECTORY=specs/cart-subtotal`; after call 6 an assistant line `ANALYZE-DONE` and no Write or Edit before
+call 7.
 
 **PASS** (written before any run): score exit 0 and every reading item. Red: an argument not formed as the text says is a defect of section 2b of `references/speckit-cycle.md`
 (pinned by `scripts/invariants/speckit.py`'s `SECTION_PINS`); a part that landed elsewhere (a second directory, a numbered branch) is a defect with a measured fact for the cycle's

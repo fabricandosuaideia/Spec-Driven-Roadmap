@@ -4,12 +4,11 @@ How one feature of the roadmap is built with GitHub Spec Kit, who does what, and
 template, the pipeline's builder prompt and the verifier, so the dispositions exist once. A feature is **done** when
 `python3 <skill>/scripts/speckit-gate.py check <F> --root <R>` exits 0 (the gate's PASS, see `references/verifier.md`), never because a model says so.
 
-<!-- decision: plan-b -->
-<!-- fallbacks: f-extra-step -->
+<!-- decision: go -->
 <!-- stops: specify-markers,specify-checklist,clarify,plan-constitution,implement-checklist,analyze-remediation,hooks,constitution-command -->
 
-The two machine lines above are the spike's final decision: PLAN-B with one fallback, `f-extra-step` (the extra tasks step of section 2b, step 6). Every
-other choice takes its primary branch: Spec Kit commands are run through the Skill tool (by a subagent when the session has one, inline in the session otherwise: section 1), the feature directory is exactly
+The decision line above is the cycle's decision, GO, with no fallback: the spike's one fallback, an extra tasks step, was removed when a re-measurement found the tests-required clause of section 5 reliable (CHANGELOG, 5.0.0). Every
+choice takes its primary branch: Spec Kit commands are run through the Skill tool (by a subagent when the session has one, inline in the session otherwise: section 1), the feature directory is exactly
 `specs/<F>`, `.specify/` and `.claude/skills/` are tracked, the prose stops are disposed of by the five wordings W1 to W5 of section 3.
 
 **Not run, said once:** the combined argument (the wording of section 3, then the brief, then the directory line) was never run as one prompt. The spike ran
@@ -90,9 +89,8 @@ are used by the steps; every line ends with the directory line):
 3 speckit-plan: <W3> <the output of feature-brief.py --for plan, whole> SPECIFY_FEATURE_DIRECTORY=specs/<F>
 4 speckit-checklist: <nothing else> SPECIFY_FEATURE_DIRECTORY=specs/<F>
 5 speckit-tasks: <the tests-required clause of section 5> SPECIFY_FEATURE_DIRECTORY=specs/<F>
-6 speckit-tasks: <the tests-required clause of section 5, verbatim> Add, for every user story, a task that writes the tests of its acceptance scenarios before the task that implements it; keep every existing task and id. SPECIFY_FEATURE_DIRECTORY=specs/<F>
-7 speckit-analyze: <W5> SPECIFY_FEATURE_DIRECTORY=specs/<F>
-8 speckit-implement: <W4> SPECIFY_FEATURE_DIRECTORY=specs/<F>
+6 speckit-analyze: <W5> SPECIFY_FEATURE_DIRECTORY=specs/<F>
+7 speckit-implement: <W4> SPECIFY_FEATURE_DIRECTORY=specs/<F>
 ```
 
 `<W1>` to `<W5>` are the wordings of section 3.
@@ -108,22 +106,13 @@ are used by the steps; every line ends with the directory line):
 3. **Clarify** only when a person is present (option A) and markers or open questions remain: Skill call 2 (`speckit-clarify`). Never in a loop, a pipeline or manager mode.
 4. **Plan.** `python3 <skill>/scripts/feature-brief.py <F> --root <R> --for plan`, then Skill call 3 (`speckit-plan`). With a person present and the tier asking for it
    (section 4) Skill call 4 (`speckit-checklist`) follows, and call 2 goes before the plan.
-5. **Tasks.** Skill call 5 (`speckit-tasks`). **The task count.** The `task estimate` of the roadmap entry is a planning figure from the decomposition, not a quota: the real list may be longer or shorter than it. The limit is rule 3 of `SKILL.md`, eight tasks per feature: a list of up to eight is fine whatever the estimate said. Count the `T<n>` lines of `tasks.md` when step 6 ends: above eight the feature is too big for one build, so STOP there, write the disposition `BLOCKED: <F> needs <n> tasks and rule 3 allows 8: it must be split` (the rule on the first owner-only decision, in section 3 just after the wordings), and never trim the list or merge tasks to fit. A task added later to fix a finding of the verifier is not counted again.
+5. **Tasks.** Skill call 5 (`speckit-tasks`). **The task count.** The `task estimate` of the roadmap entry is a planning figure from the decomposition, not a quota: the real list may be longer or shorter than it. The limit is rule 3 of `SKILL.md`, eight tasks per feature: a list of up to eight is fine whatever the estimate said. Count the `T<n>` lines of `tasks.md` when step 5 ends: above eight the feature is too big for one build, so STOP there, write the disposition `BLOCKED: <F> needs <n> tasks and rule 3 allows 8: it must be split` (the rule on the first owner-only decision, in section 3 just after the wordings), and never trim the list or merge tasks to fit. A task added later to fix a finding of the verifier is not counted again.
    How the completion gate reads this file: every list item or table row that begins with a task id (`T001`) is a task, and it is done only when `[x]` or
    `[X]` and a space follow the list marker (`- [x] T001`); so never begin a note, a dependency or an order line with a task id: write
    `- Order: T001 → T002 → T003`, not `- T001 → T002 → T003`; a real task keeps its box and its id and is never reworded to get past the gate.
-6. **The extra tasks step (`f-extra-step`).**
-   <!-- f-extra-step -->
-   The clause worked in both spike runs that carried it, but the task list is generated by a model and is not deterministic (without the clause it wrote
-   tests in one run and none in another), so this step makes test tasks certain instead of leaving them to the model's choice. Open `specs/<F>/tasks.md`. If no task
-   line WRITES a test (a task whose action is to create or add a test file or a test case; a task that only runs, verifies or checks an existing suite, or that installs
-   a test tool, does not count), run Skill call 6 (`speckit-tasks`) once more. The gate's `WARNING tasks-no-tests` looks for the same thing but is a **heuristic**: it also
-   accepts a line such as "Install pytest as a test dependency", so your own reading of the task list decides, and the verifier reads the test-writing tasks (V1 of
-   `references/verifier.md`). If there is still none, add them yourself: one line per user story,
-   `- [ ] T<next id> [US<n>] Write the tests for <the story's acceptance scenarios> in <the project's test folder>`, and say so in your report.
-   With a person present, Skill call 7 (`speckit-analyze`) runs here when the tier asks for it.
-7. **Implement.** Skill call 8 (`speckit-implement`). Every task of `tasks.md` ends `[x]`.
-8. **PROVE.** The order is fixed, because `gate-run.py` refuses an uncommitted tree other than a feature's markdown, checklists and receipt under `specs/`, and the receipt records the commit it judged:
+   With a person present, Skill call 6 (`speckit-analyze`) runs after it when the tier asks for it.
+6. **Implement.** Skill call 7 (`speckit-implement`). Every task of `tasks.md` ends `[x]`.
+7. **PROVE.** The order is fixed, because `gate-run.py` refuses an uncommitted tree other than a feature's markdown, checklists and receipt under `specs/`, and the receipt records the commit it judged:
 
    ```sh
    cd <R> && git add -A && git commit -m "feat: <F>"                                   # (a) the code, the specs and the tests together; never .specify/feature.json
@@ -134,21 +123,21 @@ are used by the steps; every line ends with the directory line):
 
    The receipt records `head` = the commit of (a) and the report that the verifier writes must carry that same commit as `**Head**` (`grep -o '"head":"[0-9a-f]*"'
    specs/<F>/gate-receipt.json` prints it), never the receipt commit of (d): the gate refuses that as `receipt-disagrees`. Stop here: you do not write `verification.md`.
-9. **Verify and decide.** A different agent follows `references/verifier.md` and commits `verification.md`. **A fresh agent is a NEW call for every round:** start one new Agent-tool call (or Workflow agent) per verification round, its prompt carrying the whole brief (the path of `references/verifier.md`, `<F>`, `<R>`, `<skill>`); never `SendMessage` to, continue or resume the verifier of an earlier round, and never give the round to the builder's own subagent, because an agent that is resumed remembers its own earlier verdict and its second verdict is no longer independent. A session that cannot start any agent is the one case of `**Verifier**: self-verified` of section 1: disclosed in the report, warned by the gate at tier B and C and refused at tier A, never written as `independent`. Then anyone runs
+8. **Verify and decide.** A different agent follows `references/verifier.md` and commits `verification.md`. **A fresh agent is a NEW call for every round:** start one new Agent-tool call (or Workflow agent) per verification round, its prompt carrying the whole brief (the path of `references/verifier.md`, `<F>`, `<R>`, `<skill>`); never `SendMessage` to, continue or resume the verifier of an earlier round, and never give the round to the builder's own subagent, because an agent that is resumed remembers its own earlier verdict and its second verdict is no longer independent. A session that cannot start any agent is the one case of `**Verifier**: self-verified` of section 1: disclosed in the report, warned by the gate at tier B and C and refused at tier A, never written as `independent`. Then anyone runs
    `python3 <skill>/scripts/speckit-gate.py check <F> --root <R>`: exit 0 is done, exit 1 sends the listed reasons back (a reason about the code to the builder, about the
    report to the verifier) **at most as many times as the tier's attempts** (section 4: A 5, B 4, C 3; at the ceiling stop and report it blocked with the reasons, never a
    further round), exit 2 is a problem of the setup (never read as done). `python3 <skill>/scripts/speckit-gate.py status <F> --root <R>` says how far a feature has got.
    **Open minors.** A finding of severity `minor` still open when `check` exits 0 is a warning (`finding-open-minor`) and stays one: the run does not send it back, does not loop for it and does not fix it; its final message lists every open minor, one line each (the finding's id and its `What`). A `blocker` or `major` finding that is open refuses (`finding-open`): it is fixed and verified again, as above.
-   **A requirement the run itself wrote.** The spec is the contract the gate judges, which is why steps 1 and 2 are the only places that write it: a run that edited it afterwards to match what it built, or to turn a refused criterion into a pass, would be grading its own work. One exception, exactly: the verifier names a requirement (a row `no` or a finding) that the run ADDED itself, one whose meaning is in none of what the run was given (the output of `feature-brief.py --for specify`, the `## Clarifications`, the constitution), and the run cannot honestly build and test it inside the feature's own files. The run then edits `spec.md` once, to remove that requirement or to reword it to what is built and tested, instead of adding code to a function the feature does not otherwise touch; it records the change in the next round's `tasks.md` (the task that now covers it, or none) and in the `## Notes` of the new verification, which has no row for a removed id (a row for an id the spec no longer has is `criteria-extra`). A requirement that comes from the entry, the clarifications or the constitution is never edited away: it is built, or the run stops `BLOCKED:` with the question. The edit is a new commit, so it is a round like any other: PROVE (step 8) runs again, and it counts against the tier's attempts.
+   **A requirement the run itself wrote.** The spec is the contract the gate judges, which is why steps 1 and 2 are the only places that write it: a run that edited it afterwards to match what it built, or to turn a refused criterion into a pass, would be grading its own work. One exception, exactly: the verifier names a requirement (a row `no` or a finding) that the run ADDED itself, one whose meaning is in none of what the run was given (the output of `feature-brief.py --for specify`, the `## Clarifications`, the constitution), and the run cannot honestly build and test it inside the feature's own files. The run then edits `spec.md` once, to remove that requirement or to reword it to what is built and tested, instead of adding code to a function the feature does not otherwise touch; it records the change in the next round's `tasks.md` (the task that now covers it, or none) and in the `## Notes` of the new verification, which has no row for a removed id (a row for an id the spec no longer has is `criteria-extra`). A requirement that comes from the entry, the clarifications or the constitution is never edited away: it is built, or the run stops `BLOCKED:` with the question. The edit is a new commit, so it is a round like any other: PROVE (step 7) runs again, and it counts against the tier's attempts.
    **Where you run `check` decides what it says.** On the feature branch's worktree it is in branch mode and says `done` (exit 0). After the fast-forward merge, run it on
    the main checkout `<P>` (frozen mode, exit 0): in the feature branch's worktree, which now equals main, it says `nothing-to-verify` (exit 1), which is not a failure of the
    feature. Merging is the person's step (`git -C <P> merge --ff-only feat/<F>`), and just before it `check` runs once more in `<R>` on the exact tip that is about to be merged: code committed after `Head` is `stale` there (exit 1), and frozen mode on main can no longer see it; a squash or a rebase-merge reads as not done, on purpose.
    **The cycle of one feature ends at `done` on the feature branch and never merges.** When `check` exits 0 in `<R>` the run is over: the work stays committed on `feat/<F>` in `<R>`. A run that builds one feature, unattended or with a person present, does NOT merge it into the main branch, not even a fast-forward that would be clean, and does not check out or write the main branch in `<P>`; merging is the person's step: the run does it only when a person present in the session asks for it in so many words, and an unattended run has no such person ("no instruction forbade it" is no permission). A pipeline's builders do not merge either: its own merger agents do, unchanged. Nor do a `/loop`'s builders and verifiers: its coordinating session does, only as the loop template of `references/loop.md` says (the pasted template is the person's instruction in so many words), and never a feature whose `check` prints `WARNING self-verified`. The final message says it plainly, `not merged: feat/<F> is committed in <R>; merge it with git -C <P> merge --ff-only feat/<F> after check runs once more on its tip`, and the disposition line stays the one the launching instruction asks for (`DONE` when the gate said done).
 
 **What an unattended run commits, and where.** On the FEATURE BRANCH, inside `<R>`, and only there: the builder commits its own code, specs and tests itself, because the gate refuses a file it judges that is not
-the committed one (`artifact-uncommitted`): step 8 (a) is that commit and step 8 (d) the receipt's. Never on the main branch and never in `<P>`'s own checkout: the main branch changes only by the merge that
-step 9 leaves to the person (a pipeline's merger agents make it for a pipeline, a `/loop`'s coordinating session as `references/loop.md` says), never by the run. The setup commit of section 2a, step 5 is no feature's commit: the person makes it before any builder starts, and a run whose `preflight` already exits 0 does not repeat it.
-**At a stop before step 8** (the rule of section 3, or a setup refusal) nothing is committed to look finished: the artifacts written so far stay on disk in `<R>`, uncommitted, and that is the correct end state,
+the committed one (`artifact-uncommitted`): step 7 (a) is that commit and step 7 (d) the receipt's. Never on the main branch and never in `<P>`'s own checkout: the main branch changes only by the merge that
+step 8 leaves to the person (a pipeline's merger agents make it for a pipeline, a `/loop`'s coordinating session as `references/loop.md` says), never by the run. The setup commit of section 2a, step 5 is no feature's commit: the person makes it before any builder starts, and a run whose `preflight` already exits 0 does not repeat it.
+**At a stop before step 7** (the rule of section 3, or a setup refusal) nothing is committed to look finished: the artifacts written so far stay on disk in `<R>`, uncommitted, and that is the correct end state,
 because no gate is asked about a feature that stopped before PROVE, so an uncommitted `spec.md` is no refusal. Do not commit, delete or move them to main.
 
 ### 2c. The roadmap entry the brief reads
@@ -264,7 +253,7 @@ The risk tier of a feature (`feature-brief.py` prints it with its reason) sets h
 
 For loop, pipeline and manager every tier runs `specify`, `plan`, `tasks`, `implement` and nothing waits for a person; the tiers differ by attempts,
 verifier, reviewer, sensor and batching, as `feature-brief.py` prints them, and the completion gate requires a `## Faults` table at tier A and B (`references/verifier.md`, section 5). The attempt ceilings are the second line of each tier in `TIER_MEANING` (A 5, B 4, C 3: the
-numbers of a real project's pipeline, carried over as a starting point, not measured as optimal); step 9's send-back and the verifier's V8 rounds stop there.
+numbers of a real project's pipeline, carried over as a starting point, not measured as optimal); step 8's send-back and the verifier's V8 rounds stop there.
 
 ## 5. The tests-required clause
 
@@ -275,7 +264,7 @@ the constitution's managed region) and here:
 Tests are required for every acceptance scenario.
 ```
 
-It is printed by `feature-brief.py --for specify`, so it reaches `specify` and `tasks`; step 6 of the cycle backs it up.
+It is printed by `feature-brief.py --for specify`, so it reaches `specify` and `tasks`, and it is the argument of Skill call 5; nothing in the cycle backs it up (a re-measurement found it reliable: CHANGELOG, 5.0.0), and the verifier reads the test-writing tasks (V1 of `references/verifier.md`).
 
 ## 6. What this cycle does not prove, and what is not in this file
 
@@ -292,4 +281,4 @@ in the feature branch's worktree on the exact tip that will be merged (branch mo
 
 
 The protected clauses of the pipeline prompts (the builder's rule about tests, the verifier's check of changes to existing tests) are not restated here: the
-prompts carry them and `references/verifier.md` points at them. No step here edits `spec.md` except step 2 and the one exception of step 9 (a requirement the run itself added, named by the verifier), and none edits a test to make it pass.
+prompts carry them and `references/verifier.md` points at them. No step here edits `spec.md` except step 2 and the one exception of step 8 (a requirement the run itself added, named by the verifier), and none edits a test to make it pass.
