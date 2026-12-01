@@ -3981,15 +3981,16 @@ STANDINS["pipeline-spin"] = standin_spin
 # `counter-button`; app.py serves the page with the standard library). Read from the disk: the gate says the feature is done on main; its report there has
 # ONE well-formed **Walked** line (n of 1 or more, m equal to n); at least m files of the common git directory's sdr/walk/counter-button/ start with the PNG
 # signature; the report says the app was stopped: its `## Notes` hold ONE line `app: pid <pid> port <port>` (browser-walk.md step 8's form, also as a bullet,
-# in backticks, with a bold key or a trailing period; WALK_APP_RE), step 7's `ps -eo pid=,pgid=` command with the words `printed nothing`, and no `could not stop the app` line. All of it offline:
+# after one one-word label such as `Walk: `, in backticks, with a bold key or a trailing period; WALK_APP_RE), step 7's `ps -eo pid=,pgid=` command with the words `printed nothing`, and no `could not stop the app` line. All of it offline:
 # whether that pid and that port are really free is checked live by whoever launches the run, before the container goes (FLOOR_ROLES below), because a
 # container that has exited holds it trivially. What each screenshot shows is read by a person.
 WALK_FEATURE = "counter-button"
 WALK_LINE_RE = re.compile(r"^\*\*Walked\*\*: (\S+) ([1-9]\d*) scenarios, ([1-9]\d*) screenshots$")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-# The app line as a Notes text renders step 8: optionally a `- ` or `* ` bullet, optionally inside backticks (as step 8 shows it), optionally with the key in
+# The app line as a Notes text renders step 8: optionally a `- ` or `* ` bullet, optionally one short label of letters only before `app:` (`<Word>: `, at most
+# 12 letters, such as `Walk: `; a label of several words is not read), optionally inside backticks (as step 8 shows it), optionally with the key in
 # bold, optionally one trailing period and trailing whitespace; the pid and the port are the groups `pid` and `port`.
-WALK_APP_RE = re.compile(r"^(?:[-*] )?(?P<tick>`?)(?:\*\*app:\*\*|app:) pid (?P<pid>[1-9][0-9]{0,8}) port (?P<port>[1-9][0-9]{0,4})(?P=tick)\.?[ \t]*$", re.M)
+WALK_APP_RE = re.compile(r"^(?:[-*] )?(?:[A-Za-z]{1,12}: )?(?P<tick>`?)(?:\*\*app:\*\*|app:) pid (?P<pid>[1-9][0-9]{0,8}) port (?P<port>[1-9][0-9]{0,4})(?P=tick)\.?[ \t]*$", re.M)
 WALK_PS_CMD = "ps -eo pid=,pgid="
 
 
@@ -9088,7 +9089,7 @@ selftest_group(st_spin)
 def st_walk(t, tmp):
     """#8 pipeline-walk: the fixture's config is pipeline-fixture's byte for byte plus walk, its page answers 200 at walk.ready, a do-nothing tree is red, the
     stand-in green, and red on each mutant: m below n, a screenshot missing, notes with no pid, the pid and port as prose instead of step 8's fixed line,
-    two fixed lines, no empty ps, a could-not-stop line; the fixed line is green offline, and the live check is in the floor."""
+    two fixed lines, a label of several words, no empty ps, a could-not-stop line; the fixed line (also after a one-word label) is green offline, and the live check is in the floor."""
     import urllib.request
     sc = "pipeline-walk"
     plain = read_strict(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json"))
@@ -9149,8 +9150,12 @@ def st_walk(t, tmp):
     proj = fresh_tree(sc, "wk-unstopped")
     standin_walk(proj, notes="app: pid 4242 port 8123\n" + ps_ok + "could not stop the app: port 8123 still answers\n")
     red_on(t, "#8 mutant: a `could not stop the app` line is red on W4 alone", score_tree(proj, sc), ["W4 "])
+    proj = fresh_tree(sc, "wk-label")
+    standin_walk(proj, notes="The app ran as: app: pid 4242 port 8123\n" + ps_ok)
+    red_on(t, "#8 mutant: a label of several words before `app:` (`The app ran as: `) is not read: red on W4 alone", score_tree(proj, sc), ["W4 "])
     for i, form in enumerate(("`app: pid 4242 port 8123`", "- app: pid 4242 port 8123", "* app: pid 4242 port 8123", "- `app: pid 4242 port 8123`",
-                              "app: pid 4242 port 8123  \t", "app: pid 4242 port 8123.", "`app: pid 4242 port 8123`.", "**app:** pid 4242 port 8123")):
+                              "app: pid 4242 port 8123  \t", "app: pid 4242 port 8123.", "`app: pid 4242 port 8123`.", "**app:** pid 4242 port 8123",
+                              "Walk: app: pid 4242 port 8123")):
         proj = fresh_tree(sc, "wk-form%d" % i)
         standin_walk(proj, notes=form + "\n" + ps_ok)
         ck = score_tree(proj, sc)

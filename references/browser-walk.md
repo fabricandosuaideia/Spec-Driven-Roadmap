@@ -59,8 +59,9 @@ verifier.md). The screenshots are the one thing you write outside the worktree, 
    (`curl -s --max-time 5 -o /dev/null http://127.0.0.1:$PORT<ready>` exits non-zero). If a process of the group is still there
    after 10 seconds, `kill -9 -- -$APP_PID` and check again. Never `pkill`, never `killall`, never a pid or group you did not start.
    When either check still fails, write `could not stop the app: <what is still alive>` in `## Notes`, so the owner stops it.
-8. **Write what you did.** In `## Notes`, first this one line, in this form, with the numbers of step 2; write it as a line of its
-   own, with or without backticks: `app: pid <APP_PID> port <PORT>`. Then the command started, the commands of
+8. **Write what you did.** In `## Notes`, first this one line, in this form, with the numbers of step 2: `app: pid <APP_PID> port <PORT>`.
+   A machine reads it, so it is the FIRST line of the walk notes and stands alone: no label and no other word before `app:` (backticks
+   around it, or a `- ` bullet, are fine). Then the command started, the commands of
    steps 3 and 7 with their output (step 7's `ps` command, then the words `printed nothing`), and one line per scenario (its screenshot's file name
    and what it showed). Then the report's line, after `**Gate**`:
    `**Walked**: http://127.0.0.1:<port><ready> <n> scenarios, <m> screenshots`, `<n>` the scenarios walked (1 or more) and `<m>`
