@@ -616,6 +616,12 @@ def spin_stop_policy(cfg):
     return "feature" if cfg.get("spinStop") == "feature" else None
 
 
+def lessons_policy(cfg):
+    """`lessons` as the args carry it, after validate_config accepted it: true when the owner turned the lessons recorder on, else None (absent and
+    false are both off; printed always, as spinStop is)."""
+    return True if cfg.get("lessons") is True else None
+
+
 def plan(root, roadmap_rel, cfg):
     launch = launch_refusals(root, cfg)
     roadmap = os.path.join(root, roadmap_rel)
@@ -682,7 +688,7 @@ def plan(root, roadmap_rel, cfg):
         "maxAttempts": cfg.get("maxAttempts") or DEFAULT_CONFIG["maxAttempts"], "features": feats,
         # always printed, null when unset: a key a planner dropped is detectable (the manager checks them as it checks `verifier`)
         "hardware": cfg.get("hardware"), "noVerdict": no_verdict_policy(cfg), "gateExpect": cfg.get("gateExpect"),
-        "spinStop": spin_stop_policy(cfg),
+        "spinStop": spin_stop_policy(cfg), "lessons": lessons_policy(cfg),
     }
     if cfg.get("mainGate") is not False:
         # R2: the main branch's gate, proved or not, before the first dispatch. `command` is always the confirmed `gate` and `kind`
@@ -719,7 +725,7 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 # would have dropped it without a word.
 CONFIG_KEYS = ("confirmed", "gate", "barrierGate", "barrierEvery", "gateOrder", "mergeGate", "verifier", "selfMutate", "model", "models",
                "testHint", "setup", "postMerge", "push", "mainBranch", "lanes", "checklist", "effort", "maxAttempts",
-               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate", "spinStop")
+               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate", "spinStop", "lessons")
 VERIFIER_KEYS = ("sensor", "survivor", "rounds")
 # Keys of `manager` that mean something. A key outside this list was silently ignored before 3.41.0, which
 # is how a setting that does nothing gets trusted: "passes" was a local patch of one project, and is
@@ -863,6 +869,10 @@ def config_problems(cfg):
     # a word that reads like "on" and is not would leave it off in silence
     if cfg.get("spinStop") is not None and cfg["spinStop"] is not False and cfg["spinStop"] != "feature":
         out.append("spinStop takes false or \"feature\"; not: %r" % (cfg["spinStop"],))
+    # #3, the lessons recorder: the owner's alone, off unless it is true (absent, null and false are off); any other value is refused, because a word that
+    # reads like "on" and is not would leave it off in silence
+    if cfg.get("lessons") is not None and not isinstance(cfg["lessons"], bool):
+        out.append("lessons takes true or false; not: %r" % (cfg["lessons"],))
     mgr = cfg.get("manager")
     if mgr is not None and not isinstance(mgr, dict):
         out.append("manager takes an object; not: %r" % (mgr,))
@@ -2090,6 +2100,25 @@ x
                and a_on["spinStop"] == "feature" and "spinStop" not in DEFAULT_CONFIG
                and "spinStop: off (the default)" in out_off.splitlines() and "spinStop: feature (yours alone)" in out_on.splitlines())
 
+        # #3: the lessons recorder is the owner's key, off unless it is true
+        les_ok = [p for v in (False, True, None) for p in config_problems(dict(cfgm, lessons=v)) if p.startswith("lessons")] \
+            + [p for p in config_problems(cfgm) if p.startswith("lessons")]
+        les_bad = {repr(v): [p for p in config_problems(dict(cfgm, lessons=v)) if "lessons" in p]
+                   for v in ("true", "on", "yes", 1, 0, "", {"on": True}, [True])}
+        said_les = refusal({"lessons": "on"})
+        expect("lessons is accepted as true or false and refused otherwise, by name",
+               not les_ok and "lessons" in CONFIG_KEYS
+               and all(len(ps) == 1 and ps[0].startswith("lessons takes true or false; not: ") for ps in les_bad.values())
+               and "lessons takes true or false; not: 'on'" in said_les)
+        l_off, l_false, l_on = (plan(root, road, c)[0] for c in (cfgm, dict(cfgm, lessons=False), dict(cfgm, lessons=True)))
+        cl_off, lout_off = check_with({})
+        cl_on, lout_on = check_with({"lessons": True})
+        check_with({})
+        expect("lessons is printed in the args, null when it is not set",
+               "lessons" in l_off and l_off["lessons"] is None and "lessons" in l_false and l_false["lessons"] is None
+               and l_on["lessons"] is True and "lessons" not in DEFAULT_CONFIG
+               and "lessons: off (the default)" in lout_off.splitlines() and "lessons: on (yours alone): the recorder writes docs/process/lessons.json" in lout_on.splitlines())
+
         main_head = git(root, "rev-parse", "master")
         got = {}
         for rc_m in (0, 1, 2):
@@ -2235,6 +2264,7 @@ def check_config(root, cfg_path):
     print("Spec Kit: %s" % spec_kit)
     print("hardware: %s" % ("confirmed or declined (hardware-probe.py check passes)" if hrc == 0 else "not confirmed (see above)"))
     print("spinStop: %s" % ("feature (yours alone)" if spin_stop_policy(cfg) else "off (the default)"))
+    print("lessons: %s" % ("on (yours alone): the recorder writes docs/process/lessons.json" if lessons_policy(cfg) else "off (the default)"))
     print("noVerdict: %s" % (no_verdict_policy(cfg) or "not set (the pipeline's defaults: %(perFeature)d per feature, %(consecutive)d in a row)" % NO_VERDICT_DEFAULT))
     print("confirmed: %s%s" % (bool(cfg.get("confirmed")), "" if cfg.get("confirmed") else "  (nothing runs until the person confirms the gate)"))
     print("gateOrder: %s | mergeGate: %s | verifier.rounds: %s | verifier.sensor: %s | verifier.survivor: %s" % (

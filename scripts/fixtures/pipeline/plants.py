@@ -252,6 +252,7 @@ PLANTS = [
     ("R4-CG-15", "scripts/config-guard.py", sub('    if sdrlib.gitq(root, "rev-parse", "--git-dir") is None:', '    if False:'), CG, "a --root that is not a repository is exit 2"),
     ("R4-CG-16", "scripts/config-guard.py", sub('    except sdrlib.SdrExit as exc:\n        if a.json:', '    except sdrlib.SdrExit as exc:\n        if False:'), CG, "--json on a file it cannot read still prints one object, verdict cannot-decide, exit 2"),
     ("R4-CG-17", "scripts/config-guard.py", sub('    ok = [c for c in found if is_allowed(c[0], prefixes)]', '    ok = []'), CG, "--allow featureStatus lets a feature be classified, and lists it"),
+    ("R4-CG-19", "scripts/config-guard.py", sub('STORE_FILES = ("docs/process/lessons.json", "docs/LESSONS.md")', 'STORE_FILES = ()'), CG, "store, main config BASE_CONFIG with no store: a branch that creates docs/process/lessons.json is refused, one line per file"),
     ("R4-CG-18", "scripts/config-guard.py", sub('"%s: %d key(s) of %s changed between %s and %s: a feature branch never changes', '"%s: %d key(s) of %s changed between %s and %s: a feature branch may change'), CG, "the summary line is last and says how many keys"),
     ("R4-RB-1", "scripts/plan-pipeline.py", sub('os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600)', 'os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600)'), RB, "the temporary file is made with O_EXCL and O_NOFOLLOW"),
     ("R4-RB-2", "scripts/plan-pipeline.py", sub('    if os.path.islink(path):\n        raise RuntimeError("%s is a symbolic link: the record is never written', '    if False:\n        raise RuntimeError("%s is a symbolic link: the record is never written'), RB, "a link at the record itself is refused (exit 1), the sentinel is unchanged and the link is still a link"),
@@ -279,7 +280,7 @@ PLANTS = [
     ("R5-RE-2", "scripts/check-release-entry.py", sub('if lines[n].startswith("## ")), len(lines))', 'if False), len(lines))'), RE, "a placeholder in an older entry is not read"),
     ("R5-RE-3", "scripts/check-release-entry.py", sub('MARKER = "<" + "MEASURED"', 'MARKER = "<" + "MEASURES"'), RE, "an entry with a left placeholder is refused"),
     ("R5-RE-4", "scripts/check-release-entry.py", sub('    if entry is None:\n        return 1,', '    if entry is None:\n        return 0,'), RE, "no entry for the declared version is refused"),
-    ("R4-DOC-1", "README.md", sub("markdown plus 20 Python 3 helper scripts", "markdown plus 19 Python 3 helper scripts"), CC, None),
+    ("R4-DOC-1", "README.md", sub("markdown plus 21 Python 3 helper scripts", "markdown plus 20 Python 3 helper scripts"), CC, None),
 ]
 
 # rows whose named check is a whole suite (check-installers.py, or the node suite behind require_cases.py check-pipeline: eight to ten minutes under load,

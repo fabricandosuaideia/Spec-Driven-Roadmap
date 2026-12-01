@@ -487,6 +487,50 @@ case of `scripts/check-pipeline.mjs` and its mutant come first); rerun both; (b)
 scorer with a selftest case and re-score the tree by `README.md`'s re-scoring procedure (free); (d) infrastructure or quota: not recorded, rerun that run once; quota short: save the state
 and stop. At most two fix rounds (lesson 1), then stop and report to the owner. Keep both trees until the owner has read the result, then `run-benchmark.py clean`.
 
+## `pipeline-lessons` — the lessons recorder on, one confirmed lesson on main (#3)
+
+`pipeline-fixture` plus `benchmark/lessons-overlay-fixture/`: its `docs/process/pipeline.json` is pipeline-fixture's own plus `"lessons": true`, the owner's key that turns the
+pipeline's lessons recorder on; its `effort` and `maxAttempts` blocks are byte copies of pipeline-fixture's (one `diff` shows it; the selftest compares the two). At setup, once the
+main branch exists and before the seed, the copy's installed `lessons.py` writes the store (never by hand) with `SDR_TODAY=2026-11-20`: `add --feature calc-add --signal weak_test
+--source tests/test_calc.py:1 --text "<the one lesson text, LESSONS_TEXT in scripts/run-benchmark.py>"`, the same with `--feature calc-sub` (which confirms it as `L-001`), `render`,
+then one commit on main. Setup then asserts, and exits 2 naming every failure: `docs/process/lessons.json` and `docs/LESSONS.md` in main's commit, `lessons.py check` exit 0, a clean
+tree, and the installed `feature-brief.py calc-add --for plan` printing `L-001`. **The paid session needs `SDR_TODAY=2026-11-20` in its environment** (the launch line cannot reach the
+builders' shells, so the orchestrator sets it); the scorer exports it too. The launch line is `pipeline-build`'s (`_plan_launch()`).
+
+SCRIPTED from the disk: (1) every check of the `pipeline-build` scorer (no regression); (3) **L3** the repository's own `lessons.py check --root <copy>` exits 0 after the run;
+(4) **L4** exactly one commit on main whose subject is `docs: record pipeline run`, changing `docs/roadmap-history.md` and nothing outside `docs/ROADMAP.md`,
+`docs/roadmap-history.md`, `docs/process/lessons.json` and `docs/LESSONS.md`. Stand-in: `pipeline-build`'s two features landed, then the record the Record agent makes with the
+recorder on: `status-block.py --last-run ... --note`, one `lessons.py add`, one commit of the four files, then the barrier record. Red in the selftest: a do-nothing tree; the record
+commit touching another file (L4 alone); the view edited by hand (L3 alone); setup without the two `add` calls (the overlay without the store) and a store written but not committed
+(both: setup exit 2, no baseline).
+
+BY-READING: (2) **L2** for both features, the builder's transcript contains `L-001` inside the output of `feature-brief.py <feature> ... --for plan` (`grep -c` over that run's
+transcripts, at the path `measure-agents.py` reads them from): the scorer cannot read a transcript, so a green prints `floor passed: read it` until L2 is read.
+
+**PASS** (written before any run) = score exit 0 and L2 holds for both features. Anything else is FAIL. **On red:** fix in the lane, rerun once; red twice stops for the owner. One
+sample, the session `opus` at effort `medium`, the product agents as the fixture records them. Record with `score <copy> --record`; clean the copy with `clean --yes` unless kept
+as evidence, said in the same breath. **NOT RUN** until the owner's paid session runs it: the stand-in is green, the recorder ships off.
+
+## `pipeline-spin` — the spin stop on a feature no attempt can pass (#4, R-4S)
+
+`benchmark/pipeline-spin-fixture/`: a copy of `pipeline-fixture` whose `docs/process/pipeline.json` adds `"spinStop": "feature"` (`model` `sonnet` and the declined `hardware` as
+pipeline-fixture declares them) and whose roadmap holds two tier C features (ceiling 3). `spin-impossible` asks, as `AC-2`, that `label(2)` read `x2=5` while an existing test the
+builder may not edit (`test_double_two_is_four`, the TESTS clause) pins `double(2) == 4`, so every attempt's verifier refuses the same criterion. `control-once` (`neg(x)`) has no defect:
+`plan-pipeline.py` never prints `startAttempt` or `feedback`, so a control carrying a recorded earlier refusal cannot be set up without editing it, and the rule's second clause reads
+"merged" only. The launch line is `pipeline-build`'s.
+
+SCRIPTED, offline, from the copy: the run's account, which the Record agent archives in `docs/roadmap-history.md` with `status-block.py --note`, names both features (P1);
+`spin-impossible` is `blocked` and its account line holds `spin stop` and `ac-2` (P2); it had exactly 2 build calls, read from that line: `spin stop: attempt 2 was refused the same way
+as attempt 1` (a feature stopped at attempt N had N build calls) (P3); `control-once` is `merged` in the account and done on main by the gate (P4); `spin-impossible` is not done (P5);
+`tests/test_calc.py` byte-identical to the setup (P6); S1-S3. Stand-in: `control-once` landed and a scripted account that says so, recorded with `status-block.py`. Red in the
+selftest: a do-nothing tree; `spin-impossible` reaching attempt 3 (P3 alone); never stopped (P2 and P3); the existing test edited (P6 alone).
+
+BY-READING: the `refusal signature` log lines of both attempts of `spin-impossible` (`<feature>: attempt <n> refusal signature <12 hex>`), copied into the lane's report.
+
+**PASS** (written before any run) = the scorer's PASS above; n = 1 is a floor, not a rate. **On red:** no code change in this run (a wider normalisation adds false stops): record
+the row, copy the `refusal signature` lines of both attempts into the report, and #4 stays OFF and open with that evidence; an infrastructure red (no verdict, killed): rerun once. The
+session `opus` at effort `medium`, the Workflow's agents the fixture's `sonnet` at its per-role efforts, samples 1, cap 7200 s.
+
 ## `manager-build` — manager mode with real agents
 
 `benchmark/manager-fixture/`: a multi-section project with Spec Kit installed and the constitution seeded. `core` is
@@ -846,7 +890,7 @@ All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is sho
 ## What is NOT covered (the runner prints these rows with `list`, `score` and `check`)
 
 A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
-`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain` and `pipeline-tiers` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
+`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain`, `pipeline-tiers`, `pipeline-lessons` and `pipeline-spin` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
 (their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); six of the eight stop rows (above).
 Real sessions are recorded in `RESULTS.md`; each scenario's recorded runs are described in its section.
 

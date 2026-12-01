@@ -819,8 +819,8 @@ def plants(ctx):
     d3i = "D3 install-facts"
     keep = "(must pass)"
     base = [
-        ("T-PD-2: a translated README says 11 helper scripts while REQUIRED_SCRIPTS has another number", _replace("README.pt-BR.md", "20 scripts auxiliares", "11 scripts auxiliares"), True, d3),
-        ("the count is a word again", _replace("README.md", "plus 20 Python 3", "plus twenty Python 3"), True, d3),
+        ("T-PD-2: a translated README says 11 helper scripts while REQUIRED_SCRIPTS has another number", _replace("README.pt-BR.md", "21 scripts auxiliares", "11 scripts auxiliares"), True, d3),
+        ("the count is a word again", _replace("README.md", "plus 21 Python 3", "plus twenty-one Python 3"), True, d3),
         ("a script is added to REQUIRED_SCRIPTS and no README changes", _replace("install.sh", "REQUIRED_SCRIPTS=(", "REQUIRED_SCRIPTS=(zz-new.py "), True, d3),
         ("the sentence is gone from one README", _replace("README.es.md", "scripts auxiliares en Python 3", "scripts"), True, d3),
         ("T-A-RF3: the README's install command carries another pin than the seeder's", _replace("README.md", "spec-kit@v1.4.1", "spec-kit@v1.4.0"), True, d3i),

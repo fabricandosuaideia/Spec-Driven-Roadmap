@@ -48,7 +48,7 @@ except Exception as _exc:  # a missing or broken library is "could not run" (exi
 SCRIPTS = os.path.abspath(os.path.join(HERE, "..", ".."))
 CORPUS = os.path.join(HERE, "..", "speckit", "base")
 NAMES = ("speckit-gate", "speckit-seed", "gate-run", "gate-facts", "hardware-probe", "feature-brief", "status-block", "record-barrier",
-         "destructive-scan", "test-edit-guard", "config-guard")
+         "destructive-scan", "lessons", "test-edit-guard", "config-guard")
 CALL = re.compile(r"python3 +(?:-I +)?\S*?scripts/(%s)\.py(?=[\s\"'`]|$)" % "|".join(re.escape(n) for n in NAMES))
 PLACEHOLDER = re.compile(r"<[^<>\n]*>")
 ARGPARSE = re.compile(r"(^|\n)usage: |unrecognized arguments|invalid choice|the following arguments are required|: error: ")

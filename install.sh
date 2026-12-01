@@ -74,10 +74,10 @@ SHOW_DIFF="false"
 
 # The skill is these files and nothing else. Used to validate the download
 # before anything on disk is touched.
-REQUIRED_REFS=(scope-phase.md index-phase.md decompose-phase.md seed-phase.md handover-prompt.md loop.md upgrade-project.md upgrade-notes.md manager-mode.md speckit-cycle.md verifier.md constitution-principles.md)
+REQUIRED_REFS=(scope-phase.md index-phase.md decompose-phase.md seed-phase.md handover-prompt.md loop.md upgrade-project.md upgrade-notes.md manager-mode.md speckit-cycle.md verifier.md constitution-principles.md lessons.md)
 # Runtime scripts the skill itself invokes. Maintainer-only tooling (bump-version.sh)
 # deliberately stays in the repo and is not installed.
-REQUIRED_SCRIPTS=(convert-to-multi.py check-roadmap.py measure-agents.py feature-brief.py status-block.py write-agents.py plan-pipeline.py roadmap-pipeline.js manager-pipeline.js triage-probe.py record-barrier.py bench-gate.py test-edit-guard.py config-guard.py sdrlib.py gate-run.py speckit-gate.py speckit-seed.py hardware-probe.py bench-workers.py gate-facts.py destructive-scan.py)
+REQUIRED_SCRIPTS=(convert-to-multi.py check-roadmap.py measure-agents.py feature-brief.py status-block.py write-agents.py plan-pipeline.py roadmap-pipeline.js manager-pipeline.js triage-probe.py record-barrier.py bench-gate.py test-edit-guard.py config-guard.py sdrlib.py gate-run.py speckit-gate.py speckit-seed.py hardware-probe.py bench-workers.py gate-facts.py destructive-scan.py lessons.py)
 
 print_status()  { printf '→ %s\n' "$1"; }
 print_success() { printf '✓ %s\n' "$1"; }
@@ -354,7 +354,7 @@ if ! curl -fsSLg "$TARBALL_URL" -o "$TMP_DIR/skill.tar.gz"; then
     echo "so re-running it from a checkout fails the same way. From a clone:" >&2
     DEST_Q="$(printf '%q' "$DEST")"   # as the person must type it: a space or a shell character in the path is escaped
     echo "  mkdir -p ${DEST_Q}/scripts && cp -r SKILL.md references ${DEST_Q}/" >&2
-    echo "  cp scripts/{convert-to-multi.py,check-roadmap.py,measure-agents.py,feature-brief.py,status-block.py,write-agents.py,plan-pipeline.py,roadmap-pipeline.js,manager-pipeline.js,triage-probe.py,record-barrier.py,bench-gate.py,test-edit-guard.py,config-guard.py,sdrlib.py,gate-run.py,speckit-gate.py,speckit-seed.py,hardware-probe.py,bench-workers.py,gate-facts.py,destructive-scan.py} ${DEST_Q}/scripts/" >&2
+    echo "  cp scripts/{convert-to-multi.py,check-roadmap.py,measure-agents.py,feature-brief.py,status-block.py,write-agents.py,plan-pipeline.py,roadmap-pipeline.js,manager-pipeline.js,triage-probe.py,record-barrier.py,bench-gate.py,test-edit-guard.py,config-guard.py,sdrlib.py,gate-run.py,speckit-gate.py,speckit-seed.py,hardware-probe.py,bench-workers.py,gate-facts.py,destructive-scan.py,lessons.py} ${DEST_Q}/scripts/" >&2
     exit 1
 fi
 

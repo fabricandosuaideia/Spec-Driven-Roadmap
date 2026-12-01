@@ -75,7 +75,7 @@ if ($ArchiveBase -cnotmatch '^(https|file)://[0-9A-Za-z._/-]{1,300}\z') { Write-
 
 # The skill is these files and nothing else. Used to validate the download
 # before anything on disk is touched.
-$RequiredScripts = @('convert-to-multi.py', 'check-roadmap.py', 'measure-agents.py', 'feature-brief.py', 'status-block.py', 'write-agents.py', 'plan-pipeline.py', 'roadmap-pipeline.js', 'manager-pipeline.js', 'triage-probe.py', 'record-barrier.py', 'bench-gate.py', 'test-edit-guard.py', 'config-guard.py', 'sdrlib.py', 'gate-run.py', 'speckit-gate.py', 'speckit-seed.py', 'hardware-probe.py', 'bench-workers.py', 'gate-facts.py', 'destructive-scan.py')
+$RequiredScripts = @('convert-to-multi.py', 'check-roadmap.py', 'measure-agents.py', 'feature-brief.py', 'status-block.py', 'write-agents.py', 'plan-pipeline.py', 'roadmap-pipeline.js', 'manager-pipeline.js', 'triage-probe.py', 'record-barrier.py', 'bench-gate.py', 'test-edit-guard.py', 'config-guard.py', 'sdrlib.py', 'gate-run.py', 'speckit-gate.py', 'speckit-seed.py', 'hardware-probe.py', 'bench-workers.py', 'gate-facts.py', 'destructive-scan.py', 'lessons.py')
 $RequiredRefs = @(
     'scope-phase.md',
     'index-phase.md',
@@ -88,7 +88,8 @@ $RequiredRefs = @(
     'manager-mode.md',
     'speckit-cycle.md',
     'verifier.md',
-    'constitution-principles.md'
+    'constitution-principles.md',
+    'lessons.md'
 )
 
 # Text that came from a name on disk or a program's output, made safe for a terminal: only printable ASCII (and a tab) survives; every other character
