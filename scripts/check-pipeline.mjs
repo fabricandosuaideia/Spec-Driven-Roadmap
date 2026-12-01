@@ -2619,7 +2619,8 @@ Object.assign(scenarios, {
     const p = lessonsRecordOf(r)
     const at = s => p.indexOf(s)
     return !r.error && line(r.out, 'a').includes('merged (attempt 2)') && RECORDER_REF !== null && p.includes(RECORDER_REF) &&
-      p.includes('python3 .claude/skills/spec-driven-roadmap/scripts/lessons.py record --root /p --from <that lessons file>') &&
+      p.includes('python3 .claude/skills/spec-driven-roadmap/scripts/lessons.py record --root /p --from <that lessons file> --findings <that findings file>\nthen delete both files.') &&
+      p.includes('write the findings below, byte for byte, to a second temporary file outside the project (the findings file)') &&
       p.includes('"by": "verifier"') && p.includes('"text": "criterion: not met: AC-1"') && p.includes('"text": "src/x.py:3: off by one at the upper bound"') &&
       p.includes('"by": "reviewer"') && p.includes('"text": "src/y.py:7: leaks a file handle"') && p.includes('"attempt": 1') &&
       !p.includes('killed (exit 137)') && !p.includes('a minor style point') &&

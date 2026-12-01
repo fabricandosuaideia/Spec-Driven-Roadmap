@@ -8,7 +8,8 @@ its facts. Each fact is compared where it is written:
   2. `LIMIT` of lessons.py equals the number the reference states ("At most N lessons per feature");
   3. the recorder block of the RECORD prompt in scripts/roadmap-pipeline.js (the template literal of `RECORDER`, between its
      `// recorder: begin` / `// recorder: end` comments) equals the reference's text between `<!-- recorder:begin -->` and
-     `<!-- recorder:end -->`, byte for byte (outer newlines off);
+     `<!-- recorder:end -->`, byte for byte (outer newlines off); registered whenever either file holds a block, and the pipeline
+     must hold exactly one;
   4. feature-brief.py run on a scratch project whose main branch holds one confirmed lesson: `--for plan` prints it, `--for specify`
      does not (a lesson there could become a requirement nobody can later remove);
   5. `STORE_FILES` of config-guard.py equals `STORE_FILES` of lessons.py (the store a branch may not change is the store the brief reads).
@@ -83,11 +84,12 @@ def run(ctx):
               isinstance(consts.get("LIMIT"), int) and len(stated) == 1 and int(stated[0]) == consts["LIMIT"],
               why or "LIMIT %r, the reference states %r (exactly one `At most N lessons per feature` is required)" % (consts.get("LIMIT"), stated))
     pipe = ctx.read(*PIPE.split("/"))
-    if pipe is not None and "recorder: begin" in pipe:
+    if (pipe is not None and "recorder: begin" in pipe) or "<!-- recorder:begin -->" in (ref or ""):  # either side holding a block registers the check
         js, md = JS_BLOCK.findall(pipe), REF_BLOCK.findall(ref or "")
         ctx.check("%s: the recorder block of the RECORD prompt in %s equals the reference's, byte for byte" % (NAME, PIPE),
-                  len(js) == 1 and len(md) == 1 and js[0] == md[0] and "`" not in md[0] and "${" not in md[0],
-                  "%d block(s) in %s, %d in %s%s" % (len(js), PIPE, len(md), REF, "" if len(js) != 1 or len(md) != 1 else ": they differ, or hold a backtick or ${"))
+                  len(js) == 1 and len((pipe or "").split("// recorder: begin")) == 2 and len(md) == 1 and js[0] == md[0] and "`" not in md[0] and "${" not in md[0],
+                  "%d block(s) in %s (%d begin marker(s)), %d in %s%s" % (len(js), PIPE, (pipe or "").count("// recorder: begin"), len(md), REF,
+                                                                       "" if len(js) != 1 or len(md) != 1 else ": they differ, or hold a backtick or ${"))
     if os.path.isfile(os.path.join(ctx.root, *GUARD.split("/"))):
         guard, gwhy = constants(ctx, GUARD, ("STORE_FILES",))
         ctx.check("%s: STORE_FILES of config-guard.py equals STORE_FILES of lessons.py (the store a branch may not change is the store the brief reads)" % NAME,
@@ -159,6 +161,8 @@ def plants(ctx):
         ("LIMIT raised in the script only", _sub(LESSONS, "LIMIT = 5 ", "LIMIT = 6 "), True, "LIMIT of lessons.py"),
         ("the limit sentence changed in the reference only", _sub(REF, "At most 5 lessons per feature", "At most 8 lessons per feature"), True, "LIMIT of lessons.py"),
         ("a word of the recorder's instruction changed in the pipeline only", _sub(PIPE, "LESSONS (the owner turned the recorder on)", "LESSONS (the recorder is on)"), True, "the recorder block"),
+        ("the recorder block gone from the pipeline, the reference keeps its block", _sub(PIPE, "// recorder: begin\n", "// recorder: gone\n"), True, "the recorder block"),
+        ("a second recorder block in the pipeline", _sub(PIPE, "// recorder: end\n", "// recorder: end\n// recorder: begin\nconst RECORDER2 = `x`\n// recorder: end\n"), True, "the recorder block"),
         ("a word of the recorder's instruction changed in the reference only", _sub(REF, "LESSONS (the owner turned the recorder on)", "LESSONS (the recorder is on)"), True, "the recorder block"),
         ("the two STORE_FILES differ", _sub(GUARD, 'STORE_FILES = ("docs/process/lessons.json", "docs/LESSONS.md")', 'STORE_FILES = ("docs/process/lessons.json", "docs/lessons.md")'), True, "STORE_FILES of config-guard.py"),
         ("the plan slice drops the lessons", _sub(BRIEF, "    parts += lessons_block(root, name)\n    parts += constitution_lines()\n", "    parts += constitution_lines()\n"), True, "--for plan prints"),

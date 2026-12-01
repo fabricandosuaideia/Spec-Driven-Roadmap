@@ -266,7 +266,7 @@ before it hands over, the verifier runs it and a changed key is a blocker, and *
 is not merged, it is reported `blocked` with the guard's lines in the run's account and in `docs/roadmap-history.md`, and no builder is sent
 back to it — a configuration edit is a decision for the person. The same guard runs before a barrier repair (level `unblock`) merges. If a merger
 reports that it merged without a guard that exited 0, the account says `[config-guard not clean]`, nothing more is merged or run on that
-main branch, and the manager stops: read `docs/process/pipeline.json` on the main branch yourself. It also refuses a branch that changes the lessons store (`docs/process/lessons.json`, `docs/LESSONS.md`): only
+main branch, and the manager stops: read `docs/process/pipeline.json` on the main branch yourself. It also refuses a branch that changes the lessons store (`docs/process/lessons.json`, `docs/LESSONS.md`; `docs/LESSONS.md` only once the main branch turns the recorder on or holds `docs/process/lessons.json`): only
 the run's recorder writes it, on the main branch. Its limits: it reads commits (an uncommitted edit
 cannot merge either); it does not judge a change, only says the file the owner confirmed is not the file of the branch; the decomposer's, the
 planner's and the final agent's own commits on the main branch are not guarded, and it cannot make an agent run it — the pipeline asks, and

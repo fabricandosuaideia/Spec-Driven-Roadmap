@@ -357,8 +357,8 @@ def lessons_block(root, name):
     try:
         lessons = sdrlib.load_sibling("lessons.py", "lessons")
         lines = lessons.block_lines(lessons.read_main(root), name)
-    except sdrlib.SdrExit as exc:
-        return ["", LESSONS_UNREADABLE % re.sub(r"\s+", " ", exc.message).strip()[:300]]
+    except (sdrlib.SdrExit, ValueError) as exc:  # ValueError: a day label that is no day (an impossible SDR_TODAY such as 2031-02-30)
+        return ["", LESSONS_UNREADABLE % re.sub(r"\s+", " ", getattr(exc, "message", None) or str(exc)).strip()[:300]]
     return ["", LESSONS_HEADING, ""] + lines if lines else []
 
 
@@ -812,9 +812,13 @@ PLANTS = (
      '    parts += ["## Tests", "", TESTS_REQUIRED]\n    parts += lessons_block(root, name)\n    parts += constitution_lines()\n',
      "the specify slice carries no lesson"),
     ("G-PD-204", "an unreadable store ends the brief",
-     '    except sdrlib.SdrExit as exc:\n        return ["", LESSONS_UNREADABLE',
-     '    except ZeroDivisionError as exc:\n        return ["", LESSONS_UNREADABLE',
+     '    except (sdrlib.SdrExit, ValueError) as exc:  # ValueError',
+     '    except (ZeroDivisionError, ValueError) as exc:  # ValueError',
      "an unreadable store on main prints one visible line and the brief exits 0"),
+    ("G-PD-208", "an impossible day label ends the brief",
+     '    except (sdrlib.SdrExit, ValueError) as exc:  # ValueError',
+     '    except sdrlib.SdrExit as exc:  # ValueError',
+     "an impossible SDR_TODAY prints the one-line fallback and the brief exits 0"),
     ("G-PD-205", "every lesson of the store is printed, whatever its status",
      '        lines = lessons.block_lines(lessons.read_main(root), name)\n',
      '        store = lessons.read_main(root)\n        lines = [lessons.HEADER] + [lessons.bullet(x) for x in (store or lessons.empty_store())["lessons"]]\n',
@@ -997,6 +1001,12 @@ def lesson_checks(tmp):
     merged = call(["app-tag", "--root", branch, "--for", "plan"])
     nogit = write_tree(base, "lessons-nogit", {"docs/ROADMAP.md": HEAD + ENTRY})
     out_nogit = call(["app-tag", "--root", nogit])
+    had = os.environ.get("SDR_TODAY")
+    os.environ["SDR_TODAY"] = "2031-02-30"  # the shape of a day, and no day: lessons.py's day_number raises ValueError
+    try:
+        bad_day = call(["app-tag", "--root", root, "--for", "plan"])
+    finally:
+        os.environ["SDR_TODAY"] = had if had is not None else "2031-02-03"
     printed = lambda out: LESSONS_HEADING in out and "- L-001 [weak_test] " + LESSON_TEXTS[0] + " (seen in: app-list, app-semi)" in out
     tail = lambda out: out.split("## Cross-Cutting Decisions", 1)[-1]
     unreadable = lambda r: r[0] == 0 and sum(1 for ln in r[1].splitlines() if ln.startswith("_Lessons from earlier features: none printed")) == 1 and LESSONS_HEADING not in r[1] and "Traceback" not in r[2]
@@ -1007,6 +1017,7 @@ def lesson_checks(tmp):
          and not any(t in whole[1] + plan[1] for t in LESSON_TEXTS[1:]) and "L-002" not in plan[1] and "L-003" not in plan[1] and "L-004" not in plan[1]),
         ("the specify slice carries no lesson", spec[0] == 0 and "L-001" not in spec[1] and LESSONS_HEADING not in spec[1] and LESSON_TEXTS[0] not in spec[1]),
         ("an unreadable store on main prints one visible line and the brief exits 0", unreadable(bad_whole) and unreadable(bad_plan)),
+        ("an impossible SDR_TODAY prints the one-line fallback and the brief exits 0", unreadable(bad_day)),
         ("outside a git repository the whole brief prints no lesson section and exits 0", out_nogit[0] == 0 and "Lessons" not in out_nogit[1]),
         ("a lesson committed only on a feature branch does not reach the brief; after a fast-forward of main it does",
          on_branch[0] == 0 and "L-001" not in on_branch[1] and merged[0] == 0 and printed(tail(merged[1]))),

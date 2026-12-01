@@ -3974,6 +3974,8 @@ def standin_spin(proj, account=None):
 SCORERS["pipeline-spin"] = score_pipeline_spin
 NEEDS_SNAP.add("pipeline-spin")
 STANDINS["pipeline-spin"] = standin_spin
+FLOOR_ROLES[("pipeline-spin", None)] = ("P3 by reading: the run's transcripts hold exactly 2 agent calls labelled `build:spin-impossible:` (attempts 1 and 2, none for attempt 3), "
+                                        "counted with `grep -c` at the path measure-agents.py reads them from; the account line the scorer reads is the run's own claim, not the calls.")
 
 
 # --------------------------------------------------------------------------
@@ -8932,7 +8934,8 @@ def st_spin(t, tmp):
     t.ck("#4 pipeline-spin: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
     proj = fresh_tree(sc, "sp-si", standin=True)
     ck = score_tree(proj, sc)
-    t.ck("#4 pipeline-spin: the stand-in (a scripted account that says so) is green", ck.failed == 0, ck.names_failed())
+    t.ck("#4 pipeline-spin: the stand-in (a scripted account that says so) is green (and says `floor passed: read it`: the 2 build calls are read from the transcripts)",
+         ck.failed == 0 and verdict_word(sc, ck.failed) == FLOOR_VERDICT, ck.names_failed())
     three = json.loads(json.dumps(SPIN_ACCOUNT))
     three[0]["because"] = "spin stop: attempt 3 was refused the same way as attempt 2: criterion: not met: ac-2"
     proj = fresh_tree(sc, "sp-three")
