@@ -79,7 +79,7 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    write a second one or append a section. Set `**Round**: <n>` (the gate reads it and never judges it), and move `**Head**` and `**Code hash**` to the new tree (the builder's PROVE step ran again: V2 and V7 give both). Keep every Findings
    row, a closed one too, and add a line per round to `## Notes` (the commands, their exit codes, what changed). Commit it alone, `verification: <feature> round <n>`: the history is the record of the earlier rounds.
    *Which rows are judged again:* every row that was not `yes`, and every `yes` row whose test file or cited source file appears in `git diff <previous Head>..<Head>` (ask V3 again). A `yes` row the diff did not touch is not re-run
-   one by one: the V2 run of the feature's tests on the new Head covers it, and the row stays. Surviving mutants are injected again; a killed mutant of lines that did not change is kept. New mutants, a fault found by reading included, go only on the lines the fix CHANGED (the git diff of the round's commits), never on code that a new test merely exercises, except one careless-edit mutant (V5 item 2) per test the fix added, on the line its requirement names, so a new assertion has failed once. No new mutants for code and tests that did not change, except when the earlier report has no `## Faults` row: there is nothing to carry forward, so this round runs V5 in full.
+   one by one: the V2 run of the feature's tests on the new Head covers it, and the row stays. Surviving mutants are injected again; a killed mutant of lines that did not change is kept. New mutants, a fault found by reading included, go only on the lines the fix CHANGED (the git diff of the round's commits), never on code that a new test merely exercises, except one careless-edit mutant (V5 item 2) per test the fix added or changed, on a line its Criteria row cites, so a new assertion has failed once. No new mutants for code and tests that did not change, except when the earlier report has no `## Faults` row: there is nothing to carry forward, so this round runs V5 in full.
    *The cells:* see the section "Two cells you fill by hand" below for `Closed` and `Evidence`. Scope limits what you re-run, never what you may refuse. A row you doubt is run again.
 
 ### The mutation step (V5)
@@ -89,8 +89,8 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    drop a guard or a branch, return a neutral value, swap an argument. One mutant per distinct assertion surface, each chosen so that a DIFFERENT
    test has to fail. Every mutant, a fault you find by reading (item 3) included, is a CARELESS EDIT of the code that exists: one operator,
    one constant or literal, one comparison, one removed, swapped or added statement (an added statement is one call or assignment with no condition of its own,
-   such as a side effect the spec forbids), one dropped guard or swapped argument, one wrong variable. Never a new branch, a new condition, a new parameter or
-   a special case for an input (`if x == 0 ...`, `... if a >= 0 else ...`): that is a different program, not a careless edit, and a test that does
+   such as a side effect the spec forbids), one dropped guard or swapped argument, one wrong variable, one returned value replaced by a neutral one. Never a new branch, a new condition, a new parameter or
+   a special case for an input (`if x == 0 ...`, `... if a >= 0 else ...`); a call that branches on its input, such as `abs`, `max` or `min`, is a new branch too: that is a different program, not a careless edit, and a test that does
    not catch it is not weak.
 3. The number of mutants is the cap of the pipeline's sensor policy when there is one; otherwise every assertion surface that carries a
    requirement, stopping once every requirement's test has failed once. No number is invented here. A fault you find BY READING that the
