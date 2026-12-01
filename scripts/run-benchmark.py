@@ -9096,7 +9096,7 @@ def st_walk(t, tmp):
     port = free_port()
     app = subprocess.Popen([sys.executable, "-B", "app.py", str(port)], cwd=proj, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
     try:
-        body, deadline = "", time.time() + 20
+        body, deadline = "", time.time() + LOAD_BOUND
         while time.time() < deadline and not body:
             try:
                 with urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=2) as r:
@@ -9107,10 +9107,10 @@ def st_walk(t, tmp):
     finally:
         app.terminate()
         try:
-            app.wait(10)
+            app.wait(LOAD_BOUND)
         except subprocess.TimeoutExpired:
             app.kill()
-            app.wait(10)
+            app.wait(LOAD_BOUND)
     t.ck("#8 the selftest's app is stopped: nothing answers on its port", not port_answers(port), port)
     ck = score_tree(proj, sc)
     t.ck("#8 pipeline-walk: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0 and any(n.startswith("W1 ") for n in ck.names_failed()), ck.names_failed())
@@ -9130,7 +9130,7 @@ def st_walk(t, tmp):
     port = free_port()
     app = subprocess.Popen([sys.executable, "-B", "app.py", str(port)], cwd=proj, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
     try:
-        deadline = time.time() + 20
+        deadline = time.time() + LOAD_BOUND
         while time.time() < deadline and not port_answers(port):
             time.sleep(0.2)
         standin_walk(proj, pid=app.pid, port=port)
@@ -9138,10 +9138,10 @@ def st_walk(t, tmp):
     finally:
         app.terminate()
         try:
-            app.wait(10)
+            app.wait(LOAD_BOUND)
         except subprocess.TimeoutExpired:
             app.kill()
-            app.wait(10)
+            app.wait(LOAD_BOUND)
 
 
 selftest_group(st_walk)
