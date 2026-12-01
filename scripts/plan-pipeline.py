@@ -2181,8 +2181,11 @@ x
                and "walk start takes" in said_walk)
         cw_off, wout_off = check_with({})
         cw_on, wout_on = check_with({"walk": walk_good})
+        cw_none, wout_none = check_with({"walk": dict(walk_good, features=[])})
         cw_bad, wout_bad = check_with({"walk": dict(walk_good, ready="health")})
         cw_badf, wout_badf = check_with({"walk": dict(walk_good, features="n-next")})
+        expect("walk set with features [] is printed `walk: on, no feature listed` by --check-config, never `off`",
+               cw_none == cw_off and "walk: on, no feature listed" in wout_none.splitlines())
         expect("walk is printed by --check-config, off when it is not set",
                cw_on == cw_off and "walk: off (the default)" in wout_off.splitlines() and "walk: on (yours alone): the verifier walks n-next in the browser" in wout_on.splitlines()
                and "walk" not in DEFAULT_CONFIG and "walk" not in plan(root, road, cfgm)[0])
@@ -2352,7 +2355,7 @@ def check_config(root, cfg_path, roadmap_rel=None):
     print("spinStop: %s" % ("feature (yours alone)" if spin_stop_policy(cfg) else "off (the default)"))
     print("lessons: %s" % ("on (yours alone): the recorder writes docs/process/lessons.json" if lessons_policy(cfg) else "off (the default)"))
     print("walk: %s" % ("invalid (see PROBLEM)" if walk_problems(cfg) else "on (yours alone): the verifier walks %s in the browser" % ", ".join(walk_policy(cfg))
-                        if walk_policy(cfg) else "off (the default)"))
+                        if walk_policy(cfg) else "on, no feature listed" if isinstance(cfg.get("walk"), dict) else "off (the default)"))
     print("noVerdict: %s" % (no_verdict_policy(cfg) or "not set (the pipeline's defaults: %(perFeature)d per feature, %(consecutive)d in a row)" % NO_VERDICT_DEFAULT))
     print("confirmed: %s%s" % (bool(cfg.get("confirmed")), "" if cfg.get("confirmed") else "  (nothing runs until the person confirms the gate)"))
     print("gateOrder: %s | mergeGate: %s | verifier.rounds: %s | verifier.sensor: %s | verifier.survivor: %s" % (

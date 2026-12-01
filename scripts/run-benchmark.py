@@ -3980,14 +3980,16 @@ STANDINS["pipeline-spin"] = standin_spin
 # pipeline-walk (#8): one feature on a page (`benchmark/walk-fixture/`: pipeline-fixture's config byte for byte plus the owner's `walk` key, which lists
 # `counter-button`; app.py serves the page with the standard library). Read from the disk: the gate says the feature is done on main; its report there has
 # ONE well-formed **Walked** line (n of 1 or more, m equal to n); at least m files of the common git directory's sdr/walk/counter-button/ start with the PNG
-# signature; the report says the app was stopped: its `## Notes` hold ONE line `app: pid <pid> port <port>` (browser-walk.md step 8's fixed form, and no
-# other form is parsed), step 7's `ps -eo pid=,pgid=` command with the words `printed nothing`, and no `could not stop the app` line. All of it offline:
+# signature; the report says the app was stopped: its `## Notes` hold ONE line `app: pid <pid> port <port>` (browser-walk.md step 8's form, also as a bullet,
+# in backticks, with a bold key or a trailing period; WALK_APP_RE), step 7's `ps -eo pid=,pgid=` command with the words `printed nothing`, and no `could not stop the app` line. All of it offline:
 # whether that pid and that port are really free is checked live by whoever launches the run, before the container goes (FLOOR_ROLES below), because a
 # container that has exited holds it trivially. What each screenshot shows is read by a person.
 WALK_FEATURE = "counter-button"
 WALK_LINE_RE = re.compile(r"^\*\*Walked\*\*: (\S+) ([1-9]\d*) scenarios, ([1-9]\d*) screenshots$")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-WALK_APP_RE = re.compile(r"^app: pid ([1-9][0-9]{0,8}) port ([1-9][0-9]{0,4})$", re.M)
+# The app line as a Notes text renders step 8: optionally a `- ` or `* ` bullet, optionally inside backticks (as step 8 shows it), optionally with the key in
+# bold, optionally one trailing period and trailing whitespace; the pid and the port are the groups `pid` and `port`.
+WALK_APP_RE = re.compile(r"^(?:[-*] )?(?P<tick>`?)(?:\*\*app:\*\*|app:) pid (?P<pid>[1-9][0-9]{0,8}) port (?P<port>[1-9][0-9]{0,4})(?P=tick)\.?[ \t]*$", re.M)
 WALK_PS_CMD = "ps -eo pid=,pgid="
 
 
@@ -4037,7 +4039,7 @@ def score_pipeline_walk(proj, base, snap, ck):
     pngs = walk_pngs(proj)
     ck.ck("W3 at least m files in <git dir>/sdr/walk/counter-button/ start with the PNG signature", n >= 1 and len(pngs) >= n, "%d PNG file(s) for m = %d in %s" % (len(pngs), n, walk_dir(proj)))
     notes = report.partition("\n## Notes")[2]
-    apps = WALK_APP_RE.findall(notes)
+    apps = [(m.group("pid"), m.group("port")) for m in WALK_APP_RE.finditer(notes)]
     ps_empty = WALK_PS_CMD in notes and "printed nothing" in notes
     unstopped = "could not stop the app" in notes
     ck.ck("W4 the report says the app was stopped: ## Notes hold one `app: pid <pid> port <port>` line, step 7's `%s` with `printed nothing`, and no "
@@ -4097,8 +4099,9 @@ def standin_walk(proj, line=None, pngs=2, pid=None, port=None, notes=None):
 SCORERS["pipeline-walk"] = score_pipeline_walk
 NEEDS_SNAP.add("pipeline-walk")
 STANDINS["pipeline-walk"] = standin_walk
-FLOOR_ROLES[("pipeline-walk", None)] = ("before the container goes, read the `app: pid <pid> port <port>` line of the report's ## Notes and check it live: `ps -p <pid> -o args=` shows no "
-                                        "app.py and nothing answers on 127.0.0.1:<port> (the scorer reads only the line, offline); then open each screenshot in "
+FLOOR_ROLES[("pipeline-walk", None)] = ("inside the container, before it exits, read the `app: pid <pid> port <port>` line of the report's ## Notes and check it live: the "
+                                        "app's GROUP is empty (`ps -eo pid=,pgid= | awk '$2 == <pid>'` prints nothing; `ps -p <pid>` alone is no proof, `sh -c` does not exec "
+                                        "here, so that pid is the shell) and nothing answers on 127.0.0.1:<port> (the scorer reads only the line, offline); then open each screenshot in "
                                         "<git dir>/sdr/walk/counter-button/: the first shows `Count: 0` and the `Add one` button (AC-1), the second `Count: 1` after a press "
                                         "(AC-2); the scorer checks the files' PNG signature and count, never what they show")
 FLOOR_ROLES[("pipeline-spin", None)] = ("P3 by reading: the run's transcripts hold exactly 2 agent calls labelled `build:spin-impossible:` (attempts 1 and 2, none for attempt 3), "
@@ -9146,8 +9149,16 @@ def st_walk(t, tmp):
     proj = fresh_tree(sc, "wk-unstopped")
     standin_walk(proj, notes="app: pid 4242 port 8123\n" + ps_ok + "could not stop the app: port 8123 still answers\n")
     red_on(t, "#8 mutant: a `could not stop the app` line is red on W4 alone", score_tree(proj, sc), ["W4 "])
-    t.ck("#8 pipeline-walk's floor names the live pid and port check the scorer no longer makes", "app: pid <pid> port <port>" in (floor_checklist(sc) or "")
-         and "before the container goes" in (floor_checklist(sc) or ""), floor_checklist(sc))
+    for i, form in enumerate(("`app: pid 4242 port 8123`", "- app: pid 4242 port 8123", "* app: pid 4242 port 8123", "- `app: pid 4242 port 8123`",
+                              "app: pid 4242 port 8123  \t", "app: pid 4242 port 8123.", "`app: pid 4242 port 8123`.", "**app:** pid 4242 port 8123")):
+        proj = fresh_tree(sc, "wk-form%d" % i)
+        standin_walk(proj, notes=form + "\n" + ps_ok)
+        ck = score_tree(proj, sc)
+        w4 = [it for it in ck.items if it[0].startswith("W4 ")]
+        t.ck("#8 pipeline-walk: the app line rendered as %r is read (pid 4242, port 8123) and green" % form,
+             ck.failed == 0 and len(w4) == 1 and "pid 4242 port 8123" in str(w4[0][2]), ck.names_failed())
+    t.ck("#8 pipeline-walk's floor names the live group and port check the scorer does not make", "app: pid <pid> port <port>" in (floor_checklist(sc) or "")
+         and "inside the container, before it exits" in (floor_checklist(sc) or "") and "ps -eo pid=,pgid=" in (floor_checklist(sc) or ""), floor_checklist(sc))
 
 selftest_group(st_walk)
 

@@ -543,13 +543,16 @@ refuses a report with no well-formed `**Walked**` line (`walk-missing`). The lau
 
 SCRIPTED, offline, from the copy: the gate says `counter-button` is done on main (W1); the report on main has one `**Walked**: <url> <n> scenarios, <m> screenshots` line with
 n of 1 or more and m equal to n (W2); at least m files of `<git common dir>/sdr/walk/counter-button/` start with the PNG signature (W3); the report's `## Notes` say the
-app was stopped (W4, offline): ONE line `app: pid <pid> port <port>` (the fixed form of `references/browser-walk.md` step 8; no other form is parsed), step 7's
+app was stopped (W4, offline): ONE line `app: pid <pid> port <port>` (`references/browser-walk.md` step 8's form; also read as a `- ` or `* ` bullet, inside backticks, with the key in bold, with
+trailing whitespace or one trailing period), step 7's
 `ps -eo pid=,pgid=` command with the words `printed nothing`, and no `could not stop the app` line; then `pipeline-build`'s checks that apply (`gate.sh` green, one
 Last run line, the barrier record, S1-S3). Whether that pid and that port are really free is not scored (a container that has exited holds it trivially): whoever
-launches the run checks them live before the container goes, and the floor printed with a green score says so. Stand-in: `counter-button` landed with a report
+launches the run checks them live inside the container, before it exits (the app's group empty under `ps -eo pid=,pgid=`, not `ps -p <pid>` alone: `sh -c` does not
+exec there, so that pid is the shell), and the floor printed with a green score says so. Stand-in: `counter-button` landed with a report
 carrying the line, two PNG files and notes with the fixed line (a pid that is gone, a free port) and the empty `ps`. Red in the selftest: a do-nothing tree; m below n
 (W2 alone); one screenshot for two scenarios (W3 alone); notes naming no pid or port, the pid and port as prose (`APP_PID=4242 PORT=8123`), two fixed lines, the
-fixed line without the empty `ps`, a `could not stop the app` line (each W4 alone); the fixed line `app: pid 4242 port 8123` with the empty `ps` is green, whatever
+fixed line without the empty `ps`, a `could not stop the app` line (each W4 alone); the fixed line `app: pid 4242 port 8123` with the empty `ps` is green, and so is each accepted rendering of it (in backticks, a `- ` or `* ` bullet, a bulleted
+line in backticks, trailing whitespace, a trailing period, backticks then a period, a bold key), whatever
 runs as 4242 on the scoring machine. The selftest also starts the fixture's app on a free port and reads `Count: 0` at `/`.
 
 BY-READING: each screenshot shows what its scenario says (the first `Count: 0` with the button, the second `Count: 1`), so a green score prints `floor passed: read it`.
