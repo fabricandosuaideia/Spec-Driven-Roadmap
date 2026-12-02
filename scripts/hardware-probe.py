@@ -962,9 +962,51 @@ class Tally:
 NOT_RUN_FAILED = "a case that said NOT RUN went on and failed"
 
 
+def symlink_privilege_missing(name):
+    """addendum D.4: a file-symlink case is machine-dependent. It attempts a symbolic link first, in a scratch directory of its own; only on
+    WinError 1314 (native Windows without the symlink privilege) the case says NOT RUN through posix_only and this is True."""
+    probe = tempfile.mkdtemp(prefix="hp-symlink-probe-")
+    try:
+        os.symlink(os.path.join(probe, "target"), os.path.join(probe, "link"))
+        return False
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            return sdrlib.posix_only("symlink privilege", name)
+        raise
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+
+
 def said_not_run(name):
     """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
     return any(case == name for _facility, case in sdrlib.NOT_RUN)
+
+TALLY_RULE_TWO = ("Tally: a name that said NOT RUN gets no ok line and no count, and a False verdict on it prints its FAIL form "
+                  "(addendum B.1a item 2)")
+
+
+def tally_rule_two():
+    """(name, holds, detail): a probe Tally with one case name and one plant label put into sdrlib.NOT_RUN (taken out again after): a True
+    verdict prints nothing and counts nothing; a False one prints `  FAIL <name>  [a case that said NOT RUN went on and failed]` and
+    `  FAIL plant <pid> did not hold  [...]`, counted failed. Every OS: the pairs are put in by hand, never by posix_only."""
+    import contextlib as _cl
+    import io as _io
+    probe, pairs = Tally(), [("fifo", "a probe case that said NOT RUN"), ("fifo", "plant held: P-PROBE")]
+    sdrlib.NOT_RUN.extend(pairs)
+    buf = _io.StringIO()
+    try:
+        with _cl.redirect_stdout(buf):
+            probe.case("a probe case that said NOT RUN", True)
+            probe.plant("P-PROBE", True)
+            probe.case("a probe case that said NOT RUN", False)
+            probe.plant("P-PROBE", False)
+    finally:
+        for pair in pairs:
+            sdrlib.NOT_RUN.remove(pair)
+    want = ["  FAIL a probe case that said NOT RUN  [a case that said NOT RUN went on and failed]",
+            "  FAIL plant P-PROBE did not hold  [a case that said NOT RUN went on and failed]"]
+    got = buf.getvalue().splitlines()
+    return TALLY_RULE_TWO, got == want and probe.ok == 0 and probe.killed == 0 and probe.failed == 2, "%r ok=%d killed=%d failed=%d" % (got, probe.ok, probe.killed, probe.failed)
 
 
 def run_main(argv):
@@ -1066,6 +1108,7 @@ def retry_timing(attempt, retries=1):
 def selftest():
     global PLATFORM
     t = Tally()
+    t.case(*tally_rule_two())  # item 3 review m2: every OS
     with selftest_sandbox() as base, fake_cpus(FAKE_CPUS):
         _selftest_environment(t, base)
         saved = PLATFORM
@@ -1337,6 +1380,8 @@ def _selftest_hostile(t, p, tmp):
         os.remove(path)
         os.symlink(os.path.basename(path), path)
     for label, edit in (("a directory", isdir), ("a symlink loop", loop)):
+        if edit is loop and symlink_privilege_missing("hostile: memory.max as %s is `not measured (unparseable ...)` and exit 2, never `no limit`" % label):
+            continue
         rc, out, err = read_of(tree(edit))
         good = rc == 2 and "Traceback" not in err and re.search(r"^memory limit\s+not measured \(unparseable", out, re.M) is not None
         t.case("hostile: memory.max as %s is `not measured (unparseable ...)` and exit 2, never `no limit`" % label, good, out + err)
@@ -1368,27 +1413,31 @@ def _selftest_hostile(t, p, tmp):
         os.mkfifo(path)
     for label, edit, needle in (("sys memory.max", fifo_mem, r"^memory limit\s+not measured \(unparseable"), ("proc meminfo", fifo_meminfo, r"^memory total\s+not measured"),
                                 ("proc loadavg", fifo_loadavg, r"^load\s+not measured")):
+        names = ["hostile: a FIFO as %s does not hang the reading and is `not measured` (not a regular file)" % label] + (["plant held: H-A-R2F8"] if label == "sys memory.max" else [])
+        if any([sdrlib.posix_only("fifo", name) for name in names]):  # memo 1.2: fifos (a list, so every name says it)
+            continue
         rc, out, err = read_sub(tree(edit))
         good = rc in (0, 2) and "HUNG" not in err and re.search(needle, out, re.M) is not None
         t.case("hostile: a FIFO as %s does not hang the reading and is `not measured` (not a regular file)" % label, good, "rc %s\n%s%s" % (rc, out[:300], err))
         if label == "sys memory.max":
             t.plant("H-A-R2F8", good)
-    fdir = tempfile.mkdtemp(prefix="hp-fifo-")
-    try:
-        fpath = os.path.join(fdir, "meminfo")
-        os.mkfifo(fpath)
-        holder = os.open(fpath, os.O_RDWR | os.O_NONBLOCK)  # a writer that is there: the FIFO holds readable text, and still is not a file to read
+    if not sdrlib.posix_only("fifo", "read_file: a FIFO that holds readable text is refused as not a regular file (OSError), never read"):  # memo 1.2: fifos
+        fdir = tempfile.mkdtemp(prefix="hp-fifo-")
         try:
-            os.write(holder, b"MemTotal:       1000 kB\n")
+            fpath = os.path.join(fdir, "meminfo")
+            os.mkfifo(fpath)
+            holder = os.open(fpath, os.O_RDWR | os.O_NONBLOCK)  # a writer that is there: the FIFO holds readable text, and still is not a file to read
             try:
-                got = read_file(fpath)
-            except OSError as exc:
-                got = exc
+                os.write(holder, b"MemTotal:       1000 kB\n")
+                try:
+                    got = read_file(fpath)
+                except OSError as exc:
+                    got = exc
+            finally:
+                os.close(holder)
+            t.case("read_file: a FIFO that holds readable text is refused as not a regular file (OSError), never read", isinstance(got, OSError), repr(got))
         finally:
-            os.close(holder)
-        t.case("read_file: a FIFO that holds readable text is refused as not a regular file (OSError), never read", isinstance(got, OSError), repr(got))
-    finally:
-        shutil.rmtree(fdir, ignore_errors=True)
+            shutil.rmtree(fdir, ignore_errors=True)
     big = os.path.join(tempfile.mkdtemp(prefix="hp-big-"), "meminfo")
     try:
         with open(big, "wb") as f:
@@ -1419,9 +1468,10 @@ def _selftest_hostile(t, p, tmp):
         path = os.path.join(root, "sys", mem)
         os.remove(path)
         os.symlink("no-such-target", path)
-    rc, out, _ = read_of(tree(dangling))
-    t.case("hostile: a level whose file is absent (ENOENT, here a dangling symlink) is skipped, and the ancestors' limit stands", rc == 0
-           and re.search(r"^memory limit\s+no limit", out, re.M) is not None, out)
+    if not symlink_privilege_missing("hostile: a level whose file is absent (ENOENT, here a dangling symlink) is skipped, and the ancestors' limit stands"):
+        rc, out, _ = read_of(tree(dangling))
+        t.case("hostile: a level whose file is absent (ENOENT, here a dangling symlink) is skipped, and the ancestors' limit stands", rc == 0
+               and re.search(r"^memory limit\s+no limit", out, re.M) is not None, out)
     rc, out, _ = read_of(tree(lambda root: os.remove(os.path.join(root, "sys", mem))))
     t.case("hostile: a level with no memory.max at all is skipped (ENOENT), exit 0", rc == 0 and "incomplete" not in out, out)
     rc, out, err = read_of(tree(put("self/cgroup", "0::/a/../../../etc\n", "proc")))
@@ -1531,6 +1581,9 @@ def _selftest_records(t, p, tmp):
     t.case("check: --check and check give the same output", (rc2, out2) == (rc, out))
     # H-F7 (R2F5): a hardware.json that is a FIFO or a directory is refused with exit 2, never waited for (a child process, 10 s at most)
     for kind in ("fifo", "directory"):
+        if kind == "fifo" and any([sdrlib.posix_only("fifo", name) for name in (  # memo 1.2: fifos (a list, so every name says it)
+                "check: a hardware.json that is a fifo is exit 2 naming the file, no traceback, nothing is waited for", "plant held: H-F7-R2F5d")]):
+            continue
         sd = os.path.join(tmp, "f7-%s" % kind)
         os.makedirs(sd)
         (os.mkfifo if kind == "fifo" else os.mkdir)(os.path.join(sd, RECORD))

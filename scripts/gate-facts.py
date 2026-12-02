@@ -1342,6 +1342,53 @@ def said_not_run(name):
     """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
     return any(case == name for _facility, case in sdrlib.NOT_RUN)
 
+TALLY_RULE_TWO = ("Tally: a name that said NOT RUN gets no ok line and no count, and a False verdict on it prints its FAIL form "
+                  "(addendum B.1a item 2)")
+
+
+def tally_rule_two():
+    """(name, holds, detail): a probe Tally with one case name and one plant label put into sdrlib.NOT_RUN (taken out again after): a True
+    verdict prints nothing and counts nothing; a False one prints `  FAIL <name>  [a case that said NOT RUN went on and failed]` and
+    `  FAIL plant <pid> did not hold  [...]`, counted failed. Every OS: the pairs are put in by hand, never by posix_only."""
+    import contextlib as _cl
+    import io as _io
+    probe, pairs = Tally(), [("fifo", "a probe case that said NOT RUN"), ("fifo", "plant held: P-PROBE")]
+    sdrlib.NOT_RUN.extend(pairs)
+    buf = _io.StringIO()
+    try:
+        with _cl.redirect_stdout(buf):
+            probe.case("a probe case that said NOT RUN", True)
+            probe.plant("P-PROBE", True)
+            probe.case("a probe case that said NOT RUN", False)
+            probe.plant("P-PROBE", False)
+    finally:
+        for pair in pairs:
+            sdrlib.NOT_RUN.remove(pair)
+    want = ["  FAIL a probe case that said NOT RUN  [a case that said NOT RUN went on and failed]",
+            "  FAIL plant P-PROBE did not hold  [a case that said NOT RUN went on and failed]"]
+    got = buf.getvalue().splitlines()
+    return TALLY_RULE_TWO, got == want and probe.ok == 0 and probe.killed == 0 and probe.failed == 2, "%r ok=%d killed=%d failed=%d" % (got, probe.ok, probe.killed, probe.failed)
+
+
+def not_run(facility, names):
+    """True on native Windows after one sdrlib.posix_only(facility, name) for every name (a list, so each says it); POSIX: False."""
+    return any([sdrlib.posix_only(facility, name) for name in names])
+
+
+def symlink_privilege_missing(names):
+    """addendum D.4: a symbolic-link case is machine-dependent. A symbolic link is attempted first, in a scratch directory of its own; only on
+    WinError 1314 (native Windows without the symlink privilege) every name says NOT RUN and this is True."""
+    probe = tempfile.mkdtemp(prefix="gate-facts-symlink-probe-")
+    try:
+        os.symlink(os.path.join(probe, "target"), os.path.join(probe, "link"))
+        return False
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            return not_run("symlink privilege", names)
+        raise
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+
 
 def run(argv, timeout=180, env=None):
     """Run this script. -> (exit code, stdout, stderr)"""
@@ -1670,10 +1717,11 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
     run(["main-record", "--root", rbrepo, "--sha", sdrlib.gitq(rbrepo, "rev-parse", "HEAD"), "--log", L("unittest-ran12.txt"), "--state-dir", rbsd])
     rbarg = ["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd]
     rbbefore = digest_of(os.path.join(rbsd, RECORD_FILE))
-    for label, ti, to in (("stdin only", True, False), ("stdout only", False, True)):
-        rc, out = half_tty_run(rbarg, ti, to)
-        t.case("rebaseline: with a terminal on %s it is still `refused: a terminal is required`" % label,
-               rc == 2 and "refused: a terminal is required" in out and digest_of(os.path.join(rbsd, RECORD_FILE)) == rbbefore, "rc %s %s" % (rc, out))
+    if not not_run("pty", ["rebaseline: with a terminal on %s only it is still `refused: a terminal is required`" % w for w in ("stdin", "stdout")]):  # memo 1.2: half_tty_run
+        for label, ti, to in (("stdin only", True, False), ("stdout only", False, True)):
+            rc, out = half_tty_run(rbarg, ti, to)
+            t.case("rebaseline: with a terminal on %s it is still `refused: a terminal is required`" % label,
+                   rc == 2 and "refused: a terminal is required" in out and digest_of(os.path.join(rbsd, RECORD_FILE)) == rbbefore, "rc %s %s" % (rc, out))
 
     # ---- speed: nothing is written outside a fresh copy (sentinel files stand for every real file)
     sent = os.path.join(tmp, "sentinel")
@@ -1704,28 +1752,30 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
                rc == 2 and digest_of(victim) == vsum and tree_sum(c1) == snap1, "rc %s %s%s" % (rc, out, err))
     rc, out, err = run(spd + ["--roadmap-copy", c1, "--roadmap-file", "/%s" % victim.lstrip("/")])
     t.plant("H-F2-RF1a", rc == 2 and digest_of(victim) == vsum and tree_sum(c1) == snap1, "rc %s %s%s" % (rc, out, err))
-    c2 = fresh("rf1-b")
-    os.remove(os.path.join(c2, "ROADMAP.md"))
-    os.symlink(victim, os.path.join(c2, "ROADMAP.md"))
-    rc, out, err = run(spd + ["--roadmap-copy", c2, "--roadmap-file", "ROADMAP.md"])
-    t.plant("H-F2-RF1b", rc == 2 and "symlink" in err and digest_of(victim) == vsum, "rc %s %s%s" % (rc, out, err))
-    rc, out, err = run(spd + ["--roadmap-copy", c2])
-    t.case("speed: a symlinked roadmap found by listing is refused too, the sentinel is unchanged", rc == 2 and digest_of(victim) == vsum, "rc %s %s%s" % (rc, out, err))
-    c3 = fresh("rf1-c")
-    os.remove(os.path.join(c3, "roadmap.txt"))
-    os.symlink(victim, os.path.join(c3, "roadmap.txt"))
-    rc, out, err = run(spd + ["--roadmap-copy", c3])
-    t.case("speed: a symlinked build-order .txt is refused, the sentinel is unchanged", rc == 2 and digest_of(victim) == vsum, "rc %s %s%s" % (rc, out, err))
-    c5 = fresh("rf1-e")
-    snap5 = tree_sum(c5)
-    link2 = os.path.join(tmp, "rf1-link2")
-    os.symlink(c5, link2)
-    rc, out, err = run(spd + ["--roadmap-copy", link2])
-    t.plant("H-F2-RF1f", rc == 2 and "symlink" in err and tree_sum(c5) == snap5, "rc %s %s%s" % (rc, out[-300:], err))
-    link = os.path.join(tmp, "rf1-link")
-    os.symlink(sent, link)
-    rc, out, err = run(spd + ["--roadmap-copy", link, "--roadmap-file", "victim.md"])
-    t.plant("H-F2-RF1c", rc == 2 and digest_of(victim) == vsum, "rc %s %s%s" % (rc, out, err))
+    if not symlink_privilege_missing(["plant held: H-F2-RF1b", "speed: a symlinked roadmap found by listing is refused too, the sentinel is unchanged",
+                                      "speed: a symlinked build-order .txt is refused, the sentinel is unchanged", "plant held: H-F2-RF1f", "plant held: H-F2-RF1c"]):
+        c2 = fresh("rf1-b")
+        os.remove(os.path.join(c2, "ROADMAP.md"))
+        os.symlink(victim, os.path.join(c2, "ROADMAP.md"))
+        rc, out, err = run(spd + ["--roadmap-copy", c2, "--roadmap-file", "ROADMAP.md"])
+        t.plant("H-F2-RF1b", rc == 2 and "symlink" in err and digest_of(victim) == vsum, "rc %s %s%s" % (rc, out, err))
+        rc, out, err = run(spd + ["--roadmap-copy", c2])
+        t.case("speed: a symlinked roadmap found by listing is refused too, the sentinel is unchanged", rc == 2 and digest_of(victim) == vsum, "rc %s %s%s" % (rc, out, err))
+        c3 = fresh("rf1-c")
+        os.remove(os.path.join(c3, "roadmap.txt"))
+        os.symlink(victim, os.path.join(c3, "roadmap.txt"))
+        rc, out, err = run(spd + ["--roadmap-copy", c3])
+        t.case("speed: a symlinked build-order .txt is refused, the sentinel is unchanged", rc == 2 and digest_of(victim) == vsum, "rc %s %s%s" % (rc, out, err))
+        c5 = fresh("rf1-e")
+        snap5 = tree_sum(c5)
+        link2 = os.path.join(tmp, "rf1-link2")
+        os.symlink(c5, link2)
+        rc, out, err = run(spd + ["--roadmap-copy", link2])
+        t.plant("H-F2-RF1f", rc == 2 and "symlink" in err and tree_sum(c5) == snap5, "rc %s %s%s" % (rc, out[-300:], err))
+        link = os.path.join(tmp, "rf1-link")
+        os.symlink(sent, link)
+        rc, out, err = run(spd + ["--roadmap-copy", link, "--roadmap-file", "victim.md"])
+        t.plant("H-F2-RF1c", rc == 2 and digest_of(victim) == vsum, "rc %s %s%s" % (rc, out, err))
     own = os.path.join(fx, "roadmap", "docs")
     ownsum = tree_sum(own)
     rc, out, err = run(spd + ["--roadmap-copy", own])
@@ -1811,6 +1861,8 @@ def _selftest_f3(t, fx, tmp):
     # ---- R2F2: the file is swapped for a link BETWEEN the check and the write (the seam is called at that very moment)
     for kind in ("symlink", "hard link"):
         for stage, victim_of in (("before-write", "ROADMAP.md"), ("between-writes", "roadmap.txt")):
+            if kind == "symlink" and symlink_privilege_missing(["plant held: H-F3-R2F2a%s" % ("x" if stage == "before-write" else "y")]):
+                continue
             vic = sentinel("swap-%s-%s" % (kind.replace(" ", ""), stage))
             hv = digest_of(vic)
             c = fresh("f3-swap-%s-%s" % (kind.replace(" ", ""), stage))
@@ -1828,24 +1880,27 @@ def _selftest_f3(t, fx, tmp):
                 raised = exc
             finally:
                 SEAM.remove(swap)
-                os.close(dfd)
+                if not sdrlib.WINDOWS:  # memo 2.8: on native Windows the copy is held by its identity (WinDir), there is no descriptor to close
+                    os.close(dfd)
             t.plant("H-F3-R2F2%s%s" % ("a" if kind == "symlink" else "b", "x" if stage == "before-write" else "y"), digest_of(vic) == hv,
                     "%s swapped in at %s: the sentinel changed (raised %r)" % (kind, stage, raised))
     # a regular file read and swapped for a symlink before the READ is refused by the open itself
-    vic = sentinel("swap-read")
-    hv = digest_of(vic)
-    c = fresh("f3-swap-read")
-    d, path, dfd = checked_copy(same_args(c))
-    os.remove(path)
-    os.symlink(vic, path)
-    try:
-        read_plain(dfd, path)
-        refused = False
-    except sdrlib.Cannot:
-        refused = True
-    finally:
-        os.close(dfd)
-    t.plant("H-F3-R2F2c", refused and digest_of(vic) == hv, "a symlink put in after the check was read through")
+    if not symlink_privilege_missing(["plant held: H-F3-R2F2c"]):
+        vic = sentinel("swap-read")
+        hv = digest_of(vic)
+        c = fresh("f3-swap-read")
+        d, path, dfd = checked_copy(same_args(c))
+        os.remove(path)
+        os.symlink(vic, path)
+        try:
+            read_plain(dfd, path)
+            refused = False
+        except sdrlib.Cannot:
+            refused = True
+        finally:
+            if not sdrlib.WINDOWS:  # memo 2.8: on native Windows the copy is held by its identity (WinDir), there is no descriptor to close
+                os.close(dfd)
+        t.plant("H-F3-R2F2c", refused and digest_of(vic) == hv, "a symlink put in after the check was read through")
 
     # ---- R2F4: a number is digits; Python's float() also takes `1_0`, spaces and non-ASCII digits
     for bad in ("1_0", "1_000", " 10", "10 ", "\u0661\u0660", "0x10", "+5", "nan", "inf", "1e", "", "1__0", "_1"):
@@ -1883,77 +1938,99 @@ def _selftest_f4(t, fx, tmp):
         return {n: digest_of(os.path.join(directory, n)) for n in sorted(os.listdir(directory)) if os.path.isfile(os.path.join(directory, n))}
 
     # ---- R2F2: the directory itself is swapped for a symlink to a victim DIRECTORY between the check and the write
-    for stage in ("before-write", "between-writes"):
-        c = fresh("f4-dir-%s" % stage)
-        victim = os.path.join(sent, "dir-%s" % stage)
-        shutil.copytree(os.path.join(fx, "roadmap", "docs"), victim)  # a victim that holds a valid ROADMAP.md and roadmap.txt: only the descriptor protects them
-        hv = tree_digest(victim)
-        real_before = tree_digest(c)
-        moved = c + ".moved"
+    swapped = ["speed: the copy directory swapped for a link at %s is refused as replaced, the victim directory is byte for byte as it was and holds no temporary file" % s
+               for s in ("before-write", "between-writes")]
+    if not symlink_privilege_missing(swapped + ["speed: ... and the directory that really held the copy is left exactly as it was (the entry is taken back)",
+                                                "plant held: H-F4-R2F2a", "plant held: H-F4-R2F2b"]):
+        for stage in ("before-write", "between-writes"):
+            c = fresh("f4-dir-%s" % stage)
+            victim = os.path.join(sent, "dir-%s" % stage)
+            shutil.copytree(os.path.join(fx, "roadmap", "docs"), victim)  # a victim that holds a valid ROADMAP.md and roadmap.txt: only the descriptor protects them
+            hv = tree_digest(victim)
+            real_before = tree_digest(c)
+            moved = c + ".moved"
 
-        def swap(step, p, stage=stage, c=c, victim=victim, moved=moved):
-            if step == stage and os.path.isdir(c) and not sdrlib.is_link(c):
-                os.rename(c, moved)
-                os.symlink(victim, c)
-        SEAM.append(swap)
-        buf = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(buf):
-                cmd_speed(ns(c))
-            raised = None
-        except Exception as exc:  # any error is a failed case, not a crashed selftest
-            raised = exc
-        finally:
-            SEAM.remove(swap)
-        t.case("speed: the copy directory swapped for a link at %s is refused as replaced, the victim directory is byte for byte as it was and holds no temporary file" % stage,
-               raised is not None and "replaced" in str(raised) and tree_digest(victim) == hv and sorted(os.listdir(victim)) == sorted(hv), "%r %s" % (raised, sorted(os.listdir(victim))))
-        t.case("speed: ... and the directory that really held the copy is left exactly as it was (the entry is taken back)", tree_digest(moved) == real_before and
-               not [n for n in os.listdir(moved) if n.startswith(".gate-facts-")], str(sorted(os.listdir(moved))))
-        t.plant("H-F4-R2F2%s" % ("a" if stage == "before-write" else "b"), tree_digest(victim) == hv)
+            def swap(step, p, stage=stage, c=c, victim=victim, moved=moved):
+                if step == stage and os.path.isdir(c) and not sdrlib.is_link(c):
+                    os.rename(c, moved)
+                    os.symlink(victim, c)
+            SEAM.append(swap)
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    cmd_speed(ns(c))
+                raised = None
+            except Exception as exc:  # any error is a failed case, not a crashed selftest
+                raised = exc
+            finally:
+                SEAM.remove(swap)
+            t.case("speed: the copy directory swapped for a link at %s is refused as replaced, the victim directory is byte for byte as it was and holds no temporary file" % stage,
+                   raised is not None and "replaced" in str(raised) and tree_digest(victim) == hv and sorted(os.listdir(victim)) == sorted(hv), "%r %s" % (raised, sorted(os.listdir(victim))))
+            t.case("speed: ... and the directory that really held the copy is left exactly as it was (the entry is taken back)", tree_digest(moved) == real_before and
+                   not [n for n in os.listdir(moved) if n.startswith(".gate-facts-")], str(sorted(os.listdir(moved))))
+            t.plant("H-F4-R2F2%s" % ("a" if stage == "before-write" else "b"), tree_digest(victim) == hv)
 
     # ---- the descriptor is opened on the directory the checks looked at: a directory swapped between the lstat and the open is refused
-    c = fresh("f4-ident")
-    lst = os.lstat(c)
-    other = fresh("f4-ident-other")
-    try:
-        open_dir(other, lst)
-        refused = False
-    except sdrlib.Cannot as exc:
-        refused = "replaced" in str(exc)
-    link = os.path.join(tmp, "f4-ident-link")
-    os.symlink(c, link)
-    try:
-        open_dir(link, lst)
-        refused_link = False
-    except sdrlib.Cannot:
-        refused_link = True
-    dfd = open_dir(c, lst)
-    same_ok = same_dir(c, dfd)
-    os.rename(c, c + ".gone")
-    os.symlink(other, c)
-    same_swapped = same_dir(c, dfd)
-    os.close(dfd)
-    t.case("open_dir: another directory or a symlink is refused (never opened), the right one is held, and same_dir tells a swapped path from the held directory",
-           refused and refused_link and same_ok and not same_swapped, "%s %s %s %s" % (refused, refused_link, same_ok, same_swapped))
-    t.plant("H-F4-R2F2c", refused and refused_link and same_ok and not same_swapped)
+    if not symlink_privilege_missing(["open_dir: another directory or a symlink is refused (never opened), the right one is held, and same_dir tells a swapped path from "
+                                      "the held directory", "plant held: H-F4-R2F2c"]):
+        c = fresh("f4-ident")
+        lst = os.lstat(c)
+        other = fresh("f4-ident-other")
+        try:
+            open_dir(other, lst)
+            refused = False
+        except sdrlib.Cannot as exc:
+            refused = "replaced" in str(exc)
+        link = os.path.join(tmp, "f4-ident-link")
+        os.symlink(c, link)
+        try:
+            open_dir(link, lst)
+            refused_link = False
+        except sdrlib.Cannot:
+            refused_link = True
+        dfd = open_dir(c, lst)
+        same_ok = same_dir(c, dfd)
+        os.rename(c, c + ".gone")
+        os.symlink(other, c)
+        same_swapped = same_dir(c, dfd)
+        if not sdrlib.WINDOWS:  # memo 2.8: on native Windows the copy is held by its identity (WinDir), there is no descriptor to close
+            os.close(dfd)
+        t.case("open_dir: another directory or a symlink is refused (never opened), the right one is held, and same_dir tells a swapped path from the held directory",
+               refused and refused_link and same_ok and not same_swapped, "%s %s %s %s" % (refused, refused_link, same_ok, same_swapped))
+        t.plant("H-F4-R2F2c", refused and refused_link and same_ok and not same_swapped)
 
     # ---- read_plain: a FIFO named ROADMAP.md must not hang (a child with a timeout), a hard link and a symlink are refused
-    c = fresh("f4-fifo")
-    os.remove(os.path.join(c, "ROADMAP.md"))
-    os.mkfifo(os.path.join(c, "ROADMAP.md"))
-    child = ("import importlib.util,os,sys\n"
-             "spec = importlib.util.spec_from_file_location('gf', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
-             "fd = os.open(sys.argv[2], os.O_RDONLY | os.O_DIRECTORY)\n"
-             "try:\n    m.read_plain(fd, 'ROADMAP.md'); print('read')\n"
-             "except m.sdrlib.Cannot as e:\n    print('refused', e)\n")
-    try:
-        pr = subprocess.run([sys.executable, "-c", child, os.path.abspath(__file__), c], stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
-        got = pr.stdout.decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
-        got = "HUNG"
-    t.case("read_plain: a FIFO with no writer is refused as not a regular file, never waited on", got.startswith("refused") and "not a regular file" in got, got)
-    t.plant("H-F4-R2F2d", got.startswith("refused"))
+    if not not_run("fifo", ["read_plain: a FIFO with no writer is refused as not a regular file, never waited on", "plant held: H-F4-R2F2d"]):  # memo 1.2: fifos
+        c = fresh("f4-fifo")
+        os.remove(os.path.join(c, "ROADMAP.md"))
+        os.mkfifo(os.path.join(c, "ROADMAP.md"))
+        child = ("import importlib.util,os,sys\n"
+                 "spec = importlib.util.spec_from_file_location('gf', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                 "fd = os.open(sys.argv[2], os.O_RDONLY | os.O_DIRECTORY)\n"
+                 "try:\n    m.read_plain(fd, 'ROADMAP.md'); print('read')\n"
+                 "except m.sdrlib.Cannot as e:\n    print('refused', e)\n")
+        try:
+            pr = subprocess.run([sys.executable, "-c", child, os.path.abspath(__file__), c], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+            got = pr.stdout.decode("utf-8", "replace")
+        except subprocess.TimeoutExpired:
+            got = "HUNG"
+        t.case("read_plain: a FIFO with no writer is refused as not a regular file, never waited on", got.startswith("refused") and "not a regular file" in got, got)
+        t.plant("H-F4-R2F2d", got.startswith("refused"))
+    # memo 1.2 (gate-facts' open_dir/read_plain/write_plain: dir_fd, O_DIRECTORY): the cases below hold the copy by a raw directory descriptor, which
+    # native Windows does not have (it holds the copy by its identity, WinDir); each says NOT RUN there under its Linux name
+    raw_fd_cases = ["read_plain: a symlink and a hard link are refused, a missing file is None, a plain file is read whole", "plant held: H-F4-R2F2e",
+                    "write_plain: the permission bits of the replaced file are kept (0640 and 0755 and 0600), a new file is 0644, the content is the new one, "
+                    "no temporary file is left", "plant held: H-F4-R2F2f",
+                    "write_plain: when the rename fails the temporary file is removed, the error is raised and the original is untouched", "plant held: H-F4-R2F2g",
+                    "write_plain: a temporary name already taken (a symlink to a victim) is skipped for another one, the victim is unchanged and the planted "
+                    "link is left alone", "plant held: H-F4-R2F2h", "write_plain: the temporary name is different every time (5 writes, 5 names)",
+                    "restore: a link put at the name is replaced by the restored file, the victim is unchanged, a file the run created is removed and a "
+                    "missing one is no error", "plant held: H-F4-R2F2i"]
+    raw_fd_cases += ["insert_texts: the %s file a symlink is refused when read, the victim is unchanged" % w for w in ("roadmap", "build-order")]
+    raw_fd_cases += ["plant held: H-F4-R2F2j", "plant held: H-F4-R2F2k"]
+    if not_run("dir_fd", raw_fd_cases):
+        return
     c = fresh("f4-read-kinds")
     dfd = os.open(c, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -2104,6 +2181,7 @@ def selftest():
     is, and git may not look above it, so no case reads or writes a repository the caller happens to be in."""
     kit = sdrlib.load_sibling("hardware-probe.py", "hardware_probe")
     t = Tally()
+    t.case(*tally_rule_two())  # item 3 review m2: every OS
     with kit.selftest_sandbox():
         tmp = tempfile.mkdtemp(prefix="gate-facts-selftest-")
         kit.sandbox_case(t, tmp)
@@ -2194,23 +2272,25 @@ def _selftest(t, fx, tmp):
     t.case("counts: no gateExpect is `unchecked undeclared`, exit 0", rc == 0 and last(out) == "gate-facts: counts unchecked undeclared", out)
 
     # ---- memory: a log far larger than the limit is counted in bounded memory
-    big = os.path.join(tmp, "big.log")
-    with open(big, "wb") as fh:
-        for _i in range(150000):
-            fh.write((b"x" * 1999) + b"\n")
-        fh.write(b"Ran 8 tests in 0.1s\n\nOK\n")
-    rc, out, rss = peak_run(["counts", "--log", big, "--config", cfg_ut])
-    t.plant("H-PD-31", rc == 0 and "ran=8 skipped=0" in out and rss < 100 * 1024, "rc %s, peak %d KiB, %s" % (rc, rss, last(out)))
-    os.remove(big)
-    flat = os.path.join(tmp, "flat.log")
-    with open(flat, "wb") as fh:
-        for _i in range(300):
-            fh.write(b"y" * 500000)
-        fh.write(b"\nRan 8 tests in 0.1s\n\nOK\n")
-    rc, out, rss = peak_run(["counts", "--log", flat, "--config", cfg_ut])
-    t.case("counts: a 150 MB line with no newline is `refused unreadable` (a count could hide in it) and is read in bounded memory",
-           rc == 1 and "counts refused unreadable" in last(out) and rss < 100 * 1024, "rc %s, peak %d KiB, %s" % (rc, rss, last(out)))
-    os.remove(flat)
+    if not not_run("os.wait4", ["plant held: H-PD-31", "counts: a 150 MB line with no newline is `refused unreadable` (a count could hide in it) and is read in "
+                                  "bounded memory"]):  # memo 1.2: peak_run reads the child's peak through os.wait4
+        big = os.path.join(tmp, "big.log")
+        with open(big, "wb") as fh:
+            for _i in range(150000):
+                fh.write((b"x" * 1999) + b"\n")
+            fh.write(b"Ran 8 tests in 0.1s\n\nOK\n")
+        rc, out, rss = peak_run(["counts", "--log", big, "--config", cfg_ut])
+        t.plant("H-PD-31", rc == 0 and "ran=8 skipped=0" in out and rss < 100 * 1024, "rc %s, peak %d KiB, %s" % (rc, rss, last(out)))
+        os.remove(big)
+        flat = os.path.join(tmp, "flat.log")
+        with open(flat, "wb") as fh:
+            for _i in range(300):
+                fh.write(b"y" * 500000)
+            fh.write(b"\nRan 8 tests in 0.1s\n\nOK\n")
+        rc, out, rss = peak_run(["counts", "--log", flat, "--config", cfg_ut])
+        t.case("counts: a 150 MB line with no newline is `refused unreadable` (a count could hide in it) and is read in bounded memory",
+               rc == 1 and "counts refused unreadable" in last(out) and rss < 100 * 1024, "rc %s, peak %d KiB, %s" % (rc, rss, last(out)))
+        os.remove(flat)
 
     # ---- compare, on the real logs and records
     sd12 = os.path.join(fx, "state-main12")
@@ -2355,29 +2435,33 @@ def _selftest(t, fx, tmp):
     with open(rbfile, encoding="utf-8") as fh:
         t.case("rebaseline: with no terminal it is exit 2 `refused: a terminal is required` and the record is unchanged",
                rc == 2 and "refused: a terminal is required" in out and fh.read() == before, out)
-    rc, out = pty_run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd], typed="yes")
-    with open(rbfile, encoding="utf-8") as fh:
-        t.case("rebaseline: at a terminal a wrong phrase changes nothing, exit 2", rc == 2 and fh.read() == before, out)
-    rc, out = pty_run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd], typed="lower the baseline to ran 8 skipped 0")
-    with open(rbfile, encoding="utf-8") as fh:
-        after = json.load(fh)
-    t.case("rebaseline: the typed phrase lowers the stored counts to 8 and keeps the sha, exit 0",
-           rc == 0 and after["ran"] == 8 and after["skipped"] == 0 and after["sha"] == rbtip and "gate-facts: rebaseline rebaselined ran=8 skipped=0" in out, "%s %s\n%s" % (rc, after, out))
-    rc, out, _ = run(["compare", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd])
-    t.case("rebaseline: the lowered baseline lets the 8-test log hold", rc == 0 and last(out) == "gate-facts: counts holds", out)
-    sdfix = write_state(tmp, "rb-corrupt", None, raw="{oops")
-    rc, out = pty_run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", sdfix], typed="lower the baseline to ran 8 skipped 0")
-    try:
-        with open(os.path.join(sdfix, RECORD_FILE), encoding="utf-8") as fh:
-            fixed = json.load(fh)
-    except ValueError:
-        fixed = {}
-    t.case("rebaseline: it repairs a corrupt record at a terminal (the typed phrase), writes a fresh one that proves no commit, and says so",
-           rc == 0 and fixed.get("ran") == 8 and fixed.get("sha") == "0" * 40 and "stored baseline: unreadable" in out, "%s %s\n%s" % (rc, fixed, out))
-    rc, out, _ = run(["main-owed", "--root", rbrepo, "--state-dir", sdfix])
-    t.case("main-owed: after that repair it is `owed older`, never `proved`", rc == 1 and "owed older" in out, out)
-    rc, out, _ = run(["main-record", "--root", rbrepo, "--sha", rbtip, "--log", L("unittest-ran8.txt"), "--state-dir", sdfix])
-    t.case("main-record: on the repaired record it records the tip again", rc == 0 and last(out).startswith("gate-facts: main-record recorded"), out)
+    if not not_run("pty", ["rebaseline: at a terminal a wrong phrase changes nothing, exit 2",
+                           "rebaseline: the typed phrase lowers the stored counts to 8 and keeps the sha, exit 0", "rebaseline: the lowered baseline lets the 8-test log hold",
+                           "rebaseline: it repairs a corrupt record at a terminal (the typed phrase), writes a fresh one that proves no commit, and says so",
+                           "main-owed: after that repair it is `owed older`, never `proved`", "main-record: on the repaired record it records the tip again"]):  # memo 1.2: pty_run
+        rc, out = pty_run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd], typed="yes")
+        with open(rbfile, encoding="utf-8") as fh:
+            t.case("rebaseline: at a terminal a wrong phrase changes nothing, exit 2", rc == 2 and fh.read() == before, out)
+        rc, out = pty_run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd], typed="lower the baseline to ran 8 skipped 0")
+        with open(rbfile, encoding="utf-8") as fh:
+            after = json.load(fh)
+        t.case("rebaseline: the typed phrase lowers the stored counts to 8 and keeps the sha, exit 0",
+               rc == 0 and after["ran"] == 8 and after["skipped"] == 0 and after["sha"] == rbtip and "gate-facts: rebaseline rebaselined ran=8 skipped=0" in out, "%s %s\n%s" % (rc, after, out))
+        rc, out, _ = run(["compare", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", rbsd])
+        t.case("rebaseline: the lowered baseline lets the 8-test log hold", rc == 0 and last(out) == "gate-facts: counts holds", out)
+        sdfix = write_state(tmp, "rb-corrupt", None, raw="{oops")
+        rc, out = pty_run(["rebaseline", "--root", rbrepo, "--log", L("unittest-ran8.txt"), "--state-dir", sdfix], typed="lower the baseline to ran 8 skipped 0")
+        try:
+            with open(os.path.join(sdfix, RECORD_FILE), encoding="utf-8") as fh:
+                fixed = json.load(fh)
+        except ValueError:
+            fixed = {}
+        t.case("rebaseline: it repairs a corrupt record at a terminal (the typed phrase), writes a fresh one that proves no commit, and says so",
+               rc == 0 and fixed.get("ran") == 8 and fixed.get("sha") == "0" * 40 and "stored baseline: unreadable" in out, "%s %s\n%s" % (rc, fixed, out))
+        rc, out, _ = run(["main-owed", "--root", rbrepo, "--state-dir", sdfix])
+        t.case("main-owed: after that repair it is `owed older`, never `proved`", rc == 1 and "owed older" in out, out)
+        rc, out, _ = run(["main-record", "--root", rbrepo, "--sha", rbtip, "--log", L("unittest-ran8.txt"), "--state-dir", sdfix])
+        t.case("main-record: on the repaired record it records the tip again", rc == 0 and last(out).startswith("gate-facts: main-record recorded"), out)
 
     # ---- H-F7: the record is a regular file, one writer at a time, and a repair keeps the evidence
     def fast(argv, timeout=10, env=None):  # a hang is a failed case, never a stuck selftest
@@ -2390,6 +2474,11 @@ def _selftest(t, fx, tmp):
     f7args = {"main-owed": ["main-owed", "--root", f7repo], "compare": ["compare", "--root", f7repo, "--log", L("unittest-ran8.txt")],
               "main-record": ["main-record", "--root", f7repo, "--sha", f7tip, "--log", L("unittest-ran8.txt")]}
     for kind in ("fifo", "directory"):
+        if kind == "fifo" and not_run("fifo", ["%s: a record that is a fifo is refused with exit 2, no traceback, never opened for a wait, and left where it is" % n
+                                               for n in f7args] + ["plant held: H-F7-R2F5",  # memo 1.2: fifos
+                                               "rebaseline: a record that is a fifo is refused before it asks for anything: exit 2, no traceback, no rename, the advice names what to do",
+                                               "plant held: H-F7-R2F5b"]):
+            continue
         for name, args in f7args.items():
             d = os.path.join(tmp, "f7-%s-%s" % (kind, name))
             os.makedirs(d)
@@ -2404,27 +2493,31 @@ def _selftest(t, fx, tmp):
                 t.plant("H-F7-R2F5", ok)
             if (kind, name) == ("directory", "main-record"):
                 t.plant("H-F7-R2F4", ok)
-        d = os.path.join(tmp, "f7-%s-rebaseline" % kind)
-        os.makedirs(d)
-        rec = os.path.join(d, RECORD_FILE)
-        os.mkfifo(rec) if kind == "fifo" else os.mkdir(rec)
-        rc, out = pty_run(["rebaseline", "--root", f7repo, "--log", L("unittest-ran8.txt"), "--state-dir", d], typed="lower the baseline to ran 8 skipped 0", limit_s=20)
-        ok = rc == 2 and "not a regular file" in out and "Traceback" not in out and "Type exactly" not in out and os.path.lexists(rec) \
-            and not any(".corrupt-" in n for n in os.listdir(d)) and ("remove or move the directory" in out if kind == "directory" else True)
-        t.case("rebaseline: a record that is a %s is refused before it asks for anything: exit 2, no traceback, no rename, the advice names what to do" % kind, ok, "rc %s %s" % (rc, out[-400:]))
-        t.plant("H-F7-R2F4b" if kind == "directory" else "H-F7-R2F5b", ok)
+        if not not_run("pty", ["rebaseline: a record that is a %s is refused before it asks for anything: exit 2, no traceback, no rename, the advice names what to do" % kind,
+                               "plant held: H-F7-R2F4b" if kind == "directory" else "plant held: H-F7-R2F5b"]):  # memo 1.2: pty_run
+            d = os.path.join(tmp, "f7-%s-rebaseline" % kind)
+            os.makedirs(d)
+            rec = os.path.join(d, RECORD_FILE)
+            os.mkfifo(rec) if kind == "fifo" else os.mkdir(rec)
+            rc, out = pty_run(["rebaseline", "--root", f7repo, "--log", L("unittest-ran8.txt"), "--state-dir", d], typed="lower the baseline to ran 8 skipped 0", limit_s=20)
+            ok = rc == 2 and "not a regular file" in out and "Traceback" not in out and "Type exactly" not in out and os.path.lexists(rec) \
+                and not any(".corrupt-" in n for n in os.listdir(d)) and ("remove or move the directory" in out if kind == "directory" else True)
+            t.case("rebaseline: a record that is a %s is refused before it asks for anything: exit 2, no traceback, no rename, the advice names what to do" % kind, ok, "rc %s %s" % (rc, out[-400:]))
+            t.plant("H-F7-R2F4b" if kind == "directory" else "H-F7-R2F5b", ok)
     # the evidence file of a repair (R2F3): the original bytes, never overwritten
-    d = write_state(tmp, "f7-evidence", None, raw="{oops")
-    rc, out = pty_run(["rebaseline", "--root", f7repo, "--log", L("unittest-ran8.txt"), "--state-dir", d], typed="lower the baseline to ran 8 skipped 0")
-    kept = sorted(n for n in os.listdir(d) if n.startswith(RECORD_FILE + ".corrupt-"))
-    evidence = None
-    if kept:
-        with open(os.path.join(d, kept[0]), "rb") as fh:
-            evidence = fh.read()
-    t.case("rebaseline: the repair first renames the corrupt record to main-gate.json.corrupt-<UTC time>, holding the original bytes, and says so",
-           rc == 0 and len(kept) == 1 and evidence == b"{oops" and re.fullmatch(RECORD_FILE + r"\.corrupt-[0-9]{8}T[0-9]{6}Z", kept[0]) is not None
-           and kept[0] in out and json.load(open(os.path.join(d, RECORD_FILE), encoding="utf-8"))["ran"] == 8, "%s %s %s\n%s" % (rc, kept, evidence, out))
-    t.plant("H-F7-R2F3a", rc == 0 and evidence == b"{oops")
+    if not not_run("pty", ["rebaseline: the repair first renames the corrupt record to main-gate.json.corrupt-<UTC time>, holding the original bytes, and says so",
+                           "plant held: H-F7-R2F3a"]):  # memo 1.2: pty_run
+        d = write_state(tmp, "f7-evidence", None, raw="{oops")
+        rc, out = pty_run(["rebaseline", "--root", f7repo, "--log", L("unittest-ran8.txt"), "--state-dir", d], typed="lower the baseline to ran 8 skipped 0")
+        kept = sorted(n for n in os.listdir(d) if n.startswith(RECORD_FILE + ".corrupt-"))
+        evidence = None
+        if kept:
+            with open(os.path.join(d, kept[0]), "rb") as fh:
+                evidence = fh.read()
+        t.case("rebaseline: the repair first renames the corrupt record to main-gate.json.corrupt-<UTC time>, holding the original bytes, and says so",
+               rc == 0 and len(kept) == 1 and evidence == b"{oops" and re.fullmatch(RECORD_FILE + r"\.corrupt-[0-9]{8}T[0-9]{6}Z", kept[0]) is not None
+               and kept[0] in out and json.load(open(os.path.join(d, RECORD_FILE), encoding="utf-8"))["ran"] == 8, "%s %s %s\n%s" % (rc, kept, evidence, out))
+        t.plant("H-F7-R2F3a", rc == 0 and evidence == b"{oops")
     # the record is read again inside the lock: a main-record that lands while the person types is not overwritten by a stale copy
     class Typist(object):
         def __init__(self, before):

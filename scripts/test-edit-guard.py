@@ -305,6 +305,11 @@ def selftest():
             return code, buf.getvalue()
 
     def expect(name, cond, detail=""):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -425,10 +430,20 @@ def selftest():
             code = run(["--root", os.path.join(r2.dir, "pkg"), "--main", "main", "--branch", "feat2"])
         expect("--root a subdirectory of the repository still finds the edit (the paths are the repository's)", code == 1 and "UNDECLARED  pkg/tests/a.py" in buf.getvalue(), buf.getvalue())
 
-        r = Repo(); r.commit("feat: a tab in the name", {"tests/with\ttab.py": "x = 1\n"})
-        r.git("checkout", "-q", "main"); r.git("merge", "-q", "--ff-only", "feat"); r.git("checkout", "-q", "-b", "feat2")
-        r.commit("feat: edit it", {"tests/with\ttab.py": "x = 2\n"})
-        c, o = r.guard(branch="feat2"); expect("a test file with a tab in its name is not dropped", c == 1 and "with\ttab.py" in o, o)
+        if not sdrlib.posix_only("Win32 file name: tab", "a test file with a tab in its name is not dropped"):  # addendum C.1 (d): Windows cannot write the name
+            r = Repo(); r.commit("feat: a tab in the name", {"tests/with\ttab.py": "x = 1\n"})
+            r.git("checkout", "-q", "main"); r.git("merge", "-q", "--ff-only", "feat"); r.git("checkout", "-q", "-b", "feat2")
+            r.commit("feat: edit it", {"tests/with\ttab.py": "x = 2\n"})
+            c, o = r.guard(branch="feat2"); expect("a test file with a tab in its name is not dropped", c == 1 and "with\ttab.py" in o, o)
+        # addendum C.1 (d), the twin on every OS: the two commits are built through the index alone (sdrlib.commit_paths), so the working tree
+        # never holds the name and nothing is checked out; the guard reads git only.
+        r = Repo()
+        r.git("config", "user.name", "t"); r.git("config", "user.email", "t@t"); r.git("config", "commit.gpgsign", "false")
+        with sdrlib.git_isolation(tmp):
+            sdrlib.commit_paths(r.dir, {"tests/with\ttab.py": b"x = 1\n"}, "refs/heads/main", "feat: a tab in the name")
+            r.git("branch", "feat2", "main")
+            sdrlib.commit_paths(r.dir, {"tests/with\ttab.py": b"x = 2\n"}, "refs/heads/feat2", "feat: edit it")
+        c, o = r.guard(branch="feat2"); expect("a test file with a tab in its name is not dropped (committed through the index)", c == 1 and "with\ttab.py" in o, o)
 
         r = Repo()
         r.git("checkout", "-q", "main"); r.git("mv", "tests/a.py", "tests/c.py"); r.git("commit", "-q", "-m", "main renames the test after the fork")
@@ -511,7 +526,7 @@ def selftest():
         expect("git missing from PATH is exit 2, not the 1 of 'undeclared files'", p.returncode == 2, p.stdout + p.stderr)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 

@@ -436,10 +436,26 @@ old status line
 
 
 def selftest():
+    # sdrlib, loaded by path for the selftest alone (addendum B.1, the form of test-edit-guard.py's load): the run-time path of this script
+    # imports nothing, and its selftest takes posix_only, windows_only and not_run_suffix from the library (windows_port.py refuses a copy).
+    import importlib.util
+    sys.dont_write_bytecode = True  # the library is loaded for its helpers; no .pyc beside it
+    spec = importlib.util.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
+    try:
+        sdrlib = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sdrlib)
+    except Exception as exc:  # a missing or broken library is "could not run" (exit 2), never a traceback
+        sys.stderr.write("cannot import sdrlib: %s\n" % exc)
+        return 2
     tmp = tempfile.mkdtemp(prefix="status-block-selftest-")
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -550,14 +566,25 @@ def selftest():
         with open(sentinel, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("the victim, never to change\n")
         sentinel_hash = open(sentinel, "rb").read()
-        os.symlink(sentinel, stale)
+        def link_or_not_run(src, dst, name):
+            """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink
+            privilege (WinError 1314) the case says NOT RUN and this is False; any other error is raised as before."""
+            try:
+                os.symlink(src, dst)
+                return True
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", name):
+                    return False
+                raise
+        linkable = link_or_not_run(sentinel, stale, "a symbolic link at the temporary name is refused, never followed, written through or removed, and nothing else is written")
         snap = (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read())
-        r = cli(rm, "--body", newbody)
-        r2 = cli(rm, "--last-run", "2026-10-02 - notes-list - PASS")
-        expect("a symbolic link at the temporary name is refused, never followed, written through or removed, and nothing else is written",
-               r.returncode == 1 and r2.returncode == 1 and "not a regular file" in r.stderr and is_link(stale)
-               and open(sentinel, "rb").read() == sentinel_hash and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
-        os.remove(stale)
+        if linkable:
+            r = cli(rm, "--body", newbody)
+            r2 = cli(rm, "--last-run", "2026-10-02 - notes-list - PASS")
+            expect("a symbolic link at the temporary name is refused, never followed, written through or removed, and nothing else is written",
+                   r.returncode == 1 and r2.returncode == 1 and "not a regular file" in r.stderr and is_link(stale)
+                   and open(sentinel, "rb").read() == sentinel_hash and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
+            os.remove(stale)
         os.makedirs(stale)
         r = cli(rm, "--body", newbody)
         expect("a directory at the temporary name is refused and left alone",
@@ -567,48 +594,56 @@ def selftest():
         # a link planted AFTER the check, between it and the open (the seam stands where a race would): refused, nothing written, no history
         global BEFORE_OPEN
         snap = (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read())
-        BEFORE_OPEN = lambda t: os.symlink(sentinel, t)
-        try:
-            e1 = replace_body(rm, "raced body\n", hist)
+        name = "a link planted after the check is refused with a message, no traceback, and neither the victim, the file nor the history changes"
+        if linkable or not sdrlib.posix_only("symlink privilege", name):
+            BEFORE_OPEN = lambda t: os.symlink(sentinel, t)
+            try:
+                e1 = replace_body(rm, "raced body\n", hist)
+                os.remove(stale)
+                e2 = set_last_run(rm, "2026-10-03 - raced", "raced account", hist)
+            finally:
+                BEFORE_OPEN = None
+            expect("a link planted after the check is refused with a message, no traceback, and neither the victim, the file nor the history changes",
+                   e1 is not None and e2 is not None and "appeared or cannot be created" in e1 and open(sentinel, "rb").read() == sentinel_hash
+                   and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
             os.remove(stale)
-            e2 = set_last_run(rm, "2026-10-03 - raced", "raced account", hist)
-        finally:
-            BEFORE_OPEN = None
-        expect("a link planted after the check is refused with a message, no traceback, and neither the victim, the file nor the history changes",
-               e1 is not None and e2 is not None and "appeared or cannot be created" in e1 and open(sentinel, "rb").read() == sentinel_hash
-               and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
-        os.remove(stale)
         # a symbolic link where the status file or the history stands: refused up front, nothing followed, nothing replaced, nothing archived
         real = os.path.join(tmp, "real-roadmap.md")
         shutil.copy(rm, real)
         linked_rm = os.path.join(docs, "LINKED.md")
-        os.symlink(real, linked_rm)
-        snap_real, snap_hist = open(real, encoding="utf-8").read(), open(hist, encoding="utf-8").read()
-        r1 = cli(linked_rm, "--body", newbody)
-        r2 = cli(linked_rm, "--last-run", "2026-10-04 - linked")
-        expect("a symbolic link as the status file is refused (exit 1) for --body and --last-run: still a link, the target and the history unchanged",
-               r1.returncode == 1 and r2.returncode == 1 and "symbolic link" in r1.stderr and is_link(linked_rm)
-               and open(real, encoding="utf-8").read() == snap_real and open(hist, encoding="utf-8").read() == snap_hist)
-        os.remove(linked_rm)
-        saved_hist = hist + ".saved"
-        os.rename(hist, saved_hist)
-        os.symlink(sentinel, hist)
-        snap_rm = open(rm, encoding="utf-8").read()
-        r1 = cli(rm, "--body", newbody)
-        r2 = cli(rm, "--last-run", "2026-10-05 - linked history", "--note", newbody)
-        expect("a symbolic link as the history file is refused for both writes: the file, the link and its target are unchanged",
-               r1.returncode == 1 and r2.returncode == 1 and "history file" in r1.stderr and is_link(hist)
-               and open(sentinel, "rb").read() == sentinel_hash and open(rm, encoding="utf-8").read() == snap_rm)
-        os.remove(hist)
+        name = "a symbolic link as the status file is refused (exit 1) for --body and --last-run: still a link, the target and the history unchanged"
+        if linkable or not sdrlib.posix_only("symlink privilege", name):
+            os.symlink(real, linked_rm)
+            snap_real, snap_hist = open(real, encoding="utf-8").read(), open(hist, encoding="utf-8").read()
+            r1 = cli(linked_rm, "--body", newbody)
+            r2 = cli(linked_rm, "--last-run", "2026-10-04 - linked")
+            expect("a symbolic link as the status file is refused (exit 1) for --body and --last-run: still a link, the target and the history unchanged",
+                   r1.returncode == 1 and r2.returncode == 1 and "symbolic link" in r1.stderr and is_link(linked_rm)
+                   and open(real, encoding="utf-8").read() == snap_real and open(hist, encoding="utf-8").read() == snap_hist)
+            os.remove(linked_rm)
+        name = "a symbolic link as the history file is refused for both writes: the file, the link and its target are unchanged"
+        if linkable or not sdrlib.posix_only("symlink privilege", name):
+            saved_hist = hist + ".saved"
+            os.rename(hist, saved_hist)
+            os.symlink(sentinel, hist)
+            snap_rm = open(rm, encoding="utf-8").read()
+            r1 = cli(rm, "--body", newbody)
+            r2 = cli(rm, "--last-run", "2026-10-05 - linked history", "--note", newbody)
+            expect("a symbolic link as the history file is refused for both writes: the file, the link and its target are unchanged",
+                   r1.returncode == 1 and r2.returncode == 1 and "history file" in r1.stderr and is_link(hist)
+                   and open(sentinel, "rb").read() == sentinel_hash and open(rm, encoding="utf-8").read() == snap_rm)
+            os.remove(hist)
+            os.rename(saved_hist, hist)
         # a link planted at the history's name AFTER the check, before the archive: the append never follows it, the rename does not happen
-        os.rename(saved_hist, hist)
-        BEFORE_OPEN = lambda t: (os.remove(hist), os.symlink(sentinel, hist))
-        try:
-            e5 = replace_body(rm, "history raced\n", hist)
-        finally:
-            BEFORE_OPEN = None
-        expect("a history link planted after the check is not written through and the status file is not replaced",
-               e5 is not None and open(sentinel, "rb").read() == sentinel_hash and open(rm, encoding="utf-8").read() == snap_rm and not os.path.lexists(stale))
+        name = "a history link planted after the check is not written through and the status file is not replaced"
+        if linkable or not sdrlib.posix_only("symlink privilege", name):
+            BEFORE_OPEN = lambda t: (os.remove(hist), os.symlink(sentinel, hist))
+            try:
+                e5 = replace_body(rm, "history raced\n", hist)
+            finally:
+                BEFORE_OPEN = None
+            expect("a history link planted after the check is not written through and the status file is not replaced",
+                   e5 is not None and open(sentinel, "rb").read() == sentinel_hash and open(rm, encoding="utf-8").read() == snap_rm and not os.path.lexists(stale))
         os.remove(hist)
         with open(hist, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("# Roadmap history\n")
@@ -694,7 +729,7 @@ def selftest():
                [os.path.basename(p) for p in names_matching(d, "roadmap*.txt")] == ["roadmap-a.txt"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 

@@ -1274,6 +1274,18 @@ def expect(cond, message):
         raise Fail(message)
 
 
+# Cases whose printed name is free text (the names the Windows case table carries, addendum D.4, D.5, E.3): [(name, function)], run after
+# the case_* functions, in definition order.
+NAMED_CASES = []
+
+
+def named(name):
+    def keep(fn):
+        NAMED_CASES.append((name, fn))
+        return fn
+    return keep
+
+
 class Tmp(object):
     """A temporary directory, removed on exit."""
 
@@ -1563,7 +1575,8 @@ def case_preflight_ignored_and_untracked_install_files():
     def a_link(root, tmp):
         put(tmp, "elsewhere.txt", "x\n")
         os.makedirs(os.path.join(root, ".specify", "scripts"), exist_ok=True)
-        os.symlink(tmp, os.path.join(root, ".specify", "scripts", "linked-dir"))
+        if not symlink_or_not_run(tmp, os.path.join(root, ".specify", "scripts", "linked-dir"), "preflight_ignored_and_untracked_install_files"):
+            return
         code, out, _e = seed(root, "preflight")
         expect(code == 1 and refused(out) == ["specify-untracked"] and "linked-dir" in out, "an untracked symlink to a directory gave %d %s" % (code, out))
     with_project(a_link)
@@ -1688,6 +1701,8 @@ def case_preflight_warns_when_the_template_copy_is_unusable():
 
 def case_constitution_without_a_usable_template_copy_never_replaces():
     """No readable, regular, in-limit, UTF-8 copy that holds the heading and a token: nothing is pristine, the user's bytes stay."""
+    if symlink_privilege_missing("constitution_without_a_usable_template_copy_never_replaces"):  # addendum D.4: machine-dependent
+        return
     tokens = list(PLACEHOLDER_RE.findall(TEMPLATE))
     in_order = "\n".join([TEMPLATE_HEADING] + [t for t in dict.fromkeys(tokens) if t != "[PROJECT_NAME]"]) + "\n"
     users = (("the whole template", TEMPLATE), ("tokens in order with text after one", in_order.replace("[GOVERNANCE_RULES]", "[GOVERNANCE_RULES] Amend only by PR.")),
@@ -1963,6 +1978,8 @@ def case_preflight_feature_json():
 
 def case_a_rewritten_file_keeps_its_permission_bits():
     """G-F7 (G-REV-8): sdrlib.write_atomic makes a 0644 file; the .gitignore and the constitution keep what they had (a 0600 file is not widened)."""
+    if sdrlib.posix_only("POSIX permission bits", "a_rewritten_file_keeps_its_permission_bits"):  # addendum E.3
+        return
     def go(root, tmp):
         put(root, ".gitignore", "build/\n")
         commit(root, ".gitignore")
@@ -1990,6 +2007,8 @@ def case_fix_gitignore_writes_one_line():
 
 
 def case_fix_gitignore_refuses_a_link():
+    if symlink_privilege_missing("fix_gitignore_refuses_a_link"):  # addendum D.4: machine-dependent
+        return
     def go(root, tmp):
         sentinel = os.path.join(tmp, "sentinel.txt")
         put(tmp, "sentinel.txt", "keep me\n")
@@ -2042,6 +2061,8 @@ def temp_files(root):
 
 
 def case_writes_are_atomic_old_or_new_never_half():
+    if sdrlib.posix_only("/proc", "writes_are_atomic_old_or_new_never_half"):  # memo 1.2: disk_dies_midway reads /proc/self/fd
+        return
     def constitution_write(root, tmp):
         put(root, CONSTITUTION, "mine\n")
         commit(root, ".specify")
@@ -2075,21 +2096,99 @@ def case_writes_are_atomic_old_or_new_never_half():
     with_project(gitignore_write, ignore=False)
 
 
+def symlink_privilege_missing(case):
+    """addendum D.4: a file-symlink case is machine-dependent. It attempts a symbolic link first, in a scratch directory of its own; only on
+    WinError 1314 (native Windows without the symlink privilege) the case says NOT RUN through posix_only and this is True (the case
+    returns). On POSIX the link is made and this is False."""
+    probe = tempfile.mkdtemp(prefix="speckit-seed-symlink-probe-")
+    try:
+        os.symlink(os.path.join(probe, "target"), os.path.join(probe, "link"))
+        return False
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            return sdrlib.posix_only("symlink privilege", case)
+        raise
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+
+
+def symlink_or_not_run(src, dst, case):
+    """addendum D.4, where only one part of a case makes a link: True when the link was made; on native Windows without the privilege
+    (WinError 1314) the case says NOT RUN and this is False (that part returns); any other error is raised as before."""
+    try:
+        os.symlink(src, dst)
+        return True
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", case):
+            return False
+        raise
+
+
+def reachable(name, mark):
+    """addendum D.5 (b): the fake `name` is run through each launcher the code under test could use, and each must leave its mark (removed
+    after): the gate shell, os.system, shutil.which + a process start, and the bare argv on POSIX (on native Windows CreateProcess does not
+    reach `<name>.cmd` from a bare argv; that launch is covered by the process spy of no_command_starts_a_process_or_reaches_a_network).
+    Raises Fail when one does not reach it: a fake the test cannot reach would let the case pass on any behaviour."""
+    launchers = [("the gate shell", lambda: subprocess.run(sdrlib.shell_argv(name), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)),
+                 ("os.system", lambda: os.system(name)),
+                 ("shutil.which", lambda: subprocess.run([shutil.which(name) or name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))]
+    if sdrlib.WINDOWS:
+        say("reachability: a bare argv cannot reach %s.cmd on native Windows; that launch is covered by the process spy" % name)
+    else:
+        launchers.append(("a bare argv", lambda: subprocess.run([name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+    for label, launch in launchers:
+        try:
+            launch()
+        except OSError:
+            pass
+        ran = os.path.exists(mark)
+        if ran:
+            os.remove(mark)
+        if not ran:
+            raise Fail("the fake is not reachable, so the case would prove nothing: %s did not run %s" % (label, name))
+
+
 def case_preflight_never_runs_the_install():
     def go(root, tmp):
         fake = os.path.join(tmp, "fakebin")
         mark = os.path.join(tmp, "MARK")
         os.makedirs(fake)
-        for exe in ("specify", "uvx", "uv"):
-            put(fake, exe, "#!/bin/sh\necho ran >> '%s'\n" % mark)
-            os.chmod(os.path.join(fake, exe), 0o755)
         with environ(PATH=fake + os.pathsep + os.environ.get("PATH", "")):
+            for exe in ("specify", "uvx", "uv"):  # addendum D.5: sdrlib.fake_program, then every launcher must reach it
+                try:
+                    sdrlib.fake_program(fake, exe, mark)
+                except sdrlib.Cannot as exc:
+                    raise Fail("the fake is not reachable, so the case would prove nothing: %s" % exc.message)
+                reachable(exe, mark)
             code, out, _e = seed(root, "preflight")
         expect(code == 1 and "no-specify-dir" in refused(out), "a project without .specify gave %d %s" % (code, refused(out)))
         expect(("install: uvx --from git+https://github.com/github/spec-kit@%s %s" % (SPECKIT_PIN, INSTALL_ARGS)) in out, "the pinned install command is not printed: %s" % out)
         expect("--non-interactive --integration claude --script sh --ignore-agent-tools" in out, "the install flags are not printed")
         expect(not os.path.exists(mark), "preflight ran the install (a fake specify on PATH left a mark)")
     with_project(go, specify=False, skill=False)
+
+
+@named("a fake that is not on PATH fails the case, never passes it")
+def named_a_fake_not_on_path():
+    """Every OS (addendum D.5 (d)): a fake written to a directory that is not on PATH is refused by sdrlib.fake_program (Cannot) and by the
+    reachability check (Fail), so a case built on it fails; neither ever lets it pass."""
+    with Tmp() as tmp:
+        fake, mark = os.path.join(tmp, "not-on-path"), os.path.join(tmp, "MARK")
+        os.makedirs(fake)
+        name = "sdr-fake-not-on-path-%d" % os.getpid()
+        try:
+            sdrlib.fake_program(fake, name, mark)
+            helper = "found"
+        except sdrlib.Cannot as exc:
+            helper = exc.message
+        try:
+            reachable(name, mark)
+            check = "passed"
+        except Fail as exc:
+            check = str(exc)
+    expect(helper.startswith("fake_program: %s is not reached" % name), "fake_program accepted a fake that is not on PATH: %s" % helper)
+    expect(check.startswith("the fake is not reachable, so the case would prove nothing"), "the reachability check passed a fake that is not on PATH: %s" % check)
+    expect(not os.path.exists(mark), "a fake that is not on PATH ran")
 
 
 def case_preflight_specs_collision():
@@ -2146,7 +2245,8 @@ def case_preflight_pointer_shared_and_foreign():
 
     def symlinked(root, tmp):
         put(tmp, "other-pointer.json", '{"feature_directory":"specs/demo"}\n')
-        os.symlink(os.path.join(tmp, "other-pointer.json"), os.path.join(root, FEATURE_JSON))
+        if not symlink_or_not_run(os.path.join(tmp, "other-pointer.json"), os.path.join(root, FEATURE_JSON), "preflight_pointer_shared_and_foreign"):
+            return
         code, out, _e = seed(root, "preflight")
         expect(code == 1 and refused(out) == ["pointer-shared"], "a pointer that is a symlink gave %d %s" % (code, refused(out)))
     with_project(symlinked)
@@ -2172,12 +2272,33 @@ def case_preflight_pointer_shared_and_foreign():
 
 
 def case_preflight_specify_is_a_link():
+    if symlink_privilege_missing("preflight_specify_is_a_link"):  # addendum D.4: machine-dependent
+        return
     def go(root, tmp):
         real = os.path.join(tmp, "real-specify")
         shutil.move(os.path.join(root, SPECIFY_DIR), real)
         os.symlink(real, os.path.join(root, SPECIFY_DIR))
         code, out, _e = seed(root, "preflight")
         expect(code == 1 and "specify-symlink" in refused(out), ".specify as a symlink gave %d %s" % (code, refused(out)))
+    with_project(go, tracked=False)
+
+
+SPECIFY_JUNCTION = "a .specify that is a junction is refused like a link"
+
+
+@named(SPECIFY_JUNCTION)
+def named_specify_junction():
+    """Native Windows (addendum D.4: a directory link gets a junction twin; a junction needs no privilege): preflight_specify_is_a_link with
+    `.specify` a junction."""
+    if sdrlib.windows_only("junction", SPECIFY_JUNCTION):
+        return
+
+    def go(root, tmp):
+        real = os.path.join(tmp, "real-specify")
+        shutil.move(os.path.join(root, SPECIFY_DIR), real)
+        sdrlib.junction(os.path.join(root, SPECIFY_DIR), real)
+        code, out, _e = seed(root, "preflight")
+        expect(code == 1 and "specify-symlink" in refused(out), ".specify as a junction gave %d %s" % (code, refused(out)))
     with_project(go, tracked=False)
 
 
@@ -2749,7 +2870,7 @@ def case_pointer_signal_in_the_gate_leaves_nothing_and_exits_by_the_convention()
 
     def slow_gate(path):
         seen["base"] = os.path.dirname(path)
-        os.kill(os.getpid(), signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)
         time.sleep(5)  # the handler raises in this thread at once; a run that is not interrupted gets here and the case fails on the answer
         return {"state": "done", "mode": "frozen"}
     with Tmp() as tmp:
@@ -2785,6 +2906,8 @@ def case_pointer_signal_in_the_gate_leaves_nothing_and_exits_by_the_convention()
 
 
 def case_pointer_handler_is_removed_after_a_normal_run():
+    if sdrlib.posix_only("SIGHUP", "pointer_handler_is_removed_after_a_normal_run"):  # memo 1.2: no SIGHUP on Windows
+        return
     with Tmp() as tmp:
         w = merged_world(tmp)
         before = [signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)]
@@ -2819,6 +2942,8 @@ def case_pointer_leaves_alone_a_stale_worktree_entry_whose_path_is_a_dangling_li
     """A leftover entry of this seeder whose path is a symbolic link to a name that does not exist counts as present: it is left alone. git
     itself refuses to remove such an entry (it finds no `.git` behind the link), so the entry staying registered cannot tell `lexists` from
     `exists`: what does is that the removal is never asked of git."""
+    if symlink_privilege_missing("pointer_leaves_alone_a_stale_worktree_entry_whose_path_is_a_dangling_link"):  # addendum D.4: machine-dependent
+        return
     def go(root, tmp):
         path = os.path.join(tmp, "speckit-seed-main-dangling", "tip")
         missing = os.path.join(tmp, "no-such-name")  # inside this case's own temporary tree, and never created
@@ -2854,6 +2979,8 @@ def case_pointer_refuses_when_the_diff_of_the_feature_directory_errors():
 
 def case_pointer_worktree_holds_only_what_the_gate_needs_and_is_private():
     """Only `.specify/**`, `specs/<feature>/**` and the `.git` file are materialised (--no-checkout), and the directory is mkdtemp's: random and 0700."""
+    if sdrlib.posix_only("POSIX permission bits", "pointer_worktree_holds_only_what_the_gate_needs_and_is_private"):  # addendum E.3
+        return
     seen = []
 
     def look(path):
@@ -2885,6 +3012,42 @@ def case_pointer_worktree_holds_only_what_the_gate_needs_and_is_private():
         expect(dotgit, "the worktree has no .git file")
     expect(seen[0][1] != seen[1][1] and seen[0][1].startswith("speckit-seed-main-") and len(seen[0][1]) > len("speckit-seed-main-") + 5, "the scratch name is predictable: %s %s" % (seen[0][1], seen[1][1]))
     expect(all(mode == 0o700 for _f, _n, mode, _d in seen), "the scratch directory is not private: %s" % [oct(m) for _f, _n, m, _d in seen])
+
+
+@named("the pointer worktree holds only what the gate needs")
+def named_pointer_worktree_holds_only_what_the_gate_needs():
+    """Every OS (addendum E.3): pointer_worktree_holds_only_what_the_gate_needs_and_is_private less its POSIX mode assertion (on native
+    Windows the scratch directory is as private as the user's temporary folder: declared, not checked)."""
+    seen = []
+
+    def look(path):
+        files = []
+        for top, dirs, names in os.walk(path):
+            files += [os.path.relpath(os.path.join(top, n), path) for n in names if not (top == path and n == ".git")]
+        base = os.path.dirname(path)
+        seen.append((files, os.path.basename(base), os.path.isfile(os.path.join(path, ".git"))))
+        return None
+    with Tmp() as tmp:
+        w = merged_world(tmp)
+        put(w.root, "docs/other.md", "outside the two directories\n")
+        put(w.root, "src/more.py", "y = 2\n")
+        w.commit("docs: more files on the branch")
+        w.g("checkout", "-q", "main")
+        put(w.root, "docs/other.md", "outside the two directories\n")
+        put(w.root, "src/more.py", "y = 2\n")
+        w.commit("docs: more files on main")
+        w.g("checkout", "-q", "feat/demo")
+        with gate_spy(look):
+            for _i in range(2):
+                put(w.root, FEATURE_JSON, SAMPLE_POINTER)
+                code, out, _e = seed(w.root, "pointer", "demo")
+                expect(code == 0, "the release gave %d %s" % (code, out))
+    expect(len(seen) == 2, "the gate ran %d times in the worktree, not 2" % len(seen))
+    for files, _name, dotgit in seen:
+        expect(files and all(f.startswith(".specify" + os.sep) or f.startswith(os.path.join("specs", "sample") + os.sep) for f in files),
+               "the worktree materialised more than .specify and the feature directory: %s" % [f for f in files if not f.startswith((".specify", "specs"))][:5])
+        expect(dotgit, "the worktree has no .git file")
+    expect(seen[0][1] != seen[1][1] and seen[0][1].startswith("speckit-seed-main-") and len(seen[0][1]) > len("speckit-seed-main-") + 5, "the scratch name is predictable: %s %s" % (seen[0][1], seen[1][1]))
 
 
 def case_pointer_refuses_a_feature_that_is_not_in_the_roadmap():
@@ -2927,6 +3090,8 @@ def case_pointer_ignores_headings_in_comments_and_fences():
 
 
 def case_pointer_refuses_a_bad_existing_file_and_a_missing_install():
+    if sdrlib.posix_only("fifo", "pointer_refuses_a_bad_existing_file_and_a_missing_install"):  # memo 1.2: mkfifo
+        return
     def go(root, tmp):
         sentinel = os.path.join(tmp, "sentinel.txt")
         put(tmp, "sentinel.txt", '{"feature_directory":"specs/demo"}\n')
@@ -3207,6 +3372,8 @@ def case_constitution_refuses_markers_inside_a_fence():
 
 
 def case_constitution_removes_its_own_stale_temporaries_only():
+    if symlink_privilege_missing("constitution_removes_its_own_stale_temporaries_only"):  # addendum D.4: machine-dependent
+        return
     def go(root, tmp):
         mem = os.path.join(root, ".specify", "memory")
         put(root, ".specify/memory/.tmp-4242-0a1b2c3d", "half a write")
@@ -3248,6 +3415,8 @@ def case_constitution_removes_its_own_stale_temporaries_only():
 
 
 def case_constitution_refuses_unsafe_files():
+    if sdrlib.posix_only("fifo", "constitution_refuses_unsafe_files"):  # memo 1.2: mkfifo
+        return
     def link(root, tmp):
         put(tmp, "sentinel.md", "sentinel text\n")
         os.remove(os.path.join(root, CONSTITUTION))
@@ -3706,8 +3875,8 @@ PLANTS = [
 
 
 def selftest_cases():
-    """[(name, function)] in definition order: every function named case_<name>."""
-    return [(n[len("case_"):], f) for n, f in list(globals().items()) if n.startswith("case_") and callable(f)]
+    """[(name, function)] in definition order: every function named case_<name>, then the free-text names of NAMED_CASES."""
+    return [(n[len("case_"):], f) for n, f in list(globals().items()) if n.startswith("case_") and callable(f)] + list(NAMED_CASES)
 
 
 def run_case(fn):
@@ -3740,8 +3909,25 @@ def selftest(args):
     if not chosen:
         raise seed_cannot("no self-test case matches --only %r: an empty run is not a pass" % args.only)
     failed, n_ok = [], 0
+    not_run = set()   # addendum B.1a item 1: the cases that said they did not run (sdrlib.NOT_RUN grew by their own name)
     for name, fn in chosen:
+        if name in {case for _f, case in sdrlib.NOT_RUN}:
+            say("  FAIL %s -- a case said NOT RUN under another name, or more than once" % name)
+            failed.append(name)
+            continue
+        n0 = len(sdrlib.NOT_RUN)
         ok, why = run_case(fn)
+        grew = sdrlib.NOT_RUN[n0:]
+        if grew:   # no line and no count for a case that said it did not run, unless it said so wrongly
+            if [case for _f, case in grew] != [name]:
+                say("  FAIL %s -- a case said NOT RUN under another name, or more than once" % name)
+                failed.append(name)
+            elif not ok:
+                say("  FAIL %s -- a case that said NOT RUN went on and failed: %s" % (name, clean(why, 400)))
+                failed.append(name)
+            else:
+                not_run.add(name)
+            continue
         n_ok += ok
         say("  %s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else " -- " + clean(why, 400)))
         if not ok:
@@ -3754,6 +3940,12 @@ def selftest(args):
             wanted = [k for k in killers if k in names]
             if not wanted:
                 continue
+            if all(k in not_run for k in wanted):   # B.1a item 3: every named killer said it did not run: reported, neither killed nor survived
+                facility = next(f for f, case in sdrlib.NOT_RUN if case == wanted[0])
+                if not sdrlib.posix_only(facility, "planted %s" % pid):
+                    sdrlib.windows_only(facility, "planted %s" % pid)
+                continue
+            wanted = [k for k in wanted if k not in not_run]   # a plant whose killers are partly NOT RUN runs with the others only
             ran += 1
             try:
                 mod = planted_module(old, new, index)
@@ -3762,17 +3954,23 @@ def selftest(args):
                 say("  PLANT-ERROR %s -- %s" % (pid, clean(exc, 300)))
                 continue
             table = dict(mod.selftest_cases())
+            n0 = len(sdrlib.NOT_RUN)
             verdicts = [(k,) + mod.run_case(table[k]) for k in wanted]
-            if any((not ok) and why.startswith("failed") for _k, ok, why in verdicts):
+            if sdrlib.NOT_RUN[n0:]:   # B.1a item 3: a killer that ran in the case phase said NOT RUN under the plant
+                survivors.append(pid)
+                say("  planted %s: %s: SURVIVED -- its killer ran unplanted and not under the plant" % (pid, what))
+            elif any((not ok) and why.startswith("failed") for _k, ok, why in verdicts):
                 killed += 1
                 say("  planted %s: %s: killed" % (pid, what))
             else:
                 survivors.append(pid)
                 say("  planted %s: %s: SURVIVED -- %s" % (pid, what, clean("; ".join("%s %s" % (k, why or "passed") for k, _ok, why in verdicts), 300)))
     if failed or survivors:
-        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)" % (len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6])))
+        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6]),
+                                                                                                                 sdrlib.not_run_suffix()))
         return 1
-    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s" % (n_ok, killed, " (quick: the planted defects were skipped)" if args.quick else ""))
+    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s%s" % (n_ok, killed, " (quick: the planted defects were skipped)" if args.quick else "",
+                                                                                   sdrlib.not_run_suffix()))
     return 0
 
 

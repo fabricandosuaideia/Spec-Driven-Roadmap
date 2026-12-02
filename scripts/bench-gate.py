@@ -667,6 +667,33 @@ def said_not_run(name):
     """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
     return any(case == name for _facility, case in sdrlib.NOT_RUN)
 
+TALLY_RULE_TWO = ("Tally: a name that said NOT RUN gets no ok line and no count, and a False verdict on it prints its FAIL form "
+                  "(addendum B.1a item 2)")
+
+
+def tally_rule_two():
+    """(name, holds, detail): a probe Tally with one case name and one plant label put into sdrlib.NOT_RUN (taken out again after): a True
+    verdict prints nothing and counts nothing; a False one prints `  FAIL <name>  [a case that said NOT RUN went on and failed]` and
+    `  FAIL plant <pid> did not hold  [...]`, counted failed. Every OS: the pairs are put in by hand, never by posix_only."""
+    import contextlib as _cl
+    import io as _io
+    probe, pairs = Tally(), [("fifo", "a probe case that said NOT RUN"), ("fifo", "plant held: P-PROBE")]
+    sdrlib.NOT_RUN.extend(pairs)
+    buf = _io.StringIO()
+    try:
+        with _cl.redirect_stdout(buf):
+            probe.case("a probe case that said NOT RUN", True)
+            probe.plant("P-PROBE", True)
+            probe.case("a probe case that said NOT RUN", False)
+            probe.plant("P-PROBE", False)
+    finally:
+        for pair in pairs:
+            sdrlib.NOT_RUN.remove(pair)
+    want = ["  FAIL a probe case that said NOT RUN  [a case that said NOT RUN went on and failed]",
+            "  FAIL plant P-PROBE did not hold  [a case that said NOT RUN went on and failed]"]
+    got = buf.getvalue().splitlines()
+    return TALLY_RULE_TWO, got == want and probe.ok == 0 and probe.killed == 0 and probe.failed == 2, "%r ok=%d killed=%d failed=%d" % (got, probe.ok, probe.killed, probe.failed)
+
 
 SELFTEST = {"flags": False}  # True while the selftest runs: run_main then adds the two flags every case that is not about them would otherwise have to carry
 
@@ -964,6 +991,7 @@ def selftest():
     reads the host's CPU count or load. The cases that measure real time (a sleep) assert an ORDER with a margin, and are run once more when only that fails."""
     kit = sdrlib.load_sibling("hardware-probe.py", "hardware_probe")
     t = Tally()
+    t.case(*tally_rule_two())  # item 3 review m2: every OS
     t.kit = kit
     saved_load = globals()["load"]
     globals()["load"] = lambda: QUIET_LOAD
@@ -1072,131 +1100,145 @@ def _selftest_body(t):
     expect("a gate sleeping past --timeout-s is `timeout`, exit 2, returned promptly",
            rc == 2 and "infrastructure: timeout" in out and took < 20, "%s %.1fs %s" % (rc, took, out))
     child = int(open(pidfile, encoding="utf-8").read().strip()) if os.path.exists(pidfile) else 0
-    for _ in range(20):
-        if not alive(child):
-            break
-        threading.Event().wait(0.1)
-    expect("after a timeout no process of the gate's group survives", child > 0 and not alive(child), "child %s" % child)
-    t.plant("H-PD-16", child > 0 and not alive(child))
-    # a signal sent to the command stops what the gate started (the capped runner puts each command in a session of its own)
-    survivors = []
-    for sig in GUARDED_SIGNALS:
-        pidfile = os.path.join(tmp, "sig-%d.pid" % sig)
-        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
-                                 "sleep 8 & echo $! > %s; wait" % pidfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        for _ in range(100):
-            if os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip():
-                break
-            threading.Event().wait(0.1)
-        child = int(open(pidfile, encoding="utf-8").read().strip()) if os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip() else 0
-        proc.send_signal(sig)
-        try:
-            sout, _serr = proc.communicate(timeout=20)
-            code = proc.returncode
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            sout, code = proc.communicate()[0], None
-        for _ in range(30):
+    if not any([sdrlib.posix_only("/proc", name) for name in ("after a timeout no process of the gate's group survives", "plant held: H-PD-16")]):  # memo 1.2: alive() reads /proc
+        for _ in range(20):
             if not alive(child):
                 break
             threading.Event().wait(0.1)
-        if child <= 0 or alive(child):
-            survivors.append(sig)
-            if child > 0:
-                os.kill(child, signal.SIGKILL)
-        expect("signal %d sent to the command: its exit is %d, it says so, and the gate's `sleep` is dead" % (sig, 128 + sig),
-               code == 128 + sig and b"interrupted by signal %d" % sig in sout and child > 0 and not alive(child), "%s %s" % (code, sout))
-    t.plant("H-A-RF1", not survivors)
-    expect("every signal the guard names is one of TERM, HUP, INT, QUIT, USR1, USR2",
-           set(GUARDED_SIGNALS) == {signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2})
-    t.plant("H-A-R2F1", signal.SIGQUIT in GUARDED_SIGNALS and signal.SIGUSR1 in GUARDED_SIGNALS and signal.SIGUSR2 in GUARDED_SIGNALS and not survivors)
+        expect("after a timeout no process of the gate's group survives", child > 0 and not alive(child), "child %s" % child)
+        t.plant("H-PD-16", child > 0 and not alive(child))
+    # a signal sent to the command stops what the gate started (the capped runner puts each command in a session of its own)
+    # memo 1.2 (bench-gate's SIGHUP/QUIT/USR1/USR2 row; alive() reads /proc): on native Windows each signal case and its plants say NOT RUN under
+    # their Linux names (a list, so every name says it)
+    signal_cases = [("signal %d sent to the command: its exit is %d, it says so, and the gate's `sleep` is dead" % (n, 128 + n), fac)
+                    for n, fac in ((15, "/proc"), (1, "SIGHUP"), (2, "/proc"), (3, "SIGQUIT SIGUSR1 SIGUSR2"), (10, "SIGQUIT SIGUSR1 SIGUSR2"), (12, "SIGQUIT SIGUSR1 SIGUSR2"))]
+    signal_cases += [("plant held: H-A-RF1", "/proc"), ("every signal the guard names is one of TERM, HUP, INT, QUIT, USR1, USR2", "SIGQUIT SIGUSR1 SIGUSR2"),
+                     ("plant held: H-A-R2F1", "SIGQUIT SIGUSR1 SIGUSR2")]
+    if not any([sdrlib.posix_only(fac, name) for name, fac in signal_cases]):
+        survivors = []
+        for sig in GUARDED_SIGNALS:
+            pidfile = os.path.join(tmp, "sig-%d.pid" % sig)
+            proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
+                                     "sleep 8 & echo $! > %s; wait" % pidfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for _ in range(100):
+                if os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip():
+                    break
+                threading.Event().wait(0.1)
+            child = int(open(pidfile, encoding="utf-8").read().strip()) if os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip() else 0
+            proc.send_signal(sig)
+            try:
+                sout, _serr = proc.communicate(timeout=20)
+                code = proc.returncode
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                sout, code = proc.communicate()[0], None
+            for _ in range(30):
+                if not alive(child):
+                    break
+                threading.Event().wait(0.1)
+            if child <= 0 or alive(child):
+                survivors.append(sig)
+                if child > 0:
+                    os.kill(child, signal.SIGKILL)
+            expect("signal %d sent to the command: its exit is %d, it says so, and the gate's `sleep` is dead" % (sig, 128 + sig),
+                   code == 128 + sig and b"interrupted by signal %d" % sig in sout and child > 0 and not alive(child), "%s %s" % (code, sout))
+        t.plant("H-A-RF1", not survivors)
+        expect("every signal the guard names is one of TERM, HUP, INT, QUIT, USR1, USR2",
+               set(GUARDED_SIGNALS) == {signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2})
+        t.plant("H-A-R2F1", signal.SIGQUIT in GUARDED_SIGNALS and signal.SIGUSR1 in GUARDED_SIGNALS and signal.SIGUSR2 in GUARDED_SIGNALS and not survivors)
     # a process that left the session (setsid) is found by the token it inherited, killed, and the report says what was found
-    escape = os.path.join(tmp, "escape.pid")
-    prog = ("import os,time\nif os.fork() == 0:\n os.setsid()\n open(%r,'w').write(str(os.getpid()))\n time.sleep(30)\n" % escape).replace('"', '\\"')
-    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
-                             "\"%s\" -c \"%s\"; sleep 30" % (py, prog)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    for _ in range(100):
-        if os.path.exists(escape) and open(escape, encoding="utf-8").read().strip():
-            break
-        threading.Event().wait(0.1)
-    escapee = int(open(escape, encoding="utf-8").read().strip()) if os.path.exists(escape) and open(escape, encoding="utf-8").read().strip() else 0
-    was_alive = escapee > 0 and alive(escapee)
-    proc.send_signal(signal.SIGTERM)
-    try:
-        sout, _serr = proc.communicate(timeout=20)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        sout = proc.communicate()[0]
-    for _ in range(30):
-        if not alive(escapee):
-            break
-        threading.Event().wait(0.1)
-    gone = escapee > 0 and not alive(escapee)
-    if escapee > 0 and not gone:
-        os.kill(escapee, signal.SIGKILL)
-    expect("a process that left the session by setsid is killed on SIGTERM and the report says what it found", was_alive and gone and b"were killed and none is left" in sout, "%s %s %s" % (was_alive, gone, sout))
-    t.plant("H-A-R2F2", was_alive and gone)
+    if not any([sdrlib.posix_only("/proc", name) for name in (  # memo 1.2: os.fork and setsid in the gate, alive() reads /proc
+            "a process that left the session by setsid is killed on SIGTERM and the report says what it found", "plant held: H-A-R2F2")]):
+        escape = os.path.join(tmp, "escape.pid")
+        prog = ("import os,time\nif os.fork() == 0:\n os.setsid()\n open(%r,'w').write(str(os.getpid()))\n time.sleep(30)\n" % escape).replace('"', '\\"')
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
+                                 "\"%s\" -c \"%s\"; sleep 30" % (py, prog)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for _ in range(100):
+            if os.path.exists(escape) and open(escape, encoding="utf-8").read().strip():
+                break
+            threading.Event().wait(0.1)
+        escapee = int(open(escape, encoding="utf-8").read().strip()) if os.path.exists(escape) and open(escape, encoding="utf-8").read().strip() else 0
+        was_alive = escapee > 0 and alive(escapee)
+        proc.send_signal(signal.SIGTERM)
+        try:
+            sout, _serr = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            sout = proc.communicate()[0]
+        for _ in range(30):
+            if not alive(escapee):
+                break
+            threading.Event().wait(0.1)
+        gone = escapee > 0 and not alive(escapee)
+        if escapee > 0 and not gone:
+            os.kill(escapee, signal.SIGKILL)
+        expect("a process that left the session by setsid is killed on SIGTERM and the report says what it found", was_alive and gone and b"were killed and none is left" in sout, "%s %s %s" % (was_alive, gone, sout))
+        t.plant("H-A-R2F2", was_alive and gone)
     _selftest_f3(t, expect, py, tmp)
     expect("the report names survivors and never says none is left when one is",
            "still running (pid 41, 42)" in kill_sentence(15, 3, [41, 42]) and "none is left" not in kill_sentence(15, 3, [41, 42])
            and "none is left" in kill_sentence(15, 3, []) and "1 process(es) this run started were killed, but 2" in kill_sentence(15, 3, [41, 42]))
     # one-shot, deterministically: a second signal that arrives while the first is being handled does not run the handler again
-    probe = ("import importlib.util,os,signal,sys,time\n"
-             "spec = importlib.util.spec_from_file_location('bg', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
-             "calls = []\n"
-             "def slow():\n"
-             "    calls.append(1); os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGHUP); time.sleep(0.3); return 0, []\n"
-             "m.kill_descendants = slow\n"
-             "m.install_signal_guard(lambda text: None)\n"
-             "try:\n"
-             "    os.kill(os.getpid(), signal.SIGTERM); time.sleep(5)\n"
-             "except SystemExit as e:\n"
-             "    print('calls', len(calls), 'code', e.code)\n")
-    pr = subprocess.run([sys.executable, "-c", probe, os.path.abspath(__file__)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-    expect("a second and a third signal during the handling of the first do not run the handler again (it kills once, exits 143)",
-           b"calls 1 code 143" in pr.stdout, pr.stdout.decode("utf-8", "replace")[-300:])
-    t.plant("H-A-R2F3b", b"calls 1 code 143" in pr.stdout)
+    if not any([sdrlib.posix_only("SIGHUP", name) for name in (  # memo 1.2: the probe sends SIGTERM and SIGHUP to itself
+            "a second and a third signal during the handling of the first do not run the handler again (it kills once, exits 143)", "plant held: H-A-R2F3b")]):
+        probe = ("import importlib.util,os,signal,sys,time\n"
+                 "spec = importlib.util.spec_from_file_location('bg', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                 "calls = []\n"
+                 "def slow():\n"
+                 "    calls.append(1); os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGHUP); time.sleep(0.3); return 0, []\n"
+                 "m.kill_descendants = slow\n"
+                 "m.install_signal_guard(lambda text: None)\n"
+                 "try:\n"
+                 "    os.kill(os.getpid(), signal.SIGTERM); time.sleep(5)\n"
+                 "except SystemExit as e:\n"
+                 "    print('calls', len(calls), 'code', e.code)\n")
+        pr = subprocess.run([sys.executable, "-c", probe, os.path.abspath(__file__)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        expect("a second and a third signal during the handling of the first do not run the handler again (it kills once, exits 143)",
+               b"calls 1 code 143" in pr.stdout, pr.stdout.decode("utf-8", "replace")[-300:])
+        t.plant("H-A-R2F3b", b"calls 1 code 143" in pr.stdout)
     # six SIGTERMs in a row: only the first acts, the cleanup is not interrupted, every worktree and directory is gone
-    rrepo = tempfile.mkdtemp(prefix="bench-gate-signal-repo-")
-    ltmp = tempfile.mkdtemp(prefix="bench-gate-signal-tmp-")
-    crashed, leftovers = [], []
-    try:
-        sdrlib.git(rrepo, "init", "-q")
-        with open(os.path.join(rrepo, "hold.sh"), "w", encoding="utf-8", newline="\n") as f:
-            f.write("touch \"$1\"\nsleep 20\n")
-        sdrlib.git(rrepo, "add", "-A")
-        sdrlib.git(rrepo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
-        for k in range(5):
-            mark = os.path.join(ltmp, "started-%d" % k)
-            env = dict(os.environ, TMPDIR=ltmp)
-            proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", rrepo, "--lanes", "2", "--timeout-s", "60", "--allow-uncapped", "--gate", "bash hold.sh %s" % mark],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-            for _ in range(150):
-                if os.path.exists(mark):
-                    break
-                threading.Event().wait(0.1)
-            for _ in range(6):
+    if not any([sdrlib.posix_only("SIGTERM from another process", name) for name in (  # memo 1.2: SIGTERM sent to another process is TerminateProcess on Windows
+            "six SIGTERMs in a row, five times over: exit 143 each time, no traceback, no worktree or directory left", "plant held: H-A-R2F3")]):
+        rrepo = tempfile.mkdtemp(prefix="bench-gate-signal-repo-")
+        ltmp = tempfile.mkdtemp(prefix="bench-gate-signal-tmp-")
+        crashed, leftovers = [], []
+        try:
+            sdrlib.git(rrepo, "init", "-q")
+            with open(os.path.join(rrepo, "hold.sh"), "w", encoding="utf-8", newline="\n") as f:
+                f.write("touch \"$1\"\nsleep 20\n")
+            sdrlib.git(rrepo, "add", "-A")
+            sdrlib.git(rrepo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+            for k in range(5):
+                mark = os.path.join(ltmp, "started-%d" % k)
+                env = dict(os.environ, TMPDIR=ltmp)
+                proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", rrepo, "--lanes", "2", "--timeout-s", "60", "--allow-uncapped", "--gate", "bash hold.sh %s" % mark],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                for _ in range(150):
+                    if os.path.exists(mark):
+                        break
+                    threading.Event().wait(0.1)
+                for _ in range(6):
+                    try:
+                        proc.send_signal(signal.SIGTERM)
+                    except OSError:
+                        break
+                    threading.Event().wait(0.1)  # spread over the cleanup, which takes about half a second
                 try:
-                    proc.send_signal(signal.SIGTERM)
-                except OSError:
-                    break
-                threading.Event().wait(0.1)  # spread over the cleanup, which takes about half a second
-            try:
-                sout, serr = proc.communicate(timeout=30)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                sout, serr = proc.communicate()
-            if proc.returncode != 128 + signal.SIGTERM or b"Traceback" in serr or b"FileNotFoundError" in serr:
-                crashed.append((k, proc.returncode, serr[-200:]))
-            left = [n for n in os.listdir(ltmp) if n.startswith("bench-gate-lanes-")]
-            if left or sdrlib.git(rrepo, "worktree", "list").out.decode().count("\n") != 1:
-                leftovers.append((k, left))
-                sdrlib.git(rrepo, "worktree", "prune")
-    finally:
-        shutil.rmtree(rrepo, ignore_errors=True)
-        shutil.rmtree(ltmp, ignore_errors=True)
-    expect("six SIGTERMs in a row, five times over: exit 143 each time, no traceback, no worktree or directory left", not crashed and not leftovers, "%s %s" % (crashed, leftovers))
-    t.plant("H-A-R2F3", not crashed and not leftovers)
+                    sout, serr = proc.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    sout, serr = proc.communicate()
+                if proc.returncode != 128 + signal.SIGTERM or b"Traceback" in serr or b"FileNotFoundError" in serr:
+                    crashed.append((k, proc.returncode, serr[-200:]))
+                left = [n for n in os.listdir(ltmp) if n.startswith("bench-gate-lanes-")]
+                if left or sdrlib.git(rrepo, "worktree", "list").out.decode().count("\n") != 1:
+                    leftovers.append((k, left))
+                    sdrlib.git(rrepo, "worktree", "prune")
+        finally:
+            shutil.rmtree(rrepo, ignore_errors=True)
+            shutil.rmtree(ltmp, ignore_errors=True)
+        expect("six SIGTERMs in a row, five times over: exit 143 each time, no traceback, no worktree or directory left", not crashed and not leftovers, "%s %s" % (crashed, leftovers))
+        t.plant("H-A-R2F3", not crashed and not leftovers)
     saved_cap = sdrlib.capped_argv
     sdrlib.capped_argv = lambda cap, argv: list(argv)  # a capped run with no timeout, on a host with or without an enforcer: the message, not the cap, is judged
     try:

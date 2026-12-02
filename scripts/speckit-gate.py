@@ -2412,8 +2412,22 @@ def case_tasks_open_stray_note_survives_long_order_notes():
            "the stray-box note was cut or lost: %r" % detail)
 
 
+def symlink_or_not_run(src, dst, case):
+    """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink privilege
+    (WinError 1314) the case `case` says NOT RUN and this is False (the case returns); any other error is raised as before."""
+    try:
+        os.symlink(src, dst)
+        return True
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", case):
+            return False
+        raise
+
+
 def case_a_separator_in_a_file_name_forges_no_line():
     # U+2028 and U+2029 are line breaks to str.splitlines() and to some terminals: a checklist named with one would print a forged "refused:" line
+    if sdrlib.posix_only("Win32 file name: colon", "a_separator_in_a_file_name_forges_no_line"):  # addendum C.1 (d): `:` makes a stream on NTFS
+        return
     with Tmp() as tmp:
         root = parse_project(tmp, {})
         for sep in ("\u2028", "\u2029"):
@@ -2550,6 +2564,8 @@ def case_feature_dir_numbered_two_matches_is_exit_2():
 
 
 def case_output_is_clean():
+    if sdrlib.posix_only("Win32 file name: bytes that are not UTF-16", "output_is_clean"):  # addendum C.1 (d): a bytes name is decoded as UTF-8 there
+        return
     with Tmp() as tmp:
         root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x1b[31mred]\n"})
         bad = os.path.join(os.fsencode(root), b"specs", b"sample", b"checklists", b"bad\xff.md")
@@ -2607,6 +2623,8 @@ def case_status_never_writes_and_shapes_the_line():
 
 
 def case_a_fifo_or_a_device_is_exit_2_not_a_hang():
+    if sdrlib.posix_only("fifo", "a_fifo_or_a_device_is_exit_2_not_a_hang"):  # memo 1.2: mkfifo
+        return
     with Tmp() as tmp:
         for rel in ("verification.md", "tasks.md", "spec.md", "gate-receipt.json", "checklists/requirements.md"):
             root = parse_project(os.path.join(tmp, rel.replace("/", "_")))
@@ -2635,7 +2653,8 @@ def case_a_symbolic_link_is_never_followed():
             specs, fdir = os.path.join(root, "specs"), os.path.join(root, "specs", "sample")
             target = {"<specs>": specs, "<feature>": fdir}.get(form) or os.path.join(fdir, *form.split("/"))
             shutil.move(target, outside) if os.path.lexists(target) else put(outside, "x", "{}")
-            os.symlink(outside, target)
+            if not symlink_or_not_run(outside, target, "a_symbolic_link_is_never_followed"):  # addendum D.4: machine-dependent
+                return
             before = hashlib_sha(outside)
             code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
             expect(code == 1 and "refused: symlink-refused" in out and "sample done (" not in out.splitlines()[-1], "a link as %s gave exit %d %r" % (form, code, out[-160:]))
@@ -2788,6 +2807,87 @@ def named_windows_name():
             after = sorted(os.listdir(cdir))
     expect(got is not None and got.code == sdrlib.EXIT_CANNOT and "windows-name: specs/sample/checklists/x:y.md " in got.message
            and "nothing was read" in got.message, "the colon name gave %r" % (got and got.message))
+
+
+SEPARATOR_TWIN = "a separator in a file name forges no line (no colon in the name)"
+CLEAN_TWIN = "the output is clean of controls, C1 controls, separators and bidi overrides (no file name)"
+SURROGATE_TWIN = "an undecodable file name is made visible (a lone surrogate on Windows)"
+JUNCTION_TWIN = "a junction among what check reads is refused like a link"
+
+
+@named(SEPARATOR_TWIN)
+def named_separator_twin():
+    """Every OS (addendum C.1 (d)): the separator case with a name Windows can hold (no colon), the same two assertions."""
+    with Tmp() as tmp:
+        root = parse_project(tmp, {})
+        for sep in ("\u2028", "\u2029"):
+            put(root, "specs/sample/checklists/r%srefused- forged-%d.md" % (sep, ord(sep)), "- [ ] open item\n")
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    forged = [ln for ln in out.splitlines() if ln.startswith("refused- forged")]
+    expect("\u2028" not in out and "\u2029" not in out and not forged, "a line or paragraph separator reached the output: %r" % forged)
+    expect("checklists/r?refused- forged-8232.md" in out, "the separator was not made visible: %r" % out)
+
+
+@named(CLEAN_TWIN)
+def named_clean_twin():
+    """Every OS (addendum C.1 (d)): output_is_clean less its undecodable file name and that one assertion."""
+    with Tmp() as tmp:
+        root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x1b[31mred]\n"})
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "\x1b" not in out and "refused: markers" in out, "a control character reached the output or the run crashed (exit %d)" % code)
+    for ch in ("\x80", "\x9b", "\x9d", "\x9f", "\u2028", "\u2029", "\u202a", "\u202e", "\u2066", "\u2069"):
+        expect(ch not in clean("a" + ch + "b", 60) and clean("a" + ch + "b", 60) == "a?b", "U+%04X reached the output" % ord(ch))
+    expect(clean("caf\u00e9 \u00a0 \u4e2d", 60) == "caf\u00e9 \u00a0 \u4e2d", "clean ate a printable character (U+00A0 is not a control)")
+    with Tmp() as tmp:
+        root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x9b31m\u202ered]\n"})
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "\x9b" not in out and "\u202e" not in out, "a C1 control or a bidi override in the spec reached the output")
+
+
+@named(SURROGATE_TWIN)
+def named_surrogate_twin():
+    """Machine-dependent (addendum C.1 (d)): output_is_clean whole, every assertion kept, the name given as the str `bad\\udcff.md` (on POSIX
+    os.fsencode makes it the original's bytes; on Windows a lone surrogate, which NTFS may refuse: then NOT RUN)."""
+    with Tmp() as tmp:
+        root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x1b[31mred]\n"})
+        bad = os.path.join(root, "specs", "sample", "checklists", "bad\udcff.md")
+        try:
+            with open(bad, "wb") as fh:
+                fh.write(b"- [ ] open item\n")
+        except (OSError, UnicodeError):
+            if sdrlib.posix_only("NTFS lone-surrogate name", SURROGATE_TWIN):
+                return
+            raise
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "\x1b" not in out and "refused: markers" in out, "a control character reached the output or the run crashed (exit %d)" % code)
+    expect("WARNING checklist-review-open: checklists/bad\\udcff.md" in out, "an undecodable file name was not made visible: %r" % out)
+    for ch in ("\x80", "\x9b", "\x9d", "\x9f", "\u2028", "\u2029", "\u202a", "\u202e", "\u2066", "\u2069"):
+        expect(ch not in clean("a" + ch + "b", 60) and clean("a" + ch + "b", 60) == "a?b", "U+%04X reached the output" % ord(ch))
+    expect(clean("caf\u00e9 \u00a0 \u4e2d", 60) == "caf\u00e9 \u00a0 \u4e2d", "clean ate a printable character (U+00A0 is not a control)")
+    with Tmp() as tmp:
+        root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x9b31m\u202ered]\n"})
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "\x9b" not in out and "\u202e" not in out, "a C1 control or a bidi override in the spec reached the output")
+
+
+@named(JUNCTION_TWIN)
+def named_junction_twin():
+    """Native Windows (addendum D.4 (d)): a junction (no privilege needed) as a directory `check` reads through is refused like a link and
+    nothing is read through it; the directory forms of a_symbolic_link_is_never_followed."""
+    if sdrlib.windows_only("junction", JUNCTION_TWIN):
+        return
+    with Tmp() as tmp:
+        for form in ("checklists", "<feature>", "<specs>"):
+            root = parse_project(os.path.join(tmp, form.strip("<>")), {"checklists/ux.md": "- [x] UX1\n"})
+            outside = os.path.join(tmp, "outside-" + form.strip("<>"))
+            specs, fdir = os.path.join(root, "specs"), os.path.join(root, "specs", "sample")
+            target = {"<specs>": specs, "<feature>": fdir}.get(form) or os.path.join(fdir, form)
+            shutil.move(target, outside)
+            sdrlib.junction(target, outside)
+            before = hashlib_sha(outside)
+            code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+            expect(code == 1 and "refused: symlink-refused" in out and "sample done (" not in out.splitlines()[-1], "a junction as %s gave exit %d %r" % (form, code, out[-160:]))
+            expect(hashlib_sha(outside) == before, "the sentinel behind %s changed" % form)
     expect(after == before, "the checklist directory changed: %r -> %r" % (before, after))
 
 
@@ -2937,7 +3037,24 @@ ODD_ARTIFACT_SPELLINGS = ("docs/guide\uff11.md", "docs/a\uff0eb/x.md", "docs/sub
 
 
 def case_matrix_46_an_odd_spelled_artifact_after_verification_is_stale():
-    for rel in ODD_ARTIFACT_SPELLINGS:
+    # addendum C.1 (d): only the spellings this file system can create (all seven on POSIX; win_name_problem is None there without looking)
+    for rel in [r for r in ODD_ARTIFACT_SPELLINGS if sdrlib.win_name_problem(r) is None]:
+        def go(w, rel=rel):
+            put(w.root, rel, "changed\n")
+            w.commit("odd spelling after verification: %r" % rel)
+            res = w.check()
+            expect(res.exit == 1 and res.keys == ["stale"], "an odd-spelled %r after the verification gave exit %d %r" % (rel, res.exit, res.refusals))
+        with_world(go)
+
+
+WINDOWS_CANNOT_CREATE = ("docs/sub./x.md", "docs/sub /x.md", "docs/dir/sub./x.md")
+
+
+def case_matrix_46b_odd_spellings_windows_cannot_create_are_stale():
+    """addendum C.1 (d): the spellings of matrix 46 a Windows disk drops (a trailing dot or space), run on POSIX."""
+    if sdrlib.posix_only("Win32 file name: trailing dot or space", "matrix_46b_odd_spellings_windows_cannot_create_are_stale"):
+        return
+    for rel in WINDOWS_CANNOT_CREATE:
         def go(w, rel=rel):
             put(w.root, rel, "changed\n")
             w.commit("odd spelling after verification: %r" % rel)
@@ -3001,7 +3118,8 @@ def case_matrix_40_a_project_whose_main_is_master_is_judged_in_frozen_mode():
 
 def case_matrix_38_a_symlink_named_like_an_artifact_is_code():
     def go(w):
-        os.symlink("../../src/notes.py", os.path.join(w.root, "specs", "sample", "link.md"))
+        if not symlink_or_not_run("../../src/notes.py", os.path.join(w.root, "specs", "sample", "link.md"), "matrix_38_a_symlink_named_like_an_artifact_is_code"):
+            return
         w.commit("a symlink named link.md after verification")
         res = w.check()
         expect(res.exit == 1 and "stale" in res.keys, "a symlink named like an artifact gave %r" % res.refusals)
@@ -4294,7 +4412,8 @@ def case_matrix_tier_branch_cannot_drop_a_section_file():
 def case_matrix_tier_main_roadmap_not_a_file_is_exit_2():
     def go(w):
         w.g("checkout", "-q", "main")
-        os.symlink("guide.md", os.path.join(w.root, "docs", "ROADMAP.md"))
+        if not symlink_or_not_run("guide.md", os.path.join(w.root, "docs", "ROADMAP.md"), "matrix_tier_main_roadmap_not_a_file_is_exit_2"):
+            return
         w.commit("main: docs/ROADMAP.md is a symbolic link")
         w.g("checkout", "-q", "feat/sample")
         expect(not os.path.lexists(os.path.join(w.root, "docs", "ROADMAP.md")), "the fixture's checkout has the link")
@@ -4633,7 +4752,7 @@ PLANTS = [
     ("G-PD-69", "building reads as tasked", '        state = "building"\n', '        state = "tasked"\n', ("status_states",)),
     ("G-PD-70", "an unreadable report is not reported", '            out["report"] = "unreadable"\n', '            out["report"] = "fail"\n', ("status_states",)),
     ("G-PD-71", "the corpus runner ignores a flipped row", '                   for k in ("exit", "keys", "warnings") if got[k] != want[k]]', '                   for k in ("exit", "keys", "warnings") if False]', ("corpus_runner_fails_a_flipped_row",)),
-    ("G-PD-72", "a control character reaches the output", '    s = CTRL_RE.sub("?", str(text))', "    s = str(text)", ("output_is_clean",)),
+    ("G-PD-72", "a control character reaches the output", '    s = CTRL_RE.sub("?", str(text))', "    s = str(text)", ("output_is_clean", CLEAN_TWIN)),
     ("G-PD-80", "a vanished verified commit passes in frozen mode", '    elif b.code == "frozen-unverifiable":\n', "    elif False:\n", ("matrix_21_a_squash_merge_is_refused_and_no_receipt_can_vouch_for_it", "matrix_22_a_hand_written_report_on_main_is_not_done")),
     ("G-PD-81", "an agreeing receipt vouches for vanished commits", '    elif b.code == "frozen-unverifiable":\n', '    elif b.code == "frozen-unverifiable" and res.receipt != "agrees":\n', ("matrix_21_a_squash_merge_is_refused_and_no_receipt_can_vouch_for_it",)),
     ("G-PD-82", "an unclosed comment in the report is ignored", "    rep.comment_open = open_comment(text)\n", "    rep.comment_open = False\n", ("scenario_comment_open_report", "scenario_comment_open_report_fault")),
@@ -4764,14 +4883,14 @@ PLANTS = [
     ("G-F12-11", "the last line of a parse-only pass says done", '    if res.mode == "parse-only":  # G-F12', '    if False:  # G-F12', ("matrix_15_no_git_is_exit_2_unless_parse_only_is_asked_for",)),
     ("G-F12-12", "a prose paragraph that begins with an id is refused", "REQ_LOOSE_RE = re.compile(LIST_RE.pattern + _REQ_ID, re.I)", 'REQ_LOOSE_RE = re.compile(r"^" + _REQ_ID, re.I)', ("scenario_requirement_not_a_list_item_paragraph", "scenario_requirement_not_a_list_item_paragraph_colon")),
     ("G-F13-1", "a requirement id is looked for with ASCII digits only (an Arabic-Indic one slips by)", 'FR[" + REQ_DASHES + r"]?\\d"', 'FR[" + REQ_DASHES + r"]?[0-9]"', ("scenario_requirement_arabic_indic_digits", "scenario_requirement_devanagari_digits", "scenario_requirement_arabic_indic_heading", "scenario_requirement_arabic_indic_row")),
-    ("G-F13-2", "a C1 control prints raw", "\\x7f-\\x9f", "\\x7f", ("output_is_clean",)),
+    ("G-F13-2", "a C1 control prints raw", "\\x7f-\\x9f", "\\x7f", ("output_is_clean", CLEAN_TWIN)),
     ("OR3-m1", "the stray-box note shares one detail with the open tasks' note, and one 200-character cap cuts it off",
      '        if strays:\n            raw.append(("tasks-open", "%d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays))))\n',
      '        if strays and open_ids:\n            raw[-1] = ("tasks-open", raw[-1][1] + "; %d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays)))\n'
      '        elif strays:\n            raw.append(("tasks-open", "%d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays))))\n',
      ("tasks_open_stray_note_survives_long_order_notes",)),
-    ("OR3-m2", "a line or paragraph separator prints raw", "\\u2028\\u2029\\u202a", "\\u202a", ("output_is_clean", "a_separator_in_a_file_name_forges_no_line")),
-    ("G-F13-3", "a bidi override prints raw", "\\u202a-\\u202e\\u2066-\\u2069", "", ("output_is_clean",)),
+    ("OR3-m2", "a line or paragraph separator prints raw", "\\u2028\\u2029\\u202a", "\\u202a", ("output_is_clean", "a_separator_in_a_file_name_forges_no_line", CLEAN_TWIN, SEPARATOR_TWIN)),
+    ("G-F13-3", "a bidi override prints raw", "\\u202a-\\u202e\\u2066-\\u2069", "", ("output_is_clean", CLEAN_TWIN)),
     ("G-F13-4", "the heading pattern is case sensitive", 'r"^(?:\\s*>)*\\s*#{1,6}[ \\t]*" + _REQ_ID, re.I)', 'r"^(?:\\s*>)*\\s*#{1,6}[ \\t]*" + _REQ_ID)', ("scenario_requirement_lowercase_heading",)),
     ("G-F13-5", "the row pattern is case sensitive", 'r"^(?:\\s*>)*\\s*\\|[ \\t]*" + _REQ_ID, re.I)', 'r"^(?:\\s*>)*\\s*\\|[ \\t]*" + _REQ_ID)', ("scenario_requirement_table_row_lowercase",)),
     ("G-F13-6", "a separator between FR and the digits is required", 'FR[" + REQ_DASHES + r"]?\\d"', 'FR[" + REQ_DASHES + r"]\\d"', ("scenario_requirement_no_separator", "scenario_requirement_no_separator_heading", "scenario_requirement_no_separator_row")),

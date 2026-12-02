@@ -1421,37 +1421,57 @@ def _contract_cases(tmp, expect, real):
                all(ok for _l, ok in seen_bad))
         expect("a pipeline.json with a key written twice is refused naming the key, not read with the last one winning",
                "appears twice" in run(project("dup-wt", LAUNCH_CONFIG, variants[-1][1]))[2])
+        def link_or_not_run(src, dst, name):
+            """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink
+            privilege (WinError 1314) the case says NOT RUN and this is False; any other error is raised as before."""
+            try:
+                os.symlink(src, dst)
+                return True
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", name):
+                    return False
+                raise
         dd = project("link", LAUNCH_CONFIG)
         os.remove(os.path.join(dd, CONFIG))
-        os.symlink(sentinel, os.path.join(dd, CONFIG))
-        rc, out, err = run(dd)
-        rc_cc, _o, err_cc = run(dd, "--check-config")
-        expect("a working-tree pipeline.json that is a symbolic link is refused even when it reads the same as the committed copy",
-               rc == 1 and out == "" and "symbolic link" in err and rc_cc == 2 and "symbolic link" in err_cc)
-        dd = project("dir", LAUNCH_CONFIG, None)
-        os.makedirs(os.path.join(dd, CONFIG))
-        rc, out, err = run(dd)
-        dd2 = project("fifo", LAUNCH_CONFIG, None)
-        os.mkfifo(os.path.join(dd2, CONFIG))
-        rc2, out2, err2 = run(dd2)
-        expect("a pipeline.json that is a directory or a named pipe is refused without being opened",
-               rc == 1 and rc2 == 1 and "not a regular file" in err and "not a regular file" in err2)
+        if link_or_not_run(sentinel, os.path.join(dd, CONFIG), "a working-tree pipeline.json that is a symbolic link is refused even when it reads the same as the committed copy"):
+            rc, out, err = run(dd)
+            rc_cc, _o, err_cc = run(dd, "--check-config")
+            expect("a working-tree pipeline.json that is a symbolic link is refused even when it reads the same as the committed copy",
+                   rc == 1 and out == "" and "symbolic link" in err and rc_cc == 2 and "symbolic link" in err_cc)
+        if not sdrlib.posix_only("fifo", "a pipeline.json that is a directory or a named pipe is refused without being opened"):  # memo 1.2: mkfifo
+            dd = project("dir", LAUNCH_CONFIG, None)
+            os.makedirs(os.path.join(dd, CONFIG))
+            rc, out, err = run(dd)
+            dd2 = project("fifo", LAUNCH_CONFIG, None)
+            os.mkfifo(os.path.join(dd2, CONFIG))
+            rc2, out2, err2 = run(dd2)
+            expect("a pipeline.json that is a directory or a named pipe is refused without being opened",
+                   rc == 1 and rc2 == 1 and "not a regular file" in err and "not a regular file" in err2)
         dd = project("init-link", LAUNCH_CONFIG, None)
         victim = os.path.join(tmp, "contract-victim", "target.json")
         os.makedirs(os.path.dirname(victim))
-        os.symlink(victim, os.path.join(dd, CONFIG))
-        rc, out, err = run(dd, "--init")
-        expect("--init does not write through a dangling symbolic link",
-               rc == 1 and "exists" in err and not os.path.exists(victim))
+        if link_or_not_run(victim, os.path.join(dd, CONFIG), "--init does not write through a dangling symbolic link"):
+            rc, out, err = run(dd, "--init")
+            expect("--init does not write through a dangling symbolic link",
+                   rc == 1 and "exists" in err and not os.path.exists(victim))
 
         dd = os.path.join(tmp, "contract-initp")
         victim_dir = os.path.join(tmp, "contract-initp-victim")
         os.makedirs(dd)
         os.makedirs(victim_dir)
-        os.symlink(victim_dir, os.path.join(dd, "docs"))
-        rc, out, err = run(dd, "--init")
-        expect("--init does not write through a symbolic link in the directory above pipeline.json",
-               rc == 1 and "symbolic link" in err and os.listdir(victim_dir) == [])
+        if link_or_not_run(victim_dir, os.path.join(dd, "docs"), "--init does not write through a symbolic link in the directory above pipeline.json"):
+            rc, out, err = run(dd, "--init")
+            expect("--init does not write through a symbolic link in the directory above pipeline.json",
+                   rc == 1 and "symbolic link" in err and os.listdir(victim_dir) == [])
+        name = "--init does not write through a junction in the directory above pipeline.json"
+        if not sdrlib.windows_only("junction", name):  # addendum D.4: a directory link gets a junction twin (no privilege needed; Windows only)
+            dd = os.path.join(tmp, "contract-initj")
+            victim_dir = os.path.join(tmp, "contract-initj-victim")
+            os.makedirs(dd)
+            os.makedirs(victim_dir)
+            sdrlib.junction(os.path.join(dd, "docs"), victim_dir)
+            rc, out, err = run(dd, "--init")
+            expect(name, rc == 1 and "symbolic link" in err and os.listdir(victim_dir) == [])
         dd = project("master-hint", {k: v for k, v in LAUNCH_CONFIG.items() if k != "mainBranch"})
         rc, out, err = run(dd)
         expect("a repository whose branch is master and whose pipeline.json names no mainBranch is refused, saying what to set",
@@ -1520,6 +1540,11 @@ def selftest():
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -2285,7 +2310,7 @@ x
         for n in seams:
             globals()[n] = real[n]
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 

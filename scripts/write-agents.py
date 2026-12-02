@@ -179,10 +179,26 @@ def write(root, check_only=False):
 
 
 def selftest():
+    # sdrlib, loaded by path for the selftest alone (addendum B.1, the form of test-edit-guard.py's load): the run-time path of this script
+    # imports nothing, and its selftest takes posix_only, windows_only and not_run_suffix from the library (windows_port.py refuses a copy).
+    import importlib.util
+    sys.dont_write_bytecode = True  # the library is loaded for its helpers; no .pyc beside it
+    spec = importlib.util.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
+    try:
+        sdrlib = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sdrlib)
+    except Exception as exc:  # a missing or broken library is "could not run" (exit 2), never a traceback
+        sys.stderr.write("cannot import sdrlib: %s\n" % exc)
+        return 2
     tmp = tempfile.mkdtemp(prefix="write-agents-selftest-")
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -229,51 +245,81 @@ def selftest():
             root = os.path.join(tmp, name)
             os.makedirs(os.path.join(root, ".claude", "agents"))
             return root, os.path.join(root, ".claude", "agents")
+        def link_or_not_run(src, dst, name):
+            """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink
+            privilege (WinError 1314) the case says NOT RUN and this is False; any other error is raised as before."""
+            try:
+                os.symlink(src, dst)
+                return True
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", name):
+                    return False
+                raise
         victim = os.path.join(outside, "victim.txt")
         root2, agents2 = fresh("dangling")
-        os.symlink(victim, os.path.join(agents2, "roadmap-builder.md"))
-        err = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            rc = write(root2)
-        expect("a dangling link at an agent's name is left alone: nothing is created where it points, it is still a link, the other two are written, exit 1",
-               rc == 1 and not os.path.exists(victim) and is_link(os.path.join(agents2, "roadmap-builder.md")) and not os.path.exists(os.path.join(agents2, "roadmap-builder.md"))
-               and sorted(os.listdir(agents2)) == ["roadmap-builder-a.md", "roadmap-builder.md", "roadmap-verifier.md"] and "symbolic links" in err.getvalue() and "roadmap-builder" in err.getvalue())
+        name = ("a dangling link at an agent's name is left alone: nothing is created where it points, it is still a link, the other two are written, "
+                "exit 1")
+        dangling = link_or_not_run(victim, os.path.join(agents2, "roadmap-builder.md"), name)
+        if dangling:
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rc = write(root2)
+            expect("a dangling link at an agent's name is left alone: nothing is created where it points, it is still a link, the other two are written, exit 1",
+                   rc == 1 and not os.path.exists(victim) and is_link(os.path.join(agents2, "roadmap-builder.md")) and not os.path.exists(os.path.join(agents2, "roadmap-builder.md"))
+                   and sorted(os.listdir(agents2)) == ["roadmap-builder-a.md", "roadmap-builder.md", "roadmap-verifier.md"] and "symbolic links" in err.getvalue() and "roadmap-builder" in err.getvalue())
         root3, agents3 = fresh("linked-file")
         other = os.path.join(outside, "shared.md")
         with open(other, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("shared by hand\n")
-        os.symlink(other, os.path.join(agents3, "roadmap-verifier.md"))
-        os.symlink(os.path.join(agents2, "roadmap-builder-a.md"), os.path.join(agents3, "roadmap-builder-a.md"))  # a link to a file that holds the template: still a link
-        rc = quiet(root3)
-        expect("a link to a file is never written through whatever the file holds, and is reported as a link, not as `current`",
-               rc == 1 and open(other, encoding="utf-8").read() == "shared by hand\n" and all(is_link(os.path.join(agents3, n)) for n in ("roadmap-verifier.md", "roadmap-builder-a.md"))
-               and [r[2] for r in plan(root3)] == ["link", "missing" if not os.path.exists(os.path.join(agents3, "roadmap-builder.md")) else "current", "link"])
+        name = "a link to a file is never written through whatever the file holds, and is reported as a link, not as `current`"
+        if link_or_not_run(other, os.path.join(agents3, "roadmap-verifier.md"), name):
+            os.symlink(os.path.join(agents2, "roadmap-builder-a.md"), os.path.join(agents3, "roadmap-builder-a.md"))  # a link to a file that holds the template: still a link
+            rc = quiet(root3)
+            expect("a link to a file is never written through whatever the file holds, and is reported as a link, not as `current`",
+                   rc == 1 and open(other, encoding="utf-8").read() == "shared by hand\n" and all(is_link(os.path.join(agents3, n)) for n in ("roadmap-verifier.md", "roadmap-builder-a.md"))
+                   and [r[2] for r in plan(root3)] == ["link", "missing" if not os.path.exists(os.path.join(agents3, "roadmap-builder.md")) else "current", "link"])
         for what, rel in (("`.claude/agents`", os.path.join(".claude", "agents")), ("`.claude`", ".claude")):
             root4 = os.path.join(tmp, "dirlink-" + str(len(rel)))
             real_dir = os.path.join(outside, "real-" + str(len(rel)))
             os.makedirs(real_dir)
             os.makedirs(os.path.dirname(os.path.join(root4, rel)) if rel != ".claude" else root4)
-            os.symlink(real_dir, os.path.join(root4, rel))
+            if not link_or_not_run(real_dir, os.path.join(root4, rel), "%s being a symbolic link writes nothing through it (exit 1)" % what):
+                continue
             err = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 rc = write(root4)
             expect("%s being a symbolic link writes nothing through it (exit 1)" % what, rc == 1 and os.listdir(real_dir) == [] and "symbolic link" in err.getvalue())
-        root5, agents5 = fresh("race")
-        os.symlink(victim, os.path.join(agents5, "roadmap-builder.md"))
-        saved_plan = plan
-        globals()["plan"] = lambda r: [(n, os.path.join(r, ".claude", "agents", n + ".md"), "missing") for n in AGENTS]  # the name appeared after the plan was made
-        try:
+        # addendum D.4 (d): each directory link gets a junction twin (no privilege needed); a junction exists only on native Windows
+        for rel, name in ((os.path.join(".claude", "agents"), "a junction at .claude/agents is never written through, exit 1"),
+                          (".claude", "a junction at .claude is never written through")):
+            if sdrlib.windows_only("junction", name):
+                continue
+            root6 = os.path.join(tmp, "junction-" + str(len(rel)))
+            real_dir = os.path.join(outside, "junction-real-" + str(len(rel)))
+            os.makedirs(real_dir)
+            os.makedirs(os.path.dirname(os.path.join(root6, rel)) if rel != ".claude" else root6)
+            sdrlib.junction(os.path.join(root6, rel), real_dir)
             err = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-                rc = write(root5)
-        finally:
-            globals()["plan"] = saved_plan
-        expect("a link that appears between the plan and the write is not written through either (O_EXCL)", rc == 1 and not os.path.exists(victim) and "symbolic links" in err.getvalue())
-        rc = quiet(root2, check_only=True)
-        expect("--check with a link in the way writes nothing and exits 1", rc == 1 and not os.path.exists(victim))
+                rc = write(root6)
+            expect(name, rc == 1 and os.listdir(real_dir) == [] and "symbolic link" in err.getvalue() and is_link(os.path.join(root6, rel)))
+        root5, agents5 = fresh("race")
+        if link_or_not_run(victim, os.path.join(agents5, "roadmap-builder.md"), "a link that appears between the plan and the write is not written through either (O_EXCL)"):
+            saved_plan = plan
+            globals()["plan"] = lambda r: [(n, os.path.join(r, ".claude", "agents", n + ".md"), "missing") for n in AGENTS]  # the name appeared after the plan was made
+            try:
+                err = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                    rc = write(root5)
+            finally:
+                globals()["plan"] = saved_plan
+            expect("a link that appears between the plan and the write is not written through either (O_EXCL)", rc == 1 and not os.path.exists(victim) and "symbolic links" in err.getvalue())
+        if dangling or not sdrlib.posix_only("symlink privilege", "--check with a link in the way writes nothing and exits 1"):
+            rc = quiet(root2, check_only=True)
+            expect("--check with a link in the way writes nothing and exits 1", rc == 1 and not os.path.exists(victim))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 

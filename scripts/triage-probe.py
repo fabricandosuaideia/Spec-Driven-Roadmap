@@ -623,7 +623,7 @@ def selftest():
                rc == 2 and out.getvalue() == "" and "its runner or module is missing (exit 127: " in err.getvalue())
         # Addendum Revision 11 (3): on native Windows the first-word check refuses the bare word before the shell runs it.
         missing = "a command whose first word the gate shell cannot find is exit 2 gate-command-missing (native Windows)"
-        if not sdrlib.windows_only("first-word check (R4.5)", missing):
+        if not sdrlib.windows_only("first-word check R4.5", missing):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", "no_such_runner_for_selftest -q"])

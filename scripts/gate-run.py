@@ -976,6 +976,8 @@ def case_a_changed_tree_a_changed_command_and_a_green_stage_run(w):
 
 
 def case_a_command_killed_by_sigkill_is_exit_2_infrastructure_killed(w):
+    if sdrlib.posix_only("SIGKILL", "a_command_killed_by_sigkill_is_exit_2_infrastructure_killed"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix()
     rc, out, err = fx.run(GATE_MODE="kill")
     h = fx.history()
@@ -984,6 +986,8 @@ def case_a_command_killed_by_sigkill_is_exit_2_infrastructure_killed(w):
 
 
 def case_killedas_red_reads_a_killed_gate_as_red(w):
+    if sdrlib.posix_only("SIGKILL", "killedas_red_reads_a_killed_gate_as_red"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "killedAs": "red"})
     rc, out, err = fx.run(GATE_MODE="kill")
     return verdict_of(red=rc == 1, stage_red=[s["exit"] for s in fx.stages()] == [1], not_counted_as_killed=all(not h.get("killed") for h in fx.history()) or True,
@@ -991,6 +995,8 @@ def case_killedas_red_reads_a_killed_gate_as_red(w):
 
 
 def case_pd60_the_fourth_killed_run_stops_and_a_later_call_runs_nothing(w):
+    if sdrlib.posix_only("SIGKILL", "pd60_the_fourth_killed_run_stops_and_a_later_call_runs_nothing"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix()
     codes = [fx.run(GATE_MODE="kill") for _ in range(4)]
     before = len(fx.ran())
@@ -1000,6 +1006,8 @@ def case_pd60_the_fourth_killed_run_stops_and_a_later_call_runs_nothing(w):
 
 
 def case_pd64_a_relaunched_caller_does_not_reset_the_count(w):
+    if sdrlib.posix_only("SIGKILL", "pd64_a_relaunched_caller_does_not_reset_the_count"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix()
     for _ in range(3):
         fx.child(GATE_MODE="kill")
@@ -1008,6 +1016,8 @@ def case_pd64_a_relaunched_caller_does_not_reset_the_count(w):
 
 
 def case_an_edited_hardware_key_starts_the_count_again(w):
+    if sdrlib.posix_only("SIGKILL", "an_edited_hardware_key_starts_the_count_again"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix()
     for _ in range(4):
         fx.run(GATE_MODE="kill")
@@ -1018,12 +1028,16 @@ def case_an_edited_hardware_key_starts_the_count_again(w):
 
 
 def case_a_cap_that_cannot_be_enforced_is_exit_2(w):
+    if sdrlib.posix_only("systemd-run", "a_cap_that_cannot_be_enforced_is_exit_2"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "memCap": {"gate": "64M"}})
     rc, out, err = fx.run(**w.path_with("no"))
     return verdict_of(exit2=rc == 2, says=("cap-unenforceable" in out), nothing_ran=fx.ran() == [] and fx.stages() == [] and fx.history() == [])
 
 
 def case_a_cap_that_can_be_enforced_runs_in_a_scope_with_swap_at_zero(w):
+    if sdrlib.posix_only("systemd-run", "a_cap_that_can_be_enforced_runs_in_a_scope_with_swap_at_zero"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "memCap": {"gate": "64M"}})
     rc, out, err = fx.run(**w.path_with("ok"))
     lines = w.scope_lines()
@@ -1274,6 +1288,8 @@ def case_no_command_flag_exists(w):
 
 
 def case_hardware_numbers_apply_only_when_confirmed(w):
+    if sdrlib.posix_only("systemd-run", "hardware_numbers_apply_only_when_confirmed"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     hw = {"workers": 2, "memCap": {"gate": "64M"}}
     seen = {}
     for status in ("confirmed", "declined", "proposed", None):
@@ -1402,6 +1418,8 @@ def reap(*pids):
 
 
 def case_a_cap_the_enforcer_cannot_start_is_infrastructure_never_a_red(w):
+    if sdrlib.posix_only("systemd-run", "a_cap_the_enforcer_cannot_start_is_infrastructure_never_a_red"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix()
     seen = {}
     for label, cap in (("fraction", "0.5"), ("absurd", "99999999999999999999T"), ("one", "1"), ("beyond_ram", "99999T"), ("below_a_mib", "64K"), ("long", "9" * 60)):
@@ -1558,6 +1576,8 @@ def case_a_descendant_that_left_the_group_is_reported_not_killed(w):
 
 
 def case_the_usage_and_json_refusals(w):
+    if sdrlib.posix_only("SIGKILL", "the_usage_and_json_refusals"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix()
     zero = [fx.child("--workers", v) for v in ("0", "-3", "1.5")]
     sub = fx.child("--root", os.path.join(fx.root, "src"))
@@ -1646,6 +1666,8 @@ def case_the_printed_tail_is_the_last_lines_only(w):
 
 
 def case_postmerge_reads_the_gate_cap_and_the_stage_records_its_peak_source(w):
+    if sdrlib.posix_only("systemd-run", "postmerge_reads_the_gate_cap_and_the_stage_records_its_peak_source"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "memCap": {"gate": "64M", "barrier": "128M"}})
     before = len(w.scope_lines())
     rc, out, err = fx.run("--kind", "postmerge", **w.path_with("ok"))
@@ -1671,6 +1693,8 @@ def case_a_red_that_touches_the_tree_stays_owed(w):
 
 def case_an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red(w):
     """R2F2: an enforcer that passes the probe and then fails (exit 1) or runs nothing (exit 0) is the machinery failing: exit 2, nothing recorded."""
+    if sdrlib.posix_only("systemd-run", "an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix()
     seen = {tag: fx.child("--mem-cap", "64M", **w.path_with(tag)) for tag in ("startfail", "nothing")}
     nothing = fx.ran() == [] and fx.stages() == [] and fx.history() == []

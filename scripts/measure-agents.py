@@ -515,10 +515,26 @@ def _turn(mid, ts, inp, cw, cr, out, model="claude-sonnet-5-5", effort="high", v
 
 
 def selftest():
+    # sdrlib, loaded by path for the selftest alone (addendum B.1, the form of test-edit-guard.py's load): the run-time path of this script
+    # imports nothing, and its selftest takes posix_only, windows_only and not_run_suffix from the library (windows_port.py refuses a copy).
+    import importlib.util
+    sys.dont_write_bytecode = True  # the library is loaded for its helpers; no .pyc beside it
+    spec = importlib.util.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
+    try:
+        sdrlib = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sdrlib)
+    except Exception as exc:  # a missing or broken library is "could not run" (exit 2), never a traceback
+        sys.stderr.write("cannot import sdrlib: %s\n" % exc)
+        return 2
     tmp = tempfile.mkdtemp(prefix="measure-agents-selftest-")
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -618,8 +634,29 @@ def selftest():
                abs(epoch("2026-09-10T14:00:00.5Z") - epoch("2026-09-10T14:00:00Z") - 0.5) < 1e-6
                and abs(epoch("2026-09-10T14:00:00.123456789Z") - epoch("2026-09-10T14:00:00Z") - 0.123456) < 1e-6
                and epoch("not a time") is None)
-        expect("the project path is encoded the way Claude Code stores it",
-               encode_project("/root/.claude/x_y") == "-root--claude-x-y")
+        if not sdrlib.posix_only("drive letters", "the project path is encoded the way Claude Code stores it"):  # addendum C.3: abspath adds C:\ on Windows
+            expect("the project path is encoded the way Claude Code stores it",
+                   encode_project("/root/.claude/x_y") == "-root--claude-x-y")
+        name = "the project path is encoded the way Claude Code stores it (a drive letter and backslashes become '-')"
+        if not sdrlib.windows_only("drive letters", name):  # addendum C.3 (d): the Windows twin, the rule's output and not a claim about Claude Code
+            expect(name, encode_project("C:\\root\\.claude\\x_y") == "C--root--claude-x-y")
+        # addendum C.3 (d), every OS (lesson 6, the failure path): no session folder is exit 2 and names the folder it looked in
+        nowhere, config = os.path.join(tmp, "no-such-project"), os.path.join(tmp, "config-dir")
+        os.makedirs(config)
+        had = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = config
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = globals()["main"](["--project", nowhere])  # the module's entry: this function holds a local named `main`
+        finally:
+            if had is None:
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = had
+        looked = os.path.join(config, "projects", encode_project(nowhere))
+        expect("no session folder is exit 2 and names the folder it looked in",
+               rc == 2 and out.getvalue() == "" and ("Looked in %s " % looked) in err.getvalue() and "--transcripts" in err.getvalue())
         # What the other roles themselves returned: a builder and a prover with ready=false, a reviewer with a major
         # among minors (and one with only minors, and one with none), a merger with ok=false, a verifier (no stage),
         # a builder that never replied and a reviewer whose reply has another shape (neither is an outcome).
@@ -657,7 +694,7 @@ def selftest():
                and "the reviewer found a blocker or a major 1 of 3" in buf.getvalue() and "the merge failed 1 of 2" in buf.getvalue())
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 

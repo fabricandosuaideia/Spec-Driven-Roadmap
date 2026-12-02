@@ -1310,7 +1310,13 @@ def selftest():
                 fh.write(body)
         results.append(("roadmap_files does not read docs/roadmap-history.md as a section",
                         roadmap_files(with_log) == [os.path.join(with_log, "docs", "ROADMAP-app.md")]))
+        said = {case for _f, case in sdrlib.NOT_RUN}
         for name, ok in results:
+            if name in said:  # addendum B.1a item 2: a case that said it did not run prints no ok line and is not counted
+                if not ok:
+                    print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                    failed.append(name)
+                continue
             print(("  ok   " if ok else "  FAIL ") + name)
             n_ok += ok
             if not ok:
@@ -1323,15 +1329,24 @@ def selftest():
                 survivors.append(pid)
                 print("  PLANT-ERROR %s -- the planted text occurs %d times above the marker" % (pid, above.count(old)))
                 continue
+            if killer in {case for _f, case in sdrlib.NOT_RUN}:  # B.1a item 3: its killer said it did not run: reported, neither killed nor survived
+                facility = next(f for f, case in sdrlib.NOT_RUN if case == killer)
+                if not sdrlib.posix_only(facility, "planted %s" % pid):
+                    sdrlib.windows_only(facility, "planted %s" % pid)
+                continue
             mod = types.ModuleType("feature_brief_planted_%d" % index)
             mod.__dict__["__file__"] = SELFTEST_FILE
             exec(compile(above.replace(old, new, 1) + sep + below, SELFTEST_FILE, "exec"), mod.__dict__)
+            n0 = len(sdrlib.NOT_RUN)
             try:
                 got = dict(mod.checks(root))
             except Exception as exc:  # a plant that crashes the checks is killed by a crash: counted, said
                 got = {killer: False}
                 print("  (planted %s crashed the checks: %s)" % (pid, exc))
-            if killer in got and not got[killer]:
+            if killer in {case for _f, case in sdrlib.NOT_RUN[n0:]}:  # B.1a item 3: its killer ran in the case phase and said NOT RUN under the plant
+                survivors.append(pid)
+                print("  planted %s: %s: SURVIVED (its killer ran unplanted and not under the plant)" % (pid, what))
+            elif killer in got and not got[killer]:
                 killed += 1
                 print("  planted %s: %s: killed" % (pid, what))
             else:
@@ -1341,9 +1356,10 @@ def selftest():
         isolation.stop()
         shutil.rmtree(tmp, ignore_errors=True)
     if failed or survivors:
-        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)" % (len(failed), ", ".join(failed[:4]), len(survivors), ", ".join(survivors[:4])))
+        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:4]), len(survivors), ", ".join(survivors[:4]),
+                                                                                                                 sdrlib.not_run_suffix()))
         return 1
-    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed" % (n_ok, killed))
+    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s" % (n_ok, killed, sdrlib.not_run_suffix()))
     return 0
 
 

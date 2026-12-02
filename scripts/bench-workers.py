@@ -705,6 +705,33 @@ def said_not_run(name):
     """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
     return any(case == name for _facility, case in sdrlib.NOT_RUN)
 
+TALLY_RULE_TWO = ("Tally: a name that said NOT RUN gets no ok line and no count, and a False verdict on it prints its FAIL form "
+                  "(addendum B.1a item 2)")
+
+
+def tally_rule_two():
+    """(name, holds, detail): a probe Tally with one case name and one plant label put into sdrlib.NOT_RUN (taken out again after): a True
+    verdict prints nothing and counts nothing; a False one prints `  FAIL <name>  [a case that said NOT RUN went on and failed]` and
+    `  FAIL plant <pid> did not hold  [...]`, counted failed. Every OS: the pairs are put in by hand, never by posix_only."""
+    import contextlib as _cl
+    import io as _io
+    probe, pairs = Tally(), [("fifo", "a probe case that said NOT RUN"), ("fifo", "plant held: P-PROBE")]
+    sdrlib.NOT_RUN.extend(pairs)
+    buf = _io.StringIO()
+    try:
+        with _cl.redirect_stdout(buf):
+            probe.case("a probe case that said NOT RUN", True)
+            probe.plant("P-PROBE", True)
+            probe.case("a probe case that said NOT RUN", False)
+            probe.plant("P-PROBE", False)
+    finally:
+        for pair in pairs:
+            sdrlib.NOT_RUN.remove(pair)
+    want = ["  FAIL a probe case that said NOT RUN  [a case that said NOT RUN went on and failed]",
+            "  FAIL plant P-PROBE did not hold  [a case that said NOT RUN went on and failed]"]
+    got = buf.getvalue().splitlines()
+    return TALLY_RULE_TWO, got == want and probe.ok == 0 and probe.killed == 0 and probe.failed == 2, "%r ok=%d killed=%d failed=%d" % (got, probe.ok, probe.killed, probe.failed)
+
 
 def alive(pid):
     try:
@@ -817,6 +844,7 @@ def selftest():
     average (`child_argv`). The sweeps that decide from REAL timings assert an order of durations that are at least twice apart, and run once more when only that fails."""
     kit = sdrlib.load_sibling("hardware-probe.py", "hardware_probe")
     t = Tally()
+    t.case(*tally_rule_two())  # item 3 review m2: every OS
     t.kit = kit
     fx = os.path.join(HERE, "fixtures", "hardware")
     with kit.selftest_sandbox():
@@ -1235,6 +1263,11 @@ def _selftest(t, fx, tmp):
         except subprocess.TimeoutExpired:
             return None, "hung after 10 s"
     for kind in ("fifo", "directory"):
+        if kind == "fifo" and any([sdrlib.posix_only("fifo", name) for name in (  # memo 1.2: fifos (a list, so every name says it)
+                "show: a workers.json that is a fifo is exit 2, not a regular file, no traceback, and nothing is waited for", "plant held: H-F7-R2F5c",
+                "prior_is_complete: a fifo is treated as a finished record (never overwritten), not waited for",
+                "plan: a --config that is a fifo is exit 2, no traceback, nothing is waited for")]):
+            continue
         d = os.path.join(tmp, "f7-%s" % kind)
         os.makedirs(d)
         (os.mkfifo if kind == "fifo" else os.mkdir)(os.path.join(d, RECORD))
@@ -1361,21 +1394,29 @@ def _selftest(t, fx, tmp):
     t.case("run: the terminal refusal comes before the missing-flag check", rc == 2 and "a terminal is required" in out, out)
     # a terminal on one side only is not a person at a terminal: stdin piped with stdout a terminal, and the other way round
     right = phrase(run_count(["default", 2], 1), 20)
-    for label, stdin_tty, stdout_tty in (("stdin piped, stdout a terminal", False, True), ("stdin a terminal, stdout piped", True, False)):
-        rc, out = half_tty_run(["run"] + _flags(scal, "default,2", 1), stdin_tty, stdout_tty, right)
-        t.case("run: %s, even with the right phrase on stdin, is exit 2 `a terminal is required` and the gate never ran" % label,
-               rc == 2 and "a terminal is required" in out and not os.path.exists(marker), "rc %s\n%s" % (rc, out))
-    t.plant("H-A-RF3", rc == 2 and not os.path.exists(marker))
-    # the phrase is exact: a wrong N, a wrong W, the word `run` alone, the phrase with something after it, a different case
-    flags1 = _flags(scal, "default,2", 1)
-    assert right == "run 3 gate runs, at most 1 minutes", right
-    for label, typed in (("a wrong N", right.replace("run 3 ", "run 4 ")), ("a wrong W", right.replace("at most 1 ", "at most 2 ")),
-                         ("the word run alone", "run"), ("a phrase that merely starts with run", "run it, please"),
-                         ("the right phrase with a word after it", right + " now"), ("the right phrase in capitals", right.upper()),
-                         ("an empty line", "")):
-        rc, out, _ = pty_run(["run"] + flags1, typed=typed)
-        t.case("run: %s (%r) is exit 2 `not the phrase` and no gate ran" % (label, typed), rc == 2 and "not the phrase" in out and not os.path.exists(marker), out)
-    t.plant("H-A-RF3", rc == 2 and not os.path.exists(marker))
+    # memo 1.2 (bench-workers' pty_run and half_tty_run rows): on native Windows these cases and their plant say NOT RUN under their Linux names
+    pty_cases_a = ["run: %s, even with the right phrase on stdin, is exit 2 `a terminal is required` and the gate never ran" % label
+                   for label in ("stdin piped, stdout a terminal", "stdin a terminal, stdout piped")] + ["plant held: H-A-RF3"]
+    pty_cases_a += ["run: %s (%r) is exit 2 `not the phrase` and no gate ran" % (label, typed) for label, typed in (
+        ("a wrong N", right.replace("run 3 ", "run 4 ")), ("a wrong W", right.replace("at most 1 ", "at most 2 ")), ("the word run alone", "run"),
+        ("a phrase that merely starts with run", "run it, please"), ("the right phrase with a word after it", right + " now"),
+        ("the right phrase in capitals", right.upper()), ("an empty line", ""))]
+    if not any([sdrlib.posix_only("pty", name) for name in pty_cases_a]):
+        for label, stdin_tty, stdout_tty in (("stdin piped, stdout a terminal", False, True), ("stdin a terminal, stdout piped", True, False)):
+            rc, out = half_tty_run(["run"] + _flags(scal, "default,2", 1), stdin_tty, stdout_tty, right)
+            t.case("run: %s, even with the right phrase on stdin, is exit 2 `a terminal is required` and the gate never ran" % label,
+                   rc == 2 and "a terminal is required" in out and not os.path.exists(marker), "rc %s\n%s" % (rc, out))
+        t.plant("H-A-RF3", rc == 2 and not os.path.exists(marker))
+        # the phrase is exact: a wrong N, a wrong W, the word `run` alone, the phrase with something after it, a different case
+        flags1 = _flags(scal, "default,2", 1)
+        assert right == "run 3 gate runs, at most 1 minutes", right
+        for label, typed in (("a wrong N", right.replace("run 3 ", "run 4 ")), ("a wrong W", right.replace("at most 1 ", "at most 2 ")),
+                             ("the word run alone", "run"), ("a phrase that merely starts with run", "run it, please"),
+                             ("the right phrase with a word after it", right + " now"), ("the right phrase in capitals", right.upper()),
+                             ("an empty line", "")):
+            rc, out, _ = pty_run(["run"] + flags1, typed=typed)
+            t.case("run: %s (%r) is exit 2 `not the phrase` and no gate ran" % (label, typed), rc == 2 and "not the phrase" in out and not os.path.exists(marker), out)
+        t.plant("H-A-RF3", rc == 2 and not os.path.exists(marker))
     # the kernel's rule: a signal death is `killed` (code 2, not ok) with a cap AND with none, even from a library that read it as a plain failure;
     # a plain exit 1 is code 1 and not ok; an exit 0 is ok. A sweep row never turns a kill into a slow or a failed pass, or into an ok.
     bgm = _sibling("bench_gate", "bench-gate.py")
@@ -1401,35 +1442,73 @@ def _selftest(t, fx, tmp):
            row_ok and row_plain_ok, str(rows))
     t.plant("H-A-RF12", row_ok and row_plain_ok)
     # ---- the checks that need a terminal (a real pty)
-    rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1), typed="yes please")
-    t.case("run: a wrong typed phrase is exit 2 and no gate ran", rc == 2 and "not the phrase" in out and not os.path.exists(marker), out)
-    for flag in ("--cap", "--run-timeout-s", "--budget-min"):
-        argv = _flags(scal, "default,2", 1)
-        i = argv.index(flag)
-        del argv[i:i + 2]
-        rc, out, _ = pty_run(["run"] + argv)
-        t.case("run: %s missing is exit 2, nothing runs" % flag, rc == 2 and flag in out and not os.path.exists(marker), out)
-    rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1, cap="none"))
-    t.case("run: --cap none is exit 2", rc == 2 and "--cap none is refused" in out and not os.path.exists(marker), out)
-    t.plant("H-PD-14", rc == 2 and not os.path.exists(marker))
-    bindir = os.path.join(tmp, "only-git")
-    os.makedirs(bindir)
-    os.symlink(shutil.which("git"), os.path.join(bindir, "git"))
-    nopath = dict(os.environ, PATH=bindir)
-    rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1), env=nopath)
-    t.case("run: with no enforcer it is exit 2 `cap-unenforceable`, never uncapped", rc == 2 and "cap-unenforceable" in out and not os.path.exists(marker), out)
-    t.plant("H-PD-15", rc == 2 and not os.path.exists(marker))
-    for badcap in ("0", "0G", "4G\n", "\u0664G", "lots"):
-        rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1, cap=badcap), typed=right)
-        t.case("run: --cap %r is exit 2, refused naming the cap, and no gate ran" % badcap, rc == 2 and "refused: --cap" in out
-               and not os.path.exists(marker), out)
-    t.plant("H-A-RF6", rc == 2 and not os.path.exists(marker))
-    unconf = _project(tmp, "unconfirmed", "true")
-    with open(os.path.join(unconf, "pipeline.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"confirmed": False, "gate": "true"}, f)
-    rc, out, _ = pty_run(["run"] + _flags(unconf, "default,2", 1, cap="1G") + ["--config", os.path.join(unconf, "pipeline.json")])
-    t.case("run: an unconfirmed gate is refused", rc == 1 and "the gate is not confirmed" in out, out)
+    pty_cases_b = ["run: a wrong typed phrase is exit 2 and no gate ran"] + ["run: %s missing is exit 2, nothing runs" % flag for flag in ("--cap", "--run-timeout-s", "--budget-min")]
+    pty_cases_b += ["run: --cap none is exit 2", "plant held: H-PD-14", "run: with no enforcer it is exit 2 `cap-unenforceable`, never uncapped", "plant held: H-PD-15"]
+    pty_cases_b += ["run: --cap %r is exit 2, refused naming the cap, and no gate ran" % badcap for badcap in ("0", "0G", "4G\n", "\u0664G", "lots")]
+    pty_cases_b += ["plant held: H-A-RF6", "run: an unconfirmed gate is refused"]
+    if not any([sdrlib.posix_only("pty", name) for name in pty_cases_b]):  # memo 1.2: pty_run
+        rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1), typed="yes please")
+        t.case("run: a wrong typed phrase is exit 2 and no gate ran", rc == 2 and "not the phrase" in out and not os.path.exists(marker), out)
+        for flag in ("--cap", "--run-timeout-s", "--budget-min"):
+            argv = _flags(scal, "default,2", 1)
+            i = argv.index(flag)
+            del argv[i:i + 2]
+            rc, out, _ = pty_run(["run"] + argv)
+            t.case("run: %s missing is exit 2, nothing runs" % flag, rc == 2 and flag in out and not os.path.exists(marker), out)
+        rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1, cap="none"))
+        t.case("run: --cap none is exit 2", rc == 2 and "--cap none is refused" in out and not os.path.exists(marker), out)
+        t.plant("H-PD-14", rc == 2 and not os.path.exists(marker))
+        bindir = os.path.join(tmp, "only-git")
+        os.makedirs(bindir)
+        os.symlink(shutil.which("git"), os.path.join(bindir, "git"))
+        nopath = dict(os.environ, PATH=bindir)
+        rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1), env=nopath)
+        t.case("run: with no enforcer it is exit 2 `cap-unenforceable`, never uncapped", rc == 2 and "cap-unenforceable" in out and not os.path.exists(marker), out)
+        t.plant("H-PD-15", rc == 2 and not os.path.exists(marker))
+        for badcap in ("0", "0G", "4G\n", "\u0664G", "lots"):
+            rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1, cap=badcap), typed=right)
+            t.case("run: --cap %r is exit 2, refused naming the cap, and no gate ran" % badcap, rc == 2 and "refused: --cap" in out
+                   and not os.path.exists(marker), out)
+        t.plant("H-A-RF6", rc == 2 and not os.path.exists(marker))
+        unconf = _project(tmp, "unconfirmed", "true")
+        with open(os.path.join(unconf, "pipeline.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"confirmed": False, "gate": "true"}, f)
+        rc, out, _ = pty_run(["run"] + _flags(unconf, "default,2", 1, cap="1G") + ["--config", os.path.join(unconf, "pipeline.json")])
+        t.case("run: an unconfirmed gate is refused", rc == 1 and "the gate is not confirmed" in out, out)
 
+    # item 3 review m1: the sweep group's names that need no pty, as every-OS twins run here (the originals stay in the sweep group below)
+    nopty = " (a project made without a pty)"
+    for flag, val in (("--run-timeout-s", "nan"), ("--run-timeout-s", "inf"), ("--run-timeout-s", "0"), ("--run-timeout-s", "-1"),
+                      ("--budget-min", "nan"), ("--budget-min", "inf"), ("--budget-min", "-2"), ("--run-timeout-s", "1e999")):
+        argv = _flags(scal, "default,2", 3)
+        argv[argv.index(flag) + 1] = val
+        rc, out = plain_run(["plan"] + argv)
+        t.case("plan: %s %s is exit 2, a number above 0 and finite is required" % (flag, val) + nopty, rc == 2 and "finite number above 0" in out and "Traceback" not in out, out)
+    wrong = []
+    for label, doc in (("a list", "[]"), ("a number", "7"), ("a string", '"x"'), ("decision a number", '{"decision": 5}'),
+                       ("decision without a verdict", '{"decision": {"text": "t"}}'),
+                       ("candidates a string", '{"id": "i", "passes": 3, "candidates": "default", "decision": {"verdict": "tie", "text": "t"}}'),
+                       ("passes a string", '{"id": "i", "passes": "3", "candidates": ["default"], "decision": {"verdict": "tie", "text": "t"}}'),
+                       ("peak a string", '{"id": "i", "passes": 3, "peakKiB": "big", "candidates": ["default"], "decision": {"verdict": "tie", "text": "t"}}'),
+                       ("{not json", "{not json")):
+        sd = os.path.join(tmp, "show-nopty-%d" % len(wrong))
+        os.makedirs(sd)
+        with open(os.path.join(sd, RECORD), "w", encoding="utf-8", newline="\n") as f:
+            f.write(doc)
+        rc, out = plain_run(["show", "--root", scal, "--state-dir", sd])
+        wrong.append(rc == 2 and "Traceback" not in out and (RECORD in out))
+    t.case("show: a record of the wrong shape (a list, a number, a string, a bad decision, candidates, passes or peak, not JSON) is exit 2, no traceback" + nopty,
+           all(wrong), str(wrong))
+    t.plant("H-A-RF11" + nopty, all(wrong))
+    corrupt_dir = os.path.join(tmp, "corrupt-state-nopty")
+    os.makedirs(corrupt_dir)
+    corrupt = os.path.join(corrupt_dir, RECORD)
+    with open(corrupt, "w", encoding="utf-8", newline="\n") as f:
+        f.write("{not json")
+    rc_c, out_c = plain_run(["show", "--state-dir", corrupt_dir])
+    t.case("prior_is_complete: a corrupt record counts as finished (never overwritten), an absent one and an incomplete one do not; `show` of a corrupt one is exit 2 naming it"
+           + nopty, prior_is_complete(corrupt) is True and prior_is_complete(os.path.join(corrupt_dir, "absent.json")) is False and rc_c == 2 and RECORD in out_c
+           and "Traceback" not in out_c, "%s %s" % (rc_c, out_c))
     # ---- the sweeps, each on a throwaway repository of its own
     if any([sdrlib.posix_only("pty", name) for name in SWEEP_PTY_CASES]):  # addendum D.7: every sweep runs through pty_run, so on native Windows each name
         return                                                              # says NOT RUN (pty), one line per name, before the enforcer test

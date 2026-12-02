@@ -291,6 +291,11 @@ def selftest():
     counter = [0]
 
     def expect(name, cond, detail=""):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -441,7 +446,7 @@ def selftest():
                c1 == 0 and classes(o1) == [] and c2 == 0 and classes(o2) == ["rm-recursive"], o1 + e1 + o2 + e2)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 

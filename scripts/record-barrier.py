@@ -58,6 +58,11 @@ def selftest(sdrlib):
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -91,26 +96,43 @@ def selftest(sdrlib):
             record = plan.barrier_state_path(repo)
             gitdir = os.path.dirname(record)
             fixed_tmp = record + ".tmp"
-            os.symlink(sentinel, fixed_tmp)
-            rc = main(["--root", repo, "--sha", h1])
-            expect("a link planted at the old fixed temporary name is not written through: the sentinel is unchanged and the record is made",
-                   rc == 0 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and json.load(open(record, encoding="utf-8"))["sha"] == h1)
-            expect("the record is a regular file readable by its owner only, and no temporary file is left in the git directory",
-                   stat.S_ISREG(os.lstat(record).st_mode) and (os.lstat(record).st_mode & 0o077) == 0
-                   and not [n for n in os.listdir(gitdir) if n.startswith("." + os.path.basename(record)) and n.endswith(".tmp")])
-            os.unlink(fixed_tmp)
+
+            def link_or_not_run(src, dst, name):
+                """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink
+                privilege (WinError 1314) the case says NOT RUN and this is False; any other error is raised as before."""
+                try:
+                    os.symlink(src, dst)
+                    return True
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", name):
+                        return False
+                    raise
+            planted = link_or_not_run(sentinel, fixed_tmp, "a link planted at the old fixed temporary name is not written through: the sentinel is unchanged and the record is made")
+            if planted:
+                rc = main(["--root", repo, "--sha", h1])
+                expect("a link planted at the old fixed temporary name is not written through: the sentinel is unchanged and the record is made",
+                       rc == 0 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and json.load(open(record, encoding="utf-8"))["sha"] == h1)
+            # memo 1.2 (Permissions: only the read-only bit exists on Windows) and 2.8 (declared): the owner-only bits cannot be read there
+            if not sdrlib.posix_only("POSIX permission bits", "the record is a regular file readable by its owner only, and no temporary file is left in the git directory"):
+                expect("the record is a regular file readable by its owner only, and no temporary file is left in the git directory",
+                       stat.S_ISREG(os.lstat(record).st_mode) and (os.lstat(record).st_mode & 0o077) == 0
+                       and not [n for n in os.listdir(gitdir) if n.startswith("." + os.path.basename(record)) and n.endswith(".tmp")])
+            if planted:
+                os.unlink(fixed_tmp)
             os.unlink(record)
-            os.symlink(sentinel, record)
-            rc = main(["--root", repo, "--sha", h1])
-            expect("a link at the record itself is refused (exit 1), the sentinel is unchanged and the link is still a link",
-                   rc == 1 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and sdrlib.is_link(record))
-            try:
-                plan.barrier_pending(repo, {"barrierGate": "make all"})
-                read_refused = False
-            except RuntimeError as e:
-                read_refused = "symbolic link" in str(e)
-            expect("and a link at the record is not read as one either", read_refused)
-            os.unlink(record)
+            if link_or_not_run(sentinel, record, "a link at the record itself is refused (exit 1), the sentinel is unchanged and the link is still a link"):
+                rc = main(["--root", repo, "--sha", h1])
+                expect("a link at the record itself is refused (exit 1), the sentinel is unchanged and the link is still a link",
+                       rc == 1 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and sdrlib.is_link(record))
+                try:
+                    plan.barrier_pending(repo, {"barrierGate": "make all"})
+                    read_refused = False
+                except RuntimeError as e:
+                    read_refused = "symbolic link" in str(e)
+                expect("and a link at the record is not read as one either", read_refused)
+                os.unlink(record)
+            else:
+                sdrlib.posix_only("symlink privilege", "and a link at the record is not read as one either")
             rc = main(["--root", repo, "--sha", h1])
             expect("with the link gone the record is made again", rc == 0 and json.load(open(record, encoding="utf-8"))["sha"] == h1)
             exists = []
@@ -130,7 +152,7 @@ def selftest(sdrlib):
             shutil.rmtree(sentinel_dir, ignore_errors=True)
     finally:
         shutil.rmtree(repo, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 

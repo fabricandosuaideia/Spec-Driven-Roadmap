@@ -876,7 +876,10 @@ def selftest():
             failures.append(name)
     tmp = tempfile.mkdtemp(prefix="check-roadmap-selftest-")
     try:
-        def run(files, built=()):
+        def run(files, built=(), repo=False, held=False):
+            """`repo`: the tree is a git repository (git init inside sdrlib.git_isolation), so on native Windows the collision check's git
+            names answer (addendum C.2 (b)); `held`: every name of `files` is also committed with its exact spelling through the index
+            (sdrlib.commit_paths), as a Windows clone of a repository holding both spellings has them while its disk keeps one."""
             d = os.path.join(tmp, "p%d" % len(os.listdir(tmp)))
             os.makedirs(os.path.join(d, "docs"))
             for f in files:
@@ -884,28 +887,57 @@ def selftest():
             for f in built:
                 os.makedirs(os.path.join(d, "specs", f))
             del RESULTS[:]
-            check_case_collisions(d)
+            if not (repo or held):
+                check_case_collisions(d)
+                return {r[2]: r[0] for r in RESULTS}
+            with sdrlib.git_isolation(tmp):  # the ceiling: no repository above tmp is asked
+                for args in (("init", "-q"), ("config", "user.name", "t"), ("config", "user.email", "t@t"), ("config", "commit.gpgsign", "false")):
+                    if sdrlib.git(d, *args).rc != 0:
+                        raise RuntimeError("git %s failed in %s" % (args[0], d))
+                if held:
+                    sdrlib.commit_paths(d, {"docs/" + f: b"" for f in files}, "refs/heads/main", "the docs names, each spelled exactly")
+                check_case_collisions(d)
             return {r[2]: r[0] for r in RESULTS}
         C = "no file of docs/ can be read as another one on Windows or macOS"
         detail = lambda: next((r[3] for r in RESULTS if r[2] == C), "")
-        got = run(["ROADMAP-INDEX.md", "ROADMAP-auth.md", "roadmap-auth.txt", "roadmap-history.md"])
+        got = run(["ROADMAP-INDEX.md", "ROADMAP-auth.md", "roadmap-auth.txt", "roadmap-history.md"], repo=True)  # a repository: see run()
         expect("a normal tree passes", got == {C: "ok"})
-        got = run(["ROADMAP-INDEX.md", "roadmap-history.md", "ROADMAP-history.md"])
-        expect("the log and a section slugged history, both present, WARN and never fail (a failure blocks manager mode)",
-               got == {C: "warn"} and "renaming the section now" in detail())
-        got = run(["ROADMAP-INDEX.md", "roadmap-history.md", "ROADMAP-history.md"], built=["history-list"])
-        expect("with a feature built under that slug it still only warns, and says the slug is frozen",
-               got == {C: "warn"} and "freezes it" in detail())
+        # addendum C.2 (d): the four cases that write two names differing only by case need a case-sensitive disk (Windows keeps one name);
+        # each has a twin on every OS that also commits both names, so git holds them whatever the disk kept.
+        CI = "case-insensitive file system"
+        TWIN = " (the names git holds; the disk keeps what it can)"
+        name = "the log and a section slugged history, both present, WARN and never fail (a failure blocks manager mode)"
+        if not sdrlib.posix_only(CI, name):
+            got = run(["ROADMAP-INDEX.md", "roadmap-history.md", "ROADMAP-history.md"])
+            expect("the log and a section slugged history, both present, WARN and never fail (a failure blocks manager mode)",
+                   got == {C: "warn"} and "renaming the section now" in detail())
+        got = run(["ROADMAP-INDEX.md", "roadmap-history.md", "ROADMAP-history.md"], held=True)
+        expect(name + TWIN, got == {C: "warn"} and "renaming the section now" in detail())
+        name = "with a feature built under that slug it still only warns, and says the slug is frozen"
+        if not sdrlib.posix_only(CI, name):
+            got = run(["ROADMAP-INDEX.md", "roadmap-history.md", "ROADMAP-history.md"], built=["history-list"])
+            expect("with a feature built under that slug it still only warns, and says the slug is frozen",
+                   got == {C: "warn"} and "freezes it" in detail())
+        got = run(["ROADMAP-INDEX.md", "roadmap-history.md", "ROADMAP-history.md"], built=["history-list"], held=True)
+        expect(name + TWIN, got == {C: "warn"} and "freezes it" in detail())
         got = run(["ROADMAP-INDEX.md", "ROADMAP-history.md"])
         expect("a section slugged history before any log exists warns", got == {C: "warn"} and "the log status-block.py appends to" in detail())
-        got = run(["ROADMAP-INDEX.md", "ROADMAP-index.md"])
-        expect("a section slugged index next to the index warns", got == {C: "warn"})
+        name = "a section slugged index next to the index warns"
+        if not sdrlib.posix_only(CI, name):
+            got = run(["ROADMAP-INDEX.md", "ROADMAP-index.md"])
+            expect("a section slugged index next to the index warns", got == {C: "warn"})
+        got = run(["ROADMAP-INDEX.md", "ROADMAP-index.md"], held=True)
+        expect(name + TWIN, got == {C: "warn"})
         got = run(["ROADMAP-index.md"])
         expect("a section slugged index with no index yet warns", got == {C: "warn"})
-        got = run(["ROADMAP-INDEX.md", "ROADMAP-histories.md", "roadmap-history.md"], built=["histories-a"])
+        got = run(["ROADMAP-INDEX.md", "ROADMAP-histories.md", "roadmap-history.md"], built=["histories-a"], repo=True)  # a repository: see run()
         expect("a slug that only starts like history is fine", got == {C: "ok"})
-        got = run(["Process.md", "process.md"])
-        expect("any two names that differ only by case warn", got == {C: "warn"})
+        name = "any two names that differ only by case warn"
+        if not sdrlib.posix_only(CI, name):
+            got = run(["Process.md", "process.md"])
+            expect("any two names that differ only by case warn", got == {C: "warn"})
+        got = run(["Process.md", "process.md"], held=True)
+        expect(name + TWIN, got == {C: "warn"})
 
         # P-3: the three cases of the Spec Kit layout and of the shorter discharge literal.
         d = os.path.join(tmp, "frozen")

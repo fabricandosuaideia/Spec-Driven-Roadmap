@@ -1024,14 +1024,23 @@ def _checks(base):
     for rel, data in (("notes/two.txt", "one\ntwo"), ("notes/empty.txt", ""), (".git/x.py", "x = 1\n")):
         with open(os.path.join(r, *rel.split("/")), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(data)
-    os.symlink("calc.py", os.path.join(r, "src", "link.py"))
     outside = os.path.join(base, "outside-%d" % n[0])
     os.makedirs(outside)
     with open(os.path.join(outside, "x.py"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("x = 1\n")
-    os.symlink(outside, os.path.join(r, "linked"))
+    # addendum D.4: each link is made just before the one row that uses it, so a machine without the symlink privilege (WinError 1314) loses
+    # that row alone, which says NOT RUN; every other row runs whatever the machine.
+    links = {"source: a symlinked source file is refused": ("calc.py", os.path.join(r, "src", "link.py")),
+             "source: a path through a linked directory is refused": (outside, os.path.join(r, "linked"))}
     feats = iter(["k%d" % i for i in range(1, 199)])
     for label, good, bad, needle in cases:
+        if label in links:
+            try:
+                os.symlink(*links[label])
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", label + " (and its accepting case lands)"):
+                    continue
+                raise
         f = next(feats)
         g = dict(feature=f, text="Prefer a pure function for every rule the criteria name: %s." % f, signal="weak_test", source="tests/test_calc.py:1")
         g.update(good)
@@ -1253,6 +1262,17 @@ def _checks(base):
     rc, o, _ = add(r, "calc-case", TEXT, source="SRC/calc.py:1")
     worded = "is not spelled as on disk" in o if sdrlib.WINDOWS else "does not exist in the working tree" in o
     got.append(("a citation spelled in another case is refused", rc == 1 and "refused: source: SRC/calc.py:1: " in o and worded and not os.path.lexists(store_path(r))))
+    name = "a citation through a junction directory is refused"
+    if not sdrlib.windows_only("junction", name):  # addendum D.4 (d): a junction needs no privilege and exists only on native Windows
+        r = proj()
+        outside = os.path.join(base, "outside-junction")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "x.py"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("x = 1\n")
+        sdrlib.junction(os.path.join(r, "linked"), outside)
+        before = tree_hashes(r)
+        rc, o, _ = add(r, "calc-junction", TEXT, source="linked/x.py:1")
+        got.append((name, rc == 1 and "refused: source: linked/x.py:1: " in o and "goes through a linked directory" in o and tree_hashes(r) == before))
     name = "lessons: a git name Windows cannot hold is exit 2 windows-name and nothing is opened"
     if not sdrlib.windows_only("legal name on POSIX", name):
         r = proj()

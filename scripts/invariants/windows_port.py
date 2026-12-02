@@ -3,11 +3,14 @@
 
 Each rule reads calls (`ast`), never text, so a string that holds the words is never a hit; the shipped set is read from install.sh at run
 time, never typed. A site a rule cannot judge (a mode that is not a string literal, a `**` keyword argument) is a failure unless it is
-listed below with its reason: a unit that could not be read is never a pass (lesson 6). A listed site that no longer exists is a failure
-too, so a listing cannot outlive its reason.
+listed below with its reason: a unit that could not be read is never a pass (lesson 6). A listing names the file, the functions that
+enclose the call (outermost first, joined by `.`; empty at module level) and the call as `ast.unparse` prints it, and must match exactly
+one site: a listed site that no longer exists, or a listing that matches two, is a failure too, so a listing cannot outlive its reason
+nor cover a copy made later.
 
 - Text modes (memo 2.10, R2.9): a text `open` / `io.open` / `os.fdopen` that writes (a mode with w, a, x or +) names `encoding` and
-  `newline="\\n"`; one that reads names `encoding` and no `newline`. Without them a Windows run reads cp1252 and writes CRLF.
+  `newline="\\n"`; one that reads names `encoding` and no `newline`. Without them a Windows run reads cp1252 and writes CRLF. `encoding=None`
+  names no encoding.
 - Name patterns (addendum C.2): no `glob.glob`, `glob.iglob`, `fnmatch.fnmatch` or `fnmatch.filter` call: on native Windows they fold case
   (`ROADMAP-*.md` takes `roadmap-history.md`); `sdrlib.names_matching` or `fnmatch.fnmatchcase` is the case-sensitive form.
 - Printed paths (addendum D.2): an `os.path.relpath` call is the receiver of `.replace(os.sep, "/")` (or inside sdrlib's `rel_shown`), so a
@@ -17,6 +20,8 @@ too, so a listing cannot outlive its reason.
 - No inline NOT RUN (addendum B.2): no `def posix_only`, `def windows_only` or `def not_run_suffix`, and no string holding `NOT RUN on
   native Windows`, `NOT RUN on POSIX` or `not run on native Windows`, in a shipped `.py` other than sdrlib.py: sdrlib is the one printer.
 - The Windows case table's `posixOnlyScripts` (addendum B.2, R3.4) is absent or empty: no shipped selftest leaves the Windows run whole.
+- Completeness (R3.4, Revision 4 M2): every `.py` of REQUIRED_SCRIPTS that holds `add_argument("--selftest"` has a `windows-<stem>` key in
+  the Windows case table or an entry in its `posixOnlyScripts`, so a shipped selftest added later without a Windows key is red at its own commit.
 """
 
 import ast
@@ -35,22 +40,29 @@ TEXT_CALLS = ("open", "io.open", "os.fdopen")
 NOT_RUN_DEFS = ("posix_only", "windows_only", "not_run_suffix")
 NOT_RUN_WORDS = ("NOT RUN on native Windows", "NOT RUN on POSIX", "not run on native Windows")
 
-# (script, the call as ast.unparse prints it, why it is allowed). Each must still exist.
+SELFTEST_FLAG = 'add_argument("--selftest"'   # R3.4: a shipped script that holds it has a selftest, and so a Windows key
+
+# (script, the enclosing functions outermost first joined by `.`, the call as ast.unparse prints it, why it is allowed). Each must match
+# exactly one site.
 TEXT_LISTED = (
-    ("test-edit-guard.py", "open(full, mode, **{} if mode == 'wb' else {'encoding': 'utf-8', 'newline': '\\n'})",
+    ("test-edit-guard.py", "selftest.write", "open(full, mode, **{} if mode == 'wb' else {'encoding': 'utf-8', 'newline': '\\n'})",
      "selftest fixture writer: the mode is chosen per body, and the text branch passes encoding and newline=\"\\n\" through **kwargs"),
 )
 PATTERN_LISTED = (
-    ("status-block.py", "glob.glob(os.path.join(d, pat))",
+    ("status-block.py", "selftest", "glob.glob(os.path.join(d, pat))",
      "the reference the inline `names_matching` is compared with (selftest; no run-time path)"),
 )
 RELPATH_LISTED = (
-    ("convert-to-multi.py", "os.path.relpath(p, root)", "the journal's relative paths (not shown; convert-to-multi is never run on Windows today)"),
-    ("convert-to-multi.py", "os.path.relpath(src, root)", "a pathspec handed to git mv (not shown)"),
-    ("convert-to-multi.py", "os.path.relpath(dst, root)", "a pathspec handed to git mv (not shown)"),
-    ("speckit-gate.py", "os.path.relpath(os.path.join(here, n), over)", "a fixture copy's relative path (not shown)"),
-    ("speckit-gate.py", "os.path.relpath(os.path.join(here, n), whole)", "a fixture copy's relative path (not shown)"),
-    ("speckit-seed.py", "os.path.relpath(os.path.join(top, n), path)", "selftest of the pointer worktree: compared with os.sep on its own system"),
+    ("convert-to-multi.py", "do_convert", "os.path.relpath(p, root)", "the journal's relative paths (not shown; convert-to-multi is never run on Windows today)"),
+    ("convert-to-multi.py", "rollback", "os.path.relpath(p, root)", "a pathspec handed to git reset (not shown)"),
+    ("convert-to-multi.py", "do_convert", "os.path.relpath(src, root)", "a pathspec handed to git mv (not shown)"),
+    ("convert-to-multi.py", "do_convert", "os.path.relpath(dst, root)", "a pathspec handed to git mv (not shown)"),
+    ("speckit-gate.py", "build_case", "os.path.relpath(os.path.join(here, n), over)", "a fixture copy's relative path (not shown)"),
+    ("speckit-gate.py", "build_case", "os.path.relpath(os.path.join(here, n), whole)", "a fixture copy's relative path (not shown)"),
+    ("speckit-seed.py", "case_pointer_worktree_holds_only_what_the_gate_needs_and_is_private.look", "os.path.relpath(os.path.join(top, n), path)",
+     "selftest of the pointer worktree: compared with os.sep on its own system"),
+    ("speckit-seed.py", "named_pointer_worktree_holds_only_what_the_gate_needs.look", "os.path.relpath(os.path.join(top, n), path)",
+     "selftest of the pointer worktree (its every-OS twin, addendum E.3): compared with os.sep on its own system"),
 )
 
 
@@ -124,26 +136,41 @@ def _site(name, call):
     return "scripts/%s:%d: %s" % (name, call.lineno, ast.unparse(call)[:120])
 
 
-def _listed(name, call, table):
-    text = ast.unparse(call)
-    return any(f == name and c == text for f, c, _why in table)
+def _key(name, call, defs):
+    return (name, ".".join(defs), ast.unparse(call))
+
+
+def _listed(name, call, defs, table):
+    return any((f, fn, c) == _key(name, call, defs) for f, fn, c, _why in table)
 
 
 def _stale(found_listed, table):
-    return ["listed but not found (remove the listing): scripts/%s: %s" % (f, c) for f, c, _w in table if (f, c) not in found_listed]
+    """A listing that matches no site, or more than one: `found_listed` holds every listed key seen, once per site."""
+    out = []
+    for f, fn, c, _w in table:
+        n = found_listed.count((f, fn, c))
+        if n != 1:
+            out.append("listed but %s (a listing names exactly one site): scripts/%s: %s: %s" % ("not found" if n == 0 else "found %d times" % n, f, fn or "<module>", c))
+    return out
+
+
+def _names_encoding(call):
+    """True when the call names an encoding: an `encoding=` keyword whose value is not the constant None."""
+    enc = _kw(call, "encoding")
+    return enc is not None and not (isinstance(enc, ast.Constant) and enc.value is None)
 
 
 def text_sites(name, tree):
     """{rule: [site]} for the four text rules, plus 'unjudged' for a mode or keyword the rules cannot read; and the listed sites seen."""
     full = _resolver(tree)
     out = {"write-encoding": [], "write-newline": [], "read-encoding": [], "read-newline": [], "unjudged": []}
-    seen = set()
-    for call, _defs, _parent in _calls(tree):
+    seen = []
+    for call, defs, _parent in _calls(tree):
         if full(call.func) not in TEXT_CALLS:
             continue
         mode = _kw(call, "mode") if _kw(call, "mode") is not None else (call.args[1] if len(call.args) >= 2 else None)
-        if _listed(name, call, TEXT_LISTED):
-            seen.add((name, ast.unparse(call)))
+        if _listed(name, call, defs, TEXT_LISTED):
+            seen.append(_key(name, call, defs))
             continue
         if mode is not None and not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)) or any(k.arg is None for k in call.keywords):
             out["unjudged"].append(_site(name, call))
@@ -153,12 +180,12 @@ def text_sites(name, tree):
             continue
         nl = _kw(call, "newline")
         if any(ch in m for ch in "wax+"):
-            if _kw(call, "encoding") is None:
+            if not _names_encoding(call):
                 out["write-encoding"].append(_site(name, call))
             if not (isinstance(nl, ast.Constant) and nl.value == "\n"):
                 out["write-newline"].append(_site(name, call))
         else:
-            if _kw(call, "encoding") is None:
+            if not _names_encoding(call):
                 out["read-encoding"].append(_site(name, call))
             if nl is not None:
                 out["read-newline"].append(_site(name, call))
@@ -168,15 +195,15 @@ def text_sites(name, tree):
 def pattern_sites(name, tree):
     """(refused sites, listed sites seen, fnmatch.fnmatchcase sites: allowed, returned for the reviewer's listing)."""
     full = _resolver(tree)
-    bad, seen, case = [], set(), []
-    for call, _defs, _parent in _calls(tree):
+    bad, seen, case = [], [], []
+    for call, defs, _parent in _calls(tree):
         d = full(call.func)
         if d == "fnmatch.fnmatchcase":
             case.append(_site(name, call))
         if d not in PATTERN_CALLS:
             continue
-        if _listed(name, call, PATTERN_LISTED):
-            seen.add((name, ast.unparse(call)))
+        if _listed(name, call, defs, PATTERN_LISTED):
+            seen.append(_key(name, call, defs))
         else:
             bad.append(_site(name, call))
     return bad, seen, case
@@ -184,7 +211,7 @@ def pattern_sites(name, tree):
 
 def relpath_sites(name, tree):
     full = _resolver(tree)
-    bad, seen = [], set()
+    bad, seen = [], []
     for call, defs, parent in _calls(tree):
         if full(call.func) != "os.path.relpath":
             continue
@@ -196,8 +223,8 @@ def relpath_sites(name, tree):
             if outer is not None and len(outer.args) == 2 and _dotted(outer.args[0]) == "os.sep" \
                     and isinstance(outer.args[1], ast.Constant) and outer.args[1].value == "/":
                 continue
-        if _listed(name, call, RELPATH_LISTED):
-            seen.add((name, ast.unparse(call)))
+        if _listed(name, call, defs, RELPATH_LISTED):
+            seen.append(_key(name, call, defs))
         else:
             bad.append(_site(name, call))
     return bad, seen
@@ -235,18 +262,18 @@ def run(ctx):
     ctx.check("windows_port: install.sh's REQUIRED_SCRIPTS names .py scripts and each parses (%d)" % len(shipped), not problem and bool(shipped), problem)
     text = {k: [] for k in ("write-encoding", "write-newline", "read-encoding", "read-newline", "unjudged")}
     pattern, relpath, link, inline = [], [], [], []
-    seen_text, seen_pattern, seen_relpath = set(), set(), set()
+    seen_text, seen_pattern, seen_relpath = [], [], []
     for name, tree in shipped:
         got, seen = text_sites(name, tree)
         for k in text:
             text[k] += got[k]
-        seen_text |= seen
+        seen_text += seen
         bad, seen, _case = pattern_sites(name, tree)
         pattern += bad
-        seen_pattern |= seen
+        seen_pattern += seen
         bad, seen = relpath_sites(name, tree)
         relpath += bad
-        seen_relpath |= seen
+        seen_relpath += seen
         link += link_sites(name, tree)
         inline += not_run_sites(name, tree)
     judged = bool(shipped)
@@ -275,6 +302,15 @@ def run(ctx):
         why = "posixOnlyScripts must be absent or empty: %s" % json.dumps(member)
     ctx.check("windows_port: the Windows case table's posixOnlyScripts is absent or empty (no shipped selftest leaves the Windows run; addendum B.2)",
               not why, why)
+    missing, unread = [], []
+    for name, _tree in shipped:
+        text = ctx.read("scripts", name)
+        if text is None:
+            unread.append(name)
+        elif SELFTEST_FLAG in text and not (isinstance(table, dict) and ("windows-" + name[:-len(".py")] in table or name in (member or {}))):
+            missing.append("scripts/%s has a selftest and no windows-%s key (nor a posixOnlyScripts entry) in %s" % (name, name[:-len(".py")], TABLE))
+    ctx.check("windows_port: every shipped .py with a selftest has a windows-<stem> key in the Windows case table (R3.4)",
+              judged and not why and isinstance(table, dict) and not missing and not unread, "\n".join(missing + ["cannot read scripts/" + n for n in unread]) or why)
 
 
 def _append(rel, code):
@@ -305,6 +341,15 @@ def _table_member(w):
         json.dump(table, fh, indent=2)
 
 
+def _table_key_removed(w):
+    path = os.path.join(w, *TABLE.split("/"))
+    with open(path, encoding="utf-8") as fh:
+        table = json.load(fh)
+    del table["windows-destructive-scan"]
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(table, fh, indent=1)
+
+
 def plants(ctx):
     t = "scripts/destructive-scan.py"
     return [
@@ -324,4 +369,17 @@ def plants(ctx):
         ("WP-8 an inline posix_only in a shipped selftest", _append("scripts/status-block.py", "def posix_only(facility, case):\n    return False\n"), True,
          "no inline posix_only"),
         ("WP-9 a posixOnlyScripts entry added to the Windows table", _table_member, True, "posixOnlyScripts is absent or empty"),
+        ("WP-10 a text open whose mode is not a string literal", _append(t, "def _zz(p, m):\n    return open(p, m, encoding=\"utf-8\")\n"), True,
+         "every text open's mode and keywords can be read"),
+        ("WP-11 a text listing whose site is gone", _replace("scripts/test-edit-guard.py", "with open(full, mode, **",
+                                                              "with io.open(full, mode, **"), True, "every text open's mode and keywords can be read"),
+        ("WP-12 a pattern listing whose site is gone", _replace("scripts/status-block.py", "glob.glob(os.path.join(d, pat))", "glob.glob(os.path.join(d, pat or \"*\"))"),
+         True, "no case-folding name pattern"),
+        ("WP-13 a relpath listing whose site is gone", _replace("scripts/speckit-gate.py", "os.path.relpath(os.path.join(here, n), whole)",
+                                                                 "os.path.relpath(os.path.join(here, n), whole or over)"), True, "every os.path.relpath a script prints"),
+        ("WP-14 a text read with encoding=None", _append(t, "def _zz(p):\n    return open(p, encoding=None).read()\n"), True, "a text read names encoding"),
+        ("WP-15 a listed site copied into a second function of the same name", _append("scripts/status-block.py",
+                                                                                         "def selftest():\n    return glob.glob(os.path.join(d, pat))\n"), True,
+         "no case-folding name pattern"),
+        ("WP-16 one windows-<stem> key removed from the Windows table", _table_key_removed, True, "every shipped .py with a selftest has a windows-<stem> key"),
     ]
