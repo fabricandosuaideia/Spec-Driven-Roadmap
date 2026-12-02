@@ -667,6 +667,24 @@ def probe_answers(mod, names, base, quick=False):
     os.symlink("absent", os.path.join(ldir, "dangling"))
     A["is_link"] = _plain([(P.is_link(os.path.join(ldir, n)), P.is_link(os.lstat(os.path.join(ldir, n))) if os.path.lexists(os.path.join(ldir, n)) else None)
                            for n in ("file", "link", "dangling", "missing")], base)
+    # the native Windows layer's POSIX side (the four hardware scripts' dispatches, markers and roadmap-copy writes): WINDOWS, the NOT RUN list and
+    # its two printers' POSIX answers, the replace retry's two numbers, and open_no_link on a file and on a symbolic link to it
+    before = list(P.NOT_RUN)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        runs = P.posix_only("fifo", "a probe case")
+    A["windows layer"] = _plain((P.WINDOWS, runs, list(P.NOT_RUN) == before, out.getvalue(), P.not_run_suffix(), P.REPLACE_RETRY_S, P.REPLACE_STEP_S), base)
+    got = []
+    for n in ("file", "link"):
+        try:
+            fd = P.open_no_link(os.path.join(ldir, n), os.O_RDONLY)
+            try:
+                got.append(os.read(fd, 16))
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            got.append(("OSError", exc.errno))
+    A["open_no_link"] = _plain(got, base)
     return A
 
 

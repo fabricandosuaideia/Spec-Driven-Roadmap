@@ -71,6 +71,7 @@ QUESTIONS = [
      "yes"),
 ]
 NO_LIMIT_BYTES = 1 << 60  # a cgroup v1 "unlimited" memory limit is a number near 2**63
+PLATFORM = sys.platform   # read by read_machine and parse_platform (addendum E.2): the selftest sets it to "linux" around its fixture trees, so they read the same on every OS
 
 
 def nm(reason, incomplete=False):
@@ -89,7 +90,7 @@ READ_LIMIT = 1 << 20   # the most read_file returns: no file this script reads i
 def open_plain(path):
     """The file opened for reading without blocking, or OSError when it is not a regular file. A FIFO opened the ordinary way waits for a writer
     that never comes (a hang); a directory or a device is not a file this script may read."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
         mode = os.fstat(fd).st_mode
         if stat.S_ISDIR(mode):
@@ -320,7 +321,9 @@ def parse_cgroup(proc, sysroot, kind):
 
 
 def parse_platform(proc):
-    if not sys.platform.startswith("linux"):
+    if not PLATFORM.startswith("linux"):
+        if PLATFORM == "win32":  # native Windows: the memory total is read too (windows_memory)
+            return ok("not linux", "not linux (native Windows): nothing but cpus and the memory total can be read")
         return ok("not linux", "not linux: nothing but cpus can be read")
     try:
         rel = read_file(os.path.join(proc, "sys", "kernel", "osrelease")).strip().lower()
@@ -335,10 +338,25 @@ def parse_platform(proc):
     return ok("linux wsl=%s" % wsl, "linux; wsl: %s" % wsl)
 
 
+def windows_memory():
+    """{field: reading} for native Windows, where there is no meminfo: MemTotal from sdrlib.physical_memory_bytes (GlobalMemoryStatusEx there), in kB like
+    meminfo's; MemAvailable and SwapTotal are not read. A count that cannot be read is not measured, never a default."""
+    out = {k: nm("not read on native Windows") for k in ("MemAvailable", "SwapTotal")}
+    total = sdrlib.physical_memory_bytes()
+    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+        out["MemTotal"] = nm("unreadable: the platform gave no physical memory count")
+    else:
+        kib = total // 1024
+        out["MemTotal"] = ok(kib, "%d kB (%.1f GiB)" % (kib, kib / 1048576.0))
+    return out
+
+
 def read_machine(proc="/proc", sysroot="/sys"):
     """-> ordered {label: reading}. Every source is a value or nm(reason)."""
-    linux = sys.platform.startswith("linux")
+    linux = PLATFORM.startswith("linux")
     mem = parse_meminfo(proc) if linux else {k: nm("not linux") for k in ("MemTotal", "MemAvailable", "SwapTotal")}
+    if PLATFORM == "win32":  # native Windows (memo 2.4): the memory total from the platform's own count; cpus come from os.cpu_count (parse_cpus)
+        mem = windows_memory()
     r = {"cpus": parse_cpus()}
     r["cpu quota"] = parse_cgroup(proc, sysroot, "cpu") if linux else nm("not linux")
     r["memory total"] = mem["MemTotal"]
@@ -802,6 +820,9 @@ def proposal_lines(r, fp, rec, note):
         out.append("propose memCap example: %s of %s = %.1f GiB, UNMEASURED, a fraction you choose, not a recommendation"
                    % (word, "the effective memory (the cgroup limit, not the %.1f GiB total)" % (fp["memTotalKiB"] / 1048576.0) if limited_mem
                       else "memory total", mem_kib / 1048576.0 / frac))
+    if sdrlib.WINDOWS:  # memo 2.4 (open point P22): said only where it is true
+        out.append("propose memCap note: on native Windows a cap limits the memory a run COMMITS (its Job Object), not its resident memory as on Linux, so a "
+                   "cap chosen on Linux is not the same number here: UNMEASURED on this machine")
     out.append("propose swap: MemorySwapMax=0 for a capped scope, and mem_limit equal to memswap_limit in compose, so a cap is a limit and "
                "not a slowdown: UNMEASURED on this machine")
     out.append("propose lanes: no number from the CPU count; run bench-gate.py --lanes N for the largest N the gate survives, and count every "
@@ -909,6 +930,10 @@ class Tally:
         self.killed = 0
 
     def case(self, name, cond, detail=""):
+        if said_not_run(name):  # addendum B.1a item 2: a case that said NOT RUN prints no ok line
+            if cond:
+                return
+            detail = NOT_RUN_FAILED
         if cond:
             self.ok += 1
             print("  ok   " + name)
@@ -917,6 +942,10 @@ class Tally:
             print("  FAIL %s%s" % (name, "  [%s]" % detail if detail else ""))
 
     def plant(self, pid, killed, detail=""):
+        if said_not_run("plant held: %s" % pid):  # addendum B.1a item 2: the name a plant's NOT RUN line carries
+            if killed:
+                return
+            detail = NOT_RUN_FAILED
         if killed:
             self.killed += 1
             print("  ok   plant held: %s" % pid)
@@ -926,8 +955,16 @@ class Tally:
 
     def finish(self):
         print("\n%d failed, %d not executed" % (self.failed, self.skipped))
-        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)" % (self.ok, self.killed))
+        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)%s" % (self.ok, self.killed, sdrlib.not_run_suffix()))
         return 1 if self.failed else (2 if self.skipped else 0)
+
+
+NOT_RUN_FAILED = "a case that said NOT RUN went on and failed"
+
+
+def said_not_run(name):
+    """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
+    return any(case == name for _facility, case in sdrlib.NOT_RUN)
 
 
 def run_main(argv):
@@ -1027,10 +1064,16 @@ def retry_timing(attempt, retries=1):
 
 
 def selftest():
+    global PLATFORM
     t = Tally()
     with selftest_sandbox() as base, fake_cpus(FAKE_CPUS):
         _selftest_environment(t, base)
-        _selftest_body(t)
+        saved = PLATFORM
+        PLATFORM = "linux"  # addendum E.2: the fixture trees are Linux's /proc and /sys, read the same on every OS
+        try:
+            _selftest_body(t)
+        finally:
+            PLATFORM = saved
     return t.finish()
 
 
@@ -1138,6 +1181,19 @@ def _selftest_body(t):
     rc, out, err = run_main(["read", "--proc-root", p("no-such-dir"), "--sys-root", p("no-such-dir")])
     t.case("read: /proc absent is exit 2 with honest text and no traceback",
            rc == 2 and "Traceback" not in err and "incomplete reading" in out, out + err)
+    saved_platform = globals()["PLATFORM"]
+    globals()["PLATFORM"] = "win32"  # the native Windows reading, forced so that it runs on every OS: on Linux too it reads no /proc and no /sys
+    try:
+        rc, out, err = run_main(["read", "--proc-root", p("no-such-dir"), "--sys-root", p("no-such-dir")])
+    finally:
+        globals()["PLATFORM"] = saved_platform
+    total = sdrlib.physical_memory_bytes()
+    want = "%d kB" % (total // 1024) if isinstance(total, int) and total > 0 else "no count"
+    t.case("read: on native Windows (PLATFORM win32) cpus and the memory total come from the platform's own counts, nothing is read from /proc or /sys, "
+           "and the reading is complete",
+           rc == 0 and re.search(r"^memory total\s+%s \(" % want, out, re.M) is not None and re.search(r"^cpus\s+%d$" % FAKE_CPUS, out, re.M) is not None
+           and re.search(r"^memory available\s+not measured \(not read on native Windows\)", out, re.M) is not None
+           and re.search(r"^platform\s+not linux \(native Windows\)", out, re.M) is not None and "Traceback" not in err, out + err)
     t.plant("H-PD-5", forbidden_in_code(read_file(os.path.abspath(__file__))) == [] and
             all(forbidden_in_code(src) for src in ("import " + "gl" + "ob\n", "import os\nos." + "wa" + "lk('x')\n",
                                                   "x = '/mnt/" + "c/Us" + "ers/me'\n", "from os import " + "wa" + "lk\n")),

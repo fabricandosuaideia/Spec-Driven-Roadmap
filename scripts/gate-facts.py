@@ -63,6 +63,7 @@ import io
 import json
 import math
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -71,6 +72,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 NAME = "gate-facts"
@@ -81,6 +83,9 @@ LOCK_FILE = "main-gate.lock"            # the exclusive lock around main-record'
 LINE_LIMIT = 65536                      # bytes of one line that are read; a longer line makes the log unreadable (a count could hide in it)
 CUSTOM_LINE_LIMIT = 2048                # characters of one line a custom pattern may be matched against; a longer line is unreadable
 MATCH_SECONDS = 2.0                     # one custom-pattern match that takes longer than this ends in a refusal
+MATCH_IN_CHILD = sdrlib.WINDOWS         # addendum D.8: where there is no SIGALRM (native Windows) a custom pattern is matched in a child process killed after MATCH_SECONDS
+MATCH_START_SECONDS = 30.0              # how long the matcher child may take to say `ready` (a bound written here, not measured); past it: exit 2, never a slow pattern
+MATCH_CLOSE_SECONDS = 5.0               # how long close() waits for the matcher child to end after its stdin is closed (written, not measured); then it is killed
 MAX_DIGITS = 15                         # a count longer than this is not a count
 FORMATS = ("unittest", "node-test", "pytest")
 SOURCES = ("measured", "stated")
@@ -121,6 +126,53 @@ class Slow(BaseException):
 
 def _alarm(_signum, _frame):
     raise Slow()
+
+
+# The matcher child of addendum D.8 (standard library only): it reads one JSON line with the two patterns, compiles them, writes `ready`, then answers each
+# request line {"k": <0 ran, 1 skipped>, "line": <the line>} with {"m": <matched>, "g": <group 1 or null>}, and ends at end of input. The pipes are binary and
+# carry UTF-8 JSON written with ensure_ascii, so no text-mode encoding is involved.
+MATCH_CHILD = """import json, re, sys
+inp, out = sys.stdin.buffer, sys.stdout.buffer
+first = inp.readline()
+if not first:
+    sys.exit(0)
+rx = [re.compile(p) for p in json.loads(first.decode("utf-8"))]
+out.write(b"ready\\n")
+out.flush()
+while True:
+    req = inp.readline()
+    if not req:
+        break
+    req = json.loads(req.decode("utf-8"))
+    m = rx[req["k"]].search(req["line"])
+    out.write((json.dumps({"m": m is not None, "g": m.group(1) if m else None}, ensure_ascii=True) + "\\n").encode("utf-8"))
+    out.flush()
+"""
+
+
+def _pump(stream, replies):
+    """The matcher child's stdout, line by line, into `replies`, then None at its end: a pipe has no read time-out on Windows, a queue does."""
+    try:
+        for line in iter(stream.readline, b""):
+            replies.put(line)
+    except (OSError, ValueError):
+        pass
+    finally:
+        replies.put(None)
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+
+class _Found(object):
+    """A match the child reported: group(1) is what it captured (None for no match, or a group that did not take part), so `feed` reads it as it reads re's."""
+
+    def __init__(self, g):
+        self.g = g
+
+    def group(self, _n):
+        return self.g
 
 
 def nested_repeat(pattern):
@@ -208,15 +260,20 @@ class Counter(object):
         self.bad = None
         self.rx = None
         self.old_alarm = None
+        self.child = None
         if "format" not in spec:
             self.rx = (re.compile(spec["ran"]), re.compile(spec["skipped"]))
-            if hasattr(signal, "setitimer"):
+            if MATCH_IN_CHILD:  # addendum D.8: no alarm; one matcher child per Counter bounds every match
+                self._start_child(spec)
+            elif hasattr(signal, "setitimer"):
                 try:
                     self.old_alarm = signal.signal(signal.SIGALRM, _alarm)
                 except ValueError:  # not the main thread: the line cap and the nested-quantifier check still hold
                     self.old_alarm = None
 
     def close(self):
+        if self.child is not None:  # addendum D.8
+            return self._close_child()
         if self.old_alarm is not None:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, self.old_alarm)
@@ -234,6 +291,8 @@ class Counter(object):
         self.ran = (self.ran or 0) + n
 
     def _search(self, rx, line):
+        if self.child is not None:  # addendum D.8
+            return self._child_search(rx, line)
         if self.old_alarm is None:
             return rx.search(line)
         signal.setitimer(signal.ITIMER_REAL, MATCH_SECONDS)
@@ -243,6 +302,85 @@ class Counter(object):
             raise Bad("a custom pattern took more than %g s on one line" % MATCH_SECONDS)
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
+
+    def _start_child(self, spec):
+        """Start the matcher child and wait for its `ready` at most MATCH_START_SECONDS. A child that cannot start, ends first or is late is killed and
+        collected, and the answer is exit 2 (sdrlib.Cannot): a slow start is never read as a slow pattern. Declared, not designed: if this script is
+        terminated while a match runs, the child is orphaned until that match ends (its stdin then reads end of input and it exits); it dies with this
+        script only when this script's own caller holds it in a kill-on-close job (memo 2.1)."""
+        try:
+            self.child = subprocess.Popen([sys.executable, "-I", "-B", "-c", MATCH_CHILD], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            raise sdrlib.Cannot("cannot start the custom-pattern matcher: %s" % exc)
+        self.replies = queue.Queue()
+        threading.Thread(target=_pump, args=(self.child.stdout, self.replies), daemon=True).start()
+        why = None
+        try:
+            self.child.stdin.write((json.dumps([spec["ran"], spec["skipped"]], ensure_ascii=True) + "\n").encode("utf-8"))
+            self.child.stdin.flush()
+            first = self.replies.get(timeout=MATCH_START_SECONDS)
+            if first is None:
+                why = "it ended before it was ready (exit %s)" % self.child.poll()
+            elif first != b"ready\n":
+                why = "it said %r, not `ready`" % first[:60]
+        except OSError as exc:
+            why = "it could not be given the patterns (%s)" % exc
+        except queue.Empty:
+            why = "it was not ready within %g s" % MATCH_START_SECONDS
+        if why is not None:
+            self._kill_child()
+            raise sdrlib.Cannot("cannot start the custom-pattern matcher: %s" % why)
+
+    def _kill_child(self):
+        try:
+            self.child.kill()
+        except OSError:
+            pass
+        self.child.wait()
+        try:
+            self.child.stdin.close()
+        except OSError:
+            pass
+
+    def _ended(self):
+        """The matcher child ended without an answer: collected, and exit 2 (it could not decide), never a count."""
+        self._kill_child()
+        raise sdrlib.Cannot("the custom-pattern matcher ended without an answer (exit %s)" % self.child.returncode)
+
+    def _child_search(self, rx, line):
+        """One match in the matcher child, bounded by MATCH_SECONDS: past it the child is killed and collected and the answer is today's time-out
+        refusal, the same words on the same path (`Bad`, `counts refused`), never a weaker `holds`."""
+        try:
+            self.child.stdin.write((json.dumps({"k": self.rx.index(rx), "line": line}, ensure_ascii=True) + "\n").encode("utf-8"))
+            self.child.stdin.flush()
+        except OSError:  # BrokenPipeError included: the child has ended
+            self._ended()
+        try:
+            reply = self.replies.get(timeout=MATCH_SECONDS)
+        except queue.Empty:
+            self._kill_child()
+            raise Bad("a custom pattern took more than %g s on one line" % MATCH_SECONDS)
+        if reply is None:
+            self._ended()
+        try:
+            return _Found(json.loads(reply.decode("utf-8"))["g"])
+        except (ValueError, KeyError, TypeError):
+            self._kill_child()
+            raise sdrlib.Cannot("the custom-pattern matcher answered %r, which is not a reply" % reply[:60])
+
+    def _close_child(self):
+        """Close the matcher child's stdin, wait at most MATCH_CLOSE_SECONDS, then kill and collect it; after a time-out (already killed) only
+        collect it. After this no matcher process is left."""
+        if self.child.poll() is None:
+            try:
+                self.child.stdin.close()
+            except OSError:
+                pass
+            try:
+                self.child.wait(timeout=MATCH_CLOSE_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+        self._kill_child()
 
     def feed(self, line):
         fmt = self.spec.get("format")
@@ -415,7 +553,7 @@ def read_state_json(path):
     device: it is opened O_NONBLOCK and judged on the open descriptor, so a FIFO never waits for a writer) or cannot be read or parsed. The kernel's read_json
     opens with a plain open, which waits forever on a FIFO."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     except FileNotFoundError:
         return None
     except OSError as exc:
@@ -762,7 +900,10 @@ def checked_copy(a):
 
 def open_dir(d, ident):
     """A descriptor of directory `d` opened without following a symlink and examined on the descriptor: it must be the directory with the
-    device and inode `ident` (an lstat taken before the checks). A directory swapped in since is refused, never written into."""
+    device and inode `ident` (an lstat taken before the checks). A directory swapped in since is refused, never written into. Native Windows, where a
+    directory cannot be opened: the held directory of WinDir (memo 2.8)."""
+    if sdrlib.WINDOWS:
+        return WinDir(d, ident)
     try:
         fd = os.open(d, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
     except OSError as exc:
@@ -776,6 +917,8 @@ def open_dir(d, ident):
 
 def same_dir(d, dfd):
     """True while the path `d` still names the directory the descriptor `dfd` holds (not a symlink, not another directory)."""
+    if sdrlib.WINDOWS:
+        return dfd.names(d)
     try:
         now, held = os.lstat(d), os.fstat(dfd)
     except OSError:
@@ -800,6 +943,8 @@ def read_plain(dfd, path):
     """The bytes of the regular file with one name that `path` names INSIDE the directory descriptor `dfd`, opened without following a symlink
     (O_NOFOLLOW) or waiting for a writer (O_NONBLOCK: a FIFO is refused, not waited on) and examined on the descriptor it opened (fstat), so a file
     swapped in after a check cannot be read through. None when there is no such file."""
+    if sdrlib.WINDOWS:
+        return _win_read_plain(dfd, path)
     try:
         fd = os.open(os.path.basename(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
     except FileNotFoundError:
@@ -828,7 +973,10 @@ def write_plain(dfd, path, data):
     """Write `data` as the whole of `path` (its name inside the directory descriptor `dfd`) through a temporary file made in that directory with
     O_EXCL and O_NOFOLLOW, then os.replace: the NAME is replaced, never the file it may point at, so a symlink or a hard link put there since the check
     is dropped, not written through (an open(path, "w") follows both). Every step goes through `dfd`, so the directory itself swapped for a link
-    is not written into either. The file keeps the permission bits of the one it replaces (a new one is 0644). A temporary file is removed on any error."""
+    is not written into either. The file keeps the permission bits of the one it replaces (a new one is 0644). A temporary file is removed on any error.
+    Native Windows: _win_write_plain (no directory descriptor, no permission bits to keep)."""
+    if sdrlib.WINDOWS:
+        return _win_write_plain(dfd, path, data)
     name = os.path.basename(path)
     try:
         st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
@@ -865,6 +1013,8 @@ def snapshot(dfd, path):
 
 
 def restore(dfd, path, data):
+    if sdrlib.WINDOWS:
+        return _win_restore(dfd, path, data)
     if data is None:
         try:
             os.unlink(os.path.basename(path), dir_fd=dfd)
@@ -872,6 +1022,110 @@ def restore(dfd, path, data):
             pass
     else:
         write_plain(dfd, path, data)
+
+
+class WinDir(object):
+    """The roadmap copy on native Windows (memo 2.8), where a directory cannot be opened and there is no `dir_fd`: held by its path and the device and
+    inode the checks saw. Every read, write, replace and removal first checks that the path still names that directory and is not a link (a symbolic
+    link or a junction), and the files in it are opened with sdrlib.open_no_link. Declared limit: a link put at the directory's name between that
+    check and the step that follows is a race the POSIX descriptor does not have; the step then goes through it."""
+
+    def __init__(self, path, ident):
+        self.path = path
+        self.ident = (ident.st_dev, ident.st_ino)
+        if not self.names(path):
+            raise sdrlib.Cannot("--roadmap-copy was replaced while it was being checked: pass a fresh copy")
+
+    def names(self, d):
+        """True while `d` names this very directory: a directory, not a link, with the device and inode the checks saw."""
+        try:
+            now = os.lstat(d)
+        except OSError:
+            return False
+        return stat.S_ISDIR(now.st_mode) and not sdrlib.is_link(now) and (now.st_dev, now.st_ino) == self.ident
+
+    def join(self, path):
+        """The path of the file named like `path` inside the held directory, after the check that it is still the one the checks looked at."""
+        if not self.names(self.path):
+            raise sdrlib.Cannot("--roadmap-copy was replaced by another directory or a link: the copy is not written through it")
+        return os.path.join(self.path, os.path.basename(path))
+
+
+def _win_read_plain(held, path):
+    """read_plain on native Windows: the same answers, through WinDir and sdrlib.open_no_link (no FIFO exists there to wait on)."""
+    name = os.path.basename(path)
+    try:
+        fd = sdrlib.open_no_link(held.join(path), os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise sdrlib.Cannot("%s cannot be opened without following a link: %s" % (name, exc))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+            raise sdrlib.Cannot("%s is not a regular file with one name" % name)
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            return fh.read()
+    finally:
+        os.close(fd)
+
+
+def _win_write_plain(held, path, data):
+    """write_plain on native Windows: a temporary file made in the held directory (an unused name, opened with O_EXCL through sdrlib.open_no_link), then
+    the directory's identity checked again and os.replace, retried while another program holds the target open for sdrlib.REPLACE_RETRY_S (then exit 2,
+    the copy as it was). No permission bits are copied: there chmod sets only the read-only bit (memo 2.8). A temporary file is removed on any error."""
+    name = os.path.basename(path)
+    tmp = fd = None
+    for _ in range(100):
+        cand = held.join(".gate-facts-%s" % secrets.token_hex(8))
+        if os.path.lexists(cand):  # a name taken (a link included) is skipped, never opened
+            continue
+        try:
+            fd = sdrlib.open_no_link(cand, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            tmp = cand
+            break
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            raise sdrlib.Cannot("cannot make a temporary file next to %s: %s" % (name, exc))
+    if tmp is None:
+        raise sdrlib.Cannot("cannot make a temporary file next to %s" % name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+        _win_replace_retried(tmp, held.join(path))  # the directory's identity is checked by join, just before the replace
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _win_replace_retried(tmp, dst):
+    """os.replace on native Windows, retried while another program holds `dst` open (PermissionError) for sdrlib.REPLACE_RETRY_S in steps of
+    sdrlib.REPLACE_STEP_S (open point P5); then exit 2 naming the file. The temporary is removed by the caller."""
+    deadline = sdrlib.mono() + sdrlib.REPLACE_RETRY_S
+    while True:
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError:
+            if sdrlib.mono() >= deadline:
+                raise sdrlib.Cannot("%s could not be replaced: another program holds it open (retried for %s s); the copy is left as it was"
+                                    % (os.path.basename(dst), sdrlib.REPLACE_RETRY_S))
+        time.sleep(sdrlib.REPLACE_STEP_S)
+
+
+def _win_restore(held, path, data):
+    """restore on native Windows: the name removed (a missing one is no error) or written again, through WinDir."""
+    if data is not None:
+        return _win_write_plain(held, path, data)
+    try:
+        os.unlink(held.join(path))
+    except FileNotFoundError:
+        pass
 
 
 def txt_path(path):
@@ -988,7 +1242,8 @@ def cmd_speed(a):
                     restore(dfd, path, before[0])
                     restore(dfd, tp, before[1])
         finally:
-            os.close(dfd)
+            if not sdrlib.WINDOWS:  # memo 2.8: on native Windows the copy is held by its identity (WinDir), there is no descriptor to close
+                os.close(dfd)
     return done("speed", "order-first", 0)
 
 
@@ -1051,6 +1306,10 @@ class Tally(object):
         self.ok = self.failed = self.skipped = self.killed = 0
 
     def case(self, name, cond, detail=""):
+        if said_not_run(name):  # addendum B.1a item 2: a case that said NOT RUN prints no ok line
+            if cond:
+                return
+            detail = NOT_RUN_FAILED
         if cond:
             self.ok += 1
             print("  ok   " + name)
@@ -1059,6 +1318,10 @@ class Tally(object):
             print("  FAIL %s%s" % (name, "  [%s]" % detail if detail else ""))
 
     def plant(self, pid, killed, detail=""):
+        if said_not_run("plant held: %s" % pid):  # addendum B.1a item 2: the name a plant's NOT RUN line carries
+            if killed:
+                return
+            detail = NOT_RUN_FAILED
         if killed:
             self.killed += 1
             print("  ok   plant held: %s" % pid)
@@ -1068,8 +1331,16 @@ class Tally(object):
 
     def finish(self):
         print("\n%d failed, %d not executed" % (self.failed, self.skipped))
-        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)" % (self.ok, self.killed))
+        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)%s" % (self.ok, self.killed, sdrlib.not_run_suffix()))
         return 1 if self.failed else (2 if self.skipped else 0)
+
+
+NOT_RUN_FAILED = "a case that said NOT RUN went on and failed"
+
+
+def said_not_run(name):
+    """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
+    return any(case == name for _facility, case in sdrlib.NOT_RUN)
 
 
 def run(argv, timeout=180, env=None):
@@ -1290,6 +1561,40 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
     rc, out, _ = run(["counts", "--log", wr("edge.txt", "Total: 5 tests, " + "z" * 2000 + "\nskipped 0\n"), "--config",
                       write_cfgfile(tmp, "cl2.json", {"gateExpect": {"ran": r"Total: (\d+) tests", "skipped": r"skipped (\d+)"}})])
     t.case("counts: a 2000-character line is matched under custom patterns", rc == 0 and "ran=5 skipped=0" in out, out)
+    # addendum D.8 (d): the matcher child of native Windows, forced here (MATCH_IN_CHILD) so that it is proven on every OS
+    def counted(spec, in_child, line=None, log=None):
+        """-> (what count_log or one feed gave, the exception, whether the child was gone before close). The child path is forced or turned off for
+        this Counter only, and restored."""
+        saved = globals()["MATCH_IN_CHILD"]
+        globals()["MATCH_IN_CHILD"] = in_child
+        ctr, got, raised, gone = None, None, None, None
+        try:
+            if log is not None:
+                got = count_log(log, spec)
+            else:
+                ctr = Counter(spec)
+                try:
+                    ctr.feed(line)
+                except Bad as exc:
+                    raised = exc
+                gone = ctr.child is not None and ctr.child.poll() is not None
+        except Exception as exc:  # a crash is a failed case, not a crashed selftest
+            raised = exc
+        finally:
+            globals()["MATCH_IN_CHILD"] = saved
+            if ctr is not None:
+                ctr.close()
+        return got, raised, gone
+    started = sdrlib.mono()
+    _got, raised, gone = counted(slow, True, line="a" * 64 + "b")
+    took = sdrlib.mono() - started
+    t.case("counts: a custom-pattern match past MATCH_SECONDS in the matcher child is refused with the same words, and the child is gone",
+           isinstance(raised, Bad) and "took more than" in str(raised) and took < 30 and gone is True, "raised %r after %.1f s, child gone %s" % (raised, took, gone))
+    edge = {"ran": r"Total: (\d+) tests", "skipped": r"skipped (\d+)"}
+    in_child, raised_c, _g = counted(edge, True, log=os.path.join(tmp, "edge.txt"))
+    in_proc, raised_p, _g = counted(edge, False, log=os.path.join(tmp, "edge.txt"))
+    t.case("counts: the matcher child counts what the in-process match counts", raised_c is None and raised_p is None and in_child is not None
+           and in_child[:2] == in_proc[:2], "child %s (%r), in process %s (%r)" % (in_child, raised_c, in_proc, raised_p))
 
     # ---- RF2: main-record never lowers the baseline of the same gate command
     repo = make_repo(tmp, "rf2repo", {"confirmed": True, "gate": GATE, "gateExpect": {"format": "unittest"}})

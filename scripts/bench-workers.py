@@ -57,6 +57,7 @@ except Exception as _exc:
 # --- end bootstrap ---
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -285,7 +286,7 @@ def read_state_json(path):
     device: it is opened O_NONBLOCK and judged on the open descriptor, so a FIFO never waits for a writer) or cannot be read or parsed. The kernel's read_json
     opens with a plain open, which waits forever on a FIFO."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     except FileNotFoundError:
         return None
     except OSError as exc:
@@ -655,6 +656,10 @@ class Tally:
         self.kit = None
 
     def case(self, name, cond, detail=""):
+        if said_not_run(name[:-len(RETRY_NOTE)] if name.endswith(RETRY_NOTE) else name):  # addendum B.1a item 2: a case that said NOT RUN prints no ok line
+            if cond:
+                return
+            detail = NOT_RUN_FAILED
         if cond:
             self.ok += 1
             print("  ok   " + name)
@@ -666,13 +671,19 @@ class Tally:
         """A case that measures real time: `attempt()` -> (logic_ok, timing_ok, detail); only a failed timing assertion is run once more (hardware-probe.retry_timing)."""
         passed, used, detail = self.kit.retry_timing(attempt)
         self.retries += used
-        self.case(name + ("  (timing retry used)" if used else ""), passed, detail)
+        self.case(name + (RETRY_NOTE if used else ""), passed, detail)
 
     def skip(self, name, why):
+        if sdrlib.WINDOWS:  # addendum D.7: on native Windows a skip names no facility, so it is a failure, never an rc-2 `not executed`
+            return self.case(name + " (skipped on native Windows with no facility named)", False, why)
         self.skipped += 1
         print("  not executed %s  [%s]" % (name, why))
 
     def plant(self, pid, killed, detail=""):
+        if said_not_run("plant held: %s" % pid):  # addendum B.1a item 2: the name a plant's NOT RUN line carries
+            if killed:
+                return
+            detail = NOT_RUN_FAILED
         if killed:
             self.killed += 1
             print("  ok   plant held: %s" % pid)
@@ -682,8 +693,17 @@ class Tally:
 
     def finish(self):
         print("\n%d failed, %d not executed, %d timing retries used" % (self.failed, self.skipped, self.retries))
-        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)" % (self.ok, self.killed))
+        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)%s" % (self.ok, self.killed, sdrlib.not_run_suffix()))
         return 1 if self.failed else (2 if self.skipped else 0)
+
+
+RETRY_NOTE = "  (timing retry used)"  # what Tally.timed appends to a case's name; Tally.case looks a name up without it (addendum B.2's normalisation)
+NOT_RUN_FAILED = "a case that said NOT RUN went on and failed"
+
+
+def said_not_run(name):
+    """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
+    return any(case == name for _facility, case in sdrlib.NOT_RUN)
 
 
 def alive(pid):
@@ -961,6 +981,73 @@ def _simulation(t):
     t.plant("H-F7-R2F1d", not inj_over)
 
 
+_ABSENT = object()  # os_swapped: the marker of a name this platform's `os` does not have
+
+
+@contextlib.contextmanager
+def os_swapped(**fakes):
+    """Replace functions of `os` for one case and put back exactly what was there (addendum D.3): each name is saved with getattr(os, name, _ABSENT), and
+    a name the platform does not have (os.sched_getaffinity on native Windows) is removed again with delattr, so the injected cases run there too."""
+    saved = {name: getattr(os, name, _ABSENT) for name in fakes}
+    try:
+        for name, fake in fakes.items():
+            setattr(os, name, fake)
+        yield
+    finally:
+        for name, old in saved.items():
+            if old is _ABSENT:
+                if hasattr(os, name):
+                    delattr(os, name)
+            else:
+                setattr(os, name, old)
+
+
+# Every case name and plant label of _selftest's sweep section (what follows the enforcer test there), in a Linux run's order, as that run prints them
+# (addendum D.7): the sweeps run through pty_run, so on native Windows each name says NOT RUN (pty), one line per name; the grouped skip `the remaining
+# sweeps` stands for these names and is never printed there. A plant label printed twice (H-A-RF1) is listed once: posix_only says a pair once.
+SWEEP_PTY_CASES = (
+    "sweep on the scaling fake: the smallest candidate reaching 90 percent of the best, a record in the git directory, git status clean (a run slowed by the host "
+    "withholds the suggestion: that one fact is run once more, the rest is not)",
+    "sweep: the record holds the fingerprint, the gate's sha256, one row per run and a peak",
+    "show: prints the sweep and the decision",
+    "sweep: ran exactly N = %d gate runs (warm-up included)" % run_count(["default", 2, 4, 8, 16], DEFAULT_PASSES),
+    "sweep on a gate that ignores the variable: `no difference: keep the runner's default` with the hint, and no suggestion (a host stall that makes the medians "
+    "differ is run once more)",
+    "plant held: H-PD-17",
+    "sweep: a candidate that fails (N=8 here) is excluded and named, with no timing",
+    "sweep: a gate sleeping past the run timeout is killed, excluded as failed, and no process of its group survives",
+    "plant held: H-PD-16",
+    "sweep: a set-up that fails is exit 2 `the sweep could not start`, no traceback, no record, no worktree and no temporary directory left",
+    "plant held: H-A-RF7",
+    "show: a record of the wrong shape (a list, a number, a string, a bad decision, candidates, passes or peak, not JSON) is exit 2, no traceback",
+    "plant held: H-A-RF11",
+    "signal 15 sent to the sweep: exit 143, the gate's `sleep` is dead, no worktree and no temporary directory is left",
+    "plant held: H-A-RF1",
+    "signal 1 sent to the sweep: exit 129, the gate's `sleep` is dead, no worktree and no temporary directory is left",
+    "sweep: a 1.8-second budget on a slow gate stops with `incomplete: budget` and no recommendation",
+    "sweep: a slow first run (1.5 s against 0.1 s) is the discarded warm-up: it is in the record as such and in no median or spread (a host stall of 0.5 s in a "
+    "0.1 s run is run once more)",
+    "sweep: an SDR_TEST_WORKERS already in the person's environment never reaches a `default` run (the warm-up and every default pass read `unset`)",
+    "plant held: H-A-RF3b",
+    "sweep: it runs the MAIN branch's tree even when HEAD is another branch (every run read `main`, none `other`)",
+    "sweep: a 1.8-second budget cuts a 3-second warm-up short: it is not timed and nothing is recorded",
+) + tuple("plan: %s %s is exit 2, a number above 0 and finite is required" % fv for fv in (
+    ("--run-timeout-s", "nan"), ("--run-timeout-s", "inf"), ("--run-timeout-s", "0"), ("--run-timeout-s", "-1"),
+    ("--budget-min", "nan"), ("--budget-min", "inf"), ("--budget-min", "-2"), ("--run-timeout-s", "1e999"))) + (
+    "sweep: a budget-aborted sweep keeps the complete workers.json byte for byte and writes the aborted one beside it",
+    "plant held: H-A-RF8",
+    "prior_is_complete: a corrupt record counts as finished (never overwritten), an absent one and an incomplete one do not; `show` of a corrupt one is exit 2 "
+    "naming it",
+    "show: still shows the complete record, and says an incomplete sweep exists beside it",
+    "sweep: with no earlier record the aborted sweep is written to workers.json, marked not complete",
+    "sweep: a failed warm-up is named with its output, the sweep stops with no recommendation, and the row stays in the record",
+    "sweep: a failing gate printing 200 MB leaves the parent's peak resident set below 100 MB (TARGET bound)",
+    "plant held: H-PD-19",
+    "sweep: a run killed by a 64M cap is `killed`, never timed as a slow pass",
+    "plant held: H-PD-20",
+)
+
+
 def _selftest(t, fx, tmp):
     py = sys.executable
     # ---- decide(): a pure function, table cases
@@ -1118,14 +1205,14 @@ def _selftest(t, fx, tmp):
     t.case("decide: a load that is not a finite number never reaches the printed range", d["verdict"] == "suggestion" and "nan" not in d["text"] and "inf" not in d["text"], str(d))
     # H-F7 (R2F2, R2F7): the CPU count is the shared one, and a nan load is a noisy run
     bgm = _sibling("bench_gate", "bench-gate.py")
-    saved = (os.sched_getaffinity, os.cpu_count, bgm.usable_cpus)
-    os.sched_getaffinity, os.cpu_count = (lambda _pid: {0, 1}), (lambda: 12)
+    saved = bgm.usable_cpus
     try:
-        c_two = cpu_count()
-        bgm.usable_cpus = lambda: 7
-        c_seven = cpu_count()
+        with os_swapped(sched_getaffinity=lambda _pid: {0, 1}, cpu_count=lambda: 12):
+            c_two = cpu_count()
+            bgm.usable_cpus = lambda: 7
+            c_seven = cpu_count()
     finally:
-        os.sched_getaffinity, os.cpu_count, bgm.usable_cpus = saved
+        bgm.usable_cpus = saved
     t.case("cpu_count: it IS bench-gate's usable_cpus (affinity 2 of 12 gives 2; a replaced usable_cpus gives its own answer), never a second reading", c_two == 2 and c_seven == 7, "%s %s" % (c_two, c_seven))
     t.plant("H-F7-bw-cpucount", c_seven == 7)
     saved_run = sdrlib.run_capped
@@ -1344,6 +1431,8 @@ def _selftest(t, fx, tmp):
     t.case("run: an unconfirmed gate is refused", rc == 1 and "the gate is not confirmed" in out, out)
 
     # ---- the sweeps, each on a throwaway repository of its own
+    if any([sdrlib.posix_only("pty", name) for name in SWEEP_PTY_CASES]):  # addendum D.7: every sweep runs through pty_run, so on native Windows each name
+        return                                                              # says NOT RUN (pty), one line per name, before the enforcer test
     enforcer = sdrlib.find_enforcer() is not None
     n_scal = run_count(["default", 2, 4, 8, 16], DEFAULT_PASSES)
     phrase_scal = phrase(n_scal, 30)
