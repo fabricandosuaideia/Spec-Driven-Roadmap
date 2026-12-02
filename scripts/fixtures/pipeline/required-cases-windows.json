@@ -747,7 +747,7 @@
    "a missing runner is not a failing test whatever the command's shape: python3 -Bm no_such_runner_for_selftest",
    "a missing runner is not a failing test whatever the command's shape: python3 -W ignore -m no_such_runner_for_selftest",
    "a missing runner is not a failing test whatever the command's shape: python3 -mno_such_runner_for_selftest",
-   "a missing runner is not a failing test whatever the command's shape: python3.12 -m no_such_runner_for_selftest",
+   "a missing runner is not a failing test whatever the command's shape: python3.X -m no_such_runner_for_selftest",
    "a missing runner is not a failing test whatever the command's shape: timeout -k 5 -s TERM 60 python3 -m no_such_runner_for_selftest",
    "a missing runner is not a failing test whatever the command's shape: true | python3 -m no_such_runner_for_selftest",
    "a name selector is accepted: BASE=http://example.com:8080 pytest tests/test_x.py::t",
@@ -899,6 +899,7 @@
    "no --cap and no --timeout-s is exit 2 naming --timeout-s, --cap and --allow-uncapped, and the gate never ran",
    "no hardware key gives no cap: exit 2, the refusal says why (not set)",
    "noisy_run: a load exactly equal to the CPU count is quiet, a hair above it is noisy",
+   "noisy_run: a run whose load is unmeasured (None) is not noisy, the verdict stays `order-first`, and its row says `load unmeasured`",
    "noisy_run: nan and infinity are noisy (`nan > cpus` is false, so a bare comparison would call them quiet)",
    "plant held: H-A-RF11",
    "plant held: H-A-RF12",
@@ -931,9 +932,9 @@
    "the temporary worktrees are removed",
    "usable_cpus: affinity of 2 on a 12-CPU machine is 2, so a load of 3 is noisy (os.cpu_count would say 12 and never trip)",
    "usable_cpus: without affinity it falls back to the machine's count",
+   "verdict: a fast median stays `ok` under load, and no threshold still reports the time",
    "verdict: a noisy serial run under a slow median is `unmeasured` with `noisy: no verdict`, not `order-first`",
    "verdict: a slow serial median at a load exactly equal to the CPU count is `order-first`, not `unmeasured`",
-   "verdict: an unreadable load counts as noisy, a fast median stays `ok` under load, and no threshold still reports the time",
    "verdict: one failed run among good ones makes it unmeasured, with a reason",
    "verdict: quiet slow serial runs are `order-first`",
    "without --warmup the report says run 1 may include a cold start"
@@ -1160,11 +1161,9 @@
    "K-F4-L5 a torn last line stays in the middle of the file: killed by `a_history_ending_without_a_newline_does_not_swallow_the_next_row`",
    "K-F4-L7 a green is read from a stage with no record in it: killed by `an_incomplete_or_forged_stage_is_exit_2_never_a_green`",
    "K-F4-L8 a stage whose exit is not a number is read: killed by `an_incomplete_or_forged_stage_is_exit_2_never_a_green`",
-   "K-F5-G57 the claim descriptor is not handed to the gate (gate-run side): killed by `two_gate_runs_at_once_run_the_gate_once`",
    "K-F5-G58 the checkout keys every kind alike: killed by `each_kind_keeps_its_own_record_when_the_commands_are_equal`",
    "K-F5-G59 old claim files are never pruned: killed by `a_green_stage_needs_its_log_hash_and_old_claims_are_pruned`",
    "K-F5-G60 a fresh claim is pruned too: killed by `a_green_stage_needs_its_log_hash_and_old_claims_are_pruned`",
-   "K-F5-G61 a claim held by a live gate is pruned: killed by `a_green_stage_needs_its_log_hash_and_old_claims_are_pruned`",
    "K-F5-G62 a failed history write loses a red that touched the tree: killed by `a_history_lock_that_times_out_after_the_run_keeps_the_red`",
    "K-F5-L11 the claim descriptor is not handed to the gate: killed by `two_gate_runs_at_once_run_the_gate_once`",
    "K-F5-L12 a barrier or postmerge key is the gate's: killed by `each_kind_keeps_its_own_record_when_the_commands_are_equal`",
@@ -1181,7 +1180,6 @@
    "K-PD-C1b a dirty script under specs is free: killed by `a_script_under_specs_is_part_of_the_tree_key`",
    "K-PD-G1 a red gate is run again: killed by `pd55_a_gate_that_fails_once_and_passes_alone_is_refused_after_one_run`",
    "K-PD-G14 workers are never exported: killed by `workers_env_is_exported_and_declined_withholds_it`",
-   "K-PD-G15 the peak is not recorded: killed by `the_stage_records_load_workers_and_peak`",
    "K-PD-G16 the gate command is read from the working tree: killed by `the_gate_command_is_the_one_main_confirms`",
    "K-PD-G17 a commit during the gate goes unseen: killed by `a_commit_made_during_the_gate_is_refused`",
    "K-PD-G18 a red gate is exit 0: killed by `a_red_gate_is_exit_1_and_one_verdict`",
@@ -1273,6 +1271,8 @@
    "K-F5-G54 main always swallows the signal (the nested handlers): killed by `main_called_in_process_passes_a_signal_on`": "SIGTERM from another process",
    "K-F5-G55 the record phase does not hold signals back: killed by `a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result`": "SIGTERM from another process",
    "K-F5-G56 the summary does not say what was recorded: killed by `a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result`": "SIGTERM from another process",
+   "K-F5-G57 the claim descriptor is not handed to the gate (gate-run side): killed by `two_gate_runs_at_once_run_the_gate_once`": "inherited descriptors",
+   "K-F5-G61 a claim held by a live gate is pruned: killed by `a_green_stage_needs_its_log_hash_and_old_claims_are_pruned`": "unlink of an open file",
    "K-F5-L10 the shell inside the enforcer writes no marker: killed by `an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red`": "systemd-run",
    "K-F5-L9 the marker is always read as written: killed by `an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red`": "systemd-run",
    "K-F6-G70 SIGINT is not handled by the entry: killed by `sigterm_and_sighup_end_the_gate_and_say_so`": "SIGHUP",
@@ -1281,6 +1281,7 @@
    "K-PD-G11 killedAs red is ignored: killed by `killedas_red_reads_a_killed_gate_as_red`": "SIGKILL",
    "K-PD-G12 a cap that cannot be enforced is ignored: killed by `a_cap_that_cannot_be_enforced_is_exit_2`": "systemd-run",
    "K-PD-G13 the cap is not applied: killed by `a_cap_that_can_be_enforced_runs_in_a_scope_with_swap_at_zero`": "systemd-run",
+   "K-PD-G15 the peak is not recorded: killed by `the_stage_records_load_workers_and_peak`": "peak memory of a run",
    "K-PD-G6 no bound on killed runs: killed by `pd60_the_fourth_killed_run_stops_and_a_later_call_runs_nothing`": "SIGKILL",
    "K-PD-G7 the kill count lives in the process: killed by `pd64_a_relaunched_caller_does_not_reset_the_count`": "SIGKILL",
    "K-PD-G8 the hardware key is not part of the count: killed by `an_edited_hardware_key_starts_the_count_again`": "SIGKILL",
@@ -2448,7 +2449,8 @@
    "preflight_pointer_shared_and_foreign": "symlink privilege",
    "preflight_specify_is_a_link": "symlink privilege"
   },
-  "ceilingS": 780
+  "ceilingS": 780,
+  "measureS": 3600
  },
  "windows-hardware-probe": {
   "command": [
@@ -3304,6 +3306,7 @@
    "source: a path through a linked directory is refused (and its accepting case lands)": "symlink privilege",
    "source: a symlinked source file is refused (and its accepting case lands)": "symlink privilege"
   },
-  "ceilingS": 780
+  "ceilingS": 780,
+  "measureS": 3600
  }
 }

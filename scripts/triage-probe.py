@@ -559,13 +559,15 @@ def selftest():
                and r["kind"] == "regression" and r.get("commit") == p1)
         expect("a -m module whose package the head deleted is a regression, not a missing runner",
                r2["kind"] == "regression" and r2.get("commit") == p1)
-        for shape in ("cd . && python3 -m no_such_runner_for_selftest", "python%d.%d -m no_such_runner_for_selftest" % sys.version_info[:2],
-                      "python3 -B -m no_such_runner_for_selftest", "VAR=1 python3 -m no_such_runner_for_selftest",
-                      "env python3 -m no_such_runner_for_selftest"):
+        # WINDOWS-PORT-ADDENDUM Revision 13: the version-named shape runs as it is and is NAMED with a fixed label, so the case name is one on every Python
+        for label, shape in (("cd . && python3 -m no_such_runner_for_selftest",) * 2,
+                             ("python3.X -m no_such_runner_for_selftest", "python%d.%d -m no_such_runner_for_selftest" % sys.version_info[:2]),
+                             ("python3 -B -m no_such_runner_for_selftest",) * 2, ("VAR=1 python3 -m no_such_runner_for_selftest",) * 2,
+                             ("env python3 -m no_such_runner_for_selftest",) * 2):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", shape])
-            expect("a missing runner is not a failing test whatever the command's shape: %s" % shape,
+            expect("a missing runner is not a failing test whatever the command's shape: %s" % label,
                    rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue()
                    and "its runner or module is missing (exit 1: No module named no_such_runner_for_selftest)" in err.getvalue())
         # Review 2 of the fix: wrappers, joined flags, a subshell and a pipe, end to end (each of these tools exists wherever the

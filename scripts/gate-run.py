@@ -54,7 +54,8 @@ memory cap is the job's limit, and the peak is `unmeasured`; the claim's descrip
 that is killed closes its job and the gate dies with it (no orphan outlives it, so the claim ending with gate-run is right); a
 process still in the job after the run is exit 2 naming its pids, where POSIX reports it `abandoned` and keeps the verdict; a
 Ctrl-Break (SIGBREAK) to gate-run ends it as a SIGTERM does (exit 128 + the signal, a `killed` row, never a red); and a run that a
-signal ended records `peakSource` `floor`, as on POSIX (kept).
+signal ended records `peakSource` `floor`, as on POSIX (kept); an old unlocked claim is released before it is unlinked (Windows refuses to delete an
+open file), so a claim another gate-run holds open stays.
 """
 
 # K-F7: a SIGINT that lands while the module loads (the imports and the definitions take tens of milliseconds, before main installs its handler)
@@ -236,12 +237,25 @@ def prune_claims(directory, keep):
             token = sdrlib.lock(path, 0, info=False)
         except (OSError, sdrlib.SdrExit):
             continue  # held by a live gate, or not readable: it stays
+        if sdrlib.WINDOWS:  # WINDOWS-PORT-ADDENDUM Revision 13: Windows refuses to delete a file a process holds open, this lock's own handle included
+            release_then_unlink(token, path)
+            continue
         try:
             os.unlink(path)
         except OSError:
             pass
         finally:
             token.release()
+
+
+def release_then_unlink(token, path):
+    """Native Windows: release the claim's lock token, then unlink the claim. A claim another holder took in between is held open by it, so
+    its unlink fails and it stays (best effort, as prune_claims is)."""
+    token.release()
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 @contextlib.contextmanager
@@ -636,7 +650,7 @@ if how == "junk_red":
     print("FAILED tests/test_calc.py::test_junk - AssertionError")
     sys.exit(1)
 if how == "dellogs":
-    shutil.rmtree(os.environ["LOGDIR"])
+    shutil.rmtree(os.environ["LOGDIR"], ignore_errors=True)
     print("FAILED tests/test_calc.py::test_dellogs - AssertionError")
     sys.exit(1)
 if how == "manylines":
@@ -1049,6 +1063,9 @@ def case_the_stage_records_load_workers_and_peak(w):
     fx = w.fix(hardware={"status": "confirmed", "workers": 3})
     rc, out, err = fx.run()
     st = (fx.stages() or [{}])[0]
+    if sdrlib.WINDOWS:  # WINDOWS-PORT-ADDENDUM Revision 13: no load average and no peak there (R2.4 m2: peakRssKiB None, peakSource `unmeasured`)
+        return verdict_of(load=st.get("load") is None, workers=st.get("workers") == 3, peak=st.get("peak") is None, peak_source=st.get("peakSource") == "unmeasured",
+                          history_has_them=fx.history()[0]["workers"] == 3 and fx.history()[0]["peak"] is None)
     return verdict_of(load=isinstance(st.get("load"), list) and len(st["load"]) == 2, workers=st.get("workers") == 3, peak=isinstance(st.get("peak"), int) and st["peak"] > 0,
                       history_has_them=fx.history()[0]["workers"] == 3 and isinstance(fx.history()[0]["peak"], int))
 
@@ -1457,10 +1474,15 @@ def case_a_history_ending_without_a_newline_does_not_swallow_the_next_row(w):
 
 
 def case_two_gate_runs_at_once_run_the_gate_once(w):
+    """On native Windows (WINDOWS-PORT-ADDENDUM Revision 13) a gate-run that is killed closes the Job Object its gate runs in
+    (KILL_ON_JOB_CLOSE): the gate dies with it and the claim with them, so the next run proceeds, where POSIX keeps the claim while the
+    orphaned gate lives. The killed holder is put in a job of this case's own (sdrlib's private _WinJob and _win_assign, as the Ctrl-Break
+    twin does), and nothing of it may be left in that job after the kill; it runs for a moment before it is in the job."""
     fx = w.fix()
     go = os.path.join(w.tmp, "go-%d" % w.n)
     a = b = c = None
     pid_c = None
+    job, left = None, None
     try:
         a = w.spawn(fx, [], {"GATE_MODE": "hold", "GATE_GO": go})
         started = wait_for(lambda: os.path.exists(go + ".started"), 90)
@@ -1472,9 +1494,14 @@ def case_two_gate_runs_at_once_run_the_gate_once(w):
         # a holder that dies by SIGKILL leaves no claim behind
         go2 = go + "2"
         d = w.spawn(fx, ["--label", "dies"], {"GATE_MODE": "hold", "GATE_GO": go2})
+        if sdrlib.WINDOWS:  # Revision 13: the killed gate-run is in a job of this case's own, so the gate that dies with it is seen to die
+            job = sdrlib._WinJob()
+            sdrlib._win_assign(job, job.open_process(d.pid))
         wait_for(lambda: os.path.exists(go2 + ".started"), 90)
         d.kill()
         d.communicate(timeout=30)
+        if job is not None:
+            left = job.left_running(sdrlib.KILL_GRACE_S)
         # K-F5 (R2F7): the claim is held by the gate too, so it outlives a gate-run that was killed and cannot release it
         rc_orphan, out_orphan, _e3 = fx.child(GATE_MODE="green", RANLOG=fx.log + ".e")
         open(go2, "w", encoding="utf-8", newline="\n").close()
@@ -1490,6 +1517,15 @@ def case_two_gate_runs_at_once_run_the_gate_once(w):
                 proc.communicate()
         open(go, "w", encoding="utf-8", newline="\n").close()
         open(go + "2", "w", encoding="utf-8", newline="\n").close()
+        if job is not None:
+            job.terminate()
+            job.close()
+    if sdrlib.WINDOWS:
+        return verdict_of(a_started=started, second_refused=rc_b == 2 and "gate-already-running" in out_b, a_green=a.returncode == 0 and "GREEN" in out_a,
+                          gate_ran_once_while_held=ran_after_a == ["gate hold workers=None"], released_after_the_run=rc_c == 0,
+                          the_gate_died_with_the_killed_gate_run=left == [],
+                          the_next_run_proceeds=rc_orphan == 0 and "gate-already-running" not in out_orphan,
+                          claim_is_released_when_the_gate_ends=rc_e == 0 and "gate-already-running" not in out_e)
     return verdict_of(a_started=started, second_refused=rc_b == 2 and "gate-already-running" in out_b, a_green=a.returncode == 0 and "GREEN" in out_a,
                       gate_ran_once_while_held=ran_after_a == ["gate hold workers=None"], released_after_the_run=rc_c == 0,
                       sigkilled_holder_keeps_the_claim_while_its_gate_lives=rc_orphan == 2 and "gate-already-running" in out_orphan,
@@ -1970,7 +2006,7 @@ def _script_up_to(w, cut_at, tail):
 def case_a_sigint_while_the_module_loads_is_exit_130_with_one_line(w):
     """K-F7 R2F6: a SIGINT sent right after the bootstrap (the module is still loading, main has installed nothing) ends the process at 130 with one line and
     no traceback, and writes nothing; one sent after the module loaded and before main's own handler is the guard's `interrupted` (also 130, no traceback)."""
-    early = _script_up_to(w, "# --- end bootstrap ---", "\nimport os as _o, time as _t\n_o.kill(_o.getpid(), 2)\n_t.sleep(30)\nraise SystemExit(0)\n")
+    early = _script_up_to(w, "# --- end bootstrap ---", "\nimport signal as _s, time as _t\n_s.raise_signal(2)\n_t.sleep(30)\nraise SystemExit(0)\n")
     t0 = time.monotonic()
     r1 = subprocess.run([sys.executable, "-I", early], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, encoding="utf-8")
     quick = time.monotonic() - t0 < 25
@@ -1980,7 +2016,7 @@ def case_a_sigint_while_the_module_loads_is_exit_130_with_one_line(w):
     shutil.copy(os.path.join(os.path.dirname(w.mod.__file__), "sdrlib.py"), d)
     late = os.path.join(d, "gate-run.py")
     with open(late, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(src.replace(last_line, "    return sdrlib.guard(NAME, lambda: (os.kill(os.getpid(), 2), time.sleep(30)))"))
+        fh.write(src.replace(last_line, "    return sdrlib.guard(NAME, lambda: (signal.raise_signal(2), time.sleep(30)))"))
     r2 = subprocess.run([sys.executable, "-I", late], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, encoding="utf-8")
     return verdict_of(early_exit_130=r1.returncode == 130, early_says_it_never_started="interrupted before it started" in r1.stdout and r1.stdout.count("\n") == 1,
                       early_no_traceback="Traceback" not in r1.stderr + r1.stdout, early_did_not_run_on=quick,
@@ -2180,6 +2216,14 @@ PLANTS = (
      "a_history_lock_that_times_out_after_the_run_keeps_the_red"),
 )
 
+# WINDOWS-PORT-ADDENDUM Revision 13: plants no killer can kill on native Windows, each with its facility (addendum C's closed list). There each
+# is reported NOT RUN under its plant label (addendum B.1a item 3), counted neither killed nor survived; on POSIX it runs as before.
+NO_WINDOWS_KILLER = {
+    "K-F5-G61 a claim held by a live gate is pruned": "unlink of an open file",   # Windows refuses to delete the claim a live gate holds open, planted or not
+    "K-PD-G15 the peak is not recorded": "peak memory of a run",                  # sdrlib reports no peak there (peakRssKiB None, `unmeasured`)
+    "K-F5-G57 the claim descriptor is not handed to the gate (gate-run side)": "inherited descriptors",   # pass_fds is dropped there by design (A5)
+}
+
 # Planted defects in sdrlib.py (the plant runs gate-run.py as a real process beside the edited copy, so each named case runs it with
 # `child`): the fixes that live in the library, proven here end to end as well as in check-kernel.py.
 LIB_PLANTS = (
@@ -2325,6 +2369,8 @@ def _selftest(only=None, quick=False):
                 expect("%s: the plant's anchor is in the source exactly once" % label, False, bad)
                 continue
             if killer_did_not_run(label, named):
+                continue
+            if label in NO_WINDOWS_KILLER and sdrlib.posix_only(NO_WINDOWS_KILLER[label], "%s: killed by `%s`" % (label, named)):
                 continue
             path = os.path.join(plantdir, "gate-run.py")
             with open(path, "w", encoding="utf-8", newline="\n") as fh:

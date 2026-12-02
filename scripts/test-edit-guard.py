@@ -474,7 +474,7 @@ def selftest():
         r.commit("feat: edit them", {"latest/x.py": "a = 2\n", "inspec/y.py": "a = 2\n"})
         c, o = r.guard(branch="feat2"); expect("`latest/` and `inspec/` are not test directories (the patterns are anchored)", c == 0, o)
 
-        shapes = ["tests/p.py", "Tests/p.swift", "Foo.Tests/p.cs", "web/__tests__/p.ts", "web/__snapshots__/p.json", "web/__mocks__/p.js", "pkg/testdata/p.json", "pkg/fixtures/p.json", "e2e/p.ts",
+        shapes = ["tests/p.py", "swift/Tests/p.swift", "Foo.Tests/p.cs", "web/__tests__/p.ts", "web/__snapshots__/p.json", "web/__mocks__/p.js", "pkg/testdata/p.json", "pkg/fixtures/p.json", "e2e/p.ts",
                   "spec/p.rb", "pkg/test_p.py", "pkg/p_test.go", "pkg/p_tests.py", "app/tests.py", "lib/p_spec.rb", "web/p.test.tsx", "web/p.spec.js", "web/p.snap", "ci/p.bats",
                   "conftest.py", "vitest.config.ts", "pytest.ini", "tox.ini"]
         r = Repo(); r.commit("feat: the shapes exist", {sh: "a = 1\n" for sh in shapes})

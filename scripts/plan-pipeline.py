@@ -1310,12 +1310,17 @@ def _contract_cases(tmp, expect, real):
         rc, out, err = run(dd)
         expect("an untracked file is not a change to a tracked one: the pipeline's own files may be untracked", rc == 0 and out != "")
         names = ["f%d.txt" % i for i in range(7)] + ["ev\x1b[2Jil.txt"]
-        for n in names:
+        for n in names[:-1]:
             with open(os.path.join(dd, n), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("1\n")
         subprocess.run(["git", "-C", dd, "add", "-A"], check=True)
         subprocess.run(["git", "-C", dd] + ident + ["commit", "-q", "-m", "more tracked files"], check=True)
-        for n in names:
+        # WINDOWS-PORT-ADDENDUM Revision 13: NTFS refuses a control character in a file name, so the ESC name is committed through the index
+        # alone (every OS) and never written to the working tree: there it is a tracked file that is missing, as dirty as an edited one
+        for args in (("config", "user.email", "t@t"), ("config", "user.name", "t")):
+            subprocess.run(["git", "-C", dd] + list(args), check=True)
+        sdrlib.commit_paths(dd, {names[-1]: b"1\n"}, "refs/heads/master", "a tracked file named with a control character")
+        for n in names[:-1]:
             with open(os.path.join(dd, n), "a", encoding="utf-8", newline="\n") as fh:
                 fh.write("2\n")
         rc, out, err = run(dd)
@@ -1334,6 +1339,8 @@ def _contract_cases(tmp, expect, real):
                 os.environ.pop("GIT_CEILING_DIRECTORIES", None)
             else:
                 os.environ["GIT_CEILING_DIRECTORIES"] = ceiling
+        # the ESC name's commit is taken back through the index alone, so no checkout below ever writes that name (Revision 13)
+        subprocess.run(["git", "-C", dd, "-c", "core.protectNTFS=false", "reset", "-q", "--mixed", "HEAD~1"], check=True)
         subprocess.run(["git", "-C", dd, "reset", "-q", "--hard", "HEAD"], check=True)
         subprocess.run(["git", "-C", dd, "mv", "f0.txt", "moved.txt"], check=True)
         expect("a staged rename is one path (the new name), not two: the source is the next record and is skipped", dirty_tracked(dd) == ["moved.txt"])

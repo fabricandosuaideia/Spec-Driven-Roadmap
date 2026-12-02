@@ -86,7 +86,8 @@ FACILITIES = ("Win32 file name: double quote", "Win32 file name: tab", "Win32 fi
               "Win32 file name: trailing dot or space", "case-insensitive file system", "drive letters", "SIGTERM from another process",
               "POSIX permission bits", "POSIX output",
               "git ref name with a double quote", "console control event", "NTFS lone-surrogate name", "symlink privilege", "memory cap enforcer",
-              "/proc", "fifo", "pty", "os.wait4", "dir_fd", "SIGHUP", "SIGKILL", "SIGQUIT SIGUSR1 SIGUSR2", "systemd-run", "/bin/sh")
+              "/proc", "fifo", "pty", "os.wait4", "dir_fd", "SIGHUP", "SIGKILL", "SIGQUIT SIGUSR1 SIGUSR2", "systemd-run", "/bin/sh",
+              "unlink of an open file", "peak memory of a run", "inherited descriptors")   # the last three: WINDOWS-PORT-ADDENDUM Revision 13
 NOT_RUN_WINDOWS = re.compile(r"^NOT RUN on native Windows \(([^()]+)\): (.+)$")
 NOT_RUN_POSIX = re.compile(r"^NOT RUN on POSIX \(([^()]+)\): (.+)$")
 NOT_RUN_COUNT = re.compile(r", (\d+) not run on native Windows$")

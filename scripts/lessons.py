@@ -1269,10 +1269,15 @@ def _checks(base):
         os.makedirs(outside)
         with open(os.path.join(outside, "x.py"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write("x = 1\n")
-        sdrlib.junction(os.path.join(r, "linked"), outside)
-        before = tree_hashes(r)
-        rc, o, _ = add(r, "calc-junction", TEXT, source="linked/x.py:1")
-        got.append((name, rc == 1 and "refused: source: linked/x.py:1: " in o and "goes through a linked directory" in o and tree_hashes(r) == before))
+        link = os.path.join(r, "linked")
+        sdrlib.junction(link, outside)
+        try:
+            before = tree_hashes(r)
+            rc, o, _ = add(r, "calc-junction", TEXT, source="linked/x.py:1")
+            got.append((name, rc == 1 and "refused: source: linked/x.py:1: " in o and "goes through a linked directory" in o and tree_hashes(r) == before))
+        finally:  # WINDOWS-PORT-ADDENDUM Revision 13: the junction goes with the case (rmdir removes the link, never the target), so a killed run leaves at most one
+            if sdrlib.is_link(link):
+                os.rmdir(link)
     name = "lessons: a git name Windows cannot hold is exit 2 windows-name and nothing is opened"
     if not sdrlib.windows_only("legal name on POSIX", name):
         r = proj()

@@ -41,8 +41,9 @@ a timing: nothing could be measured, and the answer is `infrastructure: killed` 
 timeout`. `--timeout-s` has no default (a limit is a number you choose); `--cap SIZE` runs every
 command under a memory limit and refuses to run uncapped when the machine cannot enforce it;
 `--threshold-s` has no default either: with it, `--json` also says whether the serial time is over it. A run whose load (read before or after it) was above the
-CPU count this process may use (its affinity), or could not be read, is NOISY: every report counts them and says so (`noisyRuns` in `--json`), and a serial time over the
-threshold that rests on a noisy run is `unmeasured` (`noisy: no verdict`), never `order-first`: a loaded machine makes any gate look slow.
+CPU count this process may use (its affinity) is NOISY: every report counts them and says so (`noisyRuns` in `--json`), and a serial time over the
+threshold that rests on a noisy run is `unmeasured` (`noisy: no verdict`), never `order-first`: a loaded machine makes any gate look slow. A load that could not be
+read (native Windows has no load average) is NOT noisy: the run's row says `load unmeasured` (WINDOWS-PORT-ADDENDUM Revision 13).
 Limits of the noise check, stated so nobody trusts it for more: (1) the CPU count is the process's AFFINITY, not the cgroup's cpu quota, so a container limited to
 fewer CPUs than its affinity shows can be loaded without this noticing (hardware-probe's `effective_cpus` reads the quota; this does not); (2) `noisyRuns` counts
 EVERY row, the parallel ones and the ones that failed included, while the verdict looks only at the SERIAL rows that passed: a noisy parallel run alone gives
@@ -135,10 +136,20 @@ def usable_cpus():
 
 
 def noisy_run(row, cpus):
-    """True when a run's load, read before or after it, was above `cpus`, could not be read, or is not a finite number (a `nan` in /proc/loadavg parses as a float
-    and `nan > cpus` is false): the other work on the machine may have slowed it. Exactly `cpus` is NOT noisy. The count is the AFFINITY (`usable_cpus`), not the
-    cgroup's cpu quota: a container limited to fewer CPUs than its affinity shows can be loaded without this noticing (hardware-probe's `effective_cpus` knows the quota)."""
-    return any(x is None or not math.isfinite(x) or x > cpus for x in row["load"])
+    """True when a run's load, read before or after it, was above `cpus` or is not a finite number (a `nan` in /proc/loadavg parses as a float
+    and `nan > cpus` is false): the other work on the machine may have slowed it. Exactly `cpus` is NOT noisy. A load that could not be read (None: native
+    Windows has no load average) is NOT noisy either: it is unmeasured, and the run's row says `load unmeasured` (WINDOWS-PORT-ADDENDUM Revision 13). The
+    count is the AFFINITY (`usable_cpus`), not the cgroup's cpu quota: a container limited to fewer CPUs than its affinity shows can be loaded without this
+    noticing (hardware-probe's `effective_cpus` knows the quota)."""
+    return any(x is not None and (not math.isfinite(x) or x > cpus) for x in row["load"])
+
+
+def load_shown(pair):
+    """The load of a run's row as printed: `load <before> -> <after>`, or `load unmeasured` when neither could be read (native Windows), one
+    unreadable side shown as `unmeasured`. A row with both loads read prints exactly what it always printed."""
+    if pair[0] is None and pair[1] is None:
+        return "load unmeasured"
+    return "load %s -> %s" % tuple("unmeasured" if x is None else x for x in pair)
 
 
 def noisy_count(rows, cpus):
@@ -475,7 +486,7 @@ def bench_lanes(root, cmd, lanes, setup=""):
 
 def report_lanes(lanes, alone, alone_exit, together, codes, loads):
     print("alone     %7.2f s   exit %s" % (alone, alone_exit))
-    print("%d at once %7.2f s   exits %s   load %s -> %s" % (lanes, together, codes, loads[0], loads[1]))
+    print("%d at once %7.2f s   exits %s   %s" % (lanes, together, codes, load_shown(loads)))
     if alone_exit != 0:
         print("\nThe gate fails even alone, so nothing about lanes can be concluded. Fix it first.")
         return 1
@@ -530,7 +541,8 @@ def median(xs):
 
 def verdict(rows, threshold_s, cpus=None):
     """-> (verdict, reason, serial median or None): unmeasured | no-threshold | order-first | ok. `order-first` says the gate is too slow, and a loaded machine
-    makes any gate look slow: when a serial run it rests on was noisy (load above `cpus`, default usable_cpus(), or unreadable) the answer is `unmeasured`
+    makes any gate look slow: when a serial run it rests on was noisy (load above `cpus`, default usable_cpus(), or not a finite number; an unreadable load is not
+    noisy) the answer is `unmeasured`
     with a reason that begins `noisy: no verdict`, never `order-first`."""
     cpus = usable_cpus() if cpus is None else cpus
     bad = [r for r in rows if r["class"] != "ok"]
@@ -560,13 +572,13 @@ def report(parts, rows, cpus, warmup=0):
               % (infra, "stopped by the timeout" if infra == "timeout" else "killed (signal 9 / exit 137)"))
         return 2
     for r in rows:
-        print("%-8s %7.2f s   exit %-12s load %s -> %s" % (r["kind"], r["seconds"], r["codes"], r["load"][0], r["load"][1]))
+        print("%-8s %7.2f s   exit %-12s %s" % (r["kind"], r["seconds"], r["codes"], load_shown(r["load"])))
     nz = noisy_count(rows, cpus)
     if nz:  # before every early return: a one-command gate and a failed run are measured on the same machine
         print("The machine's load exceeded its CPU count (%s) or could not be read during %d run(s): treat the numbers as noisy "
               "and measure again when it is quieter." % (cpus, nz))
-        if sdrlib.WINDOWS:  # memo 2.4: there is no load average there, so every run counts as noisy; never a silent "quiet"
-            print("The load average is not available on native Windows, so every run there counts as noisy; the way out is a figure the owner states (gate-facts.py speed --source stated).")
+    if sdrlib.WINDOWS and any(None in r["load"] for r in rows):  # Revision 13: there is no load average there; an unmeasured load is said, never judged noisy
+        print("The load average is not available on native Windows: the runs' load is unmeasured, and an unmeasured load is not judged noisy.")
     if warmup == 0:
         print("(no --warmup: run 1 may include a cold start)")
     failed = [r for r in rows if any(c != 0 for c in r["codes"])]
@@ -928,9 +940,16 @@ def _selftest_noise(expect, t, tmp, slow, cpus):
     expect("verdict: a noisy serial run under a slow median is `unmeasured` with `noisy: no verdict`, not `order-first`",
            v == "unmeasured" and why.startswith("noisy: no verdict") and "1 of 2" in why, "%s %s" % (v, why))
     t.plant("H-REV-3a", v != "order-first" and noisy_count(loud, 4) == 1)
-    expect("verdict: an unreadable load counts as noisy, a fast median stays `ok` under load, and no threshold still reports the time",
-           verdict([row(1.0, [None, None])], 0.5, 4)[0] == "unmeasured" and verdict(loud, 5.0, 4)[0] == "ok"
-           and verdict(loud, None, 4)[0] == "no-threshold" and "noisy" in verdict(loud, None, 4)[1])
+    expect("verdict: a fast median stays `ok` under load, and no threshold still reports the time",
+           verdict(loud, 5.0, 4)[0] == "ok" and verdict(loud, None, 4)[0] == "no-threshold" and "noisy" in verdict(loud, None, 4)[1])
+    # WINDOWS-PORT-ADDENDUM Revision 13 (every OS): a load that could not be read (native Windows has no load average) is unmeasured, never noisy
+    unread = [row(1.0, [None, None]), row(1.1, [None, None])]
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        report(["only"], unread, 4)
+    expect("noisy_run: a run whose load is unmeasured (None) is not noisy, the verdict stays `order-first`, and its row says `load unmeasured`",
+           not noisy_run(row(1.0, [None, None]), 4) and noisy_count(unread, 4) == 0 and verdict(unread, 0.5, 4)[0] == "order-first"
+           and json_report("g", unread, 4, 0.5)["noisyRuns"] == 0 and "load unmeasured" in out.getvalue() and "exceeded its CPU count" not in out.getvalue()
+           and noisy_run(row(1.0, [None, 99.0]), 4), out.getvalue())
     one = [row(0.4, [0.1, 0.1]), row(0.4, [50.0, 50.0])]
     with contextlib.redirect_stdout(io.StringIO()) as out:
         rc = report(["only"], one, 4)
@@ -1052,7 +1071,7 @@ def _selftest_body(t):
         with open(os.path.join(repo, "ok.sh"), "w", encoding="utf-8", newline="\n") as f:
             f.write("sleep 1\n")  # alone 1 s, two at once about 1 s: the margin against `twice alone` is a whole second
         with open(os.path.join(repo, "shared.sh"), "w", encoding="utf-8", newline="\n") as f:
-            f.write("mkdir %s 2>/dev/null || exit 7\nsleep 2\nrmdir %s\n" % (lock, lock))  # the two runs overlap unless one starts 2 s after the other
+            f.write("mkdir %s 2>/dev/null || exit 7\nsleep 2\nrmdir %s\n" % (lock.replace("\\", "/"), lock.replace("\\", "/")))  # the two runs overlap unless one starts 2 s after the other
         sdrlib.git(repo, "add", "-A")
         sdrlib.git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
         def isolated():
@@ -1253,7 +1272,7 @@ def _selftest_body(t):
     # the memory cap
     if sdrlib.find_enforcer():
         prog = "b = bytearray(300 * 2**20); b[::4096] = b'1' * (len(b) // 4096)"
-        rc, out, err = run_main(["--root", tmp, "--gate", "python3 -c \"%s\"" % prog, "--runs", "1", "--cap", "64M", "--timeout-s", "30"])
+        rc, out, err = run_main(["--root", tmp, "--gate", '"%s" -c "%s"' % (py, prog), "--runs", "1", "--cap", "64M", "--timeout-s", "30"])
         expect("--cap 64M with a gate allocating 300 MB is `killed`, not a failed gate", rc == 2 and "infrastructure: killed" in out, out + err)
     elif sdrlib.WINDOWS:  # addendum D.7: machine-dependent there (the Job Object's memory limit), never a `not executed`
         sdrlib.posix_only("memory cap enforcer", "--cap 64M with a gate allocating 300 MB is `killed`, not a failed gate")
@@ -1300,15 +1319,23 @@ def _selftest_body(t):
     refused = ["0", "0G", "0.0M", "4G\n", "\u0664G", " 4G", "4g", "4GB", ".5G"]
     results = []
     for badcap in refused:
-        rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s" % ran, "--runs", "1", "--cap", badcap])
+        rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s" % ran.replace("\\", "/"), "--runs", "1", "--cap", badcap])
         results.append(rc == 2 and "cap-unenforceable" in out + err and " s   exit" not in out and not os.path.exists(ran) and "Traceback" not in err)
     expect("--cap %s is exit 2, a usage error naming the cap, and the gate never ran" % ", ".join(repr(c) for c in refused), all(results), str(results))
     t.plant("H-A-RF6", all(results))
     rc, out, err = run_main(["--root", tmp, "--gate", slow, "--runs", "1", "--cap", "none", "--allow-uncapped", "--timeout-s", "60"], inject=False)
     expect("--cap none with --allow-uncapped and --timeout-s is the explicit uncapped run (UNCAPPED, exit 0)", rc == 0 and "UNCAPPED" in out, out + err)
 
-    # --json
-    conf = os.path.join(fx, "project-confirmed")
+    # --json: a copy of the confirmed fixture whose gate names the running interpreter (never a `python3` on PATH: native Windows may have none that starts)
+    conf = os.path.join(tmp, "project-confirmed")
+    shutil.copytree(os.path.join(fx, "project-confirmed"), conf)
+    conf_json = os.path.join(conf, "docs", "process", "pipeline.json")
+    with open(conf_json, encoding="utf-8") as f:
+        conf_doc = json.load(f)
+    conf_doc["gate"] = '"%s" -c "import time; time.sleep(0.2)"' % py
+    with open(conf_json, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(conf_doc, f, indent=2)
+        f.write("\n")
     for label, extra, want in (("a threshold below the serial time", ["--threshold-s", "0.01"], "order-first"),
                                ("a threshold above it", ["--threshold-s", "3600"], "ok"), ("no threshold", [], "no-threshold")):
         rc, out, err = run_main(["--root", conf, "--json", "--runs", "1"] + extra)
@@ -1330,14 +1357,14 @@ def _selftest_body(t):
     rc, out, err = run_main(["--root", tmp, "--gate", bad, "--json", "--runs", "1"])
     expect("--json on a failed gate: exit 1, verdict unmeasured", rc == 1 and json.loads(out)["verdict"] == "unmeasured", out)
     log = os.path.join(tmp, "warm.log")
-    rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s" % log, "--runs", "1", "--warmup", "2"])
+    rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s" % log.replace("\\", "/"), "--runs", "1", "--warmup", "2"])
     expect("--warmup 2 runs the gate twice more, untimed, and the report does not warn of a cold start",
            rc == 0 and open(log, encoding="utf-8").read().count("x") == 3 and "cold start" not in out, out)
     expect("without --warmup the report says run 1 may include a cold start", "run 1 may include a cold start" in
            run_main(["--root", tmp, "--gate", slow, "--runs", "1"])[1])
 
     log = os.path.join(tmp, "kill.log")
-    rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s; kill -9 $$" % log, "--runs", "3"])
+    rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s; kill -9 $$" % log.replace("\\", "/"), "--runs", "3"])
     expect("a killed run ends the measurement: the gate ran once, not three times", rc == 2 and open(log, encoding="utf-8").read().count("x") == 1, out)
     mixed = [{"kind": "serial", "seconds": 1.0, "codes": [0], "load": [0.1, 0.1], "class": "ok"},
              {"kind": "parallel", "seconds": 0.5, "codes": [3, 0], "load": [0.1, 0.1], "class": "failed"}]

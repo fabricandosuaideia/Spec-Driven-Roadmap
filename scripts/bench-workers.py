@@ -290,6 +290,8 @@ def read_state_json(path):
     except FileNotFoundError:
         return None
     except OSError as exc:
+        if os.path.isdir(path):  # WINDOWS-PORT-ADDENDUM Revision 13: native Windows refuses to open a directory (EACCES): the fstat branch's refusal
+            raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "%s is a directory, not a regular file: remove or move it (a person decides; nothing here deletes it)" % path)
         raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "%s exists and cannot be read: %s" % (path, exc))
     try:
         mode = os.fstat(fd).st_mode
