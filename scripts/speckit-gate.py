@@ -2807,6 +2807,7 @@ def named_windows_name():
             after = sorted(os.listdir(cdir))
     expect(got is not None and got.code == sdrlib.EXIT_CANNOT and "windows-name: specs/sample/checklists/x:y.md " in got.message
            and "nothing was read" in got.message, "the colon name gave %r" % (got and got.message))
+    expect(after == before, "the checklist directory changed: %r -> %r" % (before, after))
 
 
 SEPARATOR_TWIN = "a separator in a file name forges no line (no colon in the name)"
@@ -2888,7 +2889,6 @@ def named_junction_twin():
             code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
             expect(code == 1 and "refused: symlink-refused" in out and "sample done (" not in out.splitlines()[-1], "a junction as %s gave exit %d %r" % (form, code, out[-160:]))
             expect(hashlib_sha(outside) == before, "the sentinel behind %s changed" % form)
-    expect(after == before, "the checklist directory changed: %r -> %r" % (before, after))
 
 
 def tiny_corpus(tmp, row_exit="0"):
