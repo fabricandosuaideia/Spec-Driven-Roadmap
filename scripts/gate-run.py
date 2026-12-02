@@ -1302,6 +1302,19 @@ def case_hardware_numbers_apply_only_when_confirmed(w):
                       proposed=seen["proposed"] == (0, True, "None", False), absent=seen[None] == (0, True, "None", False))
 
 
+def case_hardware_workers_apply_only_when_confirmed(w):
+    """The portable half of hardware_numbers_apply_only_when_confirmed (item 4 review F1): with no memory cap, so no enforcer is asked, the
+    hardware workers reach the gate only when the status is confirmed."""
+    seen = {}
+    for status in ("confirmed", "declined", "proposed", None):
+        h = dict({"workers": 2}, status=status) if status is not None else {"workers": 2}
+        fx = w.fix(hardware=h)
+        rc, out, err = fx.run()
+        seen[status] = (rc, fx.ran()[0].split("workers=")[1] if fx.ran() else "nothing ran")
+    return verdict_of(confirmed=seen["confirmed"] == (0, "2"), declined=seen["declined"] == (0, "None"), proposed=seen["proposed"] == (0, "None"),
+                      absent=seen[None] == (0, "None"))
+
+
 def case_a_dirty_tree_names_its_paths_and_the_remedy(w):
     fx = w.fix()
     for i in range(12):
@@ -1576,8 +1589,6 @@ def case_a_descendant_that_left_the_group_is_reported_not_killed(w):
 
 
 def case_the_usage_and_json_refusals(w):
-    if sdrlib.posix_only("SIGKILL", "the_usage_and_json_refusals"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
-        return verdict_of()
     fx = w.fix()
     zero = [fx.child("--workers", v) for v in ("0", "-3", "1.5")]
     sub = fx.child("--root", os.path.join(fx.root, "src"))
@@ -1594,13 +1605,20 @@ def case_the_usage_and_json_refusals(w):
     ok = obj(js[1])
     od = obj(jd[1])
     ou = obj(ju[1])
-    killed = w.fix()
-    kr = killed.child(GATE_MODE="kill")
     return verdict_of(workers_refused=all(z[0] == 2 and "positive integer" in z[1] + z[2] for z in zero), subdirectory_refused=sub[0] == 2 and "root-not-top" in sub[1],
                       json_refusal_is_an_object=ok is not None and ok.get("exit") == 2 and last(js[2]).startswith("gate-run: ") and js[1].count("\n") == 1,
                       json_tree_dirty=od is not None and od.get("state") == "tree-dirty" and od.get("exit") == 1 and last(jd[2]).startswith("gate-run: tree-dirty"),
-                      json_usage_error=ou is not None and ou.get("exit") == 2 and last(ju[2]).startswith("gate-run: usage error"),
-                      summary_says_killed_once=last(kr[1]).startswith("gate-run: ") and "killed" in last(kr[1]) and last(kr[1]).count("infrastructure") == 1, nothing_ran=fx.ran() == [])
+                      json_usage_error=ou is not None and ou.get("exit") == 2 and last(ju[2]).startswith("gate-run: usage error"), nothing_ran=fx.ran() == [])
+
+
+def case_a_killed_gate_says_infrastructure_once(w):
+    """The kill-mode part of the_usage_and_json_refusals, on its own (item 4 review F1): the summary of a gate the runner kills names
+    `infrastructure` once."""
+    if sdrlib.posix_only("SIGKILL", "a_killed_gate_says_infrastructure_once"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
+    killed = w.fix()
+    kr = killed.child(GATE_MODE="kill")
+    return verdict_of(summary_says_killed_once=last(kr[1]).startswith("gate-run: ") and "killed" in last(kr[1]) and last(kr[1]).count("infrastructure") == 1)
 
 
 def case_an_incomplete_or_forged_stage_is_exit_2_never_a_green(w):
@@ -2019,6 +2037,7 @@ CASES = (
     ("status_reports_the_verdict_and_runs_nothing", case_status_reports_the_verdict_and_runs_nothing, False),
     ("no_command_flag_exists", case_no_command_flag_exists, False),
     ("hardware_numbers_apply_only_when_confirmed", case_hardware_numbers_apply_only_when_confirmed, False),
+    ("hardware_workers_apply_only_when_confirmed", case_hardware_workers_apply_only_when_confirmed, False),
     ("a_dirty_tree_names_its_paths_and_the_remedy", case_a_dirty_tree_names_its_paths_and_the_remedy, False),
     ("receipt_is_written_only_after_a_green_verdict", case_receipt_is_written_only_after_a_green_verdict, False),
     ("receipt_fields_and_hash_equal_code_hash", case_receipt_fields_and_hash_equal_code_hash, False),
@@ -2032,6 +2051,7 @@ CASES = (
     ("sigterm_and_sighup_end_the_gate_and_say_so", case_sigterm_and_sighup_end_the_gate_and_say_so, False),
     ("a_descendant_that_left_the_group_is_reported_not_killed", case_a_descendant_that_left_the_group_is_reported_not_killed, False),
     ("the_usage_and_json_refusals", case_the_usage_and_json_refusals, False),
+    ("a_killed_gate_says_infrastructure_once", case_a_killed_gate_says_infrastructure_once, False),
     ("an_incomplete_or_forged_stage_is_exit_2_never_a_green", case_an_incomplete_or_forged_stage_is_exit_2_never_a_green, False),
     ("a_gate_that_deletes_its_log_directory_still_records_its_red", case_a_gate_that_deletes_its_log_directory_still_records_its_red, False),
     ("a_history_lock_that_times_out_after_the_run_keeps_the_red", case_a_history_lock_that_times_out_after_the_run_keeps_the_red, False),
@@ -2102,7 +2122,7 @@ PLANTS = (
     ("K-PD-G31 the history reader's bad-line handling swallows a line", [("    for row in sdrlib.history_rows(root):  # an unreadable history is Cannot (exit 2), the one reader\n", "    for row in []:\n"),
                                                                        ("    if sdrlib.red_in_history(root, sdrlib.gate_key(T, command, kind)):  # even", "    try:\n        hist = sdrlib.red_in_history(root, sdrlib.gate_key(T, command))\n    except sdrlib.Cannot:\n        hist = False\n    if hist:  # even")],
      "a_corrupt_gate_history_is_cannot_never_green"),
-    ("K-PD-G32 caps and workers are applied while the status is not confirmed", [('    confirmed = hard["status"] == "confirmed"\n', '    confirmed = hard["status"] != "declined"\n')], "hardware_numbers_apply_only_when_confirmed"),
+    ("K-PD-G32 caps and workers are applied while the status is not confirmed", [('    confirmed = hard["status"] == "confirmed"\n', '    confirmed = hard["status"] != "declined"\n')], "hardware_workers_apply_only_when_confirmed"),
     ("K-PD-G33 tree-dirty names no path and no remedy", [('% (", ".join(dirty[:DIRTY_SHOWN]), " and %d more" % (len(dirty) - DIRTY_SHOWN) if len(dirty) > DIRTY_SHOWN else ""), "tree-dirty")', '% ("", ""), "tree-dirty")'),
                                                         ("; commit them, delete them, or add them to .gitignore (the gate runs on the committed tree)", "")], "a_dirty_tree_names_its_paths_and_the_remedy"),
     ("K-F4-G34 workers zero is accepted", [("or int(text) < 1:", "or int(text) < 0:")], "workers_env_is_exported_and_declined_withholds_it"),
@@ -2126,7 +2146,7 @@ PLANTS = (
     ("K-F4-G46 --root may be a subdirectory", [("    if top.rc == 0 and top.text and os.path.realpath(top.text) != os.path.realpath(root):", "    if False:")], "the_usage_and_json_refusals"),
     ("K-F4-G47 a refusal under --json is not an object", [("        if not args.json:\n            raise\n        return refusal_json(args, exc)", "        raise")], "the_usage_and_json_refusals"),
     ("K-F4-G48 the summary says infrastructure twice", [('raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "killed%s" % (" %d times%s" % (n, stop) if stop else ""), "infrastructure")',
-                                                         'raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "infrastructure: killed%s" % (" %d times%s" % (n, stop) if stop else ""), "infrastructure")')], "the_usage_and_json_refusals"),
+                                                         'raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "infrastructure: killed%s" % (" %d times%s" % (n, stop) if stop else ""), "infrastructure")')], "a_killed_gate_says_infrastructure_once"),
     ("K-F4-G50 the log is reopened by its path after the run", [("            logsha, logbytes, tail, testname = read_log(logfh)\n", "            logsha, logbytes, tail, testname = read_log(open(logpath, 'rb'))\n")],
      "a_gate_that_deletes_its_log_directory_still_records_its_red"),
     ("K-F4-G51 a history lock timeout loses the red", [("            sdrlib.write_gate_stage(root, stage, command, args.kind)\n            raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, \"the history line", "            raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, \"the history line")],

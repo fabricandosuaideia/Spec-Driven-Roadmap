@@ -20,7 +20,8 @@ nor cover a copy made later.
 - No inline NOT RUN (addendum B.2): no `def posix_only`, `def windows_only` or `def not_run_suffix`, and no string holding `NOT RUN on
   native Windows`, `NOT RUN on POSIX` or `not run on native Windows`, in a shipped `.py` other than sdrlib.py: sdrlib is the one printer.
 - The Windows case table's `posixOnlyScripts` (addendum B.2, R3.4) is absent or empty: no shipped selftest leaves the Windows run whole.
-- Completeness (R3.4, Revision 4 M2): every `.py` of REQUIRED_SCRIPTS that holds `add_argument("--selftest"` has a `windows-<stem>` key in
+- Completeness (R3.4, Revision 4 M2): every `.py` of REQUIRED_SCRIPTS that offers `--selftest` (the string as a constant in its code, so
+  `add_argument("--selftest"`, `add_argument('--selftest'` and `"--selftest" in sys.argv` alike, as check-consistency's own scan reads it) has a `windows-<stem>` key in
   the Windows case table or an entry in its `posixOnlyScripts`, so a shipped selftest added later without a Windows key is red at its own commit.
 """
 
@@ -40,7 +41,7 @@ TEXT_CALLS = ("open", "io.open", "os.fdopen")
 NOT_RUN_DEFS = ("posix_only", "windows_only", "not_run_suffix")
 NOT_RUN_WORDS = ("NOT RUN on native Windows", "NOT RUN on POSIX", "not run on native Windows")
 
-SELFTEST_FLAG = 'add_argument("--selftest"'   # R3.4: a shipped script that holds it has a selftest, and so a Windows key
+SELFTEST_FLAG = "--selftest"   # R3.4: a shipped script whose code holds this string constant has a selftest, and so a Windows key
 
 # (script, the enclosing functions outermost first joined by `.`, the call as ast.unparse prints it, why it is allowed). Each must match
 # exactly one site.
@@ -303,11 +304,12 @@ def run(ctx):
     ctx.check("windows_port: the Windows case table's posixOnlyScripts is absent or empty (no shipped selftest leaves the Windows run; addendum B.2)",
               not why, why)
     missing, unread = [], []
-    for name, _tree in shipped:
+    for name, tree in shipped:
         text = ctx.read("scripts", name)
+        offers = any(isinstance(n, ast.Constant) and n.value == SELFTEST_FLAG for n in ast.walk(tree))
         if text is None:
             unread.append(name)
-        elif SELFTEST_FLAG in text and not (isinstance(table, dict) and ("windows-" + name[:-len(".py")] in table or name in (member or {}))):
+        elif offers and not (isinstance(table, dict) and ("windows-" + name[:-len(".py")] in table or name in (member or {}))):
             missing.append("scripts/%s has a selftest and no windows-%s key (nor a posixOnlyScripts entry) in %s" % (name, name[:-len(".py")], TABLE))
     ctx.check("windows_port: every shipped .py with a selftest has a windows-<stem> key in the Windows case table (R3.4)",
               judged and not why and isinstance(table, dict) and not missing and not unread, "\n".join(missing + ["cannot read scripts/" + n for n in unread]) or why)
@@ -371,15 +373,19 @@ def plants(ctx):
         ("WP-9 a posixOnlyScripts entry added to the Windows table", _table_member, True, "posixOnlyScripts is absent or empty"),
         ("WP-10 a text open whose mode is not a string literal", _append(t, "def _zz(p, m):\n    return open(p, m, encoding=\"utf-8\")\n"), True,
          "every text open's mode and keywords can be read"),
-        ("WP-11 a text listing whose site is gone", _replace("scripts/test-edit-guard.py", "with open(full, mode, **",
-                                                              "with io.open(full, mode, **"), True, "every text open's mode and keywords can be read"),
-        ("WP-12 a pattern listing whose site is gone", _replace("scripts/status-block.py", "glob.glob(os.path.join(d, pat))", "glob.glob(os.path.join(d, pat or \"*\"))"),
+        ("WP-11 a text listing whose site is gone", _replace("scripts/test-edit-guard.py",
+                                                              "with open(full, mode, **({} if mode == \"wb\" else {\"encoding\": \"utf-8\", \"newline\": \"\\n\"})) as fh:",
+                                                              "with io.BytesIO() as fh:"), True, "every text open's mode and keywords can be read"),
+        ("WP-12 a pattern listing whose site is gone", _replace("scripts/status-block.py", "glob.glob(os.path.join(d, pat))", "[]"),
          True, "no case-folding name pattern"),
-        ("WP-13 a relpath listing whose site is gone", _replace("scripts/speckit-gate.py", "os.path.relpath(os.path.join(here, n), whole)",
-                                                                 "os.path.relpath(os.path.join(here, n), whole or over)"), True, "every os.path.relpath a script prints"),
+        ("WP-13 a relpath listing whose site is gone", _replace("scripts/speckit-gate.py", "rel = os.path.relpath(os.path.join(here, n), whole)", "rel = n"),
+         True, "every os.path.relpath a script prints"),
         ("WP-14 a text read with encoding=None", _append(t, "def _zz(p):\n    return open(p, encoding=None).read()\n"), True, "a text read names encoding"),
         ("WP-15 a listed site copied into a second function of the same name", _append("scripts/status-block.py",
                                                                                          "def selftest():\n    return glob.glob(os.path.join(d, pat))\n"), True,
          "no case-folding name pattern"),
         ("WP-16 one windows-<stem> key removed from the Windows table", _table_key_removed, True, "every shipped .py with a selftest has a windows-<stem> key"),
+        ("WP-17 a shipped script offering --selftest through sys.argv with no Windows key", _append("scripts/convert-to-multi.py",
+                                                                                                   "if \"--selftest\" in sys.argv:\n    pass\n"), True,
+         "every shipped .py with a selftest has a windows-<stem> key"),
     ]

@@ -117,6 +117,10 @@ def selftest(sdrlib):
                 expect("the record is a regular file readable by its owner only, and no temporary file is left in the git directory",
                        stat.S_ISREG(os.lstat(record).st_mode) and (os.lstat(record).st_mode & 0o077) == 0
                        and not [n for n in os.listdir(gitdir) if n.startswith("." + os.path.basename(record)) and n.endswith(".tmp")])
+            # item 4 review F2: the portable part of the case above, on every OS
+            expect("the record is a regular file and no temporary file is left in the git directory",
+                   stat.S_ISREG(os.lstat(record).st_mode) and not sdrlib.is_link(record)
+                   and not [n for n in os.listdir(gitdir) if n.startswith("." + os.path.basename(record)) and n.endswith(".tmp")])
             if planted:
                 os.unlink(fixed_tmp)
             os.unlink(record)
