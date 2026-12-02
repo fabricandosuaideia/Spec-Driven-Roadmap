@@ -277,10 +277,25 @@ def read_text(path):
     return text
 
 
+def windows_case(path):
+    """The exit-2 message for a judged file whose name on disk is spelled in another case (addendum C.2 (b)): native Windows opens `Spec.md`
+    when `spec.md` is asked for, and git holds the other spelling. Only reached where sdrlib.exact_name said no, which it never says on POSIX."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        clean(os.path.join(folder, on_disk)), clean(want))
+
+
 def read_if(path):
-    """read_text, or None when the path does not exist at all. A symbolic link is Unreadable: the gate reads regular files only."""
+    """read_text, or None when the path does not exist at all. A symbolic link is Unreadable: the gate reads regular files only. A name
+    spelled in another case on disk is exit 2 windows-case, never read (native Windows only: sdrlib.exact_name is True on POSIX)."""
     if sdrlib.is_link(path):
         raise Unreadable(sdrlib.EXIT_CANNOT, "cannot gate: %s is a symbolic link (the gate reads regular files inside the repository only)" % clean(path))
+    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b)
+        raise gate_cannot(windows_case(path))
     return read_text(path) if os.path.lexists(path) else None
 
 
@@ -1055,6 +1070,8 @@ def receipt_findings(fdir, feature, rep, raw):
     path = os.path.join(fdir, "gate-receipt.json")
     if not os.path.lexists(path):
         return "absent"
+    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b): exit 2 windows-case, never read
+        raise gate_cannot(windows_case(path))
     text = read_text(path)
     if text.startswith(sdrlib.BOM):
         text = text[1:]
@@ -1223,6 +1240,9 @@ def uncommitted_artifacts(root, dir_rel):
     out = []
     for name in sorted(names):
         rel = prefix + name
+        problem = sdrlib.win_name_problem(rel)
+        if problem:  # addendum C.1 (b): a name git holds that native Windows cannot (`x.md:y` opens a stream of x.md); None on POSIX
+            raise gate_cannot("windows-name: %s %s: it cannot be read or written on native Windows; nothing was read" % (clean(rel), problem))
         on_disk = os.path.lexists(os.path.join(root, rel))
         if not on_disk:
             if name in at_head:
@@ -2703,6 +2723,72 @@ def case_status_of_a_project_with_no_git_is_never_done():
                 os.environ["GIT_CEILING_DIRECTORIES"] = saved
     expect(st["state"] == "built-unverified" and st["exit"] == 2 and st["mode"] == "n/a", "status with no repository was %r" % st)
     expect(explicit["state"] == "built-unverified" and explicit["exit"] == 0 and explicit["mode"] == "n/a", "status --parse-only was %r" % explicit)  # G-F11: the offline parse never says done
+
+
+# Cases whose printed name is free text (the names the Windows case table carries, addendum C.1 (d) and C.2 (d)): [(name, function)],
+# run after the case_* functions, in definition order.
+NAMED_CASES = []
+
+
+def named(name):
+    def keep(fn):
+        NAMED_CASES.append((name, fn))
+        return fn
+    return keep
+
+
+WINDOWS_CASE = "a judged file spelled in another case is exit 2 windows-case, never read"
+WINDOWS_NAME = "speckit-gate: a git name Windows cannot hold is exit 2 windows-name and nothing is opened"
+
+
+@named(WINDOWS_CASE)
+def named_windows_case():
+    """Native Windows (addendum C.2 (d)): `Spec.md` on disk is not read for `spec.md`; its bytes are not UTF-8, so a read would say so."""
+    if sdrlib.windows_only("case-sensitive file system", WINDOWS_CASE):
+        return
+    with Tmp() as tmp:
+        root = parse_project(tmp, files={"spec.md": None})
+        put(root, "specs/sample/Spec.md", b"\xff\xfe not UTF-8\n")
+        code, out, err = run_main(["check", "sample", "--root", root, "--parse-only"])
+    said = out + err
+    expect(code == 2 and "windows-case: " in said and "Spec.md is not spelled spec.md" in said and "not UTF-8" not in said,
+           "a mis-cased spec.md gave exit %s: %r" % (code, said[-400:]))
+
+
+@named("a judged file that is missing keeps its existing answer (no windows-case)")
+def named_a_missing_judged_file():
+    """Every OS (addendum C.2 (d)): the guard asks only about a file that exists, so a missing plan.md is still `no-plan`, exit 1."""
+    with Tmp() as tmp:
+        root = parse_project(tmp, files={"plan.md": None})
+        code, out, err = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "refused: no-plan: " in out and "windows-case" not in out + err, "a missing plan.md gave exit %s: %r" % (code, (out + err)[-400:]))
+
+
+@named(WINDOWS_NAME)
+def named_windows_name():
+    """Native Windows (addendum C.1 (d), the guarded site of uncommitted_artifacts): a checklist name git holds with a colon is exit 2
+    windows-name before the name is looked up on disk (where `x:y.md` would be a stream of `x`), and nothing is created."""
+    if sdrlib.windows_only("legal name on POSIX", WINDOWS_NAME):
+        return
+    with Tmp() as tmp:
+        root = parse_project(tmp)
+        got = None
+        with sdrlib.git_isolation(tmp):
+            for args in (("init", "-q", "-b", "main"), ("config", "user.name", "t"), ("config", "user.email", "t@t"), ("config", "commit.gpgsign", "false"),
+                         ("add", "-A"), ("commit", "-q", "-m", "base")):
+                r = sdrlib.git(root, *args)
+                expect(r.rc == 0, "git %s failed: %s" % (args[0], r.err))
+            sdrlib.commit_paths(root, {"specs/sample/checklists/x:y.md": b"- [x] CHK9 x\n"}, "refs/heads/main", "a name Windows cannot hold")
+            cdir = os.path.join(root, "specs", "sample", "checklists")
+            before = sorted(os.listdir(cdir))
+            try:
+                uncommitted_artifacts(root, "specs/sample")
+            except sdrlib.SdrExit as exc:
+                got = exc
+            after = sorted(os.listdir(cdir))
+    expect(got is not None and got.code == sdrlib.EXIT_CANNOT and "windows-name: specs/sample/checklists/x:y.md " in got.message
+           and "nothing was read" in got.message, "the colon name gave %r" % (got and got.message))
+    expect(after == before, "the checklist directory changed: %r -> %r" % (before, after))
 
 
 def tiny_corpus(tmp, row_exit="0"):
@@ -4743,6 +4829,7 @@ def selftest_cases():
     """[(name, function)] in order: the parse-only scenarios, then every function named case_<name> in definition order."""
     cases = [("scenario_" + spec[0], scenario_case(spec)) for spec in SCENARIOS]
     cases += [(n[len("case_"):], f) for n, f in list(globals().items()) if n.startswith("case_") and callable(f)]
+    cases += list(NAMED_CASES)
     return cases
 
 
@@ -4776,8 +4863,25 @@ def selftest(args):
     if not chosen:
         raise gate_cannot("no self-test case matches --only %r: an empty run is not a pass" % args.only)
     failed, n_ok = [], 0
+    not_run = set()   # addendum B.1a item 1: the cases that said they did not run (sdrlib.NOT_RUN grew by their own name)
     for name, fn in chosen:
+        if name in {case for _f, case in sdrlib.NOT_RUN}:
+            say("  FAIL %s -- a case said NOT RUN under another name, or more than once" % name)
+            failed.append(name)
+            continue
+        n0 = len(sdrlib.NOT_RUN)
         ok, why = run_case(fn)
+        grew = sdrlib.NOT_RUN[n0:]
+        if grew:   # no line and no count for a case that said it did not run, unless it said so wrongly
+            if [case for _f, case in grew] != [name]:
+                say("  FAIL %s -- a case said NOT RUN under another name, or more than once" % name)
+                failed.append(name)
+            elif not ok:
+                say("  FAIL %s -- a case that said NOT RUN went on and failed: %s" % (name, clean(why, 400)))
+                failed.append(name)
+            else:
+                not_run.add(name)
+            continue
         n_ok += ok
         say("  %s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else " -- " + clean(why, 400)))
         if not ok:
@@ -4790,6 +4894,12 @@ def selftest(args):
             wanted = [k for k in killers if k in names]
             if not wanted:
                 continue
+            if all(k in not_run for k in wanted):   # B.1a item 3: every named killer said it did not run: reported, neither killed nor survived
+                facility = next(f for f, case in sdrlib.NOT_RUN if case == wanted[0])
+                if not sdrlib.posix_only(facility, "planted %s" % pid):
+                    sdrlib.windows_only(facility, "planted %s" % pid)
+                continue
+            wanted = [k for k in wanted if k not in not_run]   # a plant whose killers are partly NOT RUN runs with the others only
             ran += 1
             try:
                 mod = planted_module(old, new, index)
@@ -4798,17 +4908,23 @@ def selftest(args):
                 say("  PLANT-ERROR %s -- %s" % (pid, clean(exc, 300)))
                 continue
             table = dict(mod.selftest_cases())
+            n0 = len(sdrlib.NOT_RUN)
             verdicts = [(k,) + mod.run_case(table[k]) for k in wanted]
-            if any((not ok) and why.startswith("failed") for _k, ok, why in verdicts):
+            if sdrlib.NOT_RUN[n0:]:   # B.1a item 3: a killer that ran in the case phase said NOT RUN under the plant
+                survivors.append(pid)
+                say("  planted %s: %s: SURVIVED -- its killer ran unplanted and not under the plant" % (pid, what))
+            elif any((not ok) and why.startswith("failed") for _k, ok, why in verdicts):
                 killed += 1
                 say("  planted %s: %s: killed" % (pid, what))
             else:
                 survivors.append(pid)
                 say("  planted %s: %s: SURVIVED -- %s" % (pid, what, clean("; ".join("%s %s" % (k, why or "passed") for k, _ok, why in verdicts), 300)))
     if failed or survivors:
-        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)" % (len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6])))
+        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6]),
+                                                                                                                 sdrlib.not_run_suffix()))
         return 1
-    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s" % (n_ok, killed, " (quick: the plants and the matrix were skipped)" if args.quick else ""))
+    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s%s" % (n_ok, killed, " (quick: the plants and the matrix were skipped)" if args.quick else "",
+                                                                                   sdrlib.not_run_suffix()))
     return 0
 
 

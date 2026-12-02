@@ -772,6 +772,54 @@ def _frozen(root, name):
     return bool(slug) and os.path.isdir(spec) and any(d.lower().startswith(slug + "-") for d in os.listdir(spec))
 
 
+def git_docs_names(root):
+    """Native Windows only (addendum C.2 (b)): the top-level names under docs/ that git holds, from `git ls-files -z -- docs/` (hooks off,
+    main has scrubbed git's environment); None when git does not answer (not a work tree, an exit that is not 0, git that cannot start)."""
+    try:
+        r = sdrlib.git(root, "ls-files", "-z", "--", "docs/")
+    except sdrlib.SdrExit:
+        return None
+    if r.rc != 0:
+        return None
+    return {p.split("/")[1] for p in r.out.decode("utf-8", "surrogateescape").split("\0") if p.startswith("docs/") and p.split("/")[1]}
+
+
+WINDOWS_NAMES = "every feature and section name can be a directory on native Windows"
+
+
+def check_windows_names(root, all_feats, paths):
+    """D3 (addendum I), native Windows only (main calls it under sdrlib.WINDOWS): a feature name or a section slug that Windows cannot
+    create as a directory (a trailing dot or space, a device name such as `nul`, a forbidden character) is a WARNING, never a failure: the
+    exit code and the failure count are those the run had without it."""
+    lines = []
+    for path in paths:
+        shown = sdrlib.rel_shown(path, root)  # the key main gave this roadmap in all_feats
+        base = os.path.basename(path)
+        names = [base[len("ROADMAP-"):-3]] if base.startswith("ROADMAP-") and base.endswith(".md") else []
+        names += [n for n, _f, _b in all_feats.get(shown, [])]
+        for name in names:
+            problem = sdrlib.win_name_problem(name)
+            if problem:
+                lines.append("%s (%s): %s; a Windows clone cannot hold specs/%s/: rename it while nothing is built under it" % (name, shown, problem, name))
+    if lines:
+        warn("(project)", WINDOWS_NAMES, "\n".join(lines))
+    else:
+        ok("(project)", WINDOWS_NAMES)
+
+
+def windows_case(path, root):
+    """The exit-2 line for a file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)): native Windows
+    opens `Roadmap.txt` when `roadmap.txt` is asked for, and git holds the other spelling. Reached only where sdrlib.exact_name said no,
+    which it never says on POSIX."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        sdrlib.rel_shown(os.path.join(folder, on_disk), root), want)
+
+
 def check_case_collisions(root):
     """A WARNING, never a failure. The two names can only both exist on a case-sensitive filesystem, where nothing
     is broken; the damage is on a Windows or macOS clone. 3.47.0 made it a failure while the slug could still be
@@ -781,6 +829,13 @@ def check_case_collisions(root):
     docs = os.path.join(root, "docs")
     rm = "(project)"
     names = sorted(os.listdir(docs)) if os.path.isdir(docs) else []
+    unseen = None
+    if sdrlib.WINDOWS:  # addendum C.2 (b): the disk keeps one of two names that differ by case; git holds both
+        held = git_docs_names(root)
+        if held is None:
+            unseen = "a case clash git holds cannot be seen on native Windows outside a git repository"
+        else:
+            names = sorted(set(names) | held)
     groups = {}
     for n in names:
         groups.setdefault(n.lower(), []).append(n)
@@ -789,6 +844,9 @@ def check_case_collisions(root):
     latent = [[n] for n in names if n.lower() in OWNED_NAMES and n != OWNED_NAMES[n.lower()][0] and n not in clashed]
     found = clash + latent
     if not found:
+        if unseen:  # native Windows, git not answering: never the ok line
+            warn(rm, "no file of docs/ can be read as another one on Windows or macOS", unseen)
+            return
         ok(rm, "no file of docs/ can be read as another one on Windows or macOS")
         return
     frozen = any(_frozen(root, n) for g in found for n in g)
@@ -808,6 +866,11 @@ def selftest():
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -927,10 +990,76 @@ def selftest():
         expect("every path check-roadmap prints is written with a slash",
                rc in (0, 1) and "docs/ROADMAP-app.md" in out.splitlines() and "docs/ROADMAP-INDEX.md" in out and bool(shown)
                and not any("\\" in l for l in shown))
+
+        # Item 3b (addendum C.2 (d), I D3): the collision check outside a git repository, and the Windows-name warning.
+        name = "the collision check outside a git repository on Windows warns, never ok"
+        if not sdrlib.windows_only("git-names branch is Windows only", name):
+            d = os.path.join(tmp, "nogit")
+            os.makedirs(os.path.join(d, "docs"))
+            for f in ("ROADMAP-INDEX.md", "ROADMAP-auth.md", "roadmap-auth.txt"):
+                open(os.path.join(d, "docs", f), "w", encoding="utf-8", newline="\n").close()
+            with sdrlib.git_isolation(tmp):  # the ceiling: no repository above tmp is asked
+                del RESULTS[:]
+                check_case_collisions(d)
+            expect(name, {r[2]: r[0] for r in RESULTS} == {C: "warn"} and "cannot be seen on native Windows outside a git repository" in detail())
+        themes = ["Input validation & bounds", "Failure / partial-failure states", "Idempotency / retry / duplicate handling", "Auth boundaries & rate limits",
+                  "Concurrency / ordering", "Data lifecycle / expiry", "Observability", "External-dependency failure", "State-transition integrity"]
+
+        def named_roadmap(names):
+            feats = ["calc-add"] + list(names)
+            md = ["# Calculator Roadmap", "", "## Status", "", "_A fixture roadmap._", "", "## Cross-Cutting Decisions", "", "| Theme | State |", "|---|---|"]
+            md += ["| %s | n/a because a local library |" % t for t in themes]
+            md += ["", "## Coverage", "", "| Scope unit | Feature |", "|---|---|"] + ["| M%d unit %d | %s |" % (i + 1, i + 1, f) for i, f in enumerate(feats)]
+            md += ["", "uncovered: none", "", "## Open Questions", "", "None.", "", "## Expected Gray Areas", "", "None.", "", "## Execution Order", ""]
+            md += ["%d. %s" % (i + 1, f) for i, f in enumerate(feats)]
+            for i, f in enumerate(feats):
+                md += ["", "### " + f, "", "- Objective: unit %d of the calculator, with its own test." % (i + 1), "- Scope-units covered: M%d" % (i + 1),
+                       "- Depends on: none", "- Size: Small", "- Task estimate: 1", "- Implicit dimensions present: none", "- External contract consumed: none",
+                       "- Open questions: none", "- Needs pre-written context.md: no", "- Risk tier: C"]
+            return {"ROADMAP.md": "\n".join(md) + "\n", "roadmap.txt": "".join(f + "\n" for f in feats)}
+        odd = ("x.", "nul", "nul.tar.gz")
+        name = "a feature named with a trailing dot or a reserved device name warns, never fails"
+        if not sdrlib.windows_only("Windows names", name):
+            rc_with, out_with, _e = lint(named_roadmap(odd))
+            rc_without, out_without, _e = lint(named_roadmap(()))
+            lines = out_with.splitlines()
+            expect(name, rc_with == rc_without == 0 and "0 failed" in out_with and "  ! " + WINDOWS_NAMES in lines
+                   and all(any(l.startswith("      %s (docs/ROADMAP.md): " % n) for l in lines) for n in odd)
+                   and "  \u2713 " + WINDOWS_NAMES in out_without.splitlines())
+        name = "on POSIX the Windows-name check prints nothing and the output is unchanged"
+        if not sdrlib.posix_only("POSIX output", name):
+            import contextlib
+            import io
+            d = os.path.join(tmp, "posix-names")
+            os.makedirs(os.path.join(d, "docs"))
+            for f, body in named_roadmap(odd).items():
+                with open(os.path.join(d, "docs", f), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(body)
+
+            def in_process():
+                saved = sys.argv
+                sys.argv = [me, "--root", d]
+                del RESULTS[:]
+                out, err = io.StringIO(), io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        rc = main()
+                finally:
+                    sys.argv = saved
+                    del RESULTS[:]
+                return rc, out.getvalue(), err.getvalue()
+            real = in_process()
+            saved_check = globals()["check_windows_names"]
+            globals()["check_windows_names"] = lambda *a: None  # the reference: the same run with the check removed
+            try:
+                reference = in_process()
+            finally:
+                globals()["check_windows_names"] = saved_check
+            expect(name, real == reference and real[0] == 0 and "0 failed" in real[1] and WINDOWS_NAMES not in real[1])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         del RESULTS[:]
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))
     return 1 if failures else 0
 
 
@@ -942,6 +1071,7 @@ def main():
     args = ap.parse_args()
     if args.selftest:
         return selftest()
+    sdrlib.scrub_git_environ()  # addendum B.1: the collision check asks git on native Windows; a hook's GIT_DIR is no reason to read another repository
     root = os.path.abspath(args.root)
 
     paths = [os.path.abspath(p) for p in args.roadmap]
@@ -998,6 +1128,10 @@ def main():
         tp = os.path.join(os.path.dirname(path),
                           "roadmap.txt" if base == "ROADMAP.md"
                           else "roadmap-%s.txt" % base[len("ROADMAP-"):-3])
+        for p in (tp, os.path.join(os.path.dirname(path), "ROADMAP-INDEX.md")):  # addendum C.2 (b): read by txt_names and check_ledger
+            if os.path.lexists(p) and not sdrlib.exact_name(p):
+                print(windows_case(p, root), file=sys.stderr)
+                return 2
         txt = txt_names(tp)
         # Failing the two gates above is not enough on its own: the four checks
         # that look a field up by name would still run, read None everywhere, and
@@ -1028,6 +1162,8 @@ def main():
         check_size(rm, text)
     check_global_names(root, all_feats)
     check_case_collisions(root)
+    if sdrlib.WINDOWS:  # D3 (addendum I): a Windows-only warning; on POSIX nothing is checked and nothing is printed
+        check_windows_names(root, all_feats, paths)
 
     cur = None
     for kind, rm, check, detail in RESULTS:

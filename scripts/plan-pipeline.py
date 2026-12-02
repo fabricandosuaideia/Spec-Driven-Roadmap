@@ -48,7 +48,8 @@ One roadmap per run, as for the loop: across roadmaps, producer names are provis
 section is decomposed, and the seam between sections is where a person re-seeds.
 
 Exit codes: 0 printed (or config written), 1 refused (unconfirmed config, nothing pending, a
-gate that could not be run) or --selftest failed, 2 usage.
+gate that could not be run) or --selftest failed, 2 usage (or, on native Windows, a file read by its fixed name
+spelled in another case on disk: `windows-case`).
 """
 
 import argparse
@@ -194,6 +195,29 @@ def feature_worktrees(root):
     return found
 
 
+class WindowsCase(Exception):
+    """Exit 2 (addendum C.2 (b)): a file this run reads by its fixed name is spelled in another case on disk, which only native Windows
+    answers to (sdrlib.exact_name is True on POSIX). Not a RuntimeError, so main's refusal (exit 1) never takes it."""
+
+
+def windows_case(path, root):
+    """The exit-2 line for a file read by its fixed name whose name on disk is spelled in another case: native Windows opens
+    `Roadmap.txt` when `roadmap.txt` is asked for, and git holds the other spelling."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        sdrlib.rel_shown(os.path.join(folder, on_disk), root), want)
+
+
+def exact_or_refuse(root, path):
+    """WindowsCase when `path` exists under another spelling than its own (addendum C.2 (b)); nothing on POSIX, nothing for a missing file."""
+    if os.path.lexists(path) and not sdrlib.exact_name(path):
+        raise WindowsCase(windows_case(path, root))
+
+
 BARRIER_FILE = "spec-driven-roadmap-barrier.json"
 
 
@@ -231,11 +255,7 @@ def record_barrier(root, main_branch, sha):
         except OSError:
             pass
         raise
-    dfd = os.open(os.path.dirname(path), os.O_RDONLY)
-    try:
-        os.fsync(dfd)
-    finally:
-        os.close(dfd)
+    sdrlib.fsync_dir(os.path.dirname(path))  # addendum D.1: the same open, fsync, close on POSIX; nothing on native Windows, which cannot open a directory
     return full
 
 
@@ -669,6 +689,8 @@ def plan(root, roadmap_rel, cfg):
     roadmap = os.path.join(root, roadmap_rel)
     txt = os.path.join(root, "docs", "roadmap.txt") if os.path.basename(roadmap) == "ROADMAP.md" else \
         os.path.join(root, "docs", "roadmap-%s.txt" % os.path.basename(roadmap)[len("ROADMAP-"):-len(".md")])
+    for p in (roadmap, txt, os.path.join(root, "docs", "ROADMAP-INDEX.md")):  # addendum C.2 (b): read, or (the index) picks the status file
+        exact_or_refuse(root, p)
     order = CR.txt_names(txt)
     if not order:
         raise RuntimeError("no build order at %s" % sdrlib.rel_shown(txt, root))
@@ -1028,6 +1050,8 @@ def index_sections(root):
     numbered list in `## Ordering` (table order when that list names none of them). A single-section
     project is one section: docs/ROADMAP.md, already decomposed by Phase 2."""
     path = os.path.join(root, "docs", "ROADMAP-INDEX.md")
+    for p in (path, os.path.join(root, "docs", "ROADMAP.md")):  # addendum C.2 (b): read, or (the single roadmap) decides the one section
+        exact_or_refuse(root, p)
     if not os.path.isfile(path):
         if os.path.isfile(os.path.join(root, "docs", "ROADMAP.md")):
             return [{"slug": "roadmap", "roadmap": "docs/ROADMAP.md", "txt": "docs/roadmap.txt", "dependsOn": []}]
@@ -1063,6 +1087,8 @@ def section_states(root, cfg=None):
     """Each section, with `decomposed`, the features still to build, and the doubtful ones."""
     out = []
     for sec in index_sections(root):
+        for p in (os.path.join(root, sec["txt"]), os.path.join(root, sec["roadmap"])):  # addendum C.2 (b): both are read
+            exact_or_refuse(root, p)
         names = CR.txt_names(os.path.join(root, sec["txt"]))
         decomposed = bool(names) and os.path.isfile(os.path.join(root, sec["roadmap"]))
         pending, doubtful = [], {}
@@ -1919,6 +1945,10 @@ x
         h0 = git(root, "rev-parse", "master")
         record_barrier(root, "master", h0)
         expect("with the head proved nothing is owed", barrier_pending(root, gated) is None)
+        sha = record_barrier(root, "master", h0)  # again, on the same commit: a rerun is idempotent
+        with open(barrier_state_path(root), encoding="utf-8") as fh:
+            kept = json.load(fh)
+        expect("record_barrier writes the record and returns the sha", sha == h0 and kept == {"main": "master", "sha": h0})  # addendum D.1 (d): every OS
         h1 = land("src/a.py")
         expect("code merged after the last green barrier is owed a barrier, from that commit",
                barrier_pending(root, gated) == {"base": h0, "head": h1})
@@ -2388,6 +2418,9 @@ def main(argv=None):
         return 2
     root = os.path.abspath(a.root)
     cfg_path = os.path.join(root, CONFIG)
+    if os.path.lexists(cfg_path) and not sdrlib.exact_name(cfg_path):  # addendum C.2 (b): the config is read by every mode below
+        print(windows_case(cfg_path, root), file=sys.stderr)
+        return 2
     if a.check_config:
         return check_config(root, cfg_path, a.roadmap)
     if a.init:
@@ -2439,6 +2472,9 @@ def main(argv=None):
     if a.manager:
         try:
             margs = manager_args(root, cfg)
+        except WindowsCase as e:  # addendum C.2 (b): exit 2, never the refusal below
+            print(str(e), file=sys.stderr)
+            return 2
         except RuntimeError as e:
             print(str(e), file=sys.stderr)
             return 1
@@ -2467,6 +2503,9 @@ def main(argv=None):
         return 2
     try:
         args, info = plan(root, rel, cfg)
+    except WindowsCase as e:  # addendum C.2 (b): exit 2, never the refusal below
+        print(str(e), file=sys.stderr)
+        return 2
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 1

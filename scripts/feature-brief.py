@@ -164,8 +164,23 @@ def hidden_mask(text):
     return mask, (opened if (fence or comment) else None)
 
 
+def windows_case(path):
+    """The exit-2 message for a roadmap file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)):
+    native Windows opens `Roadmap.md` when `ROADMAP.md` is asked for, and git holds the other spelling. Reached only where
+    sdrlib.exact_name said no, which it never says on POSIX."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        os.path.join(folder, on_disk), want)
+
+
 def read_roadmap(path):
     """(raw text, text with every hidden line blanked). A file that is not UTF-8 or never closes a fence or a comment is exit 2."""
+    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b): exit 2 windows-case, never read
+        raise sdrlib.Cannot(windows_case(path))
     try:
         with open(path, encoding="utf-8") as fh:
             raw = fh.read()

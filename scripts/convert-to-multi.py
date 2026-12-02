@@ -42,7 +42,7 @@ Usage:
 Exit codes:
     0  converted (or dry run printed, or rollback completed)
     1  pre-condition failed, or a rollback refused -- nothing was touched
-    2  usage error
+    2  usage error (or, on native Windows, docs/ROADMAP.md or docs/roadmap.txt spelled in another case on disk)
     3  conversion failed mid-way and was rolled back automatically
 """
 
@@ -56,7 +56,7 @@ import subprocess
 import sys
 
 # sdrlib, loaded by path: this script is older than the library and is not one of its importers (the kernel's rules for importers
-# do not apply to it); it takes the library's git isolation and nothing else.
+# do not apply to it); it takes the library's git isolation and its name helpers (is_link, exact_name).
 import importlib.util as _ilu
 sys.dont_write_bytecode = True  # the library is loaded for its helper; no .pyc beside it
 _sdrlib_spec = _ilu.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
@@ -278,6 +278,19 @@ def scan_heading(text, heading):
     return loose, exact
 
 
+def windows_case(path, root):
+    """The exit-2 line for a file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)): native Windows
+    opens `Roadmap.md` when `ROADMAP.md` is asked for, and git holds the other spelling. Reached only where sdrlib.exact_name said no,
+    which it never says on POSIX."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        sdrlib.rel_shown(os.path.join(folder, on_disk), root), want)
+
+
 def read_text(path):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -424,6 +437,9 @@ def preconditions(root, chosen_slug=None):
         fail("docs/ROADMAP.md or docs/roadmap.txt is a symlink — the backup would "
              "follow it and the rollback would replace it with a regular file. "
              "Resolve the link first.")
+    for p in (roadmap, txt):  # addendum C.2 (b): both are read and then moved; on native Windows a name spelled in another case is not them
+        if os.path.lexists(p) and not sdrlib.exact_name(p):
+            fail(windows_case(p, root), code=2)
 
     body = read_text(roadmap)
 

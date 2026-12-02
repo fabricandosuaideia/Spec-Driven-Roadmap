@@ -29,7 +29,8 @@ the user's. A file identical to the template is left alone.
     python3 write-agents.py --selftest
 
 Exit codes: 0 written or already current, 1 a differing file was left alone (or
---selftest failed), 2 usage.
+--selftest failed), 2 usage (or, on native Windows, an agent file spelled in another
+case on disk: `windows-case`).
 """
 
 import argparse
@@ -95,6 +96,29 @@ def is_link(path):
     return stat.S_ISLNK(st.st_mode)
 
 
+def exact_name(path):
+    """sdrlib.exact_name, inline (this script imports no sdrlib at run time): on native Windows, True only when the name is in its
+    directory exactly as written (False when the directory cannot be listed); on POSIX True without listing."""
+    if os.name != "nt":
+        return True
+    try:
+        return os.path.basename(path) in os.listdir(os.path.dirname(path) or ".")
+    except OSError:
+        return False
+
+
+def windows_case(path, root):
+    """The exit-2 line for an agent file whose name on disk is spelled in another case (addendum C.2 (b)): native Windows opens
+    `Roadmap-Builder.md` when `roadmap-builder.md` is asked for, and git holds the other spelling."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        os.path.relpath(os.path.join(folder, on_disk), root).replace(os.sep, "/"), want)
+
+
 def plan(root):
     """[(name, path, state)] with state in {missing, current, differs, link}. A symbolic link at the name, dangling or not, is `link`: it is the person's
     (an agent file can be shared between projects by one), so it is never written through and never read as missing."""
@@ -126,6 +150,11 @@ def write(root, check_only=False):
         print("%s is a symbolic link: nothing is written through it (the files would land wherever it points). Make it a real directory, or write the agent "
               "files there yourself" % linked, file=sys.stderr)
         return 1
+    for name in AGENTS:  # addendum C.2 (b): a file judged current or differing is the one git holds, never another spelling
+        path = os.path.join(root, ".claude", "agents", name + ".md")
+        if os.path.lexists(path) and not exact_name(path):
+            print(windows_case(path, root), file=sys.stderr)
+            return 2
     rows, final = plan(root), []
     for name, path, state in rows:
         if state == "missing" and not check_only:

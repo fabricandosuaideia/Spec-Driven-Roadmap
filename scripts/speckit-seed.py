@@ -175,9 +175,25 @@ def kind_of(path):
     return "file" if stat.S_ISREG(mode) else "other"
 
 
+def windows_case(path):
+    """The exit-2 message for a file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)): native
+    Windows opens `Feature.json` when `feature.json` is asked for, and git holds the other spelling. Reached only where sdrlib.exact_name
+    said no, which it never says on POSIX."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        clean(os.path.join(folder, on_disk)), clean(want))
+
+
 def read_small(path, limit=MAX_FILE_BYTES):
     """(text, None) for a regular UTF-8 text file within `limit` bytes; (None, why) otherwise. Opened without blocking and judged
-    from the descriptor, so a FIFO is refused instead of waited for. A byte-order mark stays in the text."""
+    from the descriptor, so a FIFO is refused instead of waited for. A byte-order mark stays in the text. A name spelled in another
+    case on disk is exit 2 windows-case, never read (native Windows only)."""
+    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b)
+        raise seed_cannot(windows_case(path))
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except OSError as exc:
@@ -441,6 +457,8 @@ def fix_gitignore(root):
     kind = kind_of(path)
     if kind not in ("absent", "file"):
         return "cannot fix: .gitignore is a %s" % kind
+    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b): exit 2 windows-case, never read nor rewritten
+        raise seed_cannot(windows_case(path))
     old = b""
     if kind == "file":
         try:

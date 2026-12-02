@@ -13,7 +13,8 @@ cannot be told from one obeying the relay.
 
 The record lives inside the git directory (no commit, no HEAD moved, shared by every worktree). It
 refuses a commit the main branch (`mainBranch` in docs/process/pipeline.json, default main) does not
-contain. Exit codes: 0 recorded, 1 refused or --selftest failed, 2 usage.
+contain. Exit codes: 0 recorded, 1 refused or --selftest failed, 2 usage (or, on native Windows, a pipeline.json spelled in another
+case on disk: `windows-case`).
 """
 
 import argparse
@@ -38,9 +39,16 @@ def _plan():
     return mod
 
 
+class WindowsCase(Exception):
+    """Exit 2 (addendum C.2 (b)): pipeline.json is spelled in another case on disk, which only native Windows answers to. Not a
+    RuntimeError, so main's refusal (exit 1) never takes it."""
+
+
 def record(root, sha):
     plan = _plan()
     cfg_path = os.path.join(root, plan.CONFIG)
+    if os.path.lexists(cfg_path) and not plan.sdrlib.exact_name(cfg_path):  # addendum C.2 (b): its mainBranch decides the barrier's branch
+        raise WindowsCase(plan.windows_case(cfg_path, root))
     cfg = json.load(open(cfg_path, encoding="utf-8")) if os.path.isfile(cfg_path) else {}
     return plan.record_barrier(root, cfg.get("mainBranch") or "main", sha)
 
@@ -142,6 +150,9 @@ def main(argv=None):
         return 2
     try:
         print("recorded: the barrier passed on %s" % record(os.path.abspath(a.root), a.sha)[:9], file=sys.stderr)
+    except WindowsCase as e:  # addendum C.2 (b): exit 2, never the refusal below
+        print(str(e), file=sys.stderr)
+        return 2
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 1
