@@ -64,16 +64,25 @@ irm https://raw.githubusercontent.com/fabricandosuaideia/Spec-Driven-Roadmap/mai
 .\install.ps1 -Global -Force
 ```
 
-A skill em si é markdown mais 21 scripts auxiliares em Python 3 (Python 3.11 ou posterior, só biblioteca padrão), então é
-totalmente multiplataforma; só o instalador muda por SO. Eles convertem um projeto de roadmap único
+A skill em si é markdown mais 21 scripts auxiliares em Python 3 (Python 3.11 ou posterior, só biblioteca padrão). Eles rodam no Linux e no WSL 2
+(testado) e devem rodar no macOS (não testado); no Windows nativo ainda não são suportados, porque usam controle de processos POSIX (grupos de processos,
+/bin/sh, limites de memória do Linux): no Windows, rode o Claude Code dentro do WSL 2. Só o instalador muda por SO (veja Plataformas
+abaixo). Eles convertem um projeto de roadmap único
 em roadmaps por seção, conferem um roadmap, medem quanto as execuções de agentes custam, imprimem só
 o trecho do roadmap que o construtor de uma feature precisa, mantêm pequeno o bloco de status do
 roadmap, escrevem as definições de sub-agente que um loop dispara, planejam uma execução da esteira, cronometram o gate completo do projeto, rodam um teste que falha antes e depois de um lote de merges, registram o commit que uma barreira verde provou, listam as edições de testes existentes que o modo gestor exige declarar e recusam o merge de uma branch que alterou o seu `docs/process/pipeline.json` (`config-guard.py`), listam os passos destrutivos que uma delegação do modo gestor não nomeia (`destructive-scan.py`) e mantêm o registro de lições de features anteriores que um construtor seguinte lê (`lessons.py`); também avaliam se uma feature está pronta (`speckit-gate.py`), preparam o projeto para o Spec Kit (`speckit-seed.py`), rodam o seu gate uma vez por árvore (`gate-run.py`), guardam as contagens de testes e a prova da main (`gate-facts.py`) e leem a sua máquina para propor números de workers e de memória que você confirma (`hardware-probe.py`, `bench-workers.py`); `sdrlib.py` é a biblioteca que todos compartilham;
 cada um precisa de um `python3` funcionando no PATH. Um comando seu que termina com um código de 129 a 192 (ou 124, ou um código negativo) é lido como encerrado por fora, não como teste que falhou: faça o seu comando de teste usar outros códigos de saída para dizer que os testes falharam. No Claude Code a skill também traz dois scripts de
 Workflow: um constrói um roadmap com um agente novo por papel — construtor, provador, verificador,
-revisor, mesclador — e o outro roda o modo gestor sobre todas as seções; cada um só roda quando você pede. No Windows, o `python3` puro costuma ser o stub da Microsoft Store, que abre a
-Store em vez de rodar qualquer coisa: instale o Python pelo python.org — depois disso o
-launcher `py -3` dele também funciona.
+revisor, mesclador — e o outro roda o modo gestor sobre todas as seções; cada um só roda quando você pede. Dentro do WSL 2, use o python3 da distribuição (3.11 ou posterior).
+
+#### Plataformas
+
+| | Linux | WSL 2 | macOS | Windows (nativo) |
+|---|---|---|---|---|
+| Instalador | `install.sh`: testado | `install.sh`: testado | `install.sh`: não testado | `install.ps1`: testado no Windows PowerShell 5.1.26100.9818 (2026-12-02) e no PowerShell 7 (Linux) |
+| Scripts auxiliares | Python 3.11+: testado | Python 3.11+: testado | não testado | ainda não suportado: use o WSL 2 |
+
+Python 3.9 e 3.10 não são suportados (os dois já passaram do fim de vida); uma execução dos testes dos scripts neles está registrada no changelog.
 
 ### Meu roadmap está sadio?
 
