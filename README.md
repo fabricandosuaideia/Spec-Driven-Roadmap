@@ -79,7 +79,7 @@ verifier, reviewer, merger — and the other runs manager mode over every sectio
 | | Linux | WSL 2 | macOS | Windows (native) |
 |---|---|---|---|---|
 | Installer | `install.sh`: tested | `install.sh`: tested | `install.sh`: not tested | `install.ps1`: tested on Windows PowerShell 5.1.26100.9818 (2026-12-02) and on PowerShell 7 (Linux) |
-| Helper scripts | Python 3.11+ (tested on 3.12 and 3.10) | Python 3.11+ (tested on 3.12 and 3.10) | not tested | not yet supported: use WSL 2 |
+| Helper scripts | Python 3.11+ (tested on 3.12) | Python 3.11+ (tested on 3.12) | not tested | not yet supported: use WSL 2 |
 
 Python 3.9 and 3.10 are not supported (both are past end of life); a run of the scripts' tests on them is recorded in the changelog.
 
