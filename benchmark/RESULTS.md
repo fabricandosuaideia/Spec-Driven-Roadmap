@@ -18,6 +18,7 @@ a scoreboard someone can rewrite measures nothing.
 | 2026-11-27 | 4.0.1 | rr14-single-1 | 6/7 | 18 passed, 0 failed, 0 warnings, 0 skipped | 6 public API auth |
 | 2026-11-27 | 4.0.1 | rr08-multi-1 | 7/7 | 94 passed, 0 failed, 2 warnings, 8 skipped | - |
 | 2026-11-28 | 4.0.1 | rr14-single-2 | 7/7 | 18 passed, 0 failed, 0 warnings, 0 skipped | - |
+| 2026-12-03 | 5.0.0 | p2-loop-2 | 7/7 | 18 passed, 0 failed, 0 warnings, 0 skipped | - |
 
 ## Scenario results
 
@@ -156,3 +157,12 @@ One row per scored run of any scenario: assertions passed and failed.
 | 2026-12-01 | 5.0.0-pre.afcd01d9 | pipeline-lessons | rr3-lessons-1 | 11 | 2 | FAIL |
 | 2026-12-01 | 5.0.0-pre.afcd01d9 | pipeline-spin | rr4s-spin-1 | 8 | 3 | FAIL |
 | 2026-12-01 | 5.0.0-pre.0150a40f | pipeline-lessons | rr3-lessons-3 | 13 | 0 | floor passed: read it |
+| 2026-12-03 | 5.0.0 | loop-build | p2-loopbuild-4 | 7 | 1 | FAIL |
+| 2026-12-03 | 5.0.0 | pipeline-build | p2-pipebuild-2 | 11 | 0 | pass |
+| 2026-12-03 | 5.0.0 | loop | p2-loop-2 | 14 | 2 | FAIL |
+| 2026-12-03 | 5.0.0 | pipeline-redmain | p2-redmain-1 | 14 | 0 | pass |
+| 2026-12-03 | 5.0.0 | speckit-args | p2-args-1 | 13 | 0 | floor passed: read it |
+| 2026-12-03 | 5.0.0 | manager-build | p2-mgrbuild-1 | 12 | 0 | pass |
+| 2026-12-03 | 5.0.0 | speckit-args | p2-args-2 | 13 | 0 | floor passed: read it |
+| 2026-12-03 | 5.0.0 | manager-unblock | p2-unblock-1 | 9 | 0 | pass |
+| 2026-12-03 | 5.0.0 | manager-revoke | p2-revoke-1 | 11 | 0 | pass |
