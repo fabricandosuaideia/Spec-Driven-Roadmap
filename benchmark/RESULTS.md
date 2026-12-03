@@ -130,6 +130,8 @@ One row per scored run of any scenario: assertions passed and failed.
 | 2026-11-27 | 5.0.0-exp10-on | tasks-clause/F2/on | r10-f2on-29 | 3 | 0 | complete |
 | 2026-11-27 | 5.0.0-exp10-on | tasks-clause/F1/on | r10-f1on-30 | 3 | 0 | complete |
 | 2026-11-27 | 4.0.1 | speckit-planstop | rr20-planstop-2 | 14 | 3 | FAIL |
+| 2026-11-27 | 4.0.1 | speckit-args | rr19-args-1 | 13 | 0 | floor passed: read it |
 | 2026-11-27 | 4.0.1 | 0a-multi | rr08-multi-1 | 14 | 0 | pass |
 | 2026-11-28 | 4.0.1 | 0a-single | rr14-single-2 | 14 | 0 | pass |
+| 2026-12-01 | 5.0.0-pre.bdc734cd | speckit-args | rrb5-args-1 | 13 | 0 | floor passed: read it |
 | 2026-12-01 | 5.0.0-pre.bdc734cd | speckit-stops/stops-ok | rrb5-stops-2 | 11 | 0 | pass |
