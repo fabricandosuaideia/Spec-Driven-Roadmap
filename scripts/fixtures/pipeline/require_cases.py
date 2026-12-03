@@ -244,8 +244,7 @@ import importlib.util, signal, sys
 spec = importlib.util.spec_from_file_location("sdr_require_child", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-if sys.argv[3] == "nohup":
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+signal.signal(signal.SIGHUP, signal.SIG_IGN if sys.argv[3] == "nohup" else signal.SIG_DFL)   # never what the caller left (nohup ignores it)
 m.load = lambda path=None: {"sleeper": {"command": ["sh", "-c", 'sleep 300 & echo $! > "$1"; wait', "x", sys.argv[2]], "final": "^0 failed$",
                                         "prefix": "  ok   ", "cases": ["a"]}}
 sys.exit(m.main(["sleeper"]))
