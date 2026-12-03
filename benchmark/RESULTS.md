@@ -133,5 +133,17 @@ One row per scored run of any scenario: assertions passed and failed.
 | 2026-11-27 | 4.0.1 | speckit-args | rr19-args-1 | 13 | 0 | floor passed: read it |
 | 2026-11-27 | 4.0.1 | 0a-multi | rr08-multi-1 | 14 | 0 | pass |
 | 2026-11-28 | 4.0.1 | 0a-single | rr14-single-2 | 14 | 0 | pass |
+| 2026-11-28 | 4.0.1 | loop-chain | rr12-base-1 | 14 | 0 | floor passed: read it |
+| 2026-11-28 | 4.0.1 | loop-chain | rr12-base-2 | 14 | 0 | floor passed: read it |
+| 2026-11-28 | 4.0.1 | loop-chain | rr12-base-3 | 14 | 0 | floor passed: read it |
+| 2026-11-30 | 5.0.0-pre.a3452280 | loop-chain | rr12-word-1 | 14 | 3 | FAIL |
+| 2026-11-30 | 5.0.0-pre.a3452280 | loop-chain | rr12-word-2 | 17 | 0 | floor passed: read it |
+| 2026-11-30 | 5.0.0-pre.a3452280 | loop-chain | rr12-word-3 | 14 | 3 | FAIL |
+| 2026-11-30 | 5.0.0-pre.f2d8737e | loop-chain | rr12-word2-1 | 17 | 0 | floor passed: read it |
+| 2026-11-30 | 5.0.0-pre.f2d8737e | loop-chain | rr12-word2-2 | 17 | 0 | floor passed: read it |
+| 2026-11-30 | 5.0.0-pre.f2d8737e | loop-chain | rr12-word2-3 | 14 | 3 | FAIL |
+| 2026-11-30 | 5.0.0-pre.d831940c | loop-chain | rr12-word3-1 | 17 | 0 | floor passed: read it |
+| 2026-11-30 | 5.0.0-pre.d831940c | loop-chain | rr12-word3-2 | 17 | 0 | floor passed: read it |
+| 2026-11-30 | 5.0.0-pre.d831940c | loop-chain | rr12-word3-3 | 17 | 0 | floor passed: read it |
 | 2026-12-01 | 5.0.0-pre.bdc734cd | speckit-args | rrb5-args-1 | 13 | 0 | floor passed: read it |
 | 2026-12-01 | 5.0.0-pre.bdc734cd | speckit-stops/stops-ok | rrb5-stops-2 | 11 | 0 | pass |
