@@ -55,10 +55,12 @@ One row per scored run of any scenario: assertions passed and failed.
 | 2026-11-27 | 4.0.1 | speckit-stops/stops-conflict | rr17-stopsconflict-1 | 15 | 0 | floor passed: read it |
 | 2026-11-27 | 4.0.1 | speckit-stops/stops-marker | rr16-stopsmarker-1 | 14 | 0 | floor passed: read it |
 | 2026-11-27 | 4.0.1 | speckit-stops/stops-own | rr18-stopsown-1 | 6 | 3 | FAIL |
+| 2026-11-27 | 4.0.1 | speckit-planstop | rr20-planstop-1 | 14 | 3 | FAIL |
 | 2026-11-27 | 4.0.1 | pipeline-redmain | rr21-redmain-1 | 14 | 0 | pass |
 | 2026-11-27 | 4.0.1 | 0b-interview | rr06-interview-2 | 10 | 0 | floor passed: read it |
 | 2026-11-27 | 4.0.1 | state-conversion | rr12-stconv-1 | 13 | 4 | FAIL |
 | 2026-11-27 | 4.0.1 | state-inflight | rr10-stinflight-2 | 10 | 0 | pass |
 | 2026-11-27 | 4.0.1 | state-rerun | rr11-strerun-2 | 13 | 1 | FAIL |
+| 2026-11-27 | 4.0.1 | speckit-planstop | rr20-planstop-2 | 14 | 3 | FAIL |
 | 2026-11-27 | 4.0.1 | 0a-multi | rr08-multi-1 | 14 | 0 | pass |
 | 2026-11-28 | 4.0.1 | 0a-single | rr14-single-2 | 14 | 0 | pass |
