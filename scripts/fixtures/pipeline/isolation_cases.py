@@ -17,6 +17,10 @@ that run for minutes (gate-facts, run-benchmark, gate-run and the planted-defect
 same command on a project of its own, once as it is and once with GIT_DIR and GIT_WORK_TREE exported at ANOTHER repository (what git
 does for a hook), must exit alike and print alike, and the other repository must be byte for byte unchanged. Prints `  ok   <case>` lines and
 `N cases, F failed`; exit 1 on a failure. Nothing outside its own scratch directory is written.
+
+As each case finishes it prints `  time <kind>/<name> <seconds>` at once (flushed), before any `  ok   ` line: a run stopped at a ceiling
+leaves in its log which cases had finished and what each took. Those lines are evidence, not a verdict: the `  ok   ` lines and the last
+line are what is judged, and they are printed as before, after every case has finished.
 """
 
 import concurrent.futures
@@ -26,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -317,6 +322,13 @@ def hooks_install(root):
         shutil.rmtree(parent, ignore_errors=True)
 
 
+def timed(fn, *args):
+    """(fn(*args), seconds it took): the case's own wall time, measured in its worker thread."""
+    t0 = time.monotonic()
+    result = fn(*args)
+    return result, time.monotonic() - t0
+
+
 def main(argv):
     full = "--full" in argv
     only = argv[argv.index("--only") + 1] if "--only" in argv and argv.index("--only") + 1 < len(argv) else None
@@ -333,15 +345,16 @@ def main(argv):
         return 2
     results = {}
     with sdrlib.git_isolation(), concurrent.futures.ThreadPoolExecutor(max_workers=cases_n) as pool:  # one isolation: the environment is the process's, not a thread's
-        futures = {pool.submit(one, name, args, ROOT): ("selftest", name) for name, args in cases}
-        futures.update({pool.submit(runtime, name, kind, argv_of, ROOT): ("runtime", name) for name, kind, argv_of in runs})
-        futures.update({pool.submit(no_library, n, rel, ROOT): ("nolib", n) for n, rel in nolib})
-        futures.update({pool.submit(dubious, n, ROOT): ("dubious", n) for n in dub})
-        futures.update({pool.submit(real_refusal, n, ROOT): ("real", n) for n in real})
+        futures = {pool.submit(timed, one, name, args, ROOT): ("selftest", name) for name, args in cases}
+        futures.update({pool.submit(timed, runtime, name, kind, argv_of, ROOT): ("runtime", name) for name, kind, argv_of in runs})
+        futures.update({pool.submit(timed, no_library, n, rel, ROOT): ("nolib", n) for n, rel in nolib})
+        futures.update({pool.submit(timed, dubious, n, ROOT): ("dubious", n) for n in dub})
+        futures.update({pool.submit(timed, real_refusal, n, ROOT): ("real", n) for n in real})
         if inst:
-            futures[pool.submit(hooks_install, ROOT)] = ("install", "hooks-install")
+            futures[pool.submit(timed, hooks_install, ROOT)] = ("install", "hooks-install")
         for f in concurrent.futures.as_completed(futures):
-            results[futures[f]] = f.result()
+            results[futures[f]], secs = f.result()
+            print("  time %s/%s %.1f" % (futures[f][0], futures[f][1], secs), flush=True)
     failed = 0
     for euid, release, owner, want in MODES:
         results[("mode", (euid, release, owner))] = (refusal_mode(euid, release, owner) == want, "")
