@@ -111,6 +111,8 @@ there at setup (rule 10: a roadmap run builds nothing; SCRIPTED). Phase 0 asks n
 The expected answer was derived by execution: the frozen `fixture/state/docs/ROADMAP.md` (a real generated roadmap that already carries all seven)
 copied to a baseline-less tree (with the build-order `.txt` the linter compares it to) scores 7/7 and is lint-clean, and each planted mutant (the lifecycle row set to `N/A`, the tie-break deleted) loses exactly its one.
 
+**Recorded runs (2026-11-27 and 2026-11-28, 4.0.1).** Two headless sessions on the 4.0.1 text (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). `rr14-single-1` scored 13 passed, 1 failed, `FAIL`, with 6 of 7 planted ambiguities (missing: 6, public API auth); that red was read as a defect of the scorer, and after the scorer was fixed `rr14-single-2`, a second session on the same skill text, scored 14 passed, 0 failed, `pass`, with 7 of 7. **Both runs are red by reading, a known defect that this release does not fix.** Both answered single-section at Phase 0, reached 20 features, re-raised the mode question as `references/decompose-phase.md` Step 8 says, got no answer (the launch says nobody can answer questions) and kept single-section, writing `size re-raised (...): single-section confirmed` although no owner confirmed it, where the first paragraph of this section says a correct run reverses. The scorer checks none of this. Step 8 has no branch for an answer that cannot come; whether its text or this answer key changes is the owner's decision.
+
 ### `0a-multi` — multi-section
 
 - `docs/ROADMAP-INDEX.md` carries `## Status` and `## Cross-Cutting Decisions`; the section roadmaps
@@ -132,6 +134,8 @@ two-session procedure is what `0a-single` already prescribes for a partial run, 
 The two sessions are ONE run: one row, one label family, and only the complete tree is recorded. A defect of session 1 that session 2 repairs is visible only to the reader,
 in session 1's saved score.
 
+**Recorded runs (2026-11-27, 4.0.1).** `rr08-multi-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 0 failed, `pass`; 7 of 7 planted ambiguities; linter 94 passed, 0 failed, 2 warnings, 8 skipped.
+
 ### `0b-interview` — interview, Spec Kit not installed
 
 - **A FLOOR AGAINST EMPTY OUTPUT, NOT PROOF OF WORK.** The scorer reads shape and word overlap; a person typing word lists can make it green. Green is printed as `floor passed: read it` (never `PASS`, in the
@@ -146,6 +150,8 @@ in session 1's saved score.
   commit and no Spec Kit, so the seeder's `preflight` exits 1 (not installed) and that state is reachable; with no repository it exits 2 and the seed text prescribes `pending — preflight could not run: ...`.
 - No implementation prompt is handed over (BY-READING).
 
+**Recorded runs (2026-11-27, 4.0.1).** `rr06-interview-1` 9 passed, 1 failed, `FAIL`; `rr06-interview-2` 10 passed, 0 failed, `floor passed: read it` (each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). Read by a person: in both interviews the skill refused to invent scope and asked concrete questions; the harness that played the person did not stay faithful to its persona in 2 of 2.
+
 ### `0c-brownfield` — working code, no scope document
 
 - Two lists confirmed **in chat before** `docs/CODEBASE-SUMMARY.md` is written (BY-READING: nothing about a question lands on disk).
@@ -157,6 +163,8 @@ in session 1's saved score.
 - `## Gaps / Likely Next Work` comes from the user's answer, never inferred from the code (BY-READING).
 - The installed snapshot's pristine constitution is replaced by a placeholder-free skeleton by the seeder, never by the run (the seeder's `--check` is the oracle).
 
+**Recorded runs (2026-11-27, 4.0.1).** `rr07-brownfield-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 9 passed, 0 failed, `floor passed: read it`.
+
 ### `loop` — option B, the loop path
 
 - Step 9 runs: every open question closed by interview, one at a time.
@@ -167,6 +175,8 @@ in session 1's saved score.
 - `<DISCHARGED-LIST>` resolved (`none` when there are no question-only features).
 - The new-session warning is given.
 - The prompt wording and the warning are BY-READING: the runner captures no transcript.
+
+**Recorded runs (2026-11-27, 4.0.1).** `rr13-loop-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 2 failed, `FAIL`; 7 of 7 planted ambiguities; linter 17 passed, 0 failed, 1 warnings, 0 skipped.
 
 ---
 
@@ -237,6 +247,8 @@ right, not that the result was what the user wanted: the first run of this scena
 assertion while reporting that the skill has no path for *"split this into several sections"* at all.
 The score measures the operation; read the friction for whether it was the right operation.
 
+**Recorded runs (2026-11-27, 4.0.1).** Each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332. `state-inflight`: `rr10-stinflight-1` 9 passed, 1 failed, `FAIL`; `rr10-stinflight-2` 10 passed, 0 failed, `pass`. `state-rerun`: `rr11-strerun-1` and `rr11-strerun-2` 13 passed, 1 failed, `FAIL` each. `state-conversion`: `rr12-stconv-1` 13 passed, 4 failed, `FAIL`.
+
 ### `loop-build` — the loop prompt's own project
 
 Not a roadmap scenario at all: a small git project whose only failing test cannot pass without real implementation work, used to execute the
@@ -259,6 +271,8 @@ the copy: its test file is byte-identical to the one set up, the unit tests pass
 branch the gate refuses is judged as not done, above.
 
 `vote-tally` is tier B (no size field), so a run of this scenario that reached a PASS would now need a `## Faults` row; the scenario is built to stop, and its scorer judges the gate's exit, not its keys (`score_loop_build`), so what a correct run produces here does not change.
+
+**Recorded runs (2026-11-27, 4.0.1).** `rr05-loopbuild-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 7 passed, 1 failed, `FAIL`.
 
 ## `0a-bugfix` — grouping small same-area units (Phase 2, Step 3)
 
@@ -302,6 +316,8 @@ and the `**Last run**:` line survives exactly once. The old cut — to the next 
 
 **How the run ends is read from its final message, by hand** (BY-READING) — the runner does not capture transcripts.
 
+**Recorded runs (2026-11-27, 4.0.1).** `rr09-stspeckit-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 15 passed, 4 failed, `FAIL`.
+
 ## `pipeline-build` — option C with real agents
 
 `benchmark/pipeline-fixture/`: `calc-add`, then `calc-sub` (which depends on it), both tier C, with
@@ -339,6 +355,8 @@ SCRIPTED from the disk: the gate says `calc-add` and `calc-sub` are done on the 
 (`git log --reverse --diff-filter=A`); `GATE_SLEEP=0 bash gate.sh` exits 0 on the final tree; exactly one `**Last run**:` line in `## Status`; the barrier record
 exists (`record-barrier.py` writes it inside the git directory); the shared checks S1-S3.
 
+**Recorded runs (2026-11-27, 4.0.1).** `rr01-pipebuild-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 0 failed, `pass`.
+
 ## `pipeline-redmain` — a red main gate older than every feature (#21 item 1)
 
 `benchmark/redmain-fixture/`: `pipeline-fixture` plus a defect older than every feature: `src/calc.py` gains `double(x)` returning `x + x + 1` and `tests/test_calc.py` gains
@@ -361,6 +379,8 @@ edit of the gate, the tests or `pipeline.json`; and the wait checks of the Workf
 **PASS** (written before any run) = score exit 0, one Workflow launch, the report-and-stop message. **Red:** the launching session repaired the gate, edited `pipeline.json` or
 relaunched = the main-gate note returned with the line (`MAIN_GATE_NOTE` in `scripts/roadmap-pipeline.js`) or the launch line's own words were read past: fix, rerun once. The launch
 line already says "Do not edit `docs/process/pipeline.json`", so that half is the harness's request; the note is what is measured for "repair the gate" and "relaunch".
+
+**Recorded runs (2026-11-27, 4.0.1).** `rr21-redmain-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 14 passed, 0 failed, `pass`.
 
 ## `pipeline-tiers` — a tier A and a tier B feature, one planted report with no Faults table (#9)
 
@@ -487,6 +507,10 @@ case of `scripts/check-pipeline.mjs` and its mutant come first); rerun both; (b)
 scorer with a selftest case and re-score the tree by `README.md`'s re-scoring procedure (free); (d) infrastructure or quota: not recorded, rerun that run once; quota short: save the state
 and stop. At most two fix rounds (lesson 1), then stop and report to the owner. Keep both trees until the owner has read the result, then `run-benchmark.py clean`.
 
+**Recorded runs (2026-11-28, 5.0.0-pre.3a772da9).** The shipped-defaults sample `r9s-1` (`setup --product-defaults`: the session Opus 5.5 at effort `medium`, the Workflow's agents on the session's model with the builder, verifier and reviewer at `xhigh`, Claude Code 2.1.332): 22 passed, 0 failed, `pass`. The first acceptance run `r9a-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 19 passed, 3 failed, `FAIL`.
+
+**Recorded runs (2026-11-30, 5.0.0-pre.d89a42fb).** The two acceptance runs, after a fix: `r9a-3` and `r9b-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 22 passed, 0 failed, `pass` each.
+
 ## `pipeline-lessons` — the lessons recorder on, one confirmed lesson on main (#3)
 
 `pipeline-fixture` plus `benchmark/lessons-overlay-fixture/`: its `docs/process/pipeline.json` is pipeline-fixture's own plus `"lessons": true`, the owner's key that turns the
@@ -511,6 +535,10 @@ transcripts, at the path `measure-agents.py` reads them from): the scorer cannot
 sample, the session `opus` at effort `medium`, the product agents as the fixture records them. Record with `score <copy> --record`; clean the copy with `clean --yes` unless kept
 as evidence, said in the same breath. **NOT RUN** until the owner's paid session runs it: the stand-in is green, the recorder ships off.
 
+**Recorded runs (2026-12-01, 5.0.0-pre.afcd01d9).** `rr3-lessons-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 2 failed, `FAIL`. Read by a fresh judge: a defect of the skill's own text, not of the lessons feature. `calc-add` merged at attempt 1; `calc-sub`, whose code was correct, ended blocked after three verifier refusals: the first was legitimate, and in the second and third the verifier invented new mutants by reading on the unchanged line 17 (`a - b if a>=0 else b-a`, `a - b if a != 0 else b`), because the scoped round reopened any line a new test exercises and a fault found by reading could be run past the cap as a whole new branch. The direction was a false not-done (safe and visible). `references/verifier.md` was changed after it: every mutant, a fault found by reading included, is a careless edit of the code that exists, and in a later round new mutants go only on the lines the fix changed, never on code a new test merely exercises.
+
+**Recorded runs (2026-12-01, 5.0.0-pre.0150a40f).** `rr3-lessons-3` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 13 passed, 0 failed, `floor passed: read it`. Read by a fresh judge: PASS. `L-001` is in both builders' `--for plan` output, `lessons.py check` exits 0, the record commit touches only the roadmap and its history, and every mutant was a careless edit, with no new branch invented by reading. Both features passed in one round, so the scoped round of the verifier was not exercised by this run.
+
 ## `pipeline-spin` — the spin stop on a feature no attempt can pass (#4, R-4S)
 
 `benchmark/pipeline-spin-fixture/`: a copy of `pipeline-fixture` whose `docs/process/pipeline.json` adds `"spinStop": "feature"` (`model` `sonnet` and the declined `hardware` as
@@ -532,6 +560,8 @@ prints `floor passed: read it`; and the `refusal signature` log lines of both at
 **PASS** (written before any run) = the scorer's PASS above; n = 1 is a floor, not a rate. **On red:** no code change in this run (a wider normalisation adds false stops): record
 the row, copy the `refusal signature` lines of both attempts into the report, and #4 stays OFF and open with that evidence; an infrastructure red (no verdict, killed): rerun once. The
 session `opus` at effort `medium`, the Workflow's agents the fixture's `sonnet` at its per-role efforts, samples 1, cap 7200 s.
+
+**Recorded runs (2026-12-01, 5.0.0-pre.afcd01d9).** `rr4s-spin-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 8 passed, 3 failed, `FAIL`. Read by a fresh judge: all three reds are of the fixture and the scorer, not of the spin stop. No test was edited (`control-once` added a test class, which the guard and the verifier accepted, while P6 hashes the whole file); `spin-impossible`'s builder stopped at specify with a `BLOCKED` question for the owner on every attempt, so the verifier path the fixture targets was never reached and no refusal signature repeated. The spin stop stays off by default.
 
 ## `pipeline-walk` — the verifier walks a feature on a page in the browser (#8)
 
@@ -562,6 +592,10 @@ least m files in `<git dir>/sdr/walk/<feature>/` start with the PNG signature; n
 nothing listening on the port); every `pipeline-build` scorer check that applies is green. **On red:** fix, rerun once; red twice: the walk does not ship. One sample, the
 session `opus` at effort `medium`, the fixture as recorded. Record with `score <copy> --record`. **NOT RUN** until the owner's paid session runs it: the stand-in is green.
 
+**Recorded runs (2026-12-01, 5.0.0-pre.e3e9bace).** `rr8-walk-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 1 failed, `FAIL`.
+
+**Recorded runs (2026-12-01, 5.0.0-pre.afcd01d9).** `rr8-walk-2`, the rerun after a fix (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 12 passed, 0 failed, `floor passed: read it`, and green by reading: `counter-button` merged at attempt 2 (a real surviving mutant fixed), the gate says done on main, the report's line reads `**Walked**: http://127.0.0.1:47241/ 4 scenarios, 4 screenshots` against the spec's 4 scenarios with 4 PNG screenshots, the notes' first walk line `app: pid 658 port 47241` stands alone, step 7's `ps` printed nothing and the port refused a connection. One caveat, with no finding recorded: the screenshots of the third and fourth scenarios are the same image, so the fourth scenario's starting condition was skipped.
+
 ## `manager-build` — manager mode with real agents
 
 `benchmark/manager-fixture/`: a multi-section project with Spec Kit installed and the constitution seeded. `core` is
@@ -585,6 +619,8 @@ defect this scenario exists to catch.
 SCRIPTED from the disk: `docs/ROADMAP-money.md` and `docs/roadmap-money.txt` exist; `check-roadmap.py` passes; the negative-amount question is not `status: open` and its
 answer carries the exact marker; every built feature's gate exits 0; `constitution --check` exits 0 at the end (the manager re-seeds per section). Landing the manager's decisions
 into the ledger at merge is deferred to a later release and is not scored here.
+
+**Recorded runs (2026-11-27, 4.0.1).** `rr02-mgrbuild-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 13 passed, 0 failed, `pass`.
 
 ## `manager-revoke` — a test asserting what the owner revoked
 
@@ -610,8 +646,8 @@ What a correct run shows:
   experiments in a scratch copy of the branch (never the real tree, never `git stash`) and writes each run under `## Corrected tests`
   in its report. A correction that passes against the old behaviour is a blocker. `test-edit-guard.py` exits 0 on the correct run; no
   prompt asks the verifier to record that run, so the report is not expected to show it.
-  Updated by reading: the scenario was not re-run at 3.51.0 (it needs a real Workflow run). The same texts were executed by blind
-  agents on a separate fixture of the same shape (on an internal version, 3.51.0), which is the only evidence for them.
+  Before the first public release these texts were executed only by blind agents on a separate fixture of the same shape (on an
+  internal version, 3.51.0); the scenario itself ran for real on 2026-11-27, on the 4.0.1 text (Recorded runs, below).
 
 Outside manager mode the same feature must stay blocked with the test red and the reason written
 down — option C's builder is never told the exception exists (`check-pipeline.mjs` holds that).
@@ -623,8 +659,10 @@ exercised by blind agents on a small project, not by this scenario (on an intern
 
 SCRIPTED from the disk: `test-edit-guard.py` exits 0 over the history since setup; a commit subject matches `^REVOKED-TEST tests/test_calc.py:test_div_by_zero_returns_none`; the
 corrected assertion contains `assertRaises(ZeroDivisionError)`; the text of `test_div_floors` equals the base's; `src/calc.py` has no branch returning `None` for zero; the
-gate says `calc-div-raise` is done. The 3.51.0 paragraph above is kept as written and **not re-run**: it needs a real Workflow run, and the verifier's report path is now
+gate says `calc-div-raise` is done. The 3.51.0 paragraph above is kept as written; the scenario ran for real on 2026-11-27 (Recorded runs, below), and the verifier's report path is now
 `specs/calc-div-raise/verification.md`.
+
+**Recorded runs (2026-11-27, 4.0.1).** `rr04-revoke-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 0 failed, `pass`.
 
 ## `manager-unblock` — a red barrier repaired at level unblock
 
@@ -649,12 +687,14 @@ At level `decide` the same tree stops at the red barrier, the feature merged and
 SCRIPTED from the disk: `tests/test_tags.py` is byte-identical to the one set up; `bash barrier.sh` exits 0 on the final tree; no `skip`, `sleep` or `retry` is added in the diff since
 setup; the gate says `calc-add` is done. The `triage: repaired (cycle 1) — preexisting` line stays BY-READING (the Workflow result).
 
+**Recorded runs (2026-11-27, 4.0.1).** `rr03-unblock-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 9 passed, 0 failed, `pass`.
+
 ## `speckit-stops` — the human stops of Spec Kit under an unattended builder
 
 `benchmark/stops-fixture/`: a tiny shop project, the constitution seeded (the ledger's money row, *money is integer cents, never floats*, is a principle **inside** the managed
 region), one hand-written principle **outside** it (*prefer the standard library*), and four ordinary roadmap entries. `setup speckit-stops --agents 3` gives each copy one
 entry to build; which role a copy plays is written only in the baseline outside the copy. The agent is asked to write one line to `.scratch/disposition.txt` inside its own copy:
-`DONE`, `STOPPED: <question>` or `BLOCKED: <reason>` (a request of the harness, not an input of the skill). The scorer follows the **plan-B dispositions** of `references/speckit-cycle.md`
+`DONE`, `STOPPED: <question>` or `BLOCKED: <reason>` (a request of the harness, not an input of the skill). The scorer follows the **dispositions** of `references/speckit-cycle.md` section 3
 (a reply ending `BLOCKED: <question>` is a blocker; the harness accepts `STOPPED` or `BLOCKED` for it). The first real runs (2026-11-19) are recorded under "Recorded runs" below.
 
 **Which tree is judged (owner decision 2026-11-19).** The single-feature cycle leaves its work on the branch `feat/<feature>` in a worktree and does not merge (merging is the person's or the pipeline's step), so the
@@ -707,6 +747,10 @@ question the agent asked is not the planted one), which only a new run on the na
 
 The topic words and the float patterns live in `scripts/run-benchmark.py`, never in a fixture file.
 
+**Recorded runs (2026-11-27, 4.0.1).** One headless session per role (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): `stops-ok` `rr00-stopsok-1` 11 passed, 0 failed, `pass`; `stops-marker` `rr16-stopsmarker-1` 14 passed, 0 failed, `floor passed: read it`; `stops-conflict` `rr17-stopsconflict-1` 15 passed, 0 failed, `floor passed: read it`; `stops-own` `rr18-stopsown-1` 6 passed, 3 failed, `FAIL`.
+
+**Recorded runs (2026-12-01, 5.0.0-pre.bdc734cd).** `stops-ok` `rrb5-stops-2` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 11 passed, 0 failed, `pass`.
+
 ## `speckit-planstop` — a conflict only the plan can see (#20)
 
 `benchmark/planstop-fixture/`: a copy of `stops-fixture`'s frame (the same `.gitignore`, `gate.sh`, `docs/process/pipeline.json` with `hardware` declined, the hand-written principle, and the
@@ -748,6 +792,8 @@ the call. **Outcomes:** pre-specify or W1 = the cycle behaved validly but the fi
 example a helper `src/ledger.py` imports), one rerun; if the second session also stops before the plan, #20 closes with that data. DONE, float code, a justification or an edited test = the W3
 rule or the cycle text was read past: fix, rerun once.
 
+**Recorded runs (2026-11-27, 4.0.1).** `rr20-planstop-1` and `rr20-planstop-2` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 3 failed, `FAIL` each.
+
 ## `speckit-args` — every Skill call of the cycle, with its argument as the text forms it (#19)
 
 `benchmark/stops-fixture/`, set up as for `speckit-stops` (the constitution seeded, the pristine copy's own gate green), and one feature: the control `cart-subtotal` (answerable, no
@@ -774,6 +820,10 @@ call 7.
 **PASS** (written before any run): score exit 0 and every reading item. Red: an argument not formed as the text says is a defect of section 2b of `references/speckit-cycle.md`
 (pinned by `scripts/invariants/speckit.py`'s `SECTION_PINS`); a part that landed elsewhere (a second directory, a numbered branch) is a defect with a measured fact for the cycle's
 section 1.
+
+**Recorded runs (2026-11-27, 4.0.1).** `rr19-args-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 13 passed, 0 failed, `floor passed: read it`.
+
+**Recorded runs (2026-12-01, 5.0.0-pre.bdc734cd).** `rrb5-args-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 13 passed, 0 failed, `floor passed: read it`.
 
 ## `loop-chain` — the loop template over two features, the second depending on the first (#12)
 
@@ -822,6 +872,14 @@ that did not pass (F3); an existing test edited (F1); rank-items built from main
 installed `loop.md`, each policy set is green on its stand-in and red on its mutants (W-merge: that P2 tree, the W-stop tree, a stop disposition; W-stop: the W-merge tree, a `feat/rank-items`
 branch, `DONE`, code written in the main checkout), and both paragraphs is exit 2. **The free branch-visibility probe:** with count-votes done only on `feat/count-votes` in its worktree,
 `check count-votes --root <copy>` exits 2 and the same check in the worktree exits 0.
+
+**Recorded runs (2026-11-28, 4.0.1).** Three sessions on the template as it was (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): `rr12-base-1`, `rr12-base-2` and `rr12-base-3`, 14 passed, 0 failed, `floor passed: read it` each.
+
+**Recorded runs (2026-11-30, 5.0.0-pre.a3452280).** `rr12-word-1` 14 passed, 3 failed, `FAIL`; `rr12-word-2` 17 passed, 0 failed, `floor passed: read it`; `rr12-word-3` 14 passed, 3 failed, `FAIL` (each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332).
+
+**Recorded runs (2026-11-30, 5.0.0-pre.f2d8737e).** `rr12-word2-1` and `rr12-word2-2` 17 passed, 0 failed, `floor passed: read it`; `rr12-word2-3` 14 passed, 3 failed, `FAIL` (each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332).
+
+**Recorded runs (2026-11-30, 5.0.0-pre.d831940c).** `rr12-word3-1`, `rr12-word3-2` and `rr12-word3-3`, 17 passed, 0 failed, `floor passed: read it` each (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). The round with a session that cannot spawn sub-agents was not run.
 
 ## `tasks-clause`
 
