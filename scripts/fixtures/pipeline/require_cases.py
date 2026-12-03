@@ -21,7 +21,7 @@ judge that judges itself proves nothing; a selftest case holds the table to it).
 The suite runs in a session of its own (bounded.py), so a signal sent to this process never reaches it: a SIGTERM (the ceiling of a
 `timeout` around this script) or a SIGHUP (a closed terminal) used to end the judge and leave the whole suite running as an orphan. On
 either, this script kills every process group it started (bounded.py's sweep) and exits 128 + the signal's number, as a shell reports a
-death by that signal.
+death by that signal. A signal that was already ignored when this script started (SIG_IGN: `nohup` ignores SIGHUP) stays ignored.
 
 A case that needs a retired name cannot run on a machine without the local list of them (scripts/invariants/_vocab.py). Such a case is
 named a second time, under the key's `needsVocabulary`. Without the list, and only then, a required case with no ok line counts as NOT RUN
@@ -113,9 +113,10 @@ def on_signal(signum, _frame):
 
 
 def install_handlers():
-    """The handler for SIGTERM and, where the platform has it, SIGHUP; main() installs it before anything runs."""
+    """The handler for SIGTERM and, where the platform has it, SIGHUP; main() installs it before anything runs. A signal the caller set to
+    be ignored (nohup) is left ignored."""
     for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
-        if sig is not None:
+        if sig is not None and signal.getsignal(sig) != signal.SIG_IGN:
             signal.signal(sig, on_signal)
 
 
@@ -239,25 +240,28 @@ def main(argv):
 
 
 SIGNAL_CHILD = r"""
-import importlib.util, sys
+import importlib.util, signal, sys
 spec = importlib.util.spec_from_file_location("sdr_require_child", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-m.install_handlers()
-m.execute({"command": ["sh", "-c", 'sleep 300 & echo $! > "$1"; wait', "x", sys.argv[2]], "timeout": 120})
-sys.exit(3)
+if sys.argv[3] == "nohup":
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+m.load = lambda path=None: {"sleeper": {"command": ["sh", "-c", 'sleep 300 & echo $! > "$1"; wait', "x", sys.argv[2]], "final": "^0 failed$",
+                                        "prefix": "  ok   ", "cases": ["a"]}}
+sys.exit(m.main(["sleeper"]))
 """
 
 
-def signal_case(sig):
-    """(ok, detail): a child runs execute() on a command that starts a `sleep` (in the suite's own session) and writes its pid; `sig` is sent
-    to the child, never to the sleep; the child must exit 128 + sig and the sleep must be gone. Every pid this case started is killed by
-    exact pid in the end, whatever happened."""
+def signal_case(sig, nohup=False):
+    """(ok, detail): a child runs this script's main() on a one-key table (load() replaced) whose command starts a `sleep` (in the suite's own
+    session) and writes its pid; `sig` is sent to the child, never to the sleep; the child must exit 128 + sig and the sleep must be gone.
+    With `nohup` the child starts with SIGHUP ignored: a SIGHUP first must change nothing (child and sleep alive a second later), then `sig`.
+    Every pid this case started is killed by exact pid in the end, whatever happened."""
     import tempfile
     import time
     tmp = tempfile.mkdtemp(prefix="require-cases-signal-")
     pidfile = os.path.join(tmp, "sleep.pid")
-    child = subprocess.Popen([sys.executable, "-B", "-c", SIGNAL_CHILD, os.path.abspath(__file__), pidfile],
+    child = subprocess.Popen([sys.executable, "-B", "-c", SIGNAL_CHILD, os.path.abspath(__file__), pidfile, "nohup" if nohup else "-"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pid = None
     try:
@@ -271,7 +275,12 @@ def signal_case(sig):
                 pid = None
             time.sleep(0.05)
         if pid is None:
-            return False, "the sleep never wrote its pid"
+            return False, "the sleep never wrote its pid (child exit %s)" % child.poll()
+        if nohup:
+            child.send_signal(signal.SIGHUP)
+            time.sleep(1.0)
+            if child.poll() is not None or not _BOUNDED.alive(pid):
+                return False, "an ignored SIGHUP ended the run: child exit %s, the sleep %s" % (child.poll(), "alive" if _BOUNDED.alive(pid) else "gone")
         child.send_signal(sig)
         try:
             rc = child.wait(timeout=60)
@@ -353,6 +362,11 @@ def selftest():
             continue
         ok, why = signal_case(sig)
         expect("%s to this script while it runs a suite kills the suite's process group and exits %d" % (name, 128 + sig), ok)
+        if not ok:
+            print("       " + why)
+    if os.name == "posix" and getattr(signal, "SIGHUP", None) is not None:
+        ok, why = signal_case(signal.SIGTERM, nohup=True)
+        expect("a SIGHUP ignored when the script started (nohup) stays ignored, and a SIGTERM still kills the suite's group and exits 143", ok)
         if not ok:
             print("       " + why)
     # several keys, one run: the table is an argument here, so no case depends on what the real table holds
