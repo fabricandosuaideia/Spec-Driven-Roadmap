@@ -515,7 +515,7 @@ Next steps:
   2. Spec Kit is not installed by this skill. The roadmap hands each feature to it, in each
      project you build in. It needs Python 3.11 or later and uv. Run, from the project:
      (The skill's helper scripts are supported on Linux and WSL 2 (tested), are expected to
-     run on macOS (not tested), and are not yet supported on native Windows; the preflight
+     run on macOS (not tested), and are not yet supported on native Windows; the command
      below only reads files and git.)
 '@
     Write-Host ("       " + $pyWord + " " + (Get-Lit $seeder) + " preflight --root " + (Get-Lit (Get-Location).Path))
