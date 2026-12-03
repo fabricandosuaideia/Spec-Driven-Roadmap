@@ -136,6 +136,10 @@ One row per scored run of any scenario: assertions passed and failed.
 | 2026-11-28 | 4.0.1 | loop-chain | rr12-base-1 | 14 | 0 | floor passed: read it |
 | 2026-11-28 | 4.0.1 | loop-chain | rr12-base-2 | 14 | 0 | floor passed: read it |
 | 2026-11-28 | 4.0.1 | loop-chain | rr12-base-3 | 14 | 0 | floor passed: read it |
+| 2026-11-28 | 5.0.0-pre.3a772da9 | pipeline-tiers | r9s-1 | 22 | 0 | pass |
+| 2026-11-28 | 5.0.0-pre.3a772da9 | pipeline-tiers | r9a-1 | 19 | 3 | FAIL |
+| 2026-11-30 | 5.0.0-pre.d89a42fb | pipeline-tiers | r9a-3 | 22 | 0 | pass |
+| 2026-11-30 | 5.0.0-pre.d89a42fb | pipeline-tiers | r9b-1 | 22 | 0 | pass |
 | 2026-11-30 | 5.0.0-pre.a3452280 | loop-chain | rr12-word-1 | 14 | 3 | FAIL |
 | 2026-11-30 | 5.0.0-pre.a3452280 | loop-chain | rr12-word-2 | 17 | 0 | floor passed: read it |
 | 2026-11-30 | 5.0.0-pre.a3452280 | loop-chain | rr12-word-3 | 14 | 3 | FAIL |
