@@ -281,6 +281,8 @@ PLANTS = [
     ("R5-RE-3", "scripts/check-release-entry.py", sub('MARKER = "<" + "MEASURED"', 'MARKER = "<" + "MEASURES"'), RE, "an entry with a left placeholder is refused"),
     ("R5-RE-4", "scripts/check-release-entry.py", sub('    if entry is None:\n        return 1,', '    if entry is None:\n        return 0,'), RE, "no entry for the declared version is refused"),
     ("R4-DOC-1", "README.md", sub("markdown plus 21 Python 3 helper scripts", "markdown plus 20 Python 3 helper scripts"), CC, None),
+    ("P-RC-1", "scripts/fixtures/pipeline/require_cases.py", sub("            signal.signal(sig, on_signal)", "            pass"),
+     [PY, "-B", "scripts/fixtures/pipeline/require_cases.py", "--selftest"], "SIGTERM to this script while it runs a suite kills the suite's process group and exits 143"),
 ]
 
 # rows whose named check is a whole suite (check-installers.py, or the node suite behind require_cases.py check-pipeline: eight to ten minutes under load,

@@ -18,6 +18,11 @@ line of the output judged is printed again (at most MAX_ECHO, then one line `...
 failures without a second run; the summary line stays the last line, unchanged. No key of the table may run this script itself (a
 judge that judges itself proves nothing; a selftest case holds the table to it).
 
+The suite runs in a session of its own (bounded.py), so a signal sent to this process never reaches it: a SIGTERM (the ceiling of a
+`timeout` around this script) or a SIGHUP (a closed terminal) used to end the judge and leave the whole suite running as an orphan. On
+either, this script kills every process group it started (bounded.py's sweep) and exits 128 + the signal's number, as a shell reports a
+death by that signal.
+
 A case that needs a retired name cannot run on a machine without the local list of them (scripts/invariants/_vocab.py). Such a case is
 named a second time, under the key's `needsVocabulary`. Without the list, and only then, a required case with no ok line counts as NOT RUN
 when the suite printed its line `NOT RUN (no local vocabulary): <name>` AND the table lists it; the last line then ends with
@@ -29,6 +34,7 @@ that is not a required case is a table that cannot be read (exit 2), and so is a
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 
@@ -42,7 +48,8 @@ def _bounded():
     return mod
 
 
-run_group = _bounded().run_group
+_BOUNDED = _bounded()
+run_group = _BOUNDED.run_group
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -97,6 +104,19 @@ def verdict(table, keys, output, rc, state="present", release=False):
         out += problems + [summary(key, present, total, failed, skipped)]
         code = code if present + skipped == total and failed == 0 else 1
     return out, code
+
+
+def on_signal(signum, _frame):
+    """SIGTERM / SIGHUP: kill the suite's process group (and any other group this process started), then exit 128 + n."""
+    _BOUNDED.sweep()
+    raise SystemExit(128 + signum)
+
+
+def install_handlers():
+    """The handler for SIGTERM and, where the platform has it, SIGHUP; main() installs it before anything runs."""
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None:
+            signal.signal(sig, on_signal)
 
 
 def execute(spec):
@@ -157,6 +177,7 @@ def judge(key, spec, output, rc, state="present", release=False):
 def main(argv):
     if argv[:1] == ["--selftest"]:
         return selftest()
+    install_handlers()
     out_file = rc_given = None
     args = list(argv)
     if "--output-file" in args:
@@ -217,6 +238,67 @@ def main(argv):
     return code
 
 
+SIGNAL_CHILD = r"""
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("sdr_require_child", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+m.install_handlers()
+m.execute({"command": ["sh", "-c", 'sleep 300 & echo $! > "$1"; wait', "x", sys.argv[2]], "timeout": 120})
+sys.exit(3)
+"""
+
+
+def signal_case(sig):
+    """(ok, detail): a child runs execute() on a command that starts a `sleep` (in the suite's own session) and writes its pid; `sig` is sent
+    to the child, never to the sleep; the child must exit 128 + sig and the sleep must be gone. Every pid this case started is killed by
+    exact pid in the end, whatever happened."""
+    import tempfile
+    import time
+    tmp = tempfile.mkdtemp(prefix="require-cases-signal-")
+    pidfile = os.path.join(tmp, "sleep.pid")
+    child = subprocess.Popen([sys.executable, "-B", "-c", SIGNAL_CHILD, os.path.abspath(__file__), pidfile],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pid = None
+    try:
+        deadline = time.time() + 30
+        while time.time() < deadline and pid is None:
+            try:
+                with open(pidfile, encoding="utf-8") as fh:
+                    text = fh.read().strip()
+                pid = int(text) if text else None
+            except (OSError, ValueError):
+                pid = None
+            time.sleep(0.05)
+        if pid is None:
+            return False, "the sleep never wrote its pid"
+        child.send_signal(sig)
+        try:
+            rc = child.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            return False, "the child did not exit within 60 s of the signal"
+        deadline = time.time() + 10
+        while time.time() < deadline and _BOUNDED.alive(pid):
+            time.sleep(0.05)
+        left = _BOUNDED.alive(pid)
+        return rc == 128 + sig and not left, "exit %s, the sleep (pid %d) %s" % (rc, pid, "still alive" if left else "gone")
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        if pid is not None and _BOUNDED.alive(pid):
+            os.kill(pid, signal.SIGKILL)
+        for name in ("sleep.pid",):
+            try:
+                os.remove(os.path.join(tmp, name))
+            except OSError:
+                pass
+        try:
+            os.rmdir(tmp)
+        except OSError:
+            pass
+
+
 def selftest():
     global TIMEOUT_S
     failed = 0
@@ -266,6 +348,13 @@ def selftest():
         expect("and one with no budget of its own is stopped at the default", outlived)
     finally:
         TIMEOUT_S = kept
+    for sig, name in ((signal.SIGTERM, "SIGTERM"), (getattr(signal, "SIGHUP", None), "SIGHUP")):
+        if sig is None or os.name != "posix":
+            continue
+        ok, why = signal_case(sig)
+        expect("%s to this script while it runs a suite kills the suite's process group and exits %d" % (name, 128 + sig), ok)
+        if not ok:
+            print("       " + why)
     # several keys, one run: the table is an argument here, so no case depends on what the real table holds
     two = {"k1": dict(spec), "k2": dict(spec, cases=["b case"], timeout=1800), "other": dict(spec, command=["false"])}
     shared, why = shared_spec(two, ["k1", "k2"])
