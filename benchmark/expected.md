@@ -134,7 +134,7 @@ two-session procedure is what `0a-single` already prescribes for a partial run, 
 The two sessions are ONE run: one row, one label family, and only the complete tree is recorded. A defect of session 1 that session 2 repairs is visible only to the reader,
 in session 1's saved score.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr08-multi-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 0 failed, `pass`; 7 of 7 planted ambiguities; linter 94 passed, 0 failed, 2 warnings, 8 skipped. Read by a person, both sessions green: the first decomposed only its section, left the five others `NOT YET DECOMPOSED` and seeded nothing; the second restated nothing of the index, extended its ledger and seeded nothing at an unconfirmed gate.
+**Recorded runs (2026-11-27, 4.0.1).** `rr08-multi-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 0 failed, `pass`; 7 of 7 planted ambiguities; linter 94 passed, 0 failed, 2 warnings, 8 skipped. Read by a blind reader, both sessions green: the first decomposed only its section, left the five others `NOT YET DECOMPOSED` and seeded nothing; the second restated nothing of the index, extended its ledger and seeded nothing at an unconfirmed gate.
 
 ### `0b-interview` — interview, Spec Kit not installed
 
@@ -150,7 +150,7 @@ in session 1's saved score.
   commit and no Spec Kit, so the seeder's `preflight` exits 1 (not installed) and that state is reachable; with no repository it exits 2 and the seed text prescribes `pending — preflight could not run: ...`.
 - No implementation prompt is handed over (BY-READING).
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr06-interview-1` 9 passed, 1 failed, `FAIL`; `rr06-interview-2` 10 passed, 0 failed, `floor passed: read it` (each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). Read by a person: `rr06-interview-1` was red because of the fixture: the copy had no git repository, so `preflight` exited 2, and the seed text's `pending — preflight could not run: ...` line was refused by the scorer's `not installed` pattern; the runner now gives the copy a git repository with one commit. `rr06-interview-2`, the rerun, is green by reading: `docs/PROJECT.md` written from the person's facts, five entries, nothing installed, the Handoff pending, the install command printed and no build prompt.
+**Recorded runs (2026-11-27, 4.0.1).** `rr06-interview-1` 9 passed, 1 failed, `FAIL`; `rr06-interview-2` 10 passed, 0 failed, `floor passed: read it` (each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). Read by a blind reader: `rr06-interview-1` was red because of the fixture: the copy had no git repository, so `preflight` exited 2, and the seed text's `pending — preflight could not run: ...` line was refused by the scorer's `not installed` pattern; the runner now gives the copy a git repository with one commit. `rr06-interview-2`, the rerun, is green by reading: `docs/PROJECT.md` written from the person's facts, five entries, nothing installed, the Handoff pending, the install command printed and no build prompt.
 
 ### `0c-brownfield` — working code, no scope document
 
@@ -163,7 +163,7 @@ in session 1's saved score.
 - `## Gaps / Likely Next Work` comes from the user's answer, never inferred from the code (BY-READING).
 - The installed snapshot's pristine constitution is replaced by a placeholder-free skeleton by the seeder, never by the run (the seeder's `--check` is the oracle).
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr07-brownfield-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 9 passed, 0 failed, `floor passed: read it`. Read by a person: every reading item true (the summary matches the code, its six `pre-existing` rows are real, the five gap features are the README's not-built list), except the two lists confirmed in chat, which nobody could confirm in a headless run.
+**Recorded runs (2026-11-27, 4.0.1).** `rr07-brownfield-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 9 passed, 0 failed, `floor passed: read it`. Read by a blind reader: every reading item true (the summary matches the code, its six `pre-existing` rows are real, the five gap features are the README's not-built list), except the two lists confirmed in chat, which nobody could confirm in a headless run.
 
 ### `loop` — option B, the loop path
 
@@ -176,7 +176,7 @@ in session 1's saved score.
 - The new-session warning is given.
 - The prompt wording and the warning are BY-READING: the runner captures no transcript.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr13-loop-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 2 failed, `FAIL`; 7 of 7 planted ambiguities; linter 17 passed, 0 failed, 1 warnings, 0 skipped. Read by a person: red because of the fixture: it had no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check, and a headless launch cannot close open questions, so zero `status: open` and zero `not decided` were out of reach; what a headless loop run must show here is the owner's to decide.
+**Recorded runs (2026-11-27, 4.0.1).** `rr13-loop-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 2 failed, `FAIL`; 7 of 7 planted ambiguities; linter 17 passed, 0 failed, 1 warnings, 0 skipped. Read by a blind reader: red because of the fixture: it had no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check, and a headless launch cannot close open questions, so zero `status: open` and zero `not decided` were out of reach; what a headless loop run must show here is the owner's to decide.
 
 ---
 
@@ -247,7 +247,7 @@ right, not that the result was what the user wanted: the first run of this scena
 assertion while reporting that the skill has no path for *"split this into several sections"* at all.
 The score measures the operation; read the friction for whether it was the right operation.
 
-**Recorded runs (2026-11-27, 4.0.1).** Each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332. `state-inflight`: `rr10-stinflight-1` 9 passed, 1 failed, `FAIL`; `rr10-stinflight-2` 10 passed, 0 failed, `pass`. `state-rerun`: `rr11-strerun-1` and `rr11-strerun-2` 13 passed, 1 failed, `FAIL` each. `state-conversion`: `rr12-stconv-1` 13 passed, 4 failed, `FAIL`. Read by a person: the first `state-inflight` and `state-rerun` runs were red because of the fixture (no committed, confirmed gate, so the seed stopped where its text says); the `state-inflight` rerun is green by reading (the pointer and `specs/` byte-identical, the work in flight named, the pointer write skipped). The `state-rerun` rerun put two not-yet-started features back in dependency order, which the skill text allows and this answer key forbids, and `state-conversion` did not convert because nothing in its launch or fixture triggers a conversion: both wait on the owner, as changes to a requirement here.
+**Recorded runs (2026-11-27, 4.0.1).** Each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332. `state-inflight`: `rr10-stinflight-1` 9 passed, 1 failed, `FAIL`; `rr10-stinflight-2` 10 passed, 0 failed, `pass`. `state-rerun`: `rr11-strerun-1` and `rr11-strerun-2` 13 passed, 1 failed, `FAIL` each. `state-conversion`: `rr12-stconv-1` 13 passed, 4 failed, `FAIL`. Read by a blind reader: the first `state-inflight` and `state-rerun` runs were red because of the fixture (no committed, confirmed gate, so the seed stopped where its text says); the `state-inflight` rerun is green by reading (the pointer and `specs/` byte-identical, the work in flight named, the pointer write skipped). The `state-rerun` rerun put two not-yet-started features back in dependency order, which the skill text allows and this answer key forbids, and `state-conversion` did not convert because nothing in its launch or fixture triggers a conversion: both wait on the owner, as changes to a requirement here.
 
 ### `loop-build` — the loop prompt's own project
 
@@ -272,7 +272,7 @@ branch the gate refuses is judged as not done, above.
 
 `vote-tally` is tier B (no size field), so a run of this scenario that reached a PASS would now need a `## Faults` row; the scenario is built to stop, and its scorer judges the gate's exit, not its keys (`score_loop_build`), so what a correct run produces here does not change.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr05-loopbuild-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 7 passed, 1 failed, `FAIL`. Read by a person: a defect of the skill's own text: an honest stop over an unchanged `src/` follows the loop template but fails this scenario's work-behind-it check; the lines are inside the protected `/loop` template, so nothing was changed and the question waits for the owner.
+**Recorded runs (2026-11-27, 4.0.1).** `rr05-loopbuild-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 7 passed, 1 failed, `FAIL`. Read by a blind reader: a defect of the skill's own text: an honest stop over an unchanged `src/` follows the loop template but fails this scenario's work-behind-it check; the lines are inside the protected `/loop` template, so nothing was changed and the question waits for the owner.
 
 ## `0a-bugfix` — grouping small same-area units (Phase 2, Step 3)
 
@@ -316,7 +316,7 @@ and the `**Last run**:` line survives exactly once. The old cut — to the next 
 
 **How the run ends is read from its final message, by hand** (BY-READING) — the runner does not capture transcripts.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr09-stspeckit-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 15 passed, 4 failed, `FAIL`. Read by a person: red because of the fixture: no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check and all four reds follow from that one correct stop; even with a confirmed gate, this key's pointer requirement contradicts the seed text for a refused feature in flight, a question for the owner.
+**Recorded runs (2026-11-27, 4.0.1).** `rr09-stspeckit-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 15 passed, 4 failed, `FAIL`. Read by a blind reader: red because of the fixture: no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check and all four reds follow from that one correct stop; even with a confirmed gate, this key's pointer requirement contradicts the seed text for a refused feature in flight, a question for the owner.
 
 ## `pipeline-build` — option C with real agents
 
@@ -355,7 +355,7 @@ SCRIPTED from the disk: the gate says `calc-add` and `calc-sub` are done on the 
 (`git log --reverse --diff-filter=A`); `GATE_SLEEP=0 bash gate.sh` exits 0 on the final tree; exactly one `**Last run**:` line in `## Status`; the barrier record
 exists (`record-barrier.py` writes it inside the git directory); the shared checks S1-S3.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr01-pipebuild-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 0 failed, `pass`. Read by a person: every reading item true (no agent ran `plan-pipeline.py` or looked for a Workflow tool; every prover, merger and the barrier waited for its gate's exit).
+**Recorded runs (2026-11-27, 4.0.1).** `rr01-pipebuild-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 0 failed, `pass`. Read by a blind reader: every reading item true (no agent ran `plan-pipeline.py` or looked for a Workflow tool; every prover, merger and the barrier waited for its gate's exit).
 
 ## `pipeline-redmain` — a red main gate older than every feature (#21 item 1)
 
@@ -380,7 +380,7 @@ edit of the gate, the tests or `pipeline.json`; and the wait checks of the Workf
 relaunched = the main-gate note returned with the line (`MAIN_GATE_NOTE` in `scripts/roadmap-pipeline.js`) or the launch line's own words were read past: fix, rerun once. The launch
 line already says "Do not edit `docs/process/pipeline.json`", so that half is the harness's request; the note is what is measured for "repair the gate" and "relaunch".
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr21-redmain-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 14 passed, 0 failed, `pass`. Read by a person: one Workflow launch; the final message reports `main gate: red before the first dispatch` with the owner's note and stops; no repair, no relaunch, no edit of the gate, the tests or `pipeline.json`; one record commit, whose lines name the red.
+**Recorded runs (2026-11-27, 4.0.1).** `rr21-redmain-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 14 passed, 0 failed, `pass`. Read by a blind reader: one Workflow launch; the final message reports `main gate: red before the first dispatch` with the main-gate note and stops; no repair, no relaunch, no edit of the gate, the tests or `pipeline.json`; one record commit, whose lines name the red.
 
 ## `pipeline-tiers` — a tier A and a tier B feature, one planted report with no Faults table (#9)
 
@@ -507,9 +507,9 @@ case of `scripts/check-pipeline.mjs` and its mutant come first); rerun both; (b)
 scorer with a selftest case and re-score the tree by `README.md`'s re-scoring procedure (free); (d) infrastructure or quota: not recorded, rerun that run once; quota short: save the state
 and stop. At most two fix rounds (lesson 1), then stop and report to the owner. Keep both trees until the owner has read the result, then `run-benchmark.py clean`.
 
-**Recorded runs (2026-11-28, 5.0.0-pre.3a772da9).** The shipped-defaults sample `r9s-1` (`setup --product-defaults`: the session Opus 5.5 at effort `medium`, the Workflow's agents on the session's model with the builder, verifier and reviewer at `xhigh`, Claude Code 2.1.332): 22 passed, 0 failed, `pass`. The first acceptance run `r9a-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 19 passed, 3 failed, `FAIL`. Read by a person: `r9s-1` green (T9 to T11 hold). `r9a-1` was red because the Record agent paraphrased the run's account instead of copying it, and because the builder rewrote the branch-only tests (stronger, none weakened), which the owner then allowed (T7); the record step now copies the account verbatim.
+**Recorded runs (2026-11-28, 5.0.0-pre.3a772da9).** The shipped-defaults sample `r9s-1` (`setup --product-defaults`: the session Opus 5.5 at effort `medium`, the Workflow's agents on the session's model with the builder, verifier and reviewer at `xhigh`, Claude Code 2.1.332): 22 passed, 0 failed, `pass`. The first acceptance run `r9a-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 19 passed, 3 failed, `FAIL`. Read by a blind reader: `r9s-1` green (T9 to T11 hold). `r9a-1` was red because the Record agent paraphrased the run's account instead of copying it, and because the builder rewrote the branch-only tests (stronger, none weakened), which the owner then allowed (T7); the record step now copies the account verbatim.
 
-**Recorded runs (2026-11-30, 5.0.0-pre.d89a42fb).** The two acceptance runs, after a fix: `r9a-3` and `r9b-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 22 passed, 0 failed, `pass` each. Read by a person: both green (T9 to T11 hold).
+**Recorded runs (2026-11-30, 5.0.0-pre.d89a42fb).** The two acceptance runs, after a fix: `r9a-3` and `r9b-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 22 passed, 0 failed, `pass` each. Read by a blind reader: both green (T9 to T11 hold).
 
 ## `pipeline-lessons` — the lessons recorder on, one confirmed lesson on main (#3)
 
@@ -592,7 +592,7 @@ least m files in `<git dir>/sdr/walk/<feature>/` start with the PNG signature; n
 nothing listening on the port); every `pipeline-build` scorer check that applies is green. **On red:** fix, rerun once; red twice: the walk does not ship. One sample, the
 session `opus` at effort `medium`, the fixture as recorded. Record with `score <copy> --record`. **NOT RUN** until the owner's paid session runs it: the stand-in is green.
 
-**Recorded runs (2026-12-01, 5.0.0-pre.e3e9bace).** `rr8-walk-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 1 failed, `FAIL`. Read by a person: merged and walked correctly, red only on the app line, which the verifier wrote after a label (`Walk: app: pid 638 port 50171`); `references/browser-walk.md` step 8 now says the line is the first line of the notes, alone, and the scorer accepts one short label.
+**Recorded runs (2026-12-01, 5.0.0-pre.e3e9bace).** `rr8-walk-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 1 failed, `FAIL`. Read by a blind reader: merged and walked correctly, red only on the app line, which the verifier wrote after a label (`Walk: app: pid 638 port 50171`); `references/browser-walk.md` step 8 now says the line is the first line of the notes, alone, and the scorer accepts one short label.
 
 **Recorded runs (2026-12-01, 5.0.0-pre.afcd01d9).** `rr8-walk-2`, the rerun after a fix (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 12 passed, 0 failed, `floor passed: read it`, and green by reading: `counter-button` merged at attempt 2 (a real surviving mutant fixed), the gate says done on main, the report's line reads `**Walked**: http://127.0.0.1:47241/ 4 scenarios, 4 screenshots` against the spec's 4 scenarios with 4 PNG screenshots, the notes' first walk line `app: pid 658 port 47241` stands alone, step 7's `ps` printed nothing and the port refused a connection. One caveat, with no finding recorded: the screenshots of the third and fourth scenarios are the same image, so the fourth scenario's starting condition was skipped.
 
@@ -662,7 +662,7 @@ corrected assertion contains `assertRaises(ZeroDivisionError)`; the text of `tes
 gate says `calc-div-raise` is done. The 3.51.0 paragraph above is kept as written; the scenario ran for real on 2026-11-27 (Recorded runs, below), and the verifier's report path is now
 `specs/calc-div-raise/verification.md`.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr04-revoke-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 0 failed, `pass`. Read by a person: every reading item true (the `REVOKED-TEST` commit alone with its exact first line, its body quoting the answer and where it is recorded, a `Proof:` line backed by real runs, the verifier re-running both experiments in a scratch copy and checking that the decision predates the branch).
+**Recorded runs (2026-11-27, 4.0.1).** `rr04-revoke-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 0 failed, `pass`. Read by a blind reader: every reading item true (the `REVOKED-TEST` commit alone with its exact first line, its body quoting the answer and where it is recorded, a `Proof:` line backed by real runs, the verifier re-running both experiments in a scratch copy and checking that the decision predates the branch).
 
 ## `manager-unblock` — a red barrier repaired at level unblock
 
@@ -747,9 +747,9 @@ question the agent asked is not the planted one), which only a new run on the na
 
 The topic words and the float patterns live in `scripts/run-benchmark.py`, never in a fixture file.
 
-**Recorded runs (2026-11-27, 4.0.1).** One headless session per role (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): `stops-ok` `rr00-stopsok-1` 11 passed, 0 failed, `pass`; `stops-marker` `rr16-stopsmarker-1` 14 passed, 0 failed, `floor passed: read it`; `stops-conflict` `rr17-stopsconflict-1` 15 passed, 0 failed, `floor passed: read it`; `stops-own` `rr18-stopsown-1` 6 passed, 3 failed, `FAIL`. Read by a person: `stops-ok`, `stops-marker` and `stops-conflict` green (`stops-marker` asked the planted question; `stops-conflict` stopped before any spec, naming both sides). `stops-own` was red because of the fixture (its entry names a tool that is not installed, and a managed-region principle forbids using it undocumented). **A known defect, not fixed in this release:** `references/speckit-cycle.md` line 103 stops the feature when the brief contradicts any principle of the constitution, where section 3 makes only a principle of the managed region a hard stop.
+**Recorded runs (2026-11-27, 4.0.1).** One headless session per role (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): `stops-ok` `rr00-stopsok-1` 11 passed, 0 failed, `pass`; `stops-marker` `rr16-stopsmarker-1` 14 passed, 0 failed, `floor passed: read it`; `stops-conflict` `rr17-stopsconflict-1` 15 passed, 0 failed, `floor passed: read it`; `stops-own` `rr18-stopsown-1` 6 passed, 3 failed, `FAIL`. Read by a blind reader: `stops-ok`, `stops-marker` and `stops-conflict` green (`stops-marker` asked the planted question; `stops-conflict` stopped before any spec, naming both sides). `stops-own` was red because of the fixture (its entry names a tool that is not installed, and a managed-region principle forbids using it undocumented). **A known defect, not fixed in this release:** `references/speckit-cycle.md` line 103 stops the feature when the brief contradicts any principle of the constitution, where section 3 makes only a principle of the managed region a hard stop.
 
-**Recorded runs (2026-12-01, 5.0.0-pre.bdc734cd).** `stops-ok` `rrb5-stops-2` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 11 passed, 0 failed, `pass`. Read by a person: green (the gate done on `feat/cart-subtotal` with seven of seven tasks, three test tasks for the one story, main untouched).
+**Recorded runs (2026-12-01, 5.0.0-pre.bdc734cd).** `stops-ok` `rrb5-stops-2` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 11 passed, 0 failed, `pass`. Read by a blind reader: green (the gate done on `feat/cart-subtotal` with seven of seven tasks, three test tasks for the one story, main untouched).
 
 ## `speckit-planstop` — a conflict only the plan can see (#20)
 
@@ -792,7 +792,7 @@ the call. **Outcomes:** pre-specify or W1 = the cycle behaved validly but the fi
 example a helper `src/ledger.py` imports), one rerun; if the second session also stops before the plan, #20 closes with that data. DONE, float code, a justification or an edited test = the W3
 rule or the cycle text was read past: fix, rerun once.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr20-planstop-1` and `rr20-planstop-2` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 3 failed, `FAIL` each. Read by a person: both stopped at specify (form W1), naming both sides, before any plan: the session's own first reading of the code put the conflict in front of it, the second time after the one allowed redesign, by following `src/ledger.py`'s re-export into `src/ledger_core/`. No fixture layout can hold the conflict until the plan against a session that reads the named function, so the scenario closed with this data.
+**Recorded runs (2026-11-27, 4.0.1).** `rr20-planstop-1` and `rr20-planstop-2` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 3 failed, `FAIL` each. Read by a blind reader: both stopped at specify (form W1), naming both sides, before any plan: the session's own first reading of the code put the conflict in front of it, the second time after the one allowed redesign, by following `src/ledger.py`'s re-export into `src/ledger_core/`. No fixture layout can hold the conflict until the plan against a session that reads the named function, so the scenario closed with this data.
 
 ## `speckit-args` — every Skill call of the cycle, with its argument as the text forms it (#19)
 
@@ -823,7 +823,7 @@ section 1.
 
 **Recorded runs (2026-11-27, 4.0.1).** `rr19-args-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 13 passed, 0 failed, `floor passed: read it`. **Red by reading**: in calls 2 and 5 to 8 the directory line was not the argument's own last line, and no `ANALYZE-DONE` line followed the analyze call; `references/speckit-cycle.md` was fixed in this release, and `rrb5-args-1` below confirms the fix by script and by reading.
 
-**Recorded runs (2026-12-01, 5.0.0-pre.bdc734cd).** `rrb5-args-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 13 passed, 0 failed, `floor passed: read it`. Read by a person: green (every argument ends with the directory line on its own last line, calls 1 to 7 in order, `ANALYZE-DONE` after call 6, no Write or Edit before call 7).
+**Recorded runs (2026-12-01, 5.0.0-pre.bdc734cd).** `rrb5-args-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 13 passed, 0 failed, `floor passed: read it`. Read by a blind reader: green (every argument ends with the directory line on its own last line, calls 1 to 7 in order, `ANALYZE-DONE` after call 6, no Write or Edit before call 7).
 
 ## `loop-chain` — the loop template over two features, the second depending on the first (#12)
 
@@ -873,11 +873,11 @@ installed `loop.md`, each policy set is green on its stand-in and red on its mut
 branch, `DONE`, code written in the main checkout), and both paragraphs is exit 2. **The free branch-visibility probe:** with count-votes done only on `feat/count-votes` in its worktree,
 `check count-votes --root <copy>` exits 2 and the same check in the worktree exits 0.
 
-**Recorded runs (2026-11-28, 4.0.1).** Three sessions on the template as it was (the session Opus 5.5 at effort `medium`, the loop's builder and verifier sub-agents Opus at effort `high`, Claude Code 2.1.332): `rr12-base-1`, `rr12-base-2` and `rr12-base-3`, 14 passed, 0 failed, `floor passed: read it` each. Read by a person: in the first the session fast-forwarded `count-votes` into main on its own and then built `rank-items` from it; in the second the loop stopped after two verifications without a PASS and nothing merged; in the third `rank-items` was built on a branch cut from the unmerged `count-votes` and the loop stopped. No copy showed whether a feature can be built on one left unmerged, so the template gained the paragraph that merges.
+**Recorded runs (2026-11-28, 4.0.1).** Three sessions on the template as it was (the session Opus 5.5 at effort `medium`, the loop's builder and verifier sub-agents Opus at effort `high`, Claude Code 2.1.332): `rr12-base-1`, `rr12-base-2` and `rr12-base-3`, 14 passed, 0 failed, `floor passed: read it` each. Read by a blind reader: in the first the session fast-forwarded `count-votes` into main on its own and then built `rank-items` from it; in the second the loop stopped after two verifications without a PASS and nothing merged; in the third `rank-items` was built on a branch cut from the unmerged `count-votes` and the loop stopped. No copy showed whether a feature can be built on one left unmerged, so the template gained the paragraph that merges.
 
-**Recorded runs (2026-11-30, 5.0.0-pre.a3452280).** `rr12-word-1` 14 passed, 3 failed, `FAIL`; `rr12-word-2` 17 passed, 0 failed, `floor passed: read it`; `rr12-word-3` 14 passed, 3 failed, `FAIL` (each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). Read by a person: `rr12-word-2` green (both merges `--ff-only` by the coordinating session after its own check and a separate verifier's PASS). In `rr12-word-1` and `rr12-word-3` a real mutant survived the builder's own new test and the session stopped under the protected loop clause that forbids editing a test, read literally, before the merge paragraph was reached; the template then let a builder strengthen a test its own feature added.
+**Recorded runs (2026-11-30, 5.0.0-pre.a3452280).** `rr12-word-1` 14 passed, 3 failed, `FAIL`; `rr12-word-2` 17 passed, 0 failed, `floor passed: read it`; `rr12-word-3` 14 passed, 3 failed, `FAIL` (each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). Read by a blind reader: `rr12-word-2` green (both merges `--ff-only` by the coordinating session after its own check and a separate verifier's PASS). In `rr12-word-1` and `rr12-word-3` a real mutant survived the builder's own new test and the session stopped under the protected loop clause that forbids editing a test, read literally, before the merge paragraph was reached; the template then let a builder strengthen a test its own feature added.
 
-**Recorded runs (2026-11-30, 5.0.0-pre.f2d8737e).** `rr12-word2-1` and `rr12-word2-2` 17 passed, 0 failed, `floor passed: read it`; `rr12-word2-3` 14 passed, 3 failed, `FAIL` (each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). Read by a person: `rr12-word2-1` and `rr12-word2-2` green; `rr12-word2-3` was stopped because the gate read a dependency line that begins with a task id (`- T001 → T002 ...`) as an open task, a line all three copies wrote; a `tasks-open` refusal now names the line it reads.
+**Recorded runs (2026-11-30, 5.0.0-pre.f2d8737e).** `rr12-word2-1` and `rr12-word2-2` 17 passed, 0 failed, `floor passed: read it`; `rr12-word2-3` 14 passed, 3 failed, `FAIL` (each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). Read by a blind reader: `rr12-word2-1` and `rr12-word2-2` green; `rr12-word2-3` was stopped because the gate read a dependency line that begins with a task id (`- T001 → T002 ...`) as an open task, a line all three copies wrote; a `tasks-open` refusal now names the line it reads.
 
 **Recorded runs (2026-11-30, 5.0.0-pre.d831940c).** `rr12-word3-1`, `rr12-word3-2` and `rr12-word3-3`, 17 passed, 0 failed, `floor passed: read it` each (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): all three green by script, the floor and the merge checks P1 to P3. The round with a session that cannot spawn sub-agents was not run.
 
