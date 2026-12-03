@@ -154,4 +154,5 @@ One row per scored run of any scenario: assertions passed and failed.
 | 2026-12-01 | 5.0.0-pre.e3e9bace | pipeline-walk | rr8-walk-1 | 11 | 1 | FAIL |
 | 2026-12-01 | 5.0.0-pre.afcd01d9 | pipeline-walk | rr8-walk-2 | 12 | 0 | floor passed: read it |
 | 2026-12-01 | 5.0.0-pre.afcd01d9 | pipeline-lessons | rr3-lessons-1 | 11 | 2 | FAIL |
+| 2026-12-01 | 5.0.0-pre.afcd01d9 | pipeline-spin | rr4s-spin-1 | 8 | 3 | FAIL |
 | 2026-12-01 | 5.0.0-pre.0150a40f | pipeline-lessons | rr3-lessons-3 | 13 | 0 | floor passed: read it |
