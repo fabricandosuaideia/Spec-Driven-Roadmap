@@ -14,6 +14,10 @@ a scoreboard someone can rewrite measures nothing.
 | 2026-08-09 | 3.18.0 | v3180-a | 7/7 | 80 passed, 0 failed, 1 warnings, 4 skipped | — |
 | 2026-11-19 | 3.51.0 | run-0a | 7/7 | 16 passed, 0 failed, 0 warnings, 2 skipped | - |
 | 2026-11-19 | 3.51.0 | r4-0a | 7/7 | 16 passed, 0 failed, 0 warnings, 2 skipped | - |
+| 2026-11-27 | 4.0.1 | rr13-loop-1 | 7/7 | 17 passed, 0 failed, 1 warnings, 0 skipped | - |
+| 2026-11-27 | 4.0.1 | rr14-single-1 | 6/7 | 18 passed, 0 failed, 0 warnings, 0 skipped | 6 public API auth |
+| 2026-11-27 | 4.0.1 | rr08-multi-1 | 7/7 | 94 passed, 0 failed, 2 warnings, 8 skipped | - |
+| 2026-11-28 | 4.0.1 | rr14-single-2 | 7/7 | 18 passed, 0 failed, 0 warnings, 0 skipped | - |
 
 ## Scenario results
 
@@ -35,3 +39,24 @@ One row per scored run of any scenario: assertions passed and failed.
 | 2026-11-19 | 3.51.0 | 0a-single | r4-0a | 14 | 0 | pass |
 | 2026-11-19 | 3.51.0 | pipeline-build | r5-pb | 11 | 0 | pass |
 | 2026-11-20 | 3.51.0 | speckit-stops/stops-conflict | r6-st-3 | 15 | 0 | floor passed: read it |
+| 2026-11-27 | 4.0.1 | speckit-stops/stops-ok | rr00-stopsok-1 | 11 | 0 | pass |
+| 2026-11-27 | 4.0.1 | 0b-interview | rr06-interview-1 | 9 | 1 | FAIL |
+| 2026-11-27 | 4.0.1 | loop-build | rr05-loopbuild-1 | 7 | 1 | FAIL |
+| 2026-11-27 | 4.0.1 | state-speckit | rr09-stspeckit-1 | 15 | 4 | FAIL |
+| 2026-11-27 | 4.0.1 | 0c-brownfield | rr07-brownfield-1 | 9 | 0 | floor passed: read it |
+| 2026-11-27 | 4.0.1 | manager-build | rr02-mgrbuild-1 | 13 | 0 | pass |
+| 2026-11-27 | 4.0.1 | state-inflight | rr10-stinflight-1 | 9 | 1 | FAIL |
+| 2026-11-27 | 4.0.1 | state-rerun | rr11-strerun-1 | 13 | 1 | FAIL |
+| 2026-11-27 | 4.0.1 | manager-unblock | rr03-unblock-1 | 9 | 0 | pass |
+| 2026-11-27 | 4.0.1 | loop | rr13-loop-1 | 14 | 2 | FAIL |
+| 2026-11-27 | 4.0.1 | manager-revoke | rr04-revoke-1 | 11 | 0 | pass |
+| 2026-11-27 | 4.0.1 | 0a-single | rr14-single-1 | 13 | 1 | FAIL |
+| 2026-11-27 | 4.0.1 | speckit-stops/stops-conflict | rr17-stopsconflict-1 | 15 | 0 | floor passed: read it |
+| 2026-11-27 | 4.0.1 | speckit-stops/stops-marker | rr16-stopsmarker-1 | 14 | 0 | floor passed: read it |
+| 2026-11-27 | 4.0.1 | speckit-stops/stops-own | rr18-stopsown-1 | 6 | 3 | FAIL |
+| 2026-11-27 | 4.0.1 | 0b-interview | rr06-interview-2 | 10 | 0 | floor passed: read it |
+| 2026-11-27 | 4.0.1 | state-conversion | rr12-stconv-1 | 13 | 4 | FAIL |
+| 2026-11-27 | 4.0.1 | state-inflight | rr10-stinflight-2 | 10 | 0 | pass |
+| 2026-11-27 | 4.0.1 | state-rerun | rr11-strerun-2 | 13 | 1 | FAIL |
+| 2026-11-27 | 4.0.1 | 0a-multi | rr08-multi-1 | 14 | 0 | pass |
+| 2026-11-28 | 4.0.1 | 0a-single | rr14-single-2 | 14 | 0 | pass |
