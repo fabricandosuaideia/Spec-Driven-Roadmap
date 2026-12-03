@@ -588,7 +588,7 @@ SECTION_PINS = {
         '## 1. Who you are and what you must not do': '857ca94bae9b689a7b41dc72b661b3184a8182e993bff93d54b6f3da97fd6645',
         '## 2. Inputs': 'f973785f01518ddd52ab41fef09c36dc638d68c3bed27af5d2b1e770129774b2',
         '## 3. The procedure (do V1 to V9 in order)': '187251da6e76057c84c3bb6355186a99f0c1d8a234c55031b685512a15cc4f27',
-        '### The mutation step (V5)': '510797a5a6ecf41d16f526e04fb071ad584358ce61e3337033b15c02a4b14c4b',
+        '### The mutation step (V5)': '640a6492b37b581dd9409ca3a72d675942c185414fee388ffe75f87932b69fc6',
         '## 4. The report': 'e89837a9837744a343d75de81f5e85965c00fd80810979ae7263dfdb5a9130ea',
         "## 5. The gate's verdicts, exit codes and every refusal": '9a8e013df722bbaef65786149ef413b8f57e14a9a1b9ee3900e6932eb4623e69',
         '## 6. The honest limit': '4f26046c19fe4a0b938f38379d17f4360c495a4413e57f569a16190fed759ea0',

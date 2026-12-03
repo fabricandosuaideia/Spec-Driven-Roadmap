@@ -90,7 +90,7 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    test has to fail. Every mutant, a fault you find by reading (item 3) included, is a CARELESS EDIT of the code that exists: one operator,
    one constant or literal, one comparison, one removed, swapped or added statement (an added statement is one call or assignment with no condition of its own,
    such as a side effect the spec forbids), one dropped guard or swapped argument, one wrong variable, one returned value replaced by a neutral one. Never a new branch, a new condition, a new parameter or
-   a special case for an input (`if x == 0 ...`, `... if a >= 0 else ...`); an added or replaced call that branches on its input, or an argument added to one, such as `abs`, `max` or `min`, is a new branch too: that is a different program, not a careless edit, and a test that does
+   a special case for an input (`if x == 0 ...`, `... if a >= 0 else ...`); an added call that branches on its input, a call that does not branch replaced by one that does, or an argument added to one, such as `abs`, `max` or `min`, is a new branch too: that is a different program, not a careless edit, and a test that does
    not catch it is not weak.
 3. The number of mutants is the cap of the pipeline's sensor policy when there is one; otherwise every assertion surface that carries a
    requirement, stopping once every requirement's test has failed once. No number is invented here. A fault you find BY READING that the
