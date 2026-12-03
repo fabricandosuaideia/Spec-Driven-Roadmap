@@ -81,7 +81,7 @@ Code la skill también trae dos scripts de Workflow: uno construye un roadmap co
 | | Linux | WSL 2 | macOS | Windows (nativo) |
 |---|---|---|---|---|
 | Instalador | `install.sh`: probado | `install.sh`: probado | `install.sh`: no probado | `install.ps1`: probado en Windows PowerShell 5.1.26100.9818 (2026-12-02) y en PowerShell 7 (Linux) |
-| Scripts auxiliares | Python 3.11+: probado | Python 3.11+: probado | no probado | aún no soportado: usa WSL 2 |
+| Scripts auxiliares | Python 3.11+ (probado en 3.12 y 3.10) | Python 3.11+ (probado en 3.12 y 3.10) | no probado | aún no soportado: usa WSL 2 |
 
 Python 3.9 y 3.10 no están soportados (ambos ya pasaron su fin de vida); una ejecución de las pruebas de los scripts en ellos está registrada en el changelog.
 

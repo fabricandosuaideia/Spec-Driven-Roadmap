@@ -80,7 +80,7 @@ revisor, mesclador — e o outro roda o modo gestor sobre todas as seções; cad
 | | Linux | WSL 2 | macOS | Windows (nativo) |
 |---|---|---|---|---|
 | Instalador | `install.sh`: testado | `install.sh`: testado | `install.sh`: não testado | `install.ps1`: testado no Windows PowerShell 5.1.26100.9818 (2026-12-02) e no PowerShell 7 (Linux) |
-| Scripts auxiliares | Python 3.11+: testado | Python 3.11+: testado | não testado | ainda não suportado: use o WSL 2 |
+| Scripts auxiliares | Python 3.11+ (testado no 3.12 e 3.10) | Python 3.11+ (testado no 3.12 e 3.10) | não testado | ainda não suportado: use o WSL 2 |
 
 Python 3.9 e 3.10 não são suportados (os dois já passaram do fim de vida); uma execução dos testes dos scripts neles está registrada no changelog.
 
