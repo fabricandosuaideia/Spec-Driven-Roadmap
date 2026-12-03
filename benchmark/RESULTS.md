@@ -151,3 +151,5 @@ One row per scored run of any scenario: assertions passed and failed.
 | 2026-11-30 | 5.0.0-pre.d831940c | loop-chain | rr12-word3-3 | 17 | 0 | floor passed: read it |
 | 2026-12-01 | 5.0.0-pre.bdc734cd | speckit-args | rrb5-args-1 | 13 | 0 | floor passed: read it |
 | 2026-12-01 | 5.0.0-pre.bdc734cd | speckit-stops/stops-ok | rrb5-stops-2 | 11 | 0 | pass |
+| 2026-12-01 | 5.0.0-pre.e3e9bace | pipeline-walk | rr8-walk-1 | 11 | 1 | FAIL |
+| 2026-12-01 | 5.0.0-pre.afcd01d9 | pipeline-walk | rr8-walk-2 | 12 | 0 | floor passed: read it |
