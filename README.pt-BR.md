@@ -64,16 +64,25 @@ irm https://raw.githubusercontent.com/fabricandosuaideia/Spec-Driven-Roadmap/mai
 .\install.ps1 -Global -Force
 ```
 
-A skill em si é markdown mais 21 scripts auxiliares em Python 3 (Python 3.11 ou posterior, só biblioteca padrão), então é
-totalmente multiplataforma; só o instalador muda por SO. Eles convertem um projeto de roadmap único
+A skill em si é markdown mais 21 scripts auxiliares em Python 3 (Python 3.11 ou posterior, só biblioteca padrão). Eles rodam no Linux e no WSL 2
+(testado) e devem rodar no macOS (não testado); no Windows nativo ainda não são suportados, porque usam controle de processos POSIX (grupos de processos,
+/bin/sh, limites de memória do Linux): no Windows, rode o Claude Code dentro do WSL 2. Só o instalador muda por SO (veja Plataformas
+abaixo). Eles convertem um projeto de roadmap único
 em roadmaps por seção, conferem um roadmap, medem quanto as execuções de agentes custam, imprimem só
 o trecho do roadmap que o construtor de uma feature precisa, mantêm pequeno o bloco de status do
 roadmap, escrevem as definições de sub-agente que um loop dispara, planejam uma execução da esteira, cronometram o gate completo do projeto, rodam um teste que falha antes e depois de um lote de merges, registram o commit que uma barreira verde provou, listam as edições de testes existentes que o modo gestor exige declarar e recusam o merge de uma branch que alterou o seu `docs/process/pipeline.json` (`config-guard.py`), listam os passos destrutivos que uma delegação do modo gestor não nomeia (`destructive-scan.py`) e mantêm o registro de lições de features anteriores que um construtor seguinte lê (`lessons.py`); também avaliam se uma feature está pronta (`speckit-gate.py`), preparam o projeto para o Spec Kit (`speckit-seed.py`), rodam o seu gate uma vez por árvore (`gate-run.py`), guardam as contagens de testes e a prova da main (`gate-facts.py`) e leem a sua máquina para propor números de workers e de memória que você confirma (`hardware-probe.py`, `bench-workers.py`); `sdrlib.py` é a biblioteca que todos compartilham;
 cada um precisa de um `python3` funcionando no PATH. Um comando seu que termina com um código de 129 a 192 (ou 124, ou um código negativo) é lido como encerrado por fora, não como teste que falhou: faça o seu comando de teste usar outros códigos de saída para dizer que os testes falharam. No Claude Code a skill também traz dois scripts de
 Workflow: um constrói um roadmap com um agente novo por papel — construtor, provador, verificador,
-revisor, mesclador — e o outro roda o modo gestor sobre todas as seções; cada um só roda quando você pede. No Windows, o `python3` puro costuma ser o stub da Microsoft Store, que abre a
-Store em vez de rodar qualquer coisa: instale o Python pelo python.org — depois disso o
-launcher `py -3` dele também funciona.
+revisor, mesclador — e o outro roda o modo gestor sobre todas as seções; cada um só roda quando você pede. Dentro do WSL 2, use o python3 da distribuição (3.11 ou posterior).
+
+#### Plataformas
+
+| | Linux | WSL 2 | macOS | Windows (nativo) |
+|---|---|---|---|---|
+| Instalador | `install.sh`: testado | `install.sh`: testado | `install.sh`: não testado | `install.ps1`: testado no Windows PowerShell 5.1.26100.9818 (2026-12-02) e no PowerShell 7 (Linux) |
+| Scripts auxiliares | Python 3.11+: testado | Python 3.11+: testado | não testado | ainda não suportado: use o WSL 2 |
+
+Python 3.9 e 3.10 não são suportados (os dois já passaram do fim de vida); uma execução dos testes dos scripts neles está registrada no changelog.
 
 ### Meu roadmap está sadio?
 
@@ -145,7 +154,7 @@ O roadmap repassa cada feature ao [GitHub Spec Kit](https://github.com/github/sp
 uvx --from git+https://github.com/github/spec-kit@v1.4.1 specify init --here --force --non-interactive --integration claude --script sh --ignore-agent-tools
 ```
 
-Essa é a versão contra a qual esta skill foi construída (v1.4.1). A forma `uvx --from git+...` em si não foi verificada por uma execução (o spike instalou a partir de um clone); as opções depois de `specify init` são as que ele rodou. Não foi verificado se o `--force` sobrescreve uma constitution que você já escreveu: faça commit de `.specify/memory/constitution.md` antes, ou rode isto em um projeto que não tenha uma. Depois faça commit de `.specify/` e de `.claude/skills/` — os worktrees de lane da esteira são cortados de commits e precisam deles versionados. Para conferir a instalação:
+Essa é a versão contra a qual esta skill foi construída (v1.4.1). O comando impresso foi executado uma vez, exatamente como impresso, em 2026-11-27, em um projeto git novo dentro de um contêiner: o `specify init` terminou com saída 0, todo arquivo que o snapshot fixado lista (`benchmark/speckit-snapshot/PIN.json`, 29 arquivos) foi escrito idêntico (exceto as datas da instalação e a ordem das chaves), o comando que o `preflight` imprime é o que foi executado, e o `preflight` depois passou; as opções depois de `specify init` são as que ele rodou. Não foi verificado se o `--force` sobrescreve uma constitution que você já escreveu: faça commit de `.specify/memory/constitution.md` antes, ou rode isto em um projeto que não tenha uma. Depois faça commit de `.specify/` e de `.claude/skills/` — os worktrees de lane da esteira são cortados de commits e precisam deles versionados. Para conferir a instalação:
 
 ```bash
 python3 .claude/skills/spec-driven-roadmap/scripts/speckit-seed.py preflight
