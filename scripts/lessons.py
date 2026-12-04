@@ -164,6 +164,9 @@ def source_problem(root, source):
     if got is None:
         return "%s is not a citation `<path>.<ext>:<line>` relative to the project (no `..`, no absolute path, nothing under .git)" % _shown(source)
     path, line = got
+    problem = sdrlib.win_name_problem(path)
+    if problem:  # addendum C.1 (b): a name native Windows cannot hold (`src./x.py` would open src/x.py); None on POSIX
+        raise sdrlib.Cannot("windows-name: %s %s: it cannot be read or written on native Windows; nothing was read" % (path, problem))  # path: SOURCE_RE's ASCII
     full = os.path.join(root, *path.split("/"))
     try:
         st = os.lstat(full)
@@ -172,6 +175,8 @@ def source_problem(root, source):
     if not stat.S_ISREG(st.st_mode):
         return "%s: %s is not a regular file (a link or a directory is not cited)" % (source, path)
     if os.path.realpath(full) != os.path.join(os.path.realpath(root), *path.split("/")):
+        if sdrlib.WINDOWS and os.path.normcase(os.path.realpath(full)) == os.path.normcase(os.path.join(os.path.realpath(root), *path.split("/"))):
+            return "%s: %s is not spelled as on disk (Windows matches names regardless of case and git does not)" % (source, path)  # addendum C.2 (b)
         return "%s: %s goes through a linked directory (a link is never cited)" % (source, path)
     try:
         with open(full, "rb") as fh:
@@ -352,6 +357,19 @@ def parse(raw, label):
     return store
 
 
+def windows_case(path, root):
+    """The exit-2 message for a file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)): native
+    Windows opens `Lessons.json` when `lessons.json` is asked for, and git holds the other spelling. Reached only where sdrlib.exact_name
+    said no, which it never says on POSIX."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        sdrlib.rel_shown(os.path.join(folder, on_disk), root), want)
+
+
 def store_path(root):
     return os.path.join(root, *STORE.split("/"))
 
@@ -363,6 +381,8 @@ def view_path(root):
 def read_tree(root):
     """The working tree's store, or None when it has none. Unreadable is exit 2."""
     path = store_path(root)
+    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b): exit 2 windows-case, never read
+        raise sdrlib.Cannot(windows_case(path, root))
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -636,6 +656,8 @@ def cmd_check(root, a):
             print("problem: %s exists and %s does not" % (VIEW, STORE))
             raise sdrlib.Refusal("check: 1 problem")
         return "check: no store (no lesson recorded yet)"
+    if os.path.lexists(view_path(root)) and not sdrlib.exact_name(view_path(root)):  # addendum C.2 (b): exit 2 windows-case, never read
+        raise sdrlib.Cannot(windows_case(view_path(root), root))
     try:
         with open(view_path(root), "rb") as fh:
             view = fh.read().decode("utf-8", "replace")
@@ -873,7 +895,7 @@ def make_project(base, label):
              "notes/sentinel.txt": SENTINEL, "docs/ROADMAP.md": "# R\n"}
     for rel, text in files.items():
         os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
-        with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+        with open(os.path.join(root, rel), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
     git(root, "init", "-q", "-b", "main")
     commit(root, "base")
@@ -1000,16 +1022,25 @@ def _checks(base):
     cases += [("text-test-weakening: bypass %d is refused: %s" % (i, json.dumps(t, ensure_ascii=True)), dict(text="Write one test per acceptance criterion before the code."),
                dict(text=t), "refused: %s:" % key) for i, (t, key) in enumerate(BYPASSES, 1)]
     for rel, data in (("notes/two.txt", "one\ntwo"), ("notes/empty.txt", ""), (".git/x.py", "x = 1\n")):
-        with open(os.path.join(r, *rel.split("/")), "w", encoding="utf-8") as fh:
+        with open(os.path.join(r, *rel.split("/")), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(data)
-    os.symlink("calc.py", os.path.join(r, "src", "link.py"))
     outside = os.path.join(base, "outside-%d" % n[0])
     os.makedirs(outside)
-    with open(os.path.join(outside, "x.py"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(outside, "x.py"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("x = 1\n")
-    os.symlink(outside, os.path.join(r, "linked"))
+    # addendum D.4: each link is made just before the one row that uses it, so a machine without the symlink privilege (WinError 1314) loses
+    # that row alone, which says NOT RUN; every other row runs whatever the machine.
+    links = {"source: a symlinked source file is refused": ("calc.py", os.path.join(r, "src", "link.py")),
+             "source: a path through a linked directory is refused": (outside, os.path.join(r, "linked"))}
     feats = iter(["k%d" % i for i in range(1, 199)])
     for label, good, bad, needle in cases:
+        if label in links:
+            try:
+                os.symlink(*links[label])
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", label + " (and its accepting case lands)"):
+                    continue
+                raise
         f = next(feats)
         g = dict(feature=f, text="Prefer a pure function for every rule the criteria name: %s." % f, signal="weak_test", source="tests/test_calc.py:1")
         g.update(good)
@@ -1052,7 +1083,7 @@ def _checks(base):
     got.append(("scope: past L-999 no id is left", rc == 1 and "refused: scope: the store's highest id is L-999" in o and tree_hashes(r) == before))
     r = proj()
     found = os.path.join(base, "findings-%d.json" % n[0])
-    with open(found, "w", encoding="utf-8") as fh:
+    with open(found, "w", encoding="utf-8", newline="\n") as fh:
         json.dump({"calc-add": [{"attempt": 1, "by": "verifier", "text": "criterion: not met: AC-1"}]}, fh)
     ok_items = [{"feature": "calc-add", "signal": "weak_test", "source": "tests/test_calc.py:1", "text": TEXT}]
     bad_items = ok_items + [{"feature": "calc-mul", "signal": "weak_test", "source": "tests/test_calc.py:1", "text": TEXT}]
@@ -1190,7 +1221,7 @@ def _checks(base):
     add(r, "b", TEXT)
     call(["penalize", "--root", r, "--id", "L-001", "--feature", "c", "--source", "src/calc.py:1"])
     feed = os.path.join(base, "feed-%d.json" % n[0])
-    with open(feed, "w", encoding="utf-8") as fh:
+    with open(feed, "w", encoding="utf-8", newline="\n") as fh:
         json.dump([{"feature": "d", "signal": "gate_failure", "source": "src/calc.py:2", "text": "Run the whole gate once before you hand over."}], fh)
     call(["record", "--root", r, "--from", feed])
     call(["prune", "--root", r, "--today", "2027-06-01"])
@@ -1225,6 +1256,39 @@ def _checks(base):
     got.append(("--root that is not a git repository is exit 2", rc == 2 and "not a git repository" in e))
     rc, _o, e = call(["brief", "--root", proj()])
     got.append(("brief on a main branch with no store prints nothing and exits 0", rc == 0 and _o.strip().splitlines() == ["lessons: brief: 0 lesson(s) printed from the main branch"]))
+
+    # -- names (addendum C.1 (d), C.2 (d)): a citation spelled in another case, and a name native Windows cannot hold
+    r = proj()
+    rc, o, _ = add(r, "calc-case", TEXT, source="SRC/calc.py:1")
+    worded = "is not spelled as on disk" in o if sdrlib.WINDOWS else "does not exist in the working tree" in o
+    got.append(("a citation spelled in another case is refused", rc == 1 and "refused: source: SRC/calc.py:1: " in o and worded and not os.path.lexists(store_path(r))))
+    name = "a citation through a junction directory is refused"
+    if not sdrlib.windows_only("junction", name):  # addendum D.4 (d): a junction needs no privilege and exists only on native Windows
+        r = proj()
+        outside = os.path.join(base, "outside-junction")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "x.py"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("x = 1\n")
+        link = os.path.join(r, "linked")
+        sdrlib.junction(link, outside)
+        try:
+            before = tree_hashes(r)
+            rc, o, _ = add(r, "calc-junction", TEXT, source="linked/x.py:1")
+            got.append((name, rc == 1 and "refused: source: linked/x.py:1: " in o and "goes through a linked directory" in o and tree_hashes(r) == before))
+        finally:  # WINDOWS-PORT-ADDENDUM Revision 13: the junction goes with the case (rmdir removes the link, never the target), so a killed run leaves at most one
+            if sdrlib.is_link(link):
+                os.rmdir(link)
+    name = "lessons: a git name Windows cannot hold is exit 2 windows-name and nothing is opened"
+    if not sdrlib.windows_only("legal name on POSIX", name):
+        r = proj()
+        with sdrlib.git_isolation(base):
+            git(r, "config", "user.name", "t")
+            git(r, "config", "user.email", "t@example.invalid")
+            git(r, "config", "commit.gpgsign", "false")
+            sdrlib.commit_paths(r, {"src./calc.py": b"def add(a, b):\n    return a + b\n"}, "refs/heads/main", "a name Windows cannot hold")
+        before = tree_hashes(r)
+        rc, o, e = add(r, "calc-name", TEXT, source="src./calc.py:1")
+        got.append((name, rc == 2 and "windows-name: src./calc.py " in e and "nothing was read" in e and tree_hashes(r) == before))
     return got
 
 
@@ -1257,7 +1321,13 @@ def selftest():
     failed, survivors, killed, n_ok = [], [], 0, 0
     try:
         results = checks(tmp) + concurrency_case(tmp)
+        said = {case for _f, case in sdrlib.NOT_RUN}
         for name, ok in results:
+            if name in said:  # addendum B.1a item 2: a case that said it did not run prints no ok line and is not counted
+                if not ok:
+                    print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                    failed.append(name)
+                continue
             print(("  ok   " if ok else "  FAIL ") + name)
             n_ok += bool(ok)
             if not ok:
@@ -1270,17 +1340,26 @@ def selftest():
                 survivors.append(pid)
                 print("  PLANT-ERROR %s -- the planted text occurs %d times above the marker" % (pid, above.count(old)))
                 continue
+            if killer in {case for _f, case in sdrlib.NOT_RUN}:  # B.1a item 3: its killer said it did not run: reported, neither killed nor survived
+                facility = next(f for f, case in sdrlib.NOT_RUN if case == killer)
+                if not sdrlib.posix_only(facility, "planted %s" % pid):
+                    sdrlib.windows_only(facility, "planted %s" % pid)
+                continue
             mod = types.ModuleType("lessons_planted_%d" % index)
             mod.__dict__["__file__"] = SELFTEST_FILE
             exec(compile(above.replace(old, new, 1) + sep + below, SELFTEST_FILE, "exec"), mod.__dict__)
             work = os.path.join(tmp, "plant-%d" % index)
             os.makedirs(work)
+            n0 = len(sdrlib.NOT_RUN)
             try:
                 got = dict(mod.checks(work))
             except Exception as exc:  # a plant that crashes the checks is killed by a crash: counted, said
                 got = {killer: False}
                 print("  (planted %s crashed the checks: %s)" % (pid, exc))
-            if killer in got and not got[killer]:
+            if killer in {case for _f, case in sdrlib.NOT_RUN[n0:]}:  # B.1a item 3: its killer ran in the case phase and said NOT RUN under the plant
+                survivors.append(pid)
+                print("  planted %s: %s: SURVIVED (its killer ran unplanted and not under the plant)" % (pid, what))
+            elif killer in got and not got[killer]:
                 killed += 1
                 print("  planted %s: %s: killed" % (pid, what))
             else:
@@ -1289,9 +1368,10 @@ def selftest():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if failed or survivors:
-        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)" % (len(failed), ", ".join(failed[:4]), len(survivors), ", ".join(survivors[:4])))
+        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:4]), len(survivors), ", ".join(survivors[:4]),
+                                                                                                                 sdrlib.not_run_suffix()))
         return 1
-    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed" % (n_ok, killed))
+    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s" % (n_ok, killed, sdrlib.not_run_suffix()))
     return 0
 
 

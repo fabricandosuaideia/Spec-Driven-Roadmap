@@ -277,10 +277,25 @@ def read_text(path):
     return text
 
 
+def windows_case(path):
+    """The exit-2 message for a judged file whose name on disk is spelled in another case (addendum C.2 (b)): native Windows opens `Spec.md`
+    when `spec.md` is asked for, and git holds the other spelling. Only reached where sdrlib.exact_name said no, which it never says on POSIX."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        clean(os.path.join(folder, on_disk)), clean(want))
+
+
 def read_if(path):
-    """read_text, or None when the path does not exist at all. A symbolic link is Unreadable: the gate reads regular files only."""
-    if os.path.islink(path):
+    """read_text, or None when the path does not exist at all. A symbolic link is Unreadable: the gate reads regular files only. A name
+    spelled in another case on disk is exit 2 windows-case, never read (native Windows only: sdrlib.exact_name is True on POSIX)."""
+    if sdrlib.is_link(path):
         raise Unreadable(sdrlib.EXIT_CANNOT, "cannot gate: %s is a symbolic link (the gate reads regular files inside the repository only)" % clean(path))
+    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b)
+        raise gate_cannot(windows_case(path))
     return read_text(path) if os.path.lexists(path) else None
 
 
@@ -290,11 +305,11 @@ def symlinks_below(root, fdir):
     found = []
     cdir = os.path.join(fdir, "checklists")
     paths = [os.path.join(root, "specs"), fdir, cdir] + [os.path.join(fdir, n) for n in ("spec.md", "plan.md", "tasks.md", "verification.md", "gate-receipt.json")]
-    if os.path.isdir(cdir) and not os.path.islink(cdir) and not os.path.islink(fdir):
+    if os.path.isdir(cdir) and not sdrlib.is_link(cdir) and not sdrlib.is_link(fdir):
         paths += [os.path.join(cdir, n) for n in sorted(os.listdir(cdir))]
     for path in paths:
-        if os.path.islink(path):
-            found.append(os.path.relpath(path, root))
+        if sdrlib.is_link(path):
+            found.append(sdrlib.rel_shown(path, root))
     return found
 
 
@@ -1055,6 +1070,8 @@ def receipt_findings(fdir, feature, rep, raw):
     path = os.path.join(fdir, "gate-receipt.json")
     if not os.path.lexists(path):
         return "absent"
+    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b): exit 2 windows-case, never read
+        raise gate_cannot(windows_case(path))
     text = read_text(path)
     if text.startswith(sdrlib.BOM):
         text = text[1:]
@@ -1223,6 +1240,9 @@ def uncommitted_artifacts(root, dir_rel):
     out = []
     for name in sorted(names):
         rel = prefix + name
+        problem = sdrlib.win_name_problem(rel)
+        if problem:  # addendum C.1 (b): a name git holds that native Windows cannot (`x.md:y` opens a stream of x.md); None on POSIX
+            raise gate_cannot("windows-name: %s %s: it cannot be read or written on native Windows; nothing was read" % (clean(rel), problem))
         on_disk = os.path.lexists(os.path.join(root, rel))
         if not on_disk:
             if name in at_head:
@@ -2392,8 +2412,22 @@ def case_tasks_open_stray_note_survives_long_order_notes():
            "the stray-box note was cut or lost: %r" % detail)
 
 
+def symlink_or_not_run(src, dst, case):
+    """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink privilege
+    (WinError 1314) the case `case` says NOT RUN and this is False (the case returns); any other error is raised as before."""
+    try:
+        os.symlink(src, dst)
+        return True
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", case):
+            return False
+        raise
+
+
 def case_a_separator_in_a_file_name_forges_no_line():
     # U+2028 and U+2029 are line breaks to str.splitlines() and to some terminals: a checklist named with one would print a forged "refused:" line
+    if sdrlib.posix_only("Win32 file name: colon", "a_separator_in_a_file_name_forges_no_line"):  # addendum C.1 (d): `:` makes a stream on NTFS
+        return
     with Tmp() as tmp:
         root = parse_project(tmp, {})
         for sep in ("\u2028", "\u2029"):
@@ -2530,6 +2564,8 @@ def case_feature_dir_numbered_two_matches_is_exit_2():
 
 
 def case_output_is_clean():
+    if sdrlib.posix_only("Win32 file name: bytes that are not UTF-16", "output_is_clean"):  # addendum C.1 (d): a bytes name is decoded as UTF-8 there
+        return
     with Tmp() as tmp:
         root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x1b[31mred]\n"})
         bad = os.path.join(os.fsencode(root), b"specs", b"sample", b"checklists", b"bad\xff.md")
@@ -2587,6 +2623,8 @@ def case_status_never_writes_and_shapes_the_line():
 
 
 def case_a_fifo_or_a_device_is_exit_2_not_a_hang():
+    if sdrlib.posix_only("fifo", "a_fifo_or_a_device_is_exit_2_not_a_hang"):  # memo 1.2: mkfifo
+        return
     with Tmp() as tmp:
         for rel in ("verification.md", "tasks.md", "spec.md", "gate-receipt.json", "checklists/requirements.md"):
             root = parse_project(os.path.join(tmp, rel.replace("/", "_")))
@@ -2615,7 +2653,8 @@ def case_a_symbolic_link_is_never_followed():
             specs, fdir = os.path.join(root, "specs"), os.path.join(root, "specs", "sample")
             target = {"<specs>": specs, "<feature>": fdir}.get(form) or os.path.join(fdir, *form.split("/"))
             shutil.move(target, outside) if os.path.lexists(target) else put(outside, "x", "{}")
-            os.symlink(outside, target)
+            if not symlink_or_not_run(outside, target, "a_symbolic_link_is_never_followed"):  # addendum D.4: machine-dependent
+                return
             before = hashlib_sha(outside)
             code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
             expect(code == 1 and "refused: symlink-refused" in out and "sample done (" not in out.splitlines()[-1], "a link as %s gave exit %d %r" % (form, code, out[-160:]))
@@ -2703,6 +2742,153 @@ def case_status_of_a_project_with_no_git_is_never_done():
                 os.environ["GIT_CEILING_DIRECTORIES"] = saved
     expect(st["state"] == "built-unverified" and st["exit"] == 2 and st["mode"] == "n/a", "status with no repository was %r" % st)
     expect(explicit["state"] == "built-unverified" and explicit["exit"] == 0 and explicit["mode"] == "n/a", "status --parse-only was %r" % explicit)  # G-F11: the offline parse never says done
+
+
+# Cases whose printed name is free text (the names the Windows case table carries, addendum C.1 (d) and C.2 (d)): [(name, function)],
+# run after the case_* functions, in definition order.
+NAMED_CASES = []
+
+
+def named(name):
+    def keep(fn):
+        NAMED_CASES.append((name, fn))
+        return fn
+    return keep
+
+
+WINDOWS_CASE = "a judged file spelled in another case is exit 2 windows-case, never read"
+WINDOWS_NAME = "speckit-gate: a git name Windows cannot hold is exit 2 windows-name and nothing is opened"
+
+
+@named(WINDOWS_CASE)
+def named_windows_case():
+    """Native Windows (addendum C.2 (d)): `Spec.md` on disk is not read for `spec.md`; its bytes are not UTF-8, so a read would say so."""
+    if sdrlib.windows_only("case-sensitive file system", WINDOWS_CASE):
+        return
+    with Tmp() as tmp:
+        root = parse_project(tmp, files={"spec.md": None})
+        put(root, "specs/sample/Spec.md", b"\xff\xfe not UTF-8\n")
+        code, out, err = run_main(["check", "sample", "--root", root, "--parse-only"])
+    said = out + err
+    expect(code == 2 and "windows-case: " in said and "Spec.md is not spelled spec.md" in said and "not UTF-8" not in said,
+           "a mis-cased spec.md gave exit %s: %r" % (code, said[-400:]))
+
+
+@named("a judged file that is missing keeps its existing answer (no windows-case)")
+def named_a_missing_judged_file():
+    """Every OS (addendum C.2 (d)): the guard asks only about a file that exists, so a missing plan.md is still `no-plan`, exit 1."""
+    with Tmp() as tmp:
+        root = parse_project(tmp, files={"plan.md": None})
+        code, out, err = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "refused: no-plan: " in out and "windows-case" not in out + err, "a missing plan.md gave exit %s: %r" % (code, (out + err)[-400:]))
+
+
+@named(WINDOWS_NAME)
+def named_windows_name():
+    """Native Windows (addendum C.1 (d), the guarded site of uncommitted_artifacts): a checklist name git holds with a colon is exit 2
+    windows-name before the name is looked up on disk (where `x:y.md` would be a stream of `x`), and nothing is created."""
+    if sdrlib.windows_only("legal name on POSIX", WINDOWS_NAME):
+        return
+    with Tmp() as tmp:
+        root = parse_project(tmp)
+        got = None
+        with sdrlib.git_isolation(tmp):
+            for args in (("init", "-q", "-b", "main"), ("config", "user.name", "t"), ("config", "user.email", "t@t"), ("config", "commit.gpgsign", "false"),
+                         ("add", "-A"), ("commit", "-q", "-m", "base")):
+                r = sdrlib.git(root, *args)
+                expect(r.rc == 0, "git %s failed: %s" % (args[0], r.err))
+            sdrlib.commit_paths(root, {"specs/sample/checklists/x:y.md": b"- [x] CHK9 x\n"}, "refs/heads/main", "a name Windows cannot hold")
+            cdir = os.path.join(root, "specs", "sample", "checklists")
+            before = sorted(os.listdir(cdir))
+            try:
+                uncommitted_artifacts(root, "specs/sample")
+            except sdrlib.SdrExit as exc:
+                got = exc
+            after = sorted(os.listdir(cdir))
+    expect(got is not None and got.code == sdrlib.EXIT_CANNOT and "windows-name: specs/sample/checklists/x:y.md " in got.message
+           and "nothing was read" in got.message, "the colon name gave %r" % (got and got.message))
+    expect(after == before, "the checklist directory changed: %r -> %r" % (before, after))
+
+
+SEPARATOR_TWIN = "a separator in a file name forges no line (no colon in the name)"
+CLEAN_TWIN = "the output is clean of controls, C1 controls, separators and bidi overrides (no file name)"
+SURROGATE_TWIN = "an undecodable file name is made visible (a lone surrogate on Windows)"
+JUNCTION_TWIN = "a junction among what check reads is refused like a link"
+
+
+@named(SEPARATOR_TWIN)
+def named_separator_twin():
+    """Every OS (addendum C.1 (d)): the separator case with a name Windows can hold (no colon), the same two assertions."""
+    with Tmp() as tmp:
+        root = parse_project(tmp, {})
+        for sep in ("\u2028", "\u2029"):
+            put(root, "specs/sample/checklists/r%srefused- forged-%d.md" % (sep, ord(sep)), "- [ ] open item\n")
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    forged = [ln for ln in out.splitlines() if ln.startswith("refused- forged")]
+    expect("\u2028" not in out and "\u2029" not in out and not forged, "a line or paragraph separator reached the output: %r" % forged)
+    expect("checklists/r?refused- forged-8232.md" in out, "the separator was not made visible: %r" % out)
+
+
+@named(CLEAN_TWIN)
+def named_clean_twin():
+    """Every OS (addendum C.1 (d)): output_is_clean less its undecodable file name and that one assertion."""
+    with Tmp() as tmp:
+        root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x1b[31mred]\n"})
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "\x1b" not in out and "refused: markers" in out, "a control character reached the output or the run crashed (exit %d)" % code)
+    for ch in ("\x80", "\x9b", "\x9d", "\x9f", "\u2028", "\u2029", "\u202a", "\u202e", "\u2066", "\u2069"):
+        expect(ch not in clean("a" + ch + "b", 60) and clean("a" + ch + "b", 60) == "a?b", "U+%04X reached the output" % ord(ch))
+    expect(clean("caf\u00e9 \u00a0 \u4e2d", 60) == "caf\u00e9 \u00a0 \u4e2d", "clean ate a printable character (U+00A0 is not a control)")
+    with Tmp() as tmp:
+        root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x9b31m\u202ered]\n"})
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "\x9b" not in out and "\u202e" not in out, "a C1 control or a bidi override in the spec reached the output")
+
+
+@named(SURROGATE_TWIN)
+def named_surrogate_twin():
+    """Machine-dependent (addendum C.1 (d)): output_is_clean whole, every assertion kept, the name given as the str `bad\\udcff.md` (on POSIX
+    os.fsencode makes it the original's bytes; on Windows a lone surrogate, which NTFS may refuse: then NOT RUN)."""
+    with Tmp() as tmp:
+        root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x1b[31mred]\n"})
+        bad = os.path.join(root, "specs", "sample", "checklists", "bad\udcff.md")
+        try:
+            with open(bad, "wb") as fh:
+                fh.write(b"- [ ] open item\n")
+        except (OSError, UnicodeError):
+            if sdrlib.posix_only("NTFS lone-surrogate name", SURROGATE_TWIN):
+                return
+            raise
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "\x1b" not in out and "refused: markers" in out, "a control character reached the output or the run crashed (exit %d)" % code)
+    expect("WARNING checklist-review-open: checklists/bad\\udcff.md" in out, "an undecodable file name was not made visible: %r" % out)
+    for ch in ("\x80", "\x9b", "\x9d", "\x9f", "\u2028", "\u2029", "\u202a", "\u202e", "\u2066", "\u2069"):
+        expect(ch not in clean("a" + ch + "b", 60) and clean("a" + ch + "b", 60) == "a?b", "U+%04X reached the output" % ord(ch))
+    expect(clean("caf\u00e9 \u00a0 \u4e2d", 60) == "caf\u00e9 \u00a0 \u4e2d", "clean ate a printable character (U+00A0 is not a control)")
+    with Tmp() as tmp:
+        root = parse_project(tmp, {"spec.md": T_SPEC + "x [NEEDS CLARIFICATION: \x9b31m\u202ered]\n"})
+        code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+    expect(code == 1 and "\x9b" not in out and "\u202e" not in out, "a C1 control or a bidi override in the spec reached the output")
+
+
+@named(JUNCTION_TWIN)
+def named_junction_twin():
+    """Native Windows (addendum D.4 (d)): a junction (no privilege needed) as a directory `check` reads through is refused like a link and
+    nothing is read through it; the directory forms of a_symbolic_link_is_never_followed."""
+    if sdrlib.windows_only("junction", JUNCTION_TWIN):
+        return
+    with Tmp() as tmp:
+        for form in ("checklists", "<feature>", "<specs>"):
+            root = parse_project(os.path.join(tmp, form.strip("<>")), {"checklists/ux.md": "- [x] UX1\n"})
+            outside = os.path.join(tmp, "outside-" + form.strip("<>"))
+            specs, fdir = os.path.join(root, "specs"), os.path.join(root, "specs", "sample")
+            target = {"<specs>": specs, "<feature>": fdir}.get(form) or os.path.join(fdir, form)
+            shutil.move(target, outside)
+            sdrlib.junction(target, outside)
+            before = hashlib_sha(outside)
+            code, out, _e = run_main(["check", "sample", "--root", root, "--parse-only"])
+            expect(code == 1 and "refused: symlink-refused" in out and "sample done (" not in out.splitlines()[-1], "a junction as %s gave exit %d %r" % (form, code, out[-160:]))
+            expect(hashlib_sha(outside) == before, "the sentinel behind %s changed" % form)
 
 
 def tiny_corpus(tmp, row_exit="0"):
@@ -2851,7 +3037,24 @@ ODD_ARTIFACT_SPELLINGS = ("docs/guide\uff11.md", "docs/a\uff0eb/x.md", "docs/sub
 
 
 def case_matrix_46_an_odd_spelled_artifact_after_verification_is_stale():
-    for rel in ODD_ARTIFACT_SPELLINGS:
+    # addendum C.1 (d): only the spellings this file system can create (all seven on POSIX; win_name_problem is None there without looking)
+    for rel in [r for r in ODD_ARTIFACT_SPELLINGS if sdrlib.win_name_problem(r) is None]:
+        def go(w, rel=rel):
+            put(w.root, rel, "changed\n")
+            w.commit("odd spelling after verification: %r" % rel)
+            res = w.check()
+            expect(res.exit == 1 and res.keys == ["stale"], "an odd-spelled %r after the verification gave exit %d %r" % (rel, res.exit, res.refusals))
+        with_world(go)
+
+
+WINDOWS_CANNOT_CREATE = ("docs/sub./x.md", "docs/sub /x.md", "docs/dir/sub./x.md")
+
+
+def case_matrix_46b_odd_spellings_windows_cannot_create_are_stale():
+    """addendum C.1 (d): the spellings of matrix 46 a Windows disk drops (a trailing dot or space), run on POSIX."""
+    if sdrlib.posix_only("Win32 file name: trailing dot or space", "matrix_46b_odd_spellings_windows_cannot_create_are_stale"):
+        return
+    for rel in WINDOWS_CANNOT_CREATE:
         def go(w, rel=rel):
             put(w.root, rel, "changed\n")
             w.commit("odd spelling after verification: %r" % rel)
@@ -2915,7 +3118,8 @@ def case_matrix_40_a_project_whose_main_is_master_is_judged_in_frozen_mode():
 
 def case_matrix_38_a_symlink_named_like_an_artifact_is_code():
     def go(w):
-        os.symlink("../../src/notes.py", os.path.join(w.root, "specs", "sample", "link.md"))
+        if not symlink_or_not_run("../../src/notes.py", os.path.join(w.root, "specs", "sample", "link.md"), "matrix_38_a_symlink_named_like_an_artifact_is_code"):
+            return
         w.commit("a symlink named link.md after verification")
         res = w.check()
         expect(res.exit == 1 and "stale" in res.keys, "a symlink named like an artifact gave %r" % res.refusals)
@@ -3654,7 +3858,7 @@ def sparse_without(w, pattern):
     path = w.g("rev-parse", "--git-path", "info/sparse-checkout")
     path = path if os.path.isabs(path) else os.path.join(w.root, path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("/*\n!%s\n" % pattern)
     w.g("read-tree", "-mu", "HEAD")
 
@@ -4208,7 +4412,8 @@ def case_matrix_tier_branch_cannot_drop_a_section_file():
 def case_matrix_tier_main_roadmap_not_a_file_is_exit_2():
     def go(w):
         w.g("checkout", "-q", "main")
-        os.symlink("guide.md", os.path.join(w.root, "docs", "ROADMAP.md"))
+        if not symlink_or_not_run("guide.md", os.path.join(w.root, "docs", "ROADMAP.md"), "matrix_tier_main_roadmap_not_a_file_is_exit_2"):
+            return
         w.commit("main: docs/ROADMAP.md is a symbolic link")
         w.g("checkout", "-q", "feat/sample")
         expect(not os.path.lexists(os.path.join(w.root, "docs", "ROADMAP.md")), "the fixture's checkout has the link")
@@ -4454,7 +4659,7 @@ PLANTS = [
     ("G-PD-147", "a box that is not at the head turns a done task into an open one", "        if b[0] == \"done\" and not any(k == \"open\" for k, _i in later):\n", "        if b[0] == \"done\":\n", ("scenario_tasks_form_done_box_then_open_box",)),
     ("G-PD-148", "a footnote in a list item is a box", "        elif len(inner) <= 3:\n            out.append((\"mark\"", "        elif len(inner) <= 3 and False:\n            out.append((\"mark\"", ("scenario_tasks_form_table_row_other_second_cell",)),
     ("G-PD-149", "a symbolic link is read", "    links = symlinks_below(root, fdir)\n", "    links = []\n", ("a_symbolic_link_is_never_followed",)),
-    ("G-PD-150", "a link as the report is read through by status", "    if os.path.islink(path):\n        raise Unreadable", "    if False:\n        raise Unreadable", ("a_symbolic_link_is_never_followed",)),
+    ("G-PD-150", "a link as the report is read through by status", "    if sdrlib.is_link(path):\n        raise Unreadable", "    if False:\n        raise Unreadable", ("a_symbolic_link_is_never_followed",)),
     ("G-PD-151", "the size bound is 400 MiB", "MAX_BYTES = 4 * 1024 * 1024", "MAX_BYTES = 400 * 1024 * 1024", ("a_file_over_the_size_bound_is_exit_2",)),
     ("G-PD-152", "a Head on a side branch or main's own commit passes", "        if not inside or not from_base or full == mb:\n", "        if False:\n", ("matrix_35_the_reports_head_must_be_the_branchs_own_code_commit",)),
     ("G-PD-153", "a Head older than a code change passes", "        elif b.code == \"fresh\" and kernel(sdrlib.code_hash, root, full, tip) != sdrlib.EMPTY:\n", "        elif False:\n", ("matrix_35_the_reports_head_must_be_the_branchs_own_code_commit",)),
@@ -4547,7 +4752,7 @@ PLANTS = [
     ("G-PD-69", "building reads as tasked", '        state = "building"\n', '        state = "tasked"\n', ("status_states",)),
     ("G-PD-70", "an unreadable report is not reported", '            out["report"] = "unreadable"\n', '            out["report"] = "fail"\n', ("status_states",)),
     ("G-PD-71", "the corpus runner ignores a flipped row", '                   for k in ("exit", "keys", "warnings") if got[k] != want[k]]', '                   for k in ("exit", "keys", "warnings") if False]', ("corpus_runner_fails_a_flipped_row",)),
-    ("G-PD-72", "a control character reaches the output", '    s = CTRL_RE.sub("?", str(text))', "    s = str(text)", ("output_is_clean",)),
+    ("G-PD-72", "a control character reaches the output", '    s = CTRL_RE.sub("?", str(text))', "    s = str(text)", ("output_is_clean", CLEAN_TWIN)),
     ("G-PD-80", "a vanished verified commit passes in frozen mode", '    elif b.code == "frozen-unverifiable":\n', "    elif False:\n", ("matrix_21_a_squash_merge_is_refused_and_no_receipt_can_vouch_for_it", "matrix_22_a_hand_written_report_on_main_is_not_done")),
     ("G-PD-81", "an agreeing receipt vouches for vanished commits", '    elif b.code == "frozen-unverifiable":\n', '    elif b.code == "frozen-unverifiable" and res.receipt != "agrees":\n', ("matrix_21_a_squash_merge_is_refused_and_no_receipt_can_vouch_for_it",)),
     ("G-PD-82", "an unclosed comment in the report is ignored", "    rep.comment_open = open_comment(text)\n", "    rep.comment_open = False\n", ("scenario_comment_open_report", "scenario_comment_open_report_fault")),
@@ -4678,14 +4883,14 @@ PLANTS = [
     ("G-F12-11", "the last line of a parse-only pass says done", '    if res.mode == "parse-only":  # G-F12', '    if False:  # G-F12', ("matrix_15_no_git_is_exit_2_unless_parse_only_is_asked_for",)),
     ("G-F12-12", "a prose paragraph that begins with an id is refused", "REQ_LOOSE_RE = re.compile(LIST_RE.pattern + _REQ_ID, re.I)", 'REQ_LOOSE_RE = re.compile(r"^" + _REQ_ID, re.I)', ("scenario_requirement_not_a_list_item_paragraph", "scenario_requirement_not_a_list_item_paragraph_colon")),
     ("G-F13-1", "a requirement id is looked for with ASCII digits only (an Arabic-Indic one slips by)", 'FR[" + REQ_DASHES + r"]?\\d"', 'FR[" + REQ_DASHES + r"]?[0-9]"', ("scenario_requirement_arabic_indic_digits", "scenario_requirement_devanagari_digits", "scenario_requirement_arabic_indic_heading", "scenario_requirement_arabic_indic_row")),
-    ("G-F13-2", "a C1 control prints raw", "\\x7f-\\x9f", "\\x7f", ("output_is_clean",)),
+    ("G-F13-2", "a C1 control prints raw", "\\x7f-\\x9f", "\\x7f", ("output_is_clean", CLEAN_TWIN)),
     ("OR3-m1", "the stray-box note shares one detail with the open tasks' note, and one 200-character cap cuts it off",
      '        if strays:\n            raw.append(("tasks-open", "%d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays))))\n',
      '        if strays and open_ids:\n            raw[-1] = ("tasks-open", raw[-1][1] + "; %d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays)))\n'
      '        elif strays:\n            raw.append(("tasks-open", "%d unchecked box(es) the task grammar does not read (`- [ ] T001`), %s" % (len(strays), box_note(strays))))\n',
      ("tasks_open_stray_note_survives_long_order_notes",)),
-    ("OR3-m2", "a line or paragraph separator prints raw", "\\u2028\\u2029\\u202a", "\\u202a", ("output_is_clean", "a_separator_in_a_file_name_forges_no_line")),
-    ("G-F13-3", "a bidi override prints raw", "\\u202a-\\u202e\\u2066-\\u2069", "", ("output_is_clean",)),
+    ("OR3-m2", "a line or paragraph separator prints raw", "\\u2028\\u2029\\u202a", "\\u202a", ("output_is_clean", "a_separator_in_a_file_name_forges_no_line", CLEAN_TWIN, SEPARATOR_TWIN)),
+    ("G-F13-3", "a bidi override prints raw", "\\u202a-\\u202e\\u2066-\\u2069", "", ("output_is_clean", CLEAN_TWIN)),
     ("G-F13-4", "the heading pattern is case sensitive", 'r"^(?:\\s*>)*\\s*#{1,6}[ \\t]*" + _REQ_ID, re.I)', 'r"^(?:\\s*>)*\\s*#{1,6}[ \\t]*" + _REQ_ID)', ("scenario_requirement_lowercase_heading",)),
     ("G-F13-5", "the row pattern is case sensitive", 'r"^(?:\\s*>)*\\s*\\|[ \\t]*" + _REQ_ID, re.I)', 'r"^(?:\\s*>)*\\s*\\|[ \\t]*" + _REQ_ID)', ("scenario_requirement_table_row_lowercase",)),
     ("G-F13-6", "a separator between FR and the digits is required", 'FR[" + REQ_DASHES + r"]?\\d"', 'FR[" + REQ_DASHES + r"]\\d"', ("scenario_requirement_no_separator", "scenario_requirement_no_separator_heading", "scenario_requirement_no_separator_row")),
@@ -4743,6 +4948,7 @@ def selftest_cases():
     """[(name, function)] in order: the parse-only scenarios, then every function named case_<name> in definition order."""
     cases = [("scenario_" + spec[0], scenario_case(spec)) for spec in SCENARIOS]
     cases += [(n[len("case_"):], f) for n, f in list(globals().items()) if n.startswith("case_") and callable(f)]
+    cases += list(NAMED_CASES)
     return cases
 
 
@@ -4776,8 +4982,25 @@ def selftest(args):
     if not chosen:
         raise gate_cannot("no self-test case matches --only %r: an empty run is not a pass" % args.only)
     failed, n_ok = [], 0
+    not_run = set()   # addendum B.1a item 1: the cases that said they did not run (sdrlib.NOT_RUN grew by their own name)
     for name, fn in chosen:
+        if name in {case for _f, case in sdrlib.NOT_RUN}:
+            say("  FAIL %s -- a case said NOT RUN under another name, or more than once" % name)
+            failed.append(name)
+            continue
+        n0 = len(sdrlib.NOT_RUN)
         ok, why = run_case(fn)
+        grew = sdrlib.NOT_RUN[n0:]
+        if grew:   # no line and no count for a case that said it did not run, unless it said so wrongly
+            if [case for _f, case in grew] != [name]:
+                say("  FAIL %s -- a case said NOT RUN under another name, or more than once" % name)
+                failed.append(name)
+            elif not ok:
+                say("  FAIL %s -- a case that said NOT RUN went on and failed: %s" % (name, clean(why, 400)))
+                failed.append(name)
+            else:
+                not_run.add(name)
+            continue
         n_ok += ok
         say("  %s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else " -- " + clean(why, 400)))
         if not ok:
@@ -4790,6 +5013,12 @@ def selftest(args):
             wanted = [k for k in killers if k in names]
             if not wanted:
                 continue
+            if all(k in not_run for k in wanted):   # B.1a item 3: every named killer said it did not run: reported, neither killed nor survived
+                facility = next(f for f, case in sdrlib.NOT_RUN if case == wanted[0])
+                if not sdrlib.posix_only(facility, "planted %s" % pid):
+                    sdrlib.windows_only(facility, "planted %s" % pid)
+                continue
+            wanted = [k for k in wanted if k not in not_run]   # a plant whose killers are partly NOT RUN runs with the others only
             ran += 1
             try:
                 mod = planted_module(old, new, index)
@@ -4798,17 +5027,23 @@ def selftest(args):
                 say("  PLANT-ERROR %s -- %s" % (pid, clean(exc, 300)))
                 continue
             table = dict(mod.selftest_cases())
+            n0 = len(sdrlib.NOT_RUN)
             verdicts = [(k,) + mod.run_case(table[k]) for k in wanted]
-            if any((not ok) and why.startswith("failed") for _k, ok, why in verdicts):
+            if sdrlib.NOT_RUN[n0:]:   # B.1a item 3: a killer that ran in the case phase said NOT RUN under the plant
+                survivors.append(pid)
+                say("  planted %s: %s: SURVIVED -- its killer ran unplanted and not under the plant" % (pid, what))
+            elif any((not ok) and why.startswith("failed") for _k, ok, why in verdicts):
                 killed += 1
                 say("  planted %s: %s: killed" % (pid, what))
             else:
                 survivors.append(pid)
                 say("  planted %s: %s: SURVIVED -- %s" % (pid, what, clean("; ".join("%s %s" % (k, why or "passed") for k, _ok, why in verdicts), 300)))
     if failed or survivors:
-        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)" % (len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6])))
+        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6]),
+                                                                                                                 sdrlib.not_run_suffix()))
         return 1
-    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s" % (n_ok, killed, " (quick: the plants and the matrix were skipped)" if args.quick else ""))
+    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s%s" % (n_ok, killed, " (quick: the plants and the matrix were skipped)" if args.quick else "",
+                                                                                   sdrlib.not_run_suffix()))
     return 0
 
 

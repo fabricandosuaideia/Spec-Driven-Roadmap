@@ -41,8 +41,9 @@ a timing: nothing could be measured, and the answer is `infrastructure: killed` 
 timeout`. `--timeout-s` has no default (a limit is a number you choose); `--cap SIZE` runs every
 command under a memory limit and refuses to run uncapped when the machine cannot enforce it;
 `--threshold-s` has no default either: with it, `--json` also says whether the serial time is over it. A run whose load (read before or after it) was above the
-CPU count this process may use (its affinity), or could not be read, is NOISY: every report counts them and says so (`noisyRuns` in `--json`), and a serial time over the
-threshold that rests on a noisy run is `unmeasured` (`noisy: no verdict`), never `order-first`: a loaded machine makes any gate look slow.
+CPU count this process may use (its affinity) is NOISY: every report counts them and says so (`noisyRuns` in `--json`), and a serial time over the
+threshold that rests on a noisy run is `unmeasured` (`noisy: no verdict`), never `order-first`: a loaded machine makes any gate look slow. A load that could not be
+read (native Windows has no load average) is NOT noisy: the run's row says `load unmeasured` (WINDOWS-PORT-ADDENDUM Revision 13).
 Limits of the noise check, stated so nobody trusts it for more: (1) the CPU count is the process's AFFINITY, not the cgroup's cpu quota, so a container limited to
 fewer CPUs than its affinity shows can be loaded without this noticing (hardware-probe's `effective_cpus` reads the quota; this does not); (2) `noisyRuns` counts
 EVERY row, the parallel ones and the ones that failed included, while the verdict looks only at the SERIAL rows that passed: a noisy parallel run alone gives
@@ -135,10 +136,20 @@ def usable_cpus():
 
 
 def noisy_run(row, cpus):
-    """True when a run's load, read before or after it, was above `cpus`, could not be read, or is not a finite number (a `nan` in /proc/loadavg parses as a float
-    and `nan > cpus` is false): the other work on the machine may have slowed it. Exactly `cpus` is NOT noisy. The count is the AFFINITY (`usable_cpus`), not the
-    cgroup's cpu quota: a container limited to fewer CPUs than its affinity shows can be loaded without this noticing (hardware-probe's `effective_cpus` knows the quota)."""
-    return any(x is None or not math.isfinite(x) or x > cpus for x in row["load"])
+    """True when a run's load, read before or after it, was above `cpus` or is not a finite number (a `nan` in /proc/loadavg parses as a float
+    and `nan > cpus` is false): the other work on the machine may have slowed it. Exactly `cpus` is NOT noisy. A load that could not be read (None: native
+    Windows has no load average) is NOT noisy either: it is unmeasured, and the run's row says `load unmeasured` (WINDOWS-PORT-ADDENDUM Revision 13). The
+    count is the AFFINITY (`usable_cpus`), not the cgroup's cpu quota: a container limited to fewer CPUs than its affinity shows can be loaded without this
+    noticing (hardware-probe's `effective_cpus` knows the quota)."""
+    return any(x is not None and (not math.isfinite(x) or x > cpus) for x in row["load"])
+
+
+def load_shown(pair):
+    """The load of a run's row as printed: `load <before> -> <after>`, or `load unmeasured` when neither could be read (native Windows), one
+    unreadable side shown as `unmeasured`. A row with both loads read prints exactly what it always printed."""
+    if pair[0] is None and pair[1] is None:
+        return "load unmeasured"
+    return "load %s -> %s" % tuple("unmeasured" if x is None else x for x in pair)
 
 
 def noisy_count(rows, cpus):
@@ -148,7 +159,7 @@ def noisy_count(rows, cpus):
 def pressure(path=PRESSURE_FILE):
     """`some avg10` of the CPU pressure file, or None when it cannot be read (most platforms, many containers)."""
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             for ln in f:
                 if ln.startswith("some "):
                     for tok in ln.split():
@@ -170,7 +181,7 @@ def process_table():
         if not name.isdigit():
             continue
         try:
-            with open("/proc/%s/stat" % name) as f:
+            with open("/proc/%s/stat" % name, encoding="utf-8") as f:
                 rest = f.read().rsplit(")", 1)[1].split()
             table[int(name)] = (int(rest[1]), int(rest[2]))
         except (OSError, IndexError, ValueError):
@@ -275,7 +286,7 @@ def may_kill_marked(pid, token, skip):
 
 def is_alive(pid):
     try:
-        with open("/proc/%d/stat" % pid) as f:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return False
@@ -288,7 +299,12 @@ def kill_descendants():
     is no descendant (the token is a secret of this run only as long as nobody copies it), and a pid reused between the re-read and the kill is
     still a race of microseconds. The capped runner starts each command in a session of its own, so a signal sent to
     this process never reaches it: this is the only thing that stops a `sleep` it left running. -> (how many processes it signalled, [pids
-    still alive afterwards], which include the processes whose environment was too long to search and were therefore NOT killed)."""
+    still alive afterwards], which include the processes whose environment was too long to search and were therefore NOT killed).
+    Native Windows: every command this script starts runs through sdrlib.run_capped, whose Job Object is terminated when the command ends and
+    whose leftover check is exit 2 naming the pids (memo 2.1), so nothing is left for this function to find: it walks no /proc and
+    signals nothing, and answers what the POSIX body answers when it finds nothing, (0, [])."""
+    if sdrlib.WINDOWS:
+        return 0, []
     mine = os.getpgrp()
     token = os.environ.get(TOKEN_VAR)
     seen, unread = set(), set()
@@ -470,7 +486,7 @@ def bench_lanes(root, cmd, lanes, setup=""):
 
 def report_lanes(lanes, alone, alone_exit, together, codes, loads):
     print("alone     %7.2f s   exit %s" % (alone, alone_exit))
-    print("%d at once %7.2f s   exits %s   load %s -> %s" % (lanes, together, codes, loads[0], loads[1]))
+    print("%d at once %7.2f s   exits %s   %s" % (lanes, together, codes, load_shown(loads)))
     if alone_exit != 0:
         print("\nThe gate fails even alone, so nothing about lanes can be concluded. Fix it first.")
         return 1
@@ -525,7 +541,8 @@ def median(xs):
 
 def verdict(rows, threshold_s, cpus=None):
     """-> (verdict, reason, serial median or None): unmeasured | no-threshold | order-first | ok. `order-first` says the gate is too slow, and a loaded machine
-    makes any gate look slow: when a serial run it rests on was noisy (load above `cpus`, default usable_cpus(), or unreadable) the answer is `unmeasured`
+    makes any gate look slow: when a serial run it rests on was noisy (load above `cpus`, default usable_cpus(), or not a finite number; an unreadable load is not
+    noisy) the answer is `unmeasured`
     with a reason that begins `noisy: no verdict`, never `order-first`."""
     cpus = usable_cpus() if cpus is None else cpus
     bad = [r for r in rows if r["class"] != "ok"]
@@ -540,7 +557,7 @@ def verdict(rows, threshold_s, cpus=None):
             "; %d serial run(s) were noisy, so the time is not a clean measurement" % nz if nz else ""), med
     if med > threshold_s and nz:
         return "unmeasured", ("noisy: no verdict: the serial median %.2f s exceeds the threshold %.2f s, but %d of %d serial run(s) ran with the load above the "
-                              "%s CPUs (or unreadable), and a loaded machine makes a gate look slow: measure again when it is quieter"
+                              "%s CPUs (or not a finite number), and a loaded machine makes a gate look slow: measure again when it is quieter"
                               % (med, threshold_s, nz, len(ser), cpus)), med
     if med > threshold_s:
         return "order-first", "the serial median %.2f s exceeds the threshold %.2f s you gave" % (med, threshold_s), med
@@ -555,11 +572,13 @@ def report(parts, rows, cpus, warmup=0):
               % (infra, "stopped by the timeout" if infra == "timeout" else "killed (signal 9 / exit 137)"))
         return 2
     for r in rows:
-        print("%-8s %7.2f s   exit %-12s load %s -> %s" % (r["kind"], r["seconds"], r["codes"], r["load"][0], r["load"][1]))
+        print("%-8s %7.2f s   exit %-12s %s" % (r["kind"], r["seconds"], r["codes"], load_shown(r["load"])))
     nz = noisy_count(rows, cpus)
     if nz:  # before every early return: a one-command gate and a failed run are measured on the same machine
-        print("The machine's load exceeded its CPU count (%s) or could not be read during %d run(s): treat the numbers as noisy "
+        print("The machine's load exceeded its CPU count (%s) or was not a finite number during %d run(s): treat the numbers as noisy "
               "and measure again when it is quieter." % (cpus, nz))
+    if sdrlib.WINDOWS and any(None in r["load"] for r in rows):  # Revision 13: there is no load average there; an unmeasured load is said, never judged noisy
+        print("The load average is not available on native Windows: the runs' load is unmeasured, and an unmeasured load is not judged noisy.")
     if warmup == 0:
         print("(no --warmup: run 1 may include a cold start)")
     failed = [r for r in rows if any(c != 0 for c in r["codes"])]
@@ -611,6 +630,10 @@ class Tally:
         self.kit = None
 
     def case(self, name, cond, detail=""):
+        if said_not_run(name[:-len(RETRY_NOTE)] if name.endswith(RETRY_NOTE) else name):  # addendum B.1a item 2: a case that said NOT RUN prints no ok line
+            if cond:
+                return
+            detail = NOT_RUN_FAILED
         if cond:
             self.ok += 1
             print("  ok   " + name)
@@ -622,13 +645,19 @@ class Tally:
         """A case that measures real time: `attempt()` -> (logic_ok, timing_ok, detail); only a failed timing assertion is run once more (hardware-probe.retry_timing)."""
         passed, used, detail = self.kit.retry_timing(attempt)
         self.retries += used
-        self.case(name + ("  (timing retry used)" if used else ""), passed, detail)
+        self.case(name + (RETRY_NOTE if used else ""), passed, detail)
 
     def skip(self, name, why):
+        if sdrlib.WINDOWS:  # addendum D.7: on native Windows a skip names no facility, so it is a failure, never an rc-2 `not executed`
+            return self.case(name + " (skipped on native Windows with no facility named)", False, why)
         self.skipped += 1
         print("  not executed %s  [%s]" % (name, why))
 
     def plant(self, pid, killed, detail=""):
+        if said_not_run("plant held: %s" % pid):  # addendum B.1a item 2: the name a plant's NOT RUN line carries
+            if killed:
+                return
+            detail = NOT_RUN_FAILED
         if killed:
             self.killed += 1
             print("  ok   plant held: %s" % pid)
@@ -638,8 +667,44 @@ class Tally:
 
     def finish(self):
         print("\n%d failed, %d not executed, %d timing retries used" % (self.failed, self.skipped, self.retries))
-        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)" % (self.ok, self.killed))
+        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)%s" % (self.ok, self.killed, sdrlib.not_run_suffix()))
         return 1 if self.failed else (2 if self.skipped else 0)
+
+
+RETRY_NOTE = "  (timing retry used)"  # what Tally.timed appends to a case's name; Tally.case looks a name up without it (addendum B.2's normalisation)
+NOT_RUN_FAILED = "a case that said NOT RUN went on and failed"
+
+
+def said_not_run(name):
+    """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
+    return any(case == name for _facility, case in sdrlib.NOT_RUN)
+
+TALLY_RULE_TWO = ("Tally: a name that said NOT RUN gets no ok line and no count, and a False verdict on it prints its FAIL form "
+                  "(addendum B.1a item 2)")
+
+
+def tally_rule_two():
+    """(name, holds, detail): a probe Tally with one case name and one plant label put into sdrlib.NOT_RUN (taken out again after): a True
+    verdict prints nothing and counts nothing; a False one prints `  FAIL <name>  [a case that said NOT RUN went on and failed]` and
+    `  FAIL plant <pid> did not hold  [...]`, counted failed. Every OS: the pairs are put in by hand, never by posix_only."""
+    import contextlib as _cl
+    import io as _io
+    probe, pairs = Tally(), [("fifo", "a probe case that said NOT RUN"), ("fifo", "plant held: P-PROBE")]
+    sdrlib.NOT_RUN.extend(pairs)
+    buf = _io.StringIO()
+    try:
+        with _cl.redirect_stdout(buf):
+            probe.case("a probe case that said NOT RUN", True)
+            probe.plant("P-PROBE", True)
+            probe.case("a probe case that said NOT RUN", False)
+            probe.plant("P-PROBE", False)
+    finally:
+        for pair in pairs:
+            sdrlib.NOT_RUN.remove(pair)
+    want = ["  FAIL a probe case that said NOT RUN  [a case that said NOT RUN went on and failed]",
+            "  FAIL plant P-PROBE did not hold  [a case that said NOT RUN went on and failed]"]
+    got = buf.getvalue().splitlines()
+    return TALLY_RULE_TWO, got == want and probe.ok == 0 and probe.killed == 0 and probe.failed == 2, "%r ok=%d killed=%d failed=%d" % (got, probe.ok, probe.killed, probe.failed)
 
 
 SELFTEST = {"flags": False}  # True while the selftest runs: run_main then adds the two flags every case that is not about them would otherwise have to carry
@@ -668,7 +733,7 @@ def run_main(argv, inject=True):
 
 def alive(pid):
     try:
-        with open("/proc/%d/stat" % pid) as f:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return False
@@ -684,118 +749,149 @@ def _orphan(code, token_value, name=TOKEN_VAR):
     return int(p.stdout.decode().strip())
 
 
+# Every case name and plant label of _selftest_f3's decoy block, as a root Linux run prints them (addendum D.7): each one reads /proc (`alive`, the scan) and
+# starts its decoys with `sh -c ... &`, so on native Windows each says NOT RUN (/proc), one line per name, before any of the block runs.
+F3_PROC_CASES = (
+    "a same-user process that is no descendant and carries the exact token is killed",
+    "plant held: H-F3-R2F5a",
+    "processes carrying a near-miss token (a longer value, a shorter one, another variable name, an empty value) are not touched",
+    "plant held: H-F3-R2F5b",
+    "a process of ANOTHER user that carries the exact token is not killed (and is not reported as killed)",
+    "plant held: H-F3-R2F5c",
+    "a pid the scan listed whose environment no longer carries the token is not killed (re-read just before the kill)",
+    "plant held: H-F3-R2F5d",
+    "the killer never kills itself or an ancestor that carries the token (two shells above it)",
+    "plant held: H-F3-R2F5e",
+    "the decoy's environment is over 1 MiB and the token is its last entry (so the test can tell a 1 MiB read from a full one)",
+    "a process whose environment is over 1 MiB with the token last is found by the scan and by the re-read",
+    "plant held: H-F4-R2F3a",
+    "an environment longer than the limit is not read half: it is in the `unreadable` list and not in the found list",
+    "the killer reports a process it could not search as still running, and does not kill it",
+    "plant held: H-F4-R2F3b",
+    "with the real limit the killer kills the process whose environment is over 1 MiB and does not list it as running",
+    "plant held: H-F4-R2F3c",
+)
+
+
+def f3_said_not_run():
+    """True on native Windows, after one sdrlib.posix_only("/proc", <name>) for every name of F3_PROC_CASES (all of them: a list, not a generator that
+    stops at the first); False on POSIX, where posix_only prints nothing and the block runs."""
+    return any([sdrlib.posix_only("/proc", name) for name in F3_PROC_CASES])
+
+
 def _selftest_f3(t, expect, py, tmp):
     """H-F3 R2F5: the token killer's limits, with decoys that carry the exact token or only look like it. Every decoy is a `sleep`-like python we
     started here and kill by its exact pid at the end."""
-    tok = "f3-%d-%s" % (os.getpid(), os.urandom(4).hex())
-    old = os.environ.get(TOKEN_VAR)
-    os.environ[TOKEN_VAR] = tok
-    sleeper = "import time; time.sleep(120)"
-    nobody = "import os,time; os.setuid(65534); time.sleep(120)"
-    pids = []
+    if not f3_said_not_run():  # addendum D.7: on native Windows every case of this block says NOT RUN (/proc) before any of it runs
+        tok = "f3-%d-%s" % (os.getpid(), os.urandom(4).hex())
+        old = os.environ.get(TOKEN_VAR)
+        os.environ[TOKEN_VAR] = tok
+        sleeper = "import time; time.sleep(120)"
+        nobody = "import os,time; os.setuid(65534); time.sleep(120)"
+        pids = []
 
-    def wait_for(cond, secs=5.0):
-        end = sdrlib.mono() + secs
-        while sdrlib.mono() < end:
-            if cond():
-                return True
-            threading.Event().wait(0.05)
-        return cond()
-    try:
-        same = _orphan(sleeper, tok)
-        near = [_orphan(sleeper, tok + "x"), _orphan(sleeper, tok[:-1]), _orphan(sleeper, tok, TOKEN_VAR + "X"), _orphan(sleeper, "")]
-        other = _orphan(nobody, tok) if os.geteuid() == 0 else None
-        pids = [same, other] + near
-        wait_for(lambda: all(p is None or os.path.isdir("/proc/%d" % p) for p in pids))
-        if other is not None:
-            wait_for(lambda: os.stat("/proc/%d" % other).st_uid == 65534)
-        threading.Event().wait(0.2)
-        killed, left = kill_descendants()
-        expect("a same-user process that is no descendant and carries the exact token is killed", wait_for(lambda: not alive(same), 3.0), "pid %d" % same)
-        t.plant("H-F3-R2F5a", not alive(same))
-        expect("processes carrying a near-miss token (a longer value, a shorter one, another variable name, an empty value) are not touched",
-               all(alive(p) for p in near), str([(p, alive(p)) for p in near]))
-        t.plant("H-F3-R2F5b", all(alive(p) for p in near))
-        if other is None:
-            t.skip("a process of another user that carries the token is not killed", "not running as root: no second user to start one as")
-        else:
-            expect("a process of ANOTHER user that carries the exact token is not killed (and is not reported as killed)", alive(other) and other not in left,
-                   "pid %d alive %s" % (other, alive(other)))
-            t.plant("H-F3-R2F5c", alive(other))
-        # the pid of a process WITHOUT the token handed to the killer as if the scan had found it (a pid reused since): the re-read refuses it
-        saved = globals()["marked_pids"]
-        globals()["marked_pids"] = lambda token, unreadable=None: [near[0]]
+        def wait_for(cond, secs=5.0):
+            end = sdrlib.mono() + secs
+            while sdrlib.mono() < end:
+                if cond():
+                    return True
+                threading.Event().wait(0.05)
+            return cond()
         try:
-            kill_descendants()
-        finally:
-            globals()["marked_pids"] = saved
-        expect("a pid the scan listed whose environment no longer carries the token is not killed (re-read just before the kill)", alive(near[0]))
-        t.plant("H-F3-R2F5d", alive(near[0]))
-        # never an ancestor, never itself: two shells above a process that carries the token and runs the killer
-        probe = ("import importlib.util,os,sys\n"
-                 "spec = importlib.util.spec_from_file_location('bg', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
-                 "up = [os.getppid()]\n"
-                 "up.append(m.process_table()[up[0]][0])\n"
-                 "m.kill_descendants()\n"
-                 "import time; time.sleep(0.3)\n"
-                 "print('self-alive ancestors', [m.is_alive(p) for p in up])\n")
-        pf = os.path.join(tmp, "f3-probe.py")
-        with open(pf, "w") as fh:
-            fh.write(probe)
-        cmd = "sh -c '\"$0\" \"$1\" \"$2\"; true' \"$0\" \"$1\" \"$2\"; true"
-        pr = subprocess.run(["sh", "-c", cmd, sys.executable, pf, os.path.abspath(__file__)], env=dict(os.environ), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-        got = pr.stdout.decode("utf-8", "replace")
-        expect("the killer never kills itself or an ancestor that carries the token (two shells above it)", "self-alive ancestors [True, True]" in got, got[-300:])
-        t.plant("H-F3-R2F5e", "self-alive ancestors [True, True]" in got)
-        # an environment over 1 MiB with the token LAST (the scan used to read the first 1 MiB only): found and killed; over the limit: reported, never skipped
-        launcher = ("import os,subprocess,sys\n"
-                    "env = {'PAD%d' % i: 'x' * 100000 for i in range(12)}\n"
-                    "env['PATH'] = os.environ['PATH']\n"
-                    "env[sys.argv[1]] = sys.argv[2]\n"
-                    "p = subprocess.Popen([sys.executable, '-c', sys.argv[3]], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n"
-                    "                     start_new_session=True)\n"
-                    "print(p.pid)\n")
-        bigs = []
-        for _i in range(2):
-            bigs.append(int(subprocess.run([sys.executable, "-c", launcher, TOKEN_VAR, tok, sleeper], stdout=subprocess.PIPE, timeout=30).stdout.decode().strip()))
-        pids += bigs
-        wait_for(lambda: all(os.path.exists("/proc/%d/environ" % p) for p in bigs))
-        threading.Event().wait(0.2)
-        with open("/proc/%d/environ" % bigs[0], "rb") as fh:
-            env_big = fh.read()
-        expect("the decoy's environment is over 1 MiB and the token is its last entry (so the test can tell a 1 MiB read from a full one)",
-               len(env_big) > (1 << 20) and env_big.rstrip(b"\0").split(b"\0")[-1] == ("%s=%s" % (TOKEN_VAR, tok)).encode(), "%d bytes" % len(env_big))
-        saved_limit = globals()["ENVIRON_LIMIT"]
-        try:
-            expect("a process whose environment is over 1 MiB with the token last is found by the scan and by the re-read",
-                   bigs[0] in marked_pids(tok) and environ_has(bigs[0], tok), str(marked_pids(tok)))
-            t.plant("H-F4-R2F3a", bigs[0] in marked_pids(tok))
-            globals()["ENVIRON_LIMIT"] = 512 * 1024  # now the decoys are longer than what may be read
-            more = []
-            found = marked_pids(tok, more)
-            expect("an environment longer than the limit is not read half: it is in the `unreadable` list and not in the found list",
-                   bigs[0] in more and bigs[0] not in found and not environ_has(bigs[0], tok), "found %s unreadable %s" % (found, more))
+            same = _orphan(sleeper, tok)
+            near = [_orphan(sleeper, tok + "x"), _orphan(sleeper, tok[:-1]), _orphan(sleeper, tok, TOKEN_VAR + "X"), _orphan(sleeper, "")]
+            other = _orphan(nobody, tok) if os.geteuid() == 0 else None
+            pids = [same, other] + near
+            wait_for(lambda: all(p is None or os.path.isdir("/proc/%d" % p) for p in pids))
+            if other is not None:
+                wait_for(lambda: os.stat("/proc/%d" % other).st_uid == 65534)
+            threading.Event().wait(0.2)
             killed, left = kill_descendants()
-            expect("the killer reports a process it could not search as still running, and does not kill it",
-                   bigs[0] in left and alive(bigs[0]) and str(bigs[0]) in kill_sentence(signal.SIGTERM, killed, left), "left %s" % left)
-            t.plant("H-F4-R2F3b", bigs[0] in left and alive(bigs[0]))
+            expect("a same-user process that is no descendant and carries the exact token is killed", wait_for(lambda: not alive(same), 3.0), "pid %d" % same)
+            t.plant("H-F3-R2F5a", not alive(same))
+            expect("processes carrying a near-miss token (a longer value, a shorter one, another variable name, an empty value) are not touched",
+                   all(alive(p) for p in near), str([(p, alive(p)) for p in near]))
+            t.plant("H-F3-R2F5b", all(alive(p) for p in near))
+            if other is None:
+                t.skip("a process of another user that carries the token is not killed", "not running as root: no second user to start one as")
+            else:
+                expect("a process of ANOTHER user that carries the exact token is not killed (and is not reported as killed)", alive(other) and other not in left,
+                       "pid %d alive %s" % (other, alive(other)))
+                t.plant("H-F3-R2F5c", alive(other))
+            # the pid of a process WITHOUT the token handed to the killer as if the scan had found it (a pid reused since): the re-read refuses it
+            saved = globals()["marked_pids"]
+            globals()["marked_pids"] = lambda token, unreadable=None: [near[0]]
+            try:
+                kill_descendants()
+            finally:
+                globals()["marked_pids"] = saved
+            expect("a pid the scan listed whose environment no longer carries the token is not killed (re-read just before the kill)", alive(near[0]))
+            t.plant("H-F3-R2F5d", alive(near[0]))
+            # never an ancestor, never itself: two shells above a process that carries the token and runs the killer
+            probe = ("import importlib.util,os,sys\n"
+                     "spec = importlib.util.spec_from_file_location('bg', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                     "up = [os.getppid()]\n"
+                     "up.append(m.process_table()[up[0]][0])\n"
+                     "m.kill_descendants()\n"
+                     "import time; time.sleep(0.3)\n"
+                     "print('self-alive ancestors', [m.is_alive(p) for p in up])\n")
+            pf = os.path.join(tmp, "f3-probe.py")
+            with open(pf, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(probe)
+            cmd = "sh -c '\"$0\" \"$1\" \"$2\"; true' \"$0\" \"$1\" \"$2\"; true"
+            pr = subprocess.run(["sh", "-c", cmd, sys.executable, pf, os.path.abspath(__file__)], env=dict(os.environ), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            got = pr.stdout.decode("utf-8", "replace")
+            expect("the killer never kills itself or an ancestor that carries the token (two shells above it)", "self-alive ancestors [True, True]" in got, got[-300:])
+            t.plant("H-F3-R2F5e", "self-alive ancestors [True, True]" in got)
+            # an environment over 1 MiB with the token LAST (the scan used to read the first 1 MiB only): found and killed; over the limit: reported, never skipped
+            launcher = ("import os,subprocess,sys\n"
+                        "env = {'PAD%d' % i: 'x' * 100000 for i in range(12)}\n"
+                        "env['PATH'] = os.environ['PATH']\n"
+                        "env[sys.argv[1]] = sys.argv[2]\n"
+                        "p = subprocess.Popen([sys.executable, '-c', sys.argv[3]], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n"
+                        "                     start_new_session=True)\n"
+                        "print(p.pid)\n")
+            bigs = []
+            for _i in range(2):
+                bigs.append(int(subprocess.run([sys.executable, "-c", launcher, TOKEN_VAR, tok, sleeper], stdout=subprocess.PIPE, timeout=30).stdout.decode().strip()))
+            pids += bigs
+            wait_for(lambda: all(os.path.exists("/proc/%d/environ" % p) for p in bigs))
+            threading.Event().wait(0.2)
+            with open("/proc/%d/environ" % bigs[0], "rb") as fh:
+                env_big = fh.read()
+            expect("the decoy's environment is over 1 MiB and the token is its last entry (so the test can tell a 1 MiB read from a full one)",
+                   len(env_big) > (1 << 20) and env_big.rstrip(b"\0").split(b"\0")[-1] == ("%s=%s" % (TOKEN_VAR, tok)).encode(), "%d bytes" % len(env_big))
+            saved_limit = globals()["ENVIRON_LIMIT"]
+            try:
+                expect("a process whose environment is over 1 MiB with the token last is found by the scan and by the re-read",
+                       bigs[0] in marked_pids(tok) and environ_has(bigs[0], tok), str(marked_pids(tok)))
+                t.plant("H-F4-R2F3a", bigs[0] in marked_pids(tok))
+                globals()["ENVIRON_LIMIT"] = 512 * 1024  # now the decoys are longer than what may be read
+                more = []
+                found = marked_pids(tok, more)
+                expect("an environment longer than the limit is not read half: it is in the `unreadable` list and not in the found list",
+                       bigs[0] in more and bigs[0] not in found and not environ_has(bigs[0], tok), "found %s unreadable %s" % (found, more))
+                killed, left = kill_descendants()
+                expect("the killer reports a process it could not search as still running, and does not kill it",
+                       bigs[0] in left and alive(bigs[0]) and str(bigs[0]) in kill_sentence(signal.SIGTERM, killed, left), "left %s" % left)
+                t.plant("H-F4-R2F3b", bigs[0] in left and alive(bigs[0]))
+            finally:
+                globals()["ENVIRON_LIMIT"] = saved_limit
+            killed, left = kill_descendants()
+            expect("with the real limit the killer kills the process whose environment is over 1 MiB and does not list it as running",
+                   wait_for(lambda: not alive(bigs[0]), 3.0) and bigs[0] not in left, "left %s alive %s" % (left, alive(bigs[0])))
+            t.plant("H-F4-R2F3c", not alive(bigs[0]))
         finally:
-            globals()["ENVIRON_LIMIT"] = saved_limit
-        killed, left = kill_descendants()
-        expect("with the real limit the killer kills the process whose environment is over 1 MiB and does not list it as running",
-               wait_for(lambda: not alive(bigs[0]), 3.0) and bigs[0] not in left, "left %s alive %s" % (left, alive(bigs[0])))
-        t.plant("H-F4-R2F3c", not alive(bigs[0]))
-    finally:
-        for p in pids:
-            if p:
-                try:
-                    os.kill(p, signal.SIGKILL)
-                except OSError:
-                    pass
-        if old is None:
-            os.environ.pop(TOKEN_VAR, None)
-        else:
-            os.environ[TOKEN_VAR] = old
+            for p in pids:
+                if p:
+                    try:
+                        os.kill(p, signal.SIGKILL)
+                    except OSError:
+                        pass
+            if old is None:
+                os.environ.pop(TOKEN_VAR, None)
+            else:
+                os.environ[TOKEN_VAR] = old
     # numbers written with `_` or spaces are not numbers
     for flag, val in (("--runs", "1_0"), ("--lanes", "1_0"), ("--warmup", " 1"), ("--runs", "\u0661"), ("--timeout-s", "1_0"), ("--threshold-s", "1_0"), ("--timeout-s", " 5")):
         p = subprocess.run([sys.executable, os.path.abspath(__file__), "--root", tmp, "--gate", "true", flag, val], stdin=subprocess.DEVNULL,
@@ -808,9 +904,30 @@ def _selftest_f3(t, expect, py, tmp):
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
     t.plant("H-F3-R2F4d", p.returncode == 2 and b"serial" not in p.stdout)
     pf = os.path.join(tmp, "pressure")
-    with open(pf, "w") as fh:
+    with open(pf, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("some avg10=1_0 avg60=0.00 avg300=0.00 total=0\n")
     t.plant("H-F3-R2F4e", pressure(pf) is None)
+
+
+_ABSENT = object()  # os_swapped: the marker of a name this platform's `os` does not have
+
+
+@contextlib.contextmanager
+def os_swapped(**fakes):
+    """Replace functions of `os` for one case and put back exactly what was there (addendum D.3): each name is saved with getattr(os, name, _ABSENT), and
+    a name the platform does not have (os.sched_getaffinity on native Windows) is removed again with delattr, so the injected cases run there too."""
+    saved = {name: getattr(os, name, _ABSENT) for name in fakes}
+    try:
+        for name, fake in fakes.items():
+            setattr(os, name, fake)
+        yield
+    finally:
+        for name, old in saved.items():
+            if old is _ABSENT:
+                if hasattr(os, name):
+                    delattr(os, name)
+            else:
+                setattr(os, name, old)
 
 
 def _selftest_noise(expect, t, tmp, slow, cpus):
@@ -823,9 +940,16 @@ def _selftest_noise(expect, t, tmp, slow, cpus):
     expect("verdict: a noisy serial run under a slow median is `unmeasured` with `noisy: no verdict`, not `order-first`",
            v == "unmeasured" and why.startswith("noisy: no verdict") and "1 of 2" in why, "%s %s" % (v, why))
     t.plant("H-REV-3a", v != "order-first" and noisy_count(loud, 4) == 1)
-    expect("verdict: an unreadable load counts as noisy, a fast median stays `ok` under load, and no threshold still reports the time",
-           verdict([row(1.0, [None, None])], 0.5, 4)[0] == "unmeasured" and verdict(loud, 5.0, 4)[0] == "ok"
-           and verdict(loud, None, 4)[0] == "no-threshold" and "noisy" in verdict(loud, None, 4)[1])
+    expect("verdict: a fast median stays `ok` under load, and no threshold still reports the time",
+           verdict(loud, 5.0, 4)[0] == "ok" and verdict(loud, None, 4)[0] == "no-threshold" and "noisy" in verdict(loud, None, 4)[1])
+    # WINDOWS-PORT-ADDENDUM Revision 13 (every OS): a load that could not be read (native Windows has no load average) is unmeasured, never noisy
+    unread = [row(1.0, [None, None]), row(1.1, [None, None])]
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        report(["only"], unread, 4)
+    expect("noisy_run: a run whose load is unmeasured (None) is not noisy, the verdict stays `order-first`, and its row says `load unmeasured`",
+           not noisy_run(row(1.0, [None, None]), 4) and noisy_count(unread, 4) == 0 and verdict(unread, 0.5, 4)[0] == "order-first"
+           and json_report("g", unread, 4, 0.5)["noisyRuns"] == 0 and "load unmeasured" in out.getvalue() and "exceeded its CPU count" not in out.getvalue()
+           and noisy_run(row(1.0, [None, 99.0]), 4), out.getvalue())
     one = [row(0.4, [0.1, 0.1]), row(0.4, [50.0, 50.0])]
     with contextlib.redirect_stdout(io.StringIO()) as out:
         rc = report(["only"], one, 4)
@@ -836,22 +960,13 @@ def _selftest_noise(expect, t, tmp, slow, cpus):
     t.plant("H-REV-3c", doc["noisyRuns"] == 1)
     expect("an error document carries noisyRuns 0 and the usable CPU count", error_doc("x")["noisyRuns"] == 0 and error_doc("x")["cpus"] == usable_cpus())
     # H-REV-4: the count is the affinity, not the machine's: a box limited to 2 of 12 CPUs trips at load 3
-    saved = (os.sched_getaffinity, os.cpu_count)
-    os.sched_getaffinity = lambda _pid: {0, 1}
-    os.cpu_count = lambda: 12
-    try:
+    with os_swapped(sched_getaffinity=lambda _pid: {0, 1}, cpu_count=lambda: 12):
         limited = usable_cpus()
-    finally:
-        os.sched_getaffinity, os.cpu_count = saved
     expect("usable_cpus: affinity of 2 on a 12-CPU machine is 2, so a load of 3 is noisy (os.cpu_count would say 12 and never trip)",
            limited == 2 and noisy_run(row(1.0, [3.0, 3.0]), limited) and not noisy_run(row(1.0, [3.0, 3.0]), 12))
     t.plant("H-REV-4", limited == 2)
-    os.sched_getaffinity = lambda _pid: (_ for _ in ()).throw(OSError("no affinity"))
-    os.cpu_count = lambda: 12
-    try:
+    with os_swapped(sched_getaffinity=lambda _pid: (_ for _ in ()).throw(OSError("no affinity")), cpu_count=lambda: 12):
         fallback = usable_cpus()
-    finally:
-        os.sched_getaffinity, os.cpu_count = saved
     expect("usable_cpus: without affinity it falls back to the machine's count", fallback == 12)
     # H-F7: exactly the CPU count is NOT noisy, a load that is not a finite number is, and `main` judges against usable_cpus(), not os.cpu_count()
     expect("noisy_run: a load exactly equal to the CPU count is quiet, a hair above it is noisy",
@@ -862,15 +977,14 @@ def _selftest_noise(expect, t, tmp, slow, cpus):
     expect("noisy_run: nan and infinity are noisy (`nan > cpus` is false, so a bare comparison would call them quiet)",
            noisy_run(row(1.0, [float("nan"), 0.1]), 4) and noisy_run(row(1.0, [0.1, float("inf")]), 4) and noisy_run(row(1.0, [float("-inf"), 0.1]), 4))
     t.plant("H-F7-R2F7", noisy_run(row(1.0, [float("nan"), 0.1]), 4))
-    saved_cpu = (os.sched_getaffinity, os.cpu_count, globals()["load"])
-    os.sched_getaffinity = lambda _pid: {0, 1}
-    os.cpu_count = lambda: 12
+    saved_load = globals()["load"]
     globals()["load"] = lambda: 3.0
     try:
-        rc_t, out_t, _e = run_main(["--root", tmp, "--gate", slow, "--runs", "1"])
-        rc_j, out_j, _e = run_main(["--root", tmp, "--gate", slow, "--runs", "1", "--json", "--threshold-s", "0.01"])
+        with os_swapped(sched_getaffinity=lambda _pid: {0, 1}, cpu_count=lambda: 12):
+            rc_t, out_t, _e = run_main(["--root", tmp, "--gate", slow, "--runs", "1"])
+            rc_j, out_j, _e = run_main(["--root", tmp, "--gate", slow, "--runs", "1", "--json", "--threshold-s", "0.01"])
     finally:
-        os.sched_getaffinity, os.cpu_count, globals()["load"] = saved_cpu
+        globals()["load"] = saved_load
     try:
         dj = json.loads(out_j)
     except ValueError:
@@ -896,6 +1010,7 @@ def selftest():
     reads the host's CPU count or load. The cases that measure real time (a sleep) assert an ORDER with a margin, and are run once more when only that fails."""
     kit = sdrlib.load_sibling("hardware-probe.py", "hardware_probe")
     t = Tally()
+    t.case(*tally_rule_two())  # item 3 review m2: every OS
     t.kit = kit
     saved_load = globals()["load"]
     globals()["load"] = lambda: QUIET_LOAD
@@ -953,10 +1068,10 @@ def _selftest_body(t):
     lock = os.path.join(tempfile.gettempdir(), "bench-gate-selftest-lock-%d" % os.getpid())
     try:
         sdrlib.git(repo, "init", "-q")
-        with open(os.path.join(repo, "ok.sh"), "w") as f:
+        with open(os.path.join(repo, "ok.sh"), "w", encoding="utf-8", newline="\n") as f:
             f.write("sleep 1\n")  # alone 1 s, two at once about 1 s: the margin against `twice alone` is a whole second
-        with open(os.path.join(repo, "shared.sh"), "w") as f:
-            f.write("mkdir %s 2>/dev/null || exit 7\nsleep 2\nrmdir %s\n" % (lock, lock))  # the two runs overlap unless one starts 2 s after the other
+        with open(os.path.join(repo, "shared.sh"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("mkdir %s 2>/dev/null || exit 7\nsleep 2\nrmdir %s\n" % (lock.replace("\\", "/"), lock.replace("\\", "/")))  # the two runs overlap unless one starts 2 s after the other
         sdrlib.git(repo, "add", "-A")
         sdrlib.git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
         def isolated():
@@ -1003,132 +1118,146 @@ def _selftest_body(t):
     took = sdrlib.mono() - t0
     expect("a gate sleeping past --timeout-s is `timeout`, exit 2, returned promptly",
            rc == 2 and "infrastructure: timeout" in out and took < 20, "%s %.1fs %s" % (rc, took, out))
-    child = int(open(pidfile).read().strip()) if os.path.exists(pidfile) else 0
-    for _ in range(20):
-        if not alive(child):
-            break
-        threading.Event().wait(0.1)
-    expect("after a timeout no process of the gate's group survives", child > 0 and not alive(child), "child %s" % child)
-    t.plant("H-PD-16", child > 0 and not alive(child))
-    # a signal sent to the command stops what the gate started (the capped runner puts each command in a session of its own)
-    survivors = []
-    for sig in GUARDED_SIGNALS:
-        pidfile = os.path.join(tmp, "sig-%d.pid" % sig)
-        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
-                                 "sleep 8 & echo $! > %s; wait" % pidfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        for _ in range(100):
-            if os.path.exists(pidfile) and open(pidfile).read().strip():
-                break
-            threading.Event().wait(0.1)
-        child = int(open(pidfile).read().strip()) if os.path.exists(pidfile) and open(pidfile).read().strip() else 0
-        proc.send_signal(sig)
-        try:
-            sout, _serr = proc.communicate(timeout=20)
-            code = proc.returncode
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            sout, code = proc.communicate()[0], None
-        for _ in range(30):
+    child = int(open(pidfile, encoding="utf-8").read().strip()) if os.path.exists(pidfile) else 0
+    if not any([sdrlib.posix_only("/proc", name) for name in ("after a timeout no process of the gate's group survives", "plant held: H-PD-16")]):  # memo 1.2: alive() reads /proc
+        for _ in range(20):
             if not alive(child):
                 break
             threading.Event().wait(0.1)
-        if child <= 0 or alive(child):
-            survivors.append(sig)
-            if child > 0:
-                os.kill(child, signal.SIGKILL)
-        expect("signal %d sent to the command: its exit is %d, it says so, and the gate's `sleep` is dead" % (sig, 128 + sig),
-               code == 128 + sig and b"interrupted by signal %d" % sig in sout and child > 0 and not alive(child), "%s %s" % (code, sout))
-    t.plant("H-A-RF1", not survivors)
-    expect("every signal the guard names is one of TERM, HUP, INT, QUIT, USR1, USR2",
-           set(GUARDED_SIGNALS) == {signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2})
-    t.plant("H-A-R2F1", signal.SIGQUIT in GUARDED_SIGNALS and signal.SIGUSR1 in GUARDED_SIGNALS and signal.SIGUSR2 in GUARDED_SIGNALS and not survivors)
+        expect("after a timeout no process of the gate's group survives", child > 0 and not alive(child), "child %s" % child)
+        t.plant("H-PD-16", child > 0 and not alive(child))
+    # a signal sent to the command stops what the gate started (the capped runner puts each command in a session of its own)
+    # memo 1.2 (bench-gate's SIGHUP/QUIT/USR1/USR2 row; alive() reads /proc): on native Windows each signal case and its plants say NOT RUN under
+    # their Linux names (a list, so every name says it)
+    signal_cases = [("signal %d sent to the command: its exit is %d, it says so, and the gate's `sleep` is dead" % (n, 128 + n), fac)
+                    for n, fac in ((15, "/proc"), (1, "SIGHUP"), (2, "/proc"), (3, "SIGQUIT SIGUSR1 SIGUSR2"), (10, "SIGQUIT SIGUSR1 SIGUSR2"), (12, "SIGQUIT SIGUSR1 SIGUSR2"))]
+    signal_cases += [("plant held: H-A-RF1", "/proc"), ("every signal the guard names is one of TERM, HUP, INT, QUIT, USR1, USR2", "SIGQUIT SIGUSR1 SIGUSR2"),
+                     ("plant held: H-A-R2F1", "SIGQUIT SIGUSR1 SIGUSR2")]
+    if not any([sdrlib.posix_only(fac, name) for name, fac in signal_cases]):
+        survivors = []
+        for sig in GUARDED_SIGNALS:
+            pidfile = os.path.join(tmp, "sig-%d.pid" % sig)
+            proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
+                                     "sleep 8 & echo $! > %s; wait" % pidfile], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for _ in range(100):
+                if os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip():
+                    break
+                threading.Event().wait(0.1)
+            child = int(open(pidfile, encoding="utf-8").read().strip()) if os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip() else 0
+            proc.send_signal(sig)
+            try:
+                sout, _serr = proc.communicate(timeout=20)
+                code = proc.returncode
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                sout, code = proc.communicate()[0], None
+            for _ in range(30):
+                if not alive(child):
+                    break
+                threading.Event().wait(0.1)
+            if child <= 0 or alive(child):
+                survivors.append(sig)
+                if child > 0:
+                    os.kill(child, signal.SIGKILL)
+            expect("signal %d sent to the command: its exit is %d, it says so, and the gate's `sleep` is dead" % (sig, 128 + sig),
+                   code == 128 + sig and b"interrupted by signal %d" % sig in sout and child > 0 and not alive(child), "%s %s" % (code, sout))
+        t.plant("H-A-RF1", not survivors)
+        expect("every signal the guard names is one of TERM, HUP, INT, QUIT, USR1, USR2",
+               set(GUARDED_SIGNALS) == {signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2})
+        t.plant("H-A-R2F1", signal.SIGQUIT in GUARDED_SIGNALS and signal.SIGUSR1 in GUARDED_SIGNALS and signal.SIGUSR2 in GUARDED_SIGNALS and not survivors)
     # a process that left the session (setsid) is found by the token it inherited, killed, and the report says what was found
-    escape = os.path.join(tmp, "escape.pid")
-    prog = ("import os,time\nif os.fork() == 0:\n os.setsid()\n open(%r,'w').write(str(os.getpid()))\n time.sleep(30)\n" % escape).replace('"', '\\"')
-    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
-                             "\"%s\" -c \"%s\"; sleep 30" % (py, prog)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    for _ in range(100):
-        if os.path.exists(escape) and open(escape).read().strip():
-            break
-        threading.Event().wait(0.1)
-    escapee = int(open(escape).read().strip()) if os.path.exists(escape) and open(escape).read().strip() else 0
-    was_alive = escapee > 0 and alive(escapee)
-    proc.send_signal(signal.SIGTERM)
-    try:
-        sout, _serr = proc.communicate(timeout=20)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        sout = proc.communicate()[0]
-    for _ in range(30):
-        if not alive(escapee):
-            break
-        threading.Event().wait(0.1)
-    gone = escapee > 0 and not alive(escapee)
-    if escapee > 0 and not gone:
-        os.kill(escapee, signal.SIGKILL)
-    expect("a process that left the session by setsid is killed on SIGTERM and the report says what it found", was_alive and gone and b"were killed and none is left" in sout, "%s %s %s" % (was_alive, gone, sout))
-    t.plant("H-A-R2F2", was_alive and gone)
+    if not any([sdrlib.posix_only("/proc", name) for name in (  # memo 1.2: os.fork and setsid in the gate, alive() reads /proc
+            "a process that left the session by setsid is killed on SIGTERM and the report says what it found", "plant held: H-A-R2F2")]):
+        escape = os.path.join(tmp, "escape.pid")
+        prog = ("import os,time\nif os.fork() == 0:\n os.setsid()\n open(%r,'w').write(str(os.getpid()))\n time.sleep(30)\n" % escape).replace('"', '\\"')
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", tmp, "--runs", "1", "--timeout-s", "100", "--allow-uncapped", "--gate",
+                                 "\"%s\" -c \"%s\"; sleep 30" % (py, prog)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for _ in range(100):
+            if os.path.exists(escape) and open(escape, encoding="utf-8").read().strip():
+                break
+            threading.Event().wait(0.1)
+        escapee = int(open(escape, encoding="utf-8").read().strip()) if os.path.exists(escape) and open(escape, encoding="utf-8").read().strip() else 0
+        was_alive = escapee > 0 and alive(escapee)
+        proc.send_signal(signal.SIGTERM)
+        try:
+            sout, _serr = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            sout = proc.communicate()[0]
+        for _ in range(30):
+            if not alive(escapee):
+                break
+            threading.Event().wait(0.1)
+        gone = escapee > 0 and not alive(escapee)
+        if escapee > 0 and not gone:
+            os.kill(escapee, signal.SIGKILL)
+        expect("a process that left the session by setsid is killed on SIGTERM and the report says what it found", was_alive and gone and b"were killed and none is left" in sout, "%s %s %s" % (was_alive, gone, sout))
+        t.plant("H-A-R2F2", was_alive and gone)
     _selftest_f3(t, expect, py, tmp)
     expect("the report names survivors and never says none is left when one is",
            "still running (pid 41, 42)" in kill_sentence(15, 3, [41, 42]) and "none is left" not in kill_sentence(15, 3, [41, 42])
            and "none is left" in kill_sentence(15, 3, []) and "1 process(es) this run started were killed, but 2" in kill_sentence(15, 3, [41, 42]))
     # one-shot, deterministically: a second signal that arrives while the first is being handled does not run the handler again
-    probe = ("import importlib.util,os,signal,sys,time\n"
-             "spec = importlib.util.spec_from_file_location('bg', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
-             "calls = []\n"
-             "def slow():\n"
-             "    calls.append(1); os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGHUP); time.sleep(0.3); return 0, []\n"
-             "m.kill_descendants = slow\n"
-             "m.install_signal_guard(lambda text: None)\n"
-             "try:\n"
-             "    os.kill(os.getpid(), signal.SIGTERM); time.sleep(5)\n"
-             "except SystemExit as e:\n"
-             "    print('calls', len(calls), 'code', e.code)\n")
-    pr = subprocess.run([sys.executable, "-c", probe, os.path.abspath(__file__)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-    expect("a second and a third signal during the handling of the first do not run the handler again (it kills once, exits 143)",
-           b"calls 1 code 143" in pr.stdout, pr.stdout.decode("utf-8", "replace")[-300:])
-    t.plant("H-A-R2F3b", b"calls 1 code 143" in pr.stdout)
+    if not any([sdrlib.posix_only("SIGHUP", name) for name in (  # memo 1.2: the probe sends SIGTERM and SIGHUP to itself
+            "a second and a third signal during the handling of the first do not run the handler again (it kills once, exits 143)", "plant held: H-A-R2F3b")]):
+        probe = ("import importlib.util,os,signal,sys,time\n"
+                 "spec = importlib.util.spec_from_file_location('bg', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                 "calls = []\n"
+                 "def slow():\n"
+                 "    calls.append(1); os.kill(os.getpid(), signal.SIGTERM); os.kill(os.getpid(), signal.SIGHUP); time.sleep(0.3); return 0, []\n"
+                 "m.kill_descendants = slow\n"
+                 "m.install_signal_guard(lambda text: None)\n"
+                 "try:\n"
+                 "    os.kill(os.getpid(), signal.SIGTERM); time.sleep(5)\n"
+                 "except SystemExit as e:\n"
+                 "    print('calls', len(calls), 'code', e.code)\n")
+        pr = subprocess.run([sys.executable, "-c", probe, os.path.abspath(__file__)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        expect("a second and a third signal during the handling of the first do not run the handler again (it kills once, exits 143)",
+               b"calls 1 code 143" in pr.stdout, pr.stdout.decode("utf-8", "replace")[-300:])
+        t.plant("H-A-R2F3b", b"calls 1 code 143" in pr.stdout)
     # six SIGTERMs in a row: only the first acts, the cleanup is not interrupted, every worktree and directory is gone
-    rrepo = tempfile.mkdtemp(prefix="bench-gate-signal-repo-")
-    ltmp = tempfile.mkdtemp(prefix="bench-gate-signal-tmp-")
-    crashed, leftovers = [], []
-    try:
-        sdrlib.git(rrepo, "init", "-q")
-        with open(os.path.join(rrepo, "hold.sh"), "w") as f:
-            f.write("touch \"$1\"\nsleep 20\n")
-        sdrlib.git(rrepo, "add", "-A")
-        sdrlib.git(rrepo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
-        for k in range(5):
-            mark = os.path.join(ltmp, "started-%d" % k)
-            env = dict(os.environ, TMPDIR=ltmp)
-            proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", rrepo, "--lanes", "2", "--timeout-s", "60", "--allow-uncapped", "--gate", "bash hold.sh %s" % mark],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-            for _ in range(150):
-                if os.path.exists(mark):
-                    break
-                threading.Event().wait(0.1)
-            for _ in range(6):
+    if not any([sdrlib.posix_only("SIGTERM from another process", name) for name in (  # memo 1.2: SIGTERM sent to another process is TerminateProcess on Windows
+            "six SIGTERMs in a row, five times over: exit 143 each time, no traceback, no worktree or directory left", "plant held: H-A-R2F3")]):
+        rrepo = tempfile.mkdtemp(prefix="bench-gate-signal-repo-")
+        ltmp = tempfile.mkdtemp(prefix="bench-gate-signal-tmp-")
+        crashed, leftovers = [], []
+        try:
+            sdrlib.git(rrepo, "init", "-q")
+            with open(os.path.join(rrepo, "hold.sh"), "w", encoding="utf-8", newline="\n") as f:
+                f.write("touch \"$1\"\nsleep 20\n")
+            sdrlib.git(rrepo, "add", "-A")
+            sdrlib.git(rrepo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+            for k in range(5):
+                mark = os.path.join(ltmp, "started-%d" % k)
+                env = dict(os.environ, TMPDIR=ltmp)
+                proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--root", rrepo, "--lanes", "2", "--timeout-s", "60", "--allow-uncapped", "--gate", "bash hold.sh %s" % mark],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+                for _ in range(150):
+                    if os.path.exists(mark):
+                        break
+                    threading.Event().wait(0.1)
+                for _ in range(6):
+                    try:
+                        proc.send_signal(signal.SIGTERM)
+                    except OSError:
+                        break
+                    threading.Event().wait(0.1)  # spread over the cleanup, which takes about half a second
                 try:
-                    proc.send_signal(signal.SIGTERM)
-                except OSError:
-                    break
-                threading.Event().wait(0.1)  # spread over the cleanup, which takes about half a second
-            try:
-                sout, serr = proc.communicate(timeout=30)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                sout, serr = proc.communicate()
-            if proc.returncode != 128 + signal.SIGTERM or b"Traceback" in serr or b"FileNotFoundError" in serr:
-                crashed.append((k, proc.returncode, serr[-200:]))
-            left = [n for n in os.listdir(ltmp) if n.startswith("bench-gate-lanes-")]
-            if left or sdrlib.git(rrepo, "worktree", "list").out.decode().count("\n") != 1:
-                leftovers.append((k, left))
-                sdrlib.git(rrepo, "worktree", "prune")
-    finally:
-        shutil.rmtree(rrepo, ignore_errors=True)
-        shutil.rmtree(ltmp, ignore_errors=True)
-    expect("six SIGTERMs in a row, five times over: exit 143 each time, no traceback, no worktree or directory left", not crashed and not leftovers, "%s %s" % (crashed, leftovers))
-    t.plant("H-A-R2F3", not crashed and not leftovers)
+                    sout, serr = proc.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    sout, serr = proc.communicate()
+                if proc.returncode != 128 + signal.SIGTERM or b"Traceback" in serr or b"FileNotFoundError" in serr:
+                    crashed.append((k, proc.returncode, serr[-200:]))
+                left = [n for n in os.listdir(ltmp) if n.startswith("bench-gate-lanes-")]
+                if left or sdrlib.git(rrepo, "worktree", "list").out.decode().count("\n") != 1:
+                    leftovers.append((k, left))
+                    sdrlib.git(rrepo, "worktree", "prune")
+        finally:
+            shutil.rmtree(rrepo, ignore_errors=True)
+            shutil.rmtree(ltmp, ignore_errors=True)
+        expect("six SIGTERMs in a row, five times over: exit 143 each time, no traceback, no worktree or directory left", not crashed and not leftovers, "%s %s" % (crashed, leftovers))
+        t.plant("H-A-R2F3", not crashed and not leftovers)
     saved_cap = sdrlib.capped_argv
     sdrlib.capped_argv = lambda cap, argv: list(argv)  # a capped run with no timeout, on a host with or without an enforcer: the message, not the cap, is judged
     try:
@@ -1143,8 +1272,10 @@ def _selftest_body(t):
     # the memory cap
     if sdrlib.find_enforcer():
         prog = "b = bytearray(300 * 2**20); b[::4096] = b'1' * (len(b) // 4096)"
-        rc, out, err = run_main(["--root", tmp, "--gate", "python3 -c \"%s\"" % prog, "--runs", "1", "--cap", "64M", "--timeout-s", "30"])
+        rc, out, err = run_main(["--root", tmp, "--gate", '"%s" -c "%s"' % (py, prog), "--runs", "1", "--cap", "64M", "--timeout-s", "30"])
         expect("--cap 64M with a gate allocating 300 MB is `killed`, not a failed gate", rc == 2 and "infrastructure: killed" in out, out + err)
+    elif sdrlib.WINDOWS:  # addendum D.7: machine-dependent there (the Job Object's memory limit), never a `not executed`
+        sdrlib.posix_only("memory cap enforcer", "--cap 64M with a gate allocating 300 MB is `killed`, not a failed gate")
     else:
         t.skip("--cap 64M with a gate allocating 300 MB is `killed`", "find_enforcer() is None on this machine")
     # the kernel's rule: a signal death (rc -15, 143, -9, 137...) is `killed`, capped or not; an exit code with no signal behind it is a failure.
@@ -1188,15 +1319,23 @@ def _selftest_body(t):
     refused = ["0", "0G", "0.0M", "4G\n", "\u0664G", " 4G", "4g", "4GB", ".5G"]
     results = []
     for badcap in refused:
-        rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s" % ran, "--runs", "1", "--cap", badcap])
+        rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s" % ran.replace("\\", "/"), "--runs", "1", "--cap", badcap])
         results.append(rc == 2 and "cap-unenforceable" in out + err and " s   exit" not in out and not os.path.exists(ran) and "Traceback" not in err)
     expect("--cap %s is exit 2, a usage error naming the cap, and the gate never ran" % ", ".join(repr(c) for c in refused), all(results), str(results))
     t.plant("H-A-RF6", all(results))
     rc, out, err = run_main(["--root", tmp, "--gate", slow, "--runs", "1", "--cap", "none", "--allow-uncapped", "--timeout-s", "60"], inject=False)
     expect("--cap none with --allow-uncapped and --timeout-s is the explicit uncapped run (UNCAPPED, exit 0)", rc == 0 and "UNCAPPED" in out, out + err)
 
-    # --json
-    conf = os.path.join(fx, "project-confirmed")
+    # --json: a copy of the confirmed fixture whose gate names the running interpreter (never a `python3` on PATH: native Windows may have none that starts)
+    conf = os.path.join(tmp, "project-confirmed")
+    shutil.copytree(os.path.join(fx, "project-confirmed"), conf)
+    conf_json = os.path.join(conf, "docs", "process", "pipeline.json")
+    with open(conf_json, encoding="utf-8") as f:
+        conf_doc = json.load(f)
+    conf_doc["gate"] = '"%s" -c "import time; time.sleep(0.2)"' % py
+    with open(conf_json, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(conf_doc, f, indent=2)
+        f.write("\n")
     for label, extra, want in (("a threshold below the serial time", ["--threshold-s", "0.01"], "order-first"),
                                ("a threshold above it", ["--threshold-s", "3600"], "ok"), ("no threshold", [], "no-threshold")):
         rc, out, err = run_main(["--root", conf, "--json", "--runs", "1"] + extra)
@@ -1218,15 +1357,15 @@ def _selftest_body(t):
     rc, out, err = run_main(["--root", tmp, "--gate", bad, "--json", "--runs", "1"])
     expect("--json on a failed gate: exit 1, verdict unmeasured", rc == 1 and json.loads(out)["verdict"] == "unmeasured", out)
     log = os.path.join(tmp, "warm.log")
-    rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s" % log, "--runs", "1", "--warmup", "2"])
+    rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s" % log.replace("\\", "/"), "--runs", "1", "--warmup", "2"])
     expect("--warmup 2 runs the gate twice more, untimed, and the report does not warn of a cold start",
-           rc == 0 and open(log).read().count("x") == 3 and "cold start" not in out, out)
+           rc == 0 and open(log, encoding="utf-8").read().count("x") == 3 and "cold start" not in out, out)
     expect("without --warmup the report says run 1 may include a cold start", "run 1 may include a cold start" in
            run_main(["--root", tmp, "--gate", slow, "--runs", "1"])[1])
 
     log = os.path.join(tmp, "kill.log")
-    rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s; kill -9 $$" % log, "--runs", "3"])
-    expect("a killed run ends the measurement: the gate ran once, not three times", rc == 2 and open(log).read().count("x") == 1, out)
+    rc, out, err = run_main(["--root", tmp, "--gate", "echo x >> %s; kill -9 $$" % log.replace("\\", "/"), "--runs", "3"])
+    expect("a killed run ends the measurement: the gate ran once, not three times", rc == 2 and open(log, encoding="utf-8").read().count("x") == 1, out)
     mixed = [{"kind": "serial", "seconds": 1.0, "codes": [0], "load": [0.1, 0.1], "class": "ok"},
              {"kind": "parallel", "seconds": 0.5, "codes": [3, 0], "load": [0.1, 0.1], "class": "failed"}]
     expect("verdict: one failed run among good ones makes it unmeasured, with a reason", verdict(mixed, 0.1)[0] == "unmeasured"
@@ -1316,7 +1455,7 @@ def _selftest_refusal(expect, t, tmp, slow, fx):
             cfg = {"confirmed": True, "gate": "true"}
             if hardware is not None:
                 cfg["hardware"] = hardware
-            with open(os.path.join(repo, CONFIG), "w") as f:
+            with open(os.path.join(repo, CONFIG), "w", encoding="utf-8", newline="\n") as f:
                 json.dump(cfg, f)
             sdrlib.git(repo, "add", "-A")
             sdrlib.git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")

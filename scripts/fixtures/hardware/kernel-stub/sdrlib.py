@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -328,6 +329,42 @@ def hardware(root):
     return {"status": hw.get("status"), "workers": hw.get("workers", "default"), "isolation": hw.get("isolation", "none"),
             "memCap": {k: cap.get(k, "none") for k in ("gate", "barrier", "mutant", "setup")},
             "killedAs": killed}
+
+
+def is_link(st_or_path):
+    """The real library's POSIX answer: True for a symbolic link (an os.stat_result from lstat, or a path lstat'ed here; a path that
+    cannot be read is False). The native Windows reparse-point half is not restated (lane H's probes run on POSIX)."""
+    st = st_or_path
+    if not isinstance(st, os.stat_result):
+        try:
+            st = os.lstat(st_or_path)
+        except (OSError, ValueError):
+            return False
+    return stat.S_ISLNK(st.st_mode)
+
+
+
+# The native Windows layer as POSIX sees it (the four hardware scripts dispatch on WINDOWS and mark their POSIX-only selftest cases): the real
+# library's POSIX answers, restated. Its Windows half is not restated (lane H's probes run on POSIX).
+WINDOWS = False
+NOT_RUN = []
+REPLACE_RETRY_S = 2
+REPLACE_STEP_S = 0.02
+
+
+def posix_only(facility, case):
+    """The real library's POSIX answer: the case runs (False); nothing is printed or recorded."""
+    return False
+
+
+def not_run_suffix():
+    """The real library's POSIX answer: the empty string (the last line of a selftest is unchanged)."""
+    return ""
+
+
+def open_no_link(path, flags, mode=0o644):
+    """The real library's POSIX answer: os.open that never goes through a symbolic link at the name (O_NOFOLLOW: a link is OSError ELOOP)."""
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), mode)
 
 
 _SIBLINGS = {}

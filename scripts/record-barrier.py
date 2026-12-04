@@ -13,7 +13,8 @@ cannot be told from one obeying the relay.
 
 The record lives inside the git directory (no commit, no HEAD moved, shared by every worktree). It
 refuses a commit the main branch (`mainBranch` in docs/process/pipeline.json, default main) does not
-contain. Exit codes: 0 recorded, 1 refused or --selftest failed, 2 usage.
+contain. Exit codes: 0 recorded, 1 refused or --selftest failed, 2 usage (or, on native Windows, a pipeline.json spelled in another
+case on disk: `windows-case`).
 """
 
 import argparse
@@ -38,17 +39,30 @@ def _plan():
     return mod
 
 
+class WindowsCase(Exception):
+    """Exit 2 (addendum C.2 (b)): pipeline.json is spelled in another case on disk, which only native Windows answers to. Not a
+    RuntimeError, so main's refusal (exit 1) never takes it."""
+
+
 def record(root, sha):
     plan = _plan()
     cfg_path = os.path.join(root, plan.CONFIG)
+    if os.path.lexists(cfg_path) and not plan.sdrlib.exact_name(cfg_path):  # addendum C.2 (b): its mainBranch decides the barrier's branch
+        raise WindowsCase(plan.windows_case(cfg_path, root))
     cfg = json.load(open(cfg_path, encoding="utf-8")) if os.path.isfile(cfg_path) else {}
     return plan.record_barrier(root, cfg.get("mainBranch") or "main", sha)
 
 
-def selftest():
+def selftest(sdrlib):
+    """`sdrlib` is the one instance main() loaded through plan-pipeline (addendum B.1): every helper call goes through it."""
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -56,7 +70,7 @@ def selftest():
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
     try:
         def git(*a):
-            return subprocess.run(["git", "-C", repo] + list(a), capture_output=True, text=True, env=env, check=True).stdout.strip()
+            return subprocess.run(["git", "-C", repo] + list(a), capture_output=True, text=True, env=env, check=True, encoding="utf-8").stdout.strip()
         subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
         git("commit", "-q", "--allow-empty", "-m", "one")
         h1 = git("rev-parse", "HEAD")
@@ -64,11 +78,11 @@ def selftest():
         plan = _plan()
         expect("nothing is recorded to begin with", not os.path.isfile(plan.barrier_state_path(repo)))
         rc = main(["--root", repo, "--sha", h1])
-        expect("a commit of the main branch is recorded", rc == 0 and json.load(open(plan.barrier_state_path(repo)))["sha"] == h1)
+        expect("a commit of the main branch is recorded", rc == 0 and json.load(open(plan.barrier_state_path(repo), encoding="utf-8"))["sha"] == h1)
         orphan = git("commit-tree", "-m", "orphan", git("rev-parse", "HEAD^{tree}"))
         rc = main(["--root", repo, "--sha", orphan])
         expect("a commit the main branch does not contain is refused, and the old record stands",
-               rc == 1 and json.load(open(plan.barrier_state_path(repo)))["sha"] == h1)
+               rc == 1 and json.load(open(plan.barrier_state_path(repo), encoding="utf-8"))["sha"] == h1)
         expect("a name that is no commit is refused", main(["--root", repo, "--sha", "nope"]) == 1)
         expect("the record is no tracked file", git("status", "--porcelain") == "")
         # review of manager mode (R4, MINOR-1): the write went to a fixed `<record>.tmp` and followed a link planted at that name. A sentinel in a directory of its own
@@ -76,34 +90,55 @@ def selftest():
         sentinel_dir = tempfile.mkdtemp(prefix="record-barrier-sentinel-")
         try:
             sentinel = os.path.join(sentinel_dir, "victim.txt")
-            with open(sentinel, "w") as fh:
+            with open(sentinel, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("untouched\n")
             seen = hashlib.sha256(open(sentinel, "rb").read()).hexdigest()
             record = plan.barrier_state_path(repo)
             gitdir = os.path.dirname(record)
             fixed_tmp = record + ".tmp"
-            os.symlink(sentinel, fixed_tmp)
-            rc = main(["--root", repo, "--sha", h1])
-            expect("a link planted at the old fixed temporary name is not written through: the sentinel is unchanged and the record is made",
-                   rc == 0 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and json.load(open(record))["sha"] == h1)
-            expect("the record is a regular file readable by its owner only, and no temporary file is left in the git directory",
-                   stat.S_ISREG(os.lstat(record).st_mode) and (os.lstat(record).st_mode & 0o077) == 0
+
+            def link_or_not_run(src, dst, name):
+                """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink
+                privilege (WinError 1314) the case says NOT RUN and this is False; any other error is raised as before."""
+                try:
+                    os.symlink(src, dst)
+                    return True
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", name):
+                        return False
+                    raise
+            planted = link_or_not_run(sentinel, fixed_tmp, "a link planted at the old fixed temporary name is not written through: the sentinel is unchanged and the record is made")
+            if planted:
+                rc = main(["--root", repo, "--sha", h1])
+                expect("a link planted at the old fixed temporary name is not written through: the sentinel is unchanged and the record is made",
+                       rc == 0 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and json.load(open(record, encoding="utf-8"))["sha"] == h1)
+            # memo 1.2 (Permissions: only the read-only bit exists on Windows) and 2.8 (declared): the owner-only bits cannot be read there
+            if not sdrlib.posix_only("POSIX permission bits", "the record is a regular file readable by its owner only, and no temporary file is left in the git directory"):
+                expect("the record is a regular file readable by its owner only, and no temporary file is left in the git directory",
+                       stat.S_ISREG(os.lstat(record).st_mode) and (os.lstat(record).st_mode & 0o077) == 0
+                       and not [n for n in os.listdir(gitdir) if n.startswith("." + os.path.basename(record)) and n.endswith(".tmp")])
+            # item 4 review F2: the portable part of the case above, on every OS
+            expect("the record is a regular file and no temporary file is left in the git directory",
+                   stat.S_ISREG(os.lstat(record).st_mode) and not sdrlib.is_link(record)
                    and not [n for n in os.listdir(gitdir) if n.startswith("." + os.path.basename(record)) and n.endswith(".tmp")])
-            os.unlink(fixed_tmp)
+            if planted:
+                os.unlink(fixed_tmp)
             os.unlink(record)
-            os.symlink(sentinel, record)
+            if link_or_not_run(sentinel, record, "a link at the record itself is refused (exit 1), the sentinel is unchanged and the link is still a link"):
+                rc = main(["--root", repo, "--sha", h1])
+                expect("a link at the record itself is refused (exit 1), the sentinel is unchanged and the link is still a link",
+                       rc == 1 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and sdrlib.is_link(record))
+                try:
+                    plan.barrier_pending(repo, {"barrierGate": "make all"})
+                    read_refused = False
+                except RuntimeError as e:
+                    read_refused = "symbolic link" in str(e)
+                expect("and a link at the record is not read as one either", read_refused)
+                os.unlink(record)
+            else:
+                sdrlib.posix_only("symlink privilege", "and a link at the record is not read as one either")
             rc = main(["--root", repo, "--sha", h1])
-            expect("a link at the record itself is refused (exit 1), the sentinel is unchanged and the link is still a link",
-                   rc == 1 and hashlib.sha256(open(sentinel, "rb").read()).hexdigest() == seen and os.path.islink(record))
-            try:
-                plan.barrier_pending(repo, {"barrierGate": "make all"})
-                read_refused = False
-            except RuntimeError as e:
-                read_refused = "symbolic link" in str(e)
-            expect("and a link at the record is not read as one either", read_refused)
-            os.unlink(record)
-            rc = main(["--root", repo, "--sha", h1])
-            expect("with the link gone the record is made again", rc == 0 and json.load(open(record))["sha"] == h1)
+            expect("with the link gone the record is made again", rc == 0 and json.load(open(record, encoding="utf-8"))["sha"] == h1)
             exists = []
             real_open = os.open
 
@@ -121,7 +156,7 @@ def selftest():
             shutil.rmtree(sentinel_dir, ignore_errors=True)
     finally:
         shutil.rmtree(repo, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 
@@ -134,13 +169,16 @@ def main(argv=None):
     sdrlib = _plan().sdrlib  # plan-pipeline.py loads the library; this script takes the git isolation from it
     if a.selftest:
         with sdrlib.git_isolation():  # the selftest's repositories are its own, whatever the caller's GIT_* and TMPDIR are
-            return selftest()
+            return selftest(sdrlib)
     sdrlib.scrub_git_environ()  # a hook's GIT_DIR or GIT_INDEX_FILE is no reason to record on another repository
     if not (a.root and a.sha and os.path.isdir(a.root)):
         print("give --root <project-root> and --sha <commit>", file=sys.stderr)
         return 2
     try:
         print("recorded: the barrier passed on %s" % record(os.path.abspath(a.root), a.sha)[:9], file=sys.stderr)
+    except WindowsCase as e:  # addendum C.2 (b): exit 2, never the refusal below
+        print(str(e), file=sys.stderr)
+        return 2
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 1

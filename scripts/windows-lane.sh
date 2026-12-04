@@ -124,13 +124,13 @@ cat 2>&1 > "$W/wrun.py" <<'SDR_WRUN_PY_EOF' | w_err
     py -<v> -B -I wrun.py [--cwd DIR] <rc file> <ceiling seconds> <src dir> <script> [args...]
 
 <script> is a name under <src>\\scripts\\ (e.g. gate-run.py) or an absolute path (the WL-0 probe). The child is
-    [sys.executable, "-B", "-u", "-I", <script path>, *args] (-u: unbuffered, so a killed or hung log ends at its last line), cwd=<src>, stdin=DEVNULL, stdout/stderr passed through,
+    [sys.executable, "-B", "-u", "-I", <script path>, *args] (-u: unbuffered, so a killed or hung log ends at its last line), cwd=<src>, stdin=DEVNULL, stdout passed through, stderr=STDOUT (one pipe: the program's order is kept),
 (cwd=DIR with --cwd: WL-4 runs the scripts in its e2e project) started SUSPENDED, put in its own Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, resumed, and waited for at most <ceiling> seconds.
 No PYTHONUTF8 / PYTHONIOENCODING is added (and any present is removed): the default user environment is the case under test (W-M3).
 On a timeout the job's processes are listed first (pid, image name, command line: OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION, then
 ntdll's NtQueryInformationProcess class 60, ProcessCommandLineInformation, into a buffer bounded at 64 KiB; no child process is started for it),
-then the child's tree is killed (`taskkill /PID <pid> /T /F`) and the rc is `timeout`. Afterwards the job's live processes, leaving out
-conhost.exe, are counted, then the job is terminated. The rc file gets three lines, written last:
+then the child's tree is killed (`taskkill /PID <pid> /T /F`) and the rc is `timeout`, then the job is terminated and waited for until it holds no
+process (at most 10 s). Afterwards the job's live processes, leaving out conhost.exe, are counted, then the job is terminated. The rc file gets three lines, written last:
     <the FULL return code, unsigned, or timeout>
     leaked=<n>
     wall=<seconds>
@@ -309,7 +309,7 @@ def main(argv):
         write_rc(rcfile, "harness-error", "?", 0.0)
         return 125
     t0 = time.time()
-    p = subprocess.Popen([sys.executable, "-B", "-u", "-I", path] + args, cwd=cwd or src, stdin=subprocess.DEVNULL, env=env,
+    p = subprocess.Popen([sys.executable, "-B", "-u", "-I", path] + args, cwd=cwd or src, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, env=env,
                          creationflags=CREATE_SUSPENDED)
     handle = wintypes.HANDLE(int(p._handle))
     if not k.AssignProcessToJobObject(job, handle):
@@ -335,6 +335,11 @@ def main(argv):
             pass
         rc = "timeout"
     wall = time.time() - t0
+    if rc == "timeout":  # the count below follows the job's end, never the taskkill alone (it can return before the tree is gone)
+        k.TerminateJobObject(job, 1)
+        end = time.time() + 10
+        while time.time() < end and job_pids(k, job):
+            time.sleep(0.1)
     pids = job_pids(k, job)
     leaked = "?" if pids is None else sum(1 for pid in pids if image_name(k, pid) != "conhost.exe")
     k.TerminateJobObject(job, 1)
