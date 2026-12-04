@@ -37,6 +37,7 @@ except Exception as _exc:
 import argparse
 import ast
 import contextlib
+import glob
 import importlib.util
 import io
 import json
@@ -54,7 +55,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = "check-kernel"
-CASES_DEFINED = 117         # the skip guard's constant: compared with the ast count of the case_* functions below
+CASES_DEFINED = 121         # the skip guard's constant: compared with the ast count of the case_* functions below
 PY = sys.executable
 # A case that asks "did the call return BEFORE the thing it must not wait for ended?" (a killed group's sleeper, a held lock) compares the wall it took with the length
 # of that thing, never with a few seconds of its own: the machine is the owner's daily one and is never quiet (the maintainer's rule for time limits: they come from measured walls, never from a quiet machine; one such case took 5.5 s against
@@ -4879,7 +4880,7 @@ LINK_PLANTS = (
     ("a hard-linked .torn file is written (K-F7 R2F1)", [("(one_link and st.st_nlink != 1)", "False")], LINK_CHECK),
     ("a .torn file that is no regular file is written (K-F7 R2F1)", [("if not stat.S_ISREG(st.st_mode) or (one_link", "if (one_link")], LINK_CHECK),
     ("the lock follows a symbolic link again (K-F7 R2F1)", [("os.O_RDWR | os.O_CREAT | _NOFOLLOW, 0o644)", "os.O_RDWR | os.O_CREAT, 0o644)")], LINK_CHECK),
-    ("the reader follows a symbolic link again (K-F7 R2F1)", [("fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW | getattr(os, \"O_CLOEXEC\", 0))", "fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)")], LINK_CHECK),
+    ("the reader follows a symbolic link again (K-F7 R2F1)", [("fd = os.open(path, os.O_RDONLY | _NONBLOCK | _NOFOLLOW | getattr(os, \"O_CLOEXEC\", 0))", "fd = os.open(path, os.O_RDONLY | _NONBLOCK)")], LINK_CHECK),
 )
 
 
@@ -4982,9 +4983,9 @@ NONREG_CHECK = ("a hard link at the lock's name is refused before it is written,
 NONREG_PLANTS = (
     ("the lock accepts a hard link again (K-F10 F3)", [("    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:\n        # nothing was written yet", "    if False:\n        # nothing was written yet")], NONREG_CHECK),
     ("the lock accepts a FIFO again (K-F10 F3)", [("    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:\n        # nothing was written yet", "    if st.st_nlink != 1:\n        # nothing was written yet")], NONREG_CHECK),
-    ("the history reader waits for a FIFO's writer again (K-F10 F4)", [("os.O_RDONLY | os.O_NONBLOCK | _NOFOLLOW", "os.O_RDONLY | _NOFOLLOW")], NONREG_CHECK),
+    ("the history reader waits for a FIFO's writer again (K-F10 F4)", [("os.O_RDONLY | _NONBLOCK | _NOFOLLOW", "os.O_RDONLY | _NOFOLLOW")], NONREG_CHECK),
     ("the history reader reads a FIFO again (K-F10 F4)", [("            if not stat.S_ISREG(os.fstat(fd).st_mode):\n                raise OSError(", "            if False:\n                raise OSError(")], NONREG_CHECK),
-    ("read_json waits for a FIFO's writer again (K-F10 F4)", [("os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, \"O_CLOEXEC\", 0))\n    except (FileNotFoundError", "os.open(path, os.O_RDONLY | getattr(os, \"O_CLOEXEC\", 0))\n    except (FileNotFoundError")], NONREG_CHECK),
+    ("read_json waits for a FIFO's writer again (K-F10 F4)", [("os.open(path, os.O_RDONLY | _NONBLOCK | getattr(os, \"O_CLOEXEC\", 0))\n    except (FileNotFoundError", "os.open(path, os.O_RDONLY | getattr(os, \"O_CLOEXEC\", 0))\n    except (FileNotFoundError")], NONREG_CHECK),
     ("read_json reads a non-regular file again (K-F10 F4)", [("        if not stat.S_ISREG(os.fstat(fd).st_mode):\n            raise SdrExit", "        if False:\n            raise SdrExit")], NONREG_CHECK),
     ("read_json no longer returns the default for an absent file (K-F10 F4)", [("    except (FileNotFoundError, NotADirectoryError):\n        return default", "    except (NotADirectoryError):\n        return default")], NONREG_CHECK),
 )
@@ -5232,9 +5233,9 @@ def case_signals_exit_on_signals_unwinds_once():
 
 SIGHUP_CHECK = "exit_on_signals with its default names (SIGTERM, SIGHUP, SIGINT) ends the process on each: it raises Terminated(signum) once, and a SIGINT is never a KeyboardInterrupt (K-F5, K-F6 K-REV-1)"
 SIGHUP_PLANTS = (
-    ("SIGHUP is dropped from the default names", [('def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGINT")):', 'def exit_on_signals(names=("SIGTERM", "SIGINT")):')], SIGHUP_CHECK),
-    ("SIGTERM is dropped from the default names", [('def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGINT")):', 'def exit_on_signals(names=("SIGHUP", "SIGINT")):')], SIGHUP_CHECK),
-    ("SIGINT is dropped from the default names (K-REV-1)", [('def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGINT")):', 'def exit_on_signals(names=("SIGTERM", "SIGHUP")):')], SIGHUP_CHECK),
+    ("SIGHUP is dropped from the default names", [('def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK")):', 'def exit_on_signals(names=("SIGTERM", "SIGINT", "SIGBREAK")):')], SIGHUP_CHECK),
+    ("SIGTERM is dropped from the default names", [('def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK")):', 'def exit_on_signals(names=("SIGHUP", "SIGINT", "SIGBREAK")):')], SIGHUP_CHECK),
+    ("SIGINT is dropped from the default names (K-REV-1)", [('def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK")):', 'def exit_on_signals(names=("SIGTERM", "SIGHUP", "SIGBREAK")):')], SIGHUP_CHECK),
 )
 
 
@@ -6168,6 +6169,172 @@ def case_hook_judges_a_rename_as_the_deletion_it_is():
 
 
 
+
+
+# ---------------------------------------------------------------------------
+# The native Windows platform layer, seen from POSIX (K-W1..K-W4): every dispatch on `WINDOWS` takes its POSIX side here. The Windows side
+# is scripts/check-windows.py's, which runs only on native Windows. These cases assert behaviour, never the source text.
+# ---------------------------------------------------------------------------
+
+KW1_CHECK = ("on POSIX the platform layer is the POSIX one: run_capped starts the command through /bin/sh in its own session and kills its "
+             "group with killpg (K-W1)")
+KW1_PLANTS = (
+    ("WINDOWS forced True on POSIX", [('WINDOWS = os.name == "nt"   #', 'WINDOWS = True   #')], KW1_CHECK),
+)
+
+
+def _posix_layer_is_the_posix_one(L):
+    if L.WINDOWS is not False:
+        return False
+    d = Tmp.new("kw1")
+    facts = os.path.join(d, "facts")
+    cmd = ('read -r p c s pp pg se rest < /proc/$$/stat; printf "%%s %%s %%s %%s\\n" "$$" "$pg" "$se" "$(readlink /proc/$$/exe)" > %s; '
+           'sleep 60 & echo $! >> %s' % (facts, facts))
+    res = L.run_capped(cmd, d, None, None, 60, os.path.join(d, "log"))
+    with open(facts, encoding="utf-8") as fh:
+        first, sleeper = fh.read().split("\n")[:2]
+    pid, pgrp, sid, exe = first.split(" ", 3)
+    gone = not alive(int(sleeper))
+    if not gone:
+        os.kill(int(sleeper), signal.SIGKILL)
+    return (res["rc"] == 0 and res["reading"].code == 0 and pid == pgrp == sid and os.path.realpath(exe) == os.path.realpath("/bin/sh")
+            and gone)
+
+
+@case()
+def case_windows_port_on_posix_the_platform_layer_is_the_posix_one():
+    run_checks(((KW1_CHECK, _posix_layer_is_the_posix_one),), KW1_PLANTS)
+
+
+KW2_CHECK = "the default signal names on POSIX are exactly SIGTERM, SIGHUP, SIGINT after the absent SIGBREAK is skipped (K-W2)"
+KW2_PLANTS = (
+    ("SIGBREAK resolved with a fallback number on POSIX", [("    for name in names:\n        sig = getattr(signal, name, None)",
+                                                            "    for name in names:\n        sig = getattr(signal, name, 21 if name == \"SIGBREAK\" else None)")], KW2_CHECK),
+)
+KW2_CHILD = ("def mine(signum, frame):\n"
+             "    pass\n"
+             "catchable = []\n"
+             "for s in sorted(signal.valid_signals()):\n"
+             "    try:\n"
+             "        signal.signal(s, mine)\n"
+             "        catchable.append(s)\n"
+             "    except (OSError, ValueError, RuntimeError):\n"
+             "        pass\n"
+             "before = {s: signal.getsignal(s) for s in catchable}\n"
+             "restore = L.exit_on_signals()\n"
+             "installed = sorted(int(s) for s in catchable if signal.getsignal(s) is not before[s])\n"
+             "restore()\n"
+             "with L.signals_held():\n"
+             "    held = sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, []))\n"
+             "h = L._SpawnHold()\n"
+             "swapped = sorted(int(s) for s in h.old)\n"
+             "h.release()\n"
+             "print(json.dumps([installed, held, swapped, sorted(int(s) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)), hasattr(signal, 'SIGBREAK')]))\n")
+
+
+def _default_signal_names(L):
+    d = Tmp.new("kw2")
+    path = write_script(d, "names.py", KW2_CHILD, libdir=os.path.dirname(L.__file__))
+    p = subprocess.run([PY, path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
+    if p.returncode != 0:
+        DETAIL[KW2_CHECK] = p.stderr.decode("utf-8", "replace")[-300:]
+        return False
+    installed, held, swapped, want, has_break = json.loads(p.stdout.decode())
+    DETAIL[KW2_CHECK] = "installed %s, held %s, swapped %s, want %s" % (installed, held, swapped, want)
+    return not has_break and installed == held == swapped == want
+
+
+@case()
+def case_windows_port_default_signal_names_skip_the_absent_sigbreak():
+    run_checks(((KW2_CHECK, _default_signal_names),), KW2_PLANTS)
+
+
+KW3_CHECK = ("on POSIX the name helpers are the POSIX behaviour: win_name_problem is None for every Windows-forbidden row, exact_name is True "
+             "without listing the directory, rel_shown equals os.path.relpath, names_matching equals glob.glob for names that differ only by case "
+             "and for hidden names, posix_only returns False, prints nothing and leaves NOT_RUN empty, windows_only prints its NOT RUN on POSIX "
+             "line once, appends its pair once and returns True on both calls, and not_run_suffix is the empty string whatever NOT_RUN holds (K-W3)")
+KW3_PLANTS = (
+    ("names_matching folds case on POSIX", [("fnmatch.fnmatchcase(n, pattern)", "fnmatch.fnmatchcase(n.lower(), pattern.lower())")], KW3_CHECK),
+    ("win_name_problem active on POSIX", [("        return None   # win_name_problem: a POSIX name is never judged\n", "        pass\n")], KW3_CHECK),
+    ("posix_only True on POSIX", [("        return False   # posix_only: on POSIX the case runs", "        return True   # posix_only: on POSIX the case runs")], KW3_CHECK),
+    ("not_run_suffix printed on POSIX", [('        return ""   # not_run_suffix: the POSIX last line is unchanged',
+                                          '        return ", %d not run on native Windows" % len(NOT_RUN)')], KW3_CHECK),
+)
+WINDOWS_FORBIDDEN_ROWS = ("a:b.md", 'q"x.md', "t\tab.md", "dot.", "sp ", "nul.md", "nul.tar.gz", "COM1", "CONIN$", "x/\udcff.md", b"x/\xff.md")
+
+
+def _name_helpers_are_posix(L):
+    d = Tmp.new("kw3")
+    for n in ("Spec.md", "spec.md", "ROADMAP-app.md", "roadmap-history.md", "Roadmap-x.md", ".ROADMAP-hidden.md", "ROADMAP-B.md"):
+        with open(os.path.join(d, n), "w", encoding="utf-8") as fh:
+            fh.write("x\n")
+    got = {"win_name_problem": all(L.win_name_problem(r) is None for r in WINDOWS_FORBIDDEN_ROWS),
+           "exact_name": L.exact_name(os.path.join(d, "no-such-directory", "Spec.md")) is True and L.exact_name(os.path.join(d, "SPEC.md")) is True,
+           "rel_shown": L.rel_shown(os.path.join(d, "docs", "ROADMAP.md"), d) == os.path.relpath(os.path.join(d, "docs", "ROADMAP.md"), d),
+           "names_matching": all(sorted(L.names_matching(d, pat)) == sorted(glob.glob(os.path.join(d, pat)))
+                                 for pat in ("ROADMAP-*.md", "roadmap-*.md", "*.md", ".ROADMAP-*", "spec.md", "SPEC.md"))
+           and L.names_matching(os.path.join(d, "no-such-directory"), "*") == []}
+    del L.NOT_RUN[:]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        first = L.posix_only("fifo", "K-W3 posix-only case")
+    got["posix_only"] = first is False and out.getvalue() == "" and L.NOT_RUN == []
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        once, twice = L.windows_only("junction", "K-W3 windows-only twin"), L.windows_only("junction", "K-W3 windows-only twin")
+    got["windows_only"] = (once is True and twice is True and out.getvalue() == "NOT RUN on POSIX (junction): K-W3 windows-only twin\n"
+                           and L.NOT_RUN == [("junction", "K-W3 windows-only twin")])
+    got["not_run_suffix"] = L.not_run_suffix() == ""
+    del L.NOT_RUN[:]
+    got["not_run_suffix with nothing held"] = L.not_run_suffix() == ""
+    DETAIL[KW3_CHECK] = "failed: %s" % ", ".join(k for k, v in got.items() if not v)
+    return all(got.values())
+
+
+@case(quick=True)
+def case_windows_port_name_helpers_are_the_posix_behaviour():
+    run_checks(((KW3_CHECK, _name_helpers_are_posix),), KW3_PLANTS)
+
+
+KW4_CHECK = ("a lock() that raises after taking the lock leaves it free (flock): the exception reaches the caller, a second lock(path, 0) in the same "
+             "process takes it at once, and no token is left held (K-W4)")
+KW4_PLANTS = (
+    ("the release on raise removed", [("    except BaseException:  # lock(): a raise after the lock was taken releases it (flock)\n        _HELD.pop(key, None)\n"
+                                       "        _unflock(fd)\n        os.close(fd)\n        raise\n",
+                                       "    except BaseException:  # lock(): a raise after the lock was taken releases it (flock)\n        raise\n")], KW4_CHECK),
+)
+
+
+def _lock_released_on_raise(L):
+    d = Tmp.new("kw4")
+    path = os.path.join(d, "x.lock")
+    key = (os.path.realpath(path), threading.get_ident())
+
+    def boom():
+        raise RuntimeError("K-W4: the info line failed")
+    saved, L.boot_id = L.boot_id, boom
+    reached = False
+    try:
+        try:
+            L.lock(path, 5)
+        except RuntimeError:
+            reached = True
+    finally:
+        L.boot_id = saved
+    no_token = key not in L._HELD
+    try:
+        tok = L.lock(path, 0)
+    except L.SdrExit as exc:
+        DETAIL[KW4_CHECK] = "the second lock(path, 0) was refused: %s %s" % (exc.state, exc.message)
+        return False
+    tok.release()
+    DETAIL[KW4_CHECK] = "reached %s, no token %s" % (reached, no_token)
+    return reached and no_token
+
+
+@case(quick=True)
+def case_lock_that_raises_after_taking_it_leaves_it_free():
+    run_checks(((KW4_CHECK, _lock_released_on_raise),), KW4_PLANTS)
 
 
 # ---------------------------------------------------------------------------
