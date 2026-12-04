@@ -1319,7 +1319,8 @@ def _contract_cases(tmp, expect, real):
         # alone (every OS) and never written to the working tree: there it is a tracked file that is missing, as dirty as an edited one
         for args in (("config", "user.email", "t@t"), ("config", "user.name", "t")):
             subprocess.run(["git", "-C", dd] + list(args), check=True)
-        sdrlib.commit_paths(dd, {names[-1]: b"1\n"}, "refs/heads/master", "a tracked file named with a control character")
+        with sdrlib.git_isolation(dd):  # as commit_paths' docstring asks, here and not only through main's isolation of the whole selftest
+            sdrlib.commit_paths(dd, {names[-1]: b"1\n"}, "refs/heads/master", "a tracked file named with a control character")
         for n in names[:-1]:
             with open(os.path.join(dd, n), "a", encoding="utf-8", newline="\n") as fh:
                 fh.write("2\n")

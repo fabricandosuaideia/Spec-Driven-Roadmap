@@ -35,8 +35,8 @@ order does not spread, and noise worse than the cases above (the bound for the t
 A timing that is not a finite number above 0 is a refusal (`refused`, exit 1). A suggestion is withheld (`no recommendation: noisy runs (N of M ...)`) unless MORE THAN HALF of the runs of the winner AND of the default it beats were quiet (exactly half noisy is withheld) and the middle run of each (the one that carries its median) was quiet; a run is noisy when its load, before or after it, was above the CPU count (bench-gate's `usable_cpus`: the affinity; NOT the cgroup's cpu quota, which `effective_cpus` uses for `plan` only) or was not a finite number; the sweep prints how many good runs were noisy. A run that is noisy but kept is still in the medians: the rule withholds, it does not repair. The result is kept in <git common dir>/sdr/workers.json. Nothing here
 writes pipeline.json or any `hardware` value.
 
-What the `noisy` flag is, and is not: a run is noisy when the 1-minute load average, read before or after it, was above the CPUs this process may use (or could not be
-read). It says "the machine had at least as much work queued as CPUs", not "this timing is wrong": on a 32-CPU machine it almost never fires, and on a 2-CPU laptop it fires
+What the `noisy` flag is, and is not: a run is noisy when the 1-minute load average, read before or after it, was above the CPUs this process may use (or was not a
+finite number; a load that could not be read, as on native Windows, is unmeasured and NOT noisy). It says "the machine had at least as much work queued as CPUs", not "this timing is wrong": on a 32-CPU machine it almost never fires, and on a 2-CPU laptop it fires
 whenever anything else runs (the same limit as bench-gate.py's, stated there as its limit 4). What protects against a false suggestion is NOT the flag but the spread rule above:
 the simulation in `--selftest` flags no run at all in its first table and still keeps identical candidates under 2 percent of false suggestions in every cell; the flag only
 withholds a suggestion further, never makes one.
@@ -269,7 +269,7 @@ def decide(results):
     loaded = [c for c in pair if not quiet_majority(runs_of[c])]
     if loaded:  # a suggestion that rests on runs made mostly on a loaded machine is a measurement of the load, not of the candidate
         out.update(verdict="no-recommendation", text="no recommendation: noisy runs (%d of %d runs of %s): a suggestion needs MORE THAN HALF of the runs of each of them quiet, "
-                   "and the middle run (the one that carries the median) quiet; %s fell short (load above the CPU count, or unreadable). Measure again when the machine is quieter"
+                   "and the middle run (the one that carries the median) quiet; %s fell short (load above the CPU count, or not a finite number). Measure again when the machine is quieter"
                    % (n_noisy, n_runs, " and ".join(cand_label(c) for c in pair), " and ".join(cand_label(c) for c in loaded)))
         return out
     lo, hi = (min(loads), max(loads)) if loads else (None, None)
@@ -578,7 +578,7 @@ def sweep(a, p, cfg, gate, n_runs):
     for c, m in (verdict.get("medians") or {}).items():
         print("N=%-8s median %.3f s  spread %.3f s" % (c, m, verdict["spreads"][c]))
     if verdict.get("noisy"):
-        print("%d good run(s) were noisy (load above the CPU count, or unreadable): measure again when the machine is quieter" % verdict["noisy"])
+        print("%d good run(s) were noisy (load above the CPU count, or not a finite number): measure again when the machine is quieter" % verdict["noisy"])
     print(verdict["text"])
     if rows:
         print("recorded in %s" % target)

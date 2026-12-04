@@ -1202,7 +1202,7 @@ def cmd_speed(a):
             raise sdrlib.Cannot("--noisy-runs is required with --source measured: the whole number `noisyRuns` of bench-gate.py --json (0 when no run was noisy), "
                                 "digits only, not %r" % (a.noisy_runs,))
         if int(a.noisy_runs) > 0:  # a time measured while the machine was loaded is not the gate's own time: it never reaches a verdict
-            print("gate speed: refused (%g s measured, but %s run(s) were noisy: the load was above the CPU count or could not be read; measure again when the machine is quieter, "
+            print("gate speed: refused (%g s measured, but %s run(s) were noisy: the load was above the CPU count or was not a finite number; measure again when the machine is quieter, "
                   "or give the owner's own figure with --source stated)" % (s, a.noisy_runs))
             return done("speed", "refused noisy measurement", 1)
     if a.threshold_s is None:

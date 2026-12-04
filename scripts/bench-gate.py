@@ -557,7 +557,7 @@ def verdict(rows, threshold_s, cpus=None):
             "; %d serial run(s) were noisy, so the time is not a clean measurement" % nz if nz else ""), med
     if med > threshold_s and nz:
         return "unmeasured", ("noisy: no verdict: the serial median %.2f s exceeds the threshold %.2f s, but %d of %d serial run(s) ran with the load above the "
-                              "%s CPUs (or unreadable), and a loaded machine makes a gate look slow: measure again when it is quieter"
+                              "%s CPUs (or not a finite number), and a loaded machine makes a gate look slow: measure again when it is quieter"
                               % (med, threshold_s, nz, len(ser), cpus)), med
     if med > threshold_s:
         return "order-first", "the serial median %.2f s exceeds the threshold %.2f s you gave" % (med, threshold_s), med
@@ -575,7 +575,7 @@ def report(parts, rows, cpus, warmup=0):
         print("%-8s %7.2f s   exit %-12s %s" % (r["kind"], r["seconds"], r["codes"], load_shown(r["load"])))
     nz = noisy_count(rows, cpus)
     if nz:  # before every early return: a one-command gate and a failed run are measured on the same machine
-        print("The machine's load exceeded its CPU count (%s) or could not be read during %d run(s): treat the numbers as noisy "
+        print("The machine's load exceeded its CPU count (%s) or was not a finite number during %d run(s): treat the numbers as noisy "
               "and measure again when it is quieter." % (cpus, nz))
     if sdrlib.WINDOWS and any(None in r["load"] for r in rows):  # Revision 13: there is no load average there; an unmeasured load is said, never judged noisy
         print("The load average is not available on native Windows: the runs' load is unmeasured, and an unmeasured load is not judged noisy.")

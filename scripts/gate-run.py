@@ -2220,8 +2220,8 @@ PLANTS = (
 # is reported NOT RUN under its plant label (addendum B.1a item 3), counted neither killed nor survived; on POSIX it runs as before.
 NO_WINDOWS_KILLER = {
     "K-F5-G61 a claim held by a live gate is pruned": "unlink of an open file",   # Windows refuses to delete the claim a live gate holds open, planted or not
-    "K-PD-G15 the peak is not recorded": "peak memory of a run",                  # sdrlib reports no peak there (peakRssKiB None, `unmeasured`)
     "K-F5-G57 the claim descriptor is not handed to the gate (gate-run side)": "inherited descriptors",   # pass_fds is dropped there by design (A5)
+    "K-F5-L11 the claim descriptor is not handed to the gate": "inherited descriptors",   # a LIB_PLANTS row: it edits run_capped's POSIX branch, which Windows never reaches
 }
 
 # Planted defects in sdrlib.py (the plant runs gate-run.py as a real process beside the edited copy, so each named case runs it with
@@ -2406,6 +2406,8 @@ def _selftest(only=None, quick=False):
                 expect("%s: the plant's anchor is in sdrlib.py exactly once" % label, False, bad)
                 continue
             if killer_did_not_run(label, named):
+                continue
+            if label in NO_WINDOWS_KILLER and sdrlib.posix_only(NO_WINDOWS_KILLER[label], "%s: killed by `%s`" % (label, named)):
                 continue
             with open(os.path.join(plantdir, "sdrlib.py"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
