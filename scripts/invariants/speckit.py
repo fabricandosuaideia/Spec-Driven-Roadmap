@@ -587,8 +587,8 @@ SECTION_PINS = {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',
         '## 1. Who you are and what you must not do': '857ca94bae9b689a7b41dc72b661b3184a8182e993bff93d54b6f3da97fd6645',
         '## 2. Inputs': 'f973785f01518ddd52ab41fef09c36dc638d68c3bed27af5d2b1e770129774b2',
-        '## 3. The procedure (do V1 to V9 in order)': '7c89aab77c11c4fd3bc0139737cf4b3595fdc693306ec96653b1d07da7ca9e83',
-        '### The mutation step (V5)': 'dbf7c73c16b03634b992741190d29e3bb13cfeba4ee7b21e0d65cc29955ea7ef',
+        '## 3. The procedure (do V1 to V9 in order)': '187251da6e76057c84c3bb6355186a99f0c1d8a234c55031b685512a15cc4f27',
+        '### The mutation step (V5)': '640a6492b37b581dd9409ca3a72d675942c185414fee388ffe75f87932b69fc6',
         '## 4. The report': 'e89837a9837744a343d75de81f5e85965c00fd80810979ae7263dfdb5a9130ea',
         "## 5. The gate's verdicts, exit codes and every refusal": '9a8e013df722bbaef65786149ef413b8f57e14a9a1b9ee3900e6932eb4623e69',
         '## 6. The honest limit': '4f26046c19fe4a0b938f38379d17f4360c495a4413e57f569a16190fed759ea0',
@@ -1107,7 +1107,7 @@ def plants(ctx):
         ("the main-not-configured rule is softened (G-F7)", _edit(VERIFIER, "The gate judges against the configured main and refuses.", "The gate judges against it."), True, "rules the texts rest on"),
         ("the gitignore command overwrites-prone form returns (G-F7)", _edit(CYCLE, "printf '\\n__pycache__/\\n' >> .gitignore", "printf '__pycache__/\\n' >> .gitignore"), True, "rules the texts rest on"),
         ("step 1 drops --fix-gitignore (G-F7)", _edit(CYCLE, "speckit-seed.py preflight --root <P> --fix-gitignore", "speckit-seed.py preflight --root <P>"), True, "rules the texts rest on"),
-        ("the scoped round's new-mutant sentence differs by one word between V9 and SCOPE", _edit(PIPELINE, "per test the fix added or changed, on a line its Criteria row cites", "per test the fix added, on a line its Criteria row cites"), True, "new-mutant sentence byte for byte"),
+        ("the scoped round's new-mutant sentence differs by one word between V9 and SCOPE", _edit(PIPELINE, "per test the fix added or changed, on a code line its Criteria row cites", "per test the fix added, on a code line its Criteria row cites"), True, "new-mutant sentence byte for byte"),
         ("an attempt ceiling differs from the brief's (G-F6)", _edit(VERIFIER, "A 5, B 4, C 3); at the ceiling", "A 5, B 4, C 9); at the ceiling"), True, "in their order"),
     ]
 

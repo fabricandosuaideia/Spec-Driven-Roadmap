@@ -13,7 +13,7 @@
       "name": "spec-driven-roadmap",
       "source": "./",
       "description": "Generates a dependency-ordered feature backlog from a PRD, architecture doc, interview, or existing codebase, then hands each feature to GitHub Spec Kit.",
-      "version": "4.0.1",
+      "version": "5.0.0",
       "author": {
         "name": "Fabricando Sua Ideia",
         "url": "https://github.com/fabricandosuaideia"
