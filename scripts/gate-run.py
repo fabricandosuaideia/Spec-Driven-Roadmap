@@ -1676,8 +1676,18 @@ def case_an_incomplete_or_forged_stage_is_exit_2_never_a_green(w):
 
 def case_a_gate_that_deletes_its_log_directory_still_records_its_red(w):
     fx = w.fix()
-    rc, out, err = fx.child(GATE_MODE="dellogs", LOGDIR=os.path.join(sdrlib.store_dir(fx.root), "gate-logs"))
+    logdir = os.path.join(sdrlib.store_dir(fx.root), "gate-logs")
+    rc, out, err = fx.child(GATE_MODE="dellogs", LOGDIR=logdir)
     st = fx.stages()
+    if sdrlib.WINDOWS:  # the open log cannot be deleted there (no FILE_SHARE_DELETE): the case proves the red is recorded and the log survived the
+        # attempt; whether the log is read through the kept descriptor (K-F4-G50) cannot be told apart there, so that plant is NOT RUN on Windows
+        logs = [os.path.join(logdir, n) for n in os.listdir(logdir) if n.endswith(".log")] if os.path.isdir(logdir) else []
+        survived = False
+        for path in logs:
+            with open(path, "rb") as fh:
+                survived = survived or b"FAILED tests/test_calc.py::test_dellogs" in fh.read()
+        return verdict_of(red_is_exit_1=rc == 1 and "Traceback" not in err, stage_is_red=len(st) == 1 and st[0]["exit"] == 1 and st[0].get("flaky", {}).get("test") == "tests/test_calc.py::test_dellogs",
+                          the_open_log_survived=survived, history_row=len(fx.history()) == 1, refused_after=fx.child()[0] == 1)
     return verdict_of(red_is_exit_1=rc == 1 and "Traceback" not in err, stage_is_red=len(st) == 1 and st[0]["exit"] == 1 and st[0].get("flaky", {}).get("test") == "tests/test_calc.py::test_dellogs",
                       history_row=len(fx.history()) == 1, refused_after=fx.child()[0] == 1)
 
@@ -2221,6 +2231,7 @@ PLANTS = (
 NO_WINDOWS_KILLER = {
     "K-F5-G61 a claim held by a live gate is pruned": "unlink of an open file",   # Windows refuses to delete the claim a live gate holds open, planted or not
     "K-F5-G57 the claim descriptor is not handed to the gate (gate-run side)": "inherited descriptors",   # pass_fds is dropped there by design (A5)
+    "K-F4-G50 the log is reopened by its path after the run": "unlink of an open file",   # the gate cannot delete the log gate-run holds open there, so reading it by path reads the same bytes
     "K-F5-L11 the claim descriptor is not handed to the gate": "inherited descriptors",   # a LIB_PLANTS row: it edits run_capped's POSIX branch, which Windows never reaches
 }
 
