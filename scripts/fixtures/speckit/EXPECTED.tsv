@@ -127,7 +127,7 @@ tasks-box-fullwidth	1	tasks-open	-	-	a full-width bracket box is open
 tasks-box-li	1	tasks-open	-	-	an <li> with a box is a list item
 tasks-box-li-input	1	tasks-open	-	-	an unchecked checkbox is open
 tasks-bare-box-is-not-a-task	0	-	-	-	CHOSEN: a bare [ ] with no list marker renders as text, so it is not a task
-tasks-checked-input-is-done	0	-	-	-	a checked checkbox and the other list markers with [x] are done
+tasks-checked-input-is-open	1	tasks-open	-	-	an HTML checkbox is open even when checked: only [x] or [X] closes a task (5.0.1)
 checklist-box-dash	1	checklist-open	-	-	[-] in a checklist is open
 hidden-open-row-checklist	0	-	hidden-open-row	-	a closed comment hiding an open item is a warning, not a refusal
 hidden-open-row-findings	0	-	hidden-open-row	-	a closed comment hiding a Findings row is a warning, not a refusal
