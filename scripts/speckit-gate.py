@@ -179,14 +179,19 @@ VERIFIER_RE = re.compile(r"(independent|self-verified)(?:[ \t]+\(.*\))?")  # use
 LIST_RE = re.compile(r"^(?:\s*>)*\s*(?:[-*+]|[0-9]{1,9}[.)]|<li\b[^>]*>)[ \t]*", re.I)
 BOX_RE = re.compile(r"([\[\uff3b])([^\]\uff3d\n]{0,40})([\]\uff3d])")
 INPUT_RE = re.compile(r"<input\b[^>]*>", re.I)
-INPUT_ATTR_RE = re.compile(r"""([^\s"'<>/=`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?""")
-INPUT_GAP_RE = re.compile(r"[\s/]*")
+INPUT_ATTR_RE = re.compile(r"""([^\t\n\f\r "'<>/=`]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'=<>`]+)))?""")  # HTML's whitespace only
+INPUT_GAP_RE = re.compile(r"[\t\n\f\r /]*")
+INPUT_NAME_END = ("\t", "\n", "\f", "\r", " ", "/", ">")  # what may follow `<input` in a tag a browser reads as an input element
 
 
 def input_attributes(tag):
-    """{lower-case name: value, '' when it has none} of an <input ...> tag read left to right, the first of two same-named attributes
-    kept as a browser keeps it; None when the tag is not cleanly formed (a quote, `<`, `=` or a backtick where a name must start, a value
-    that runs into another `=` or quote, a quoted value holding `>`, which INPUT_RE cuts the tag at): such a tag is read as unchecked."""
+    """{name: value, '' when it has none} of an <input ...> tag read left to right as HTML reads it: its whitespace is tab, LF, FF, CR and
+    space only (a no-break space is part of a name or a value), a name is lower-cased only when it is ASCII (no Kelvin sign becomes `k`),
+    and the first of two same-named attributes is kept. None when the tag is not cleanly formed (a quote, `<`, `=` or a backtick where a
+    name must start, a value that runs into another `=` or quote, a quoted value holding `>`, which INPUT_RE cuts the tag at) or when
+    `<input` is not followed by whitespace, `/` or `>` (`<input-x>`, a no-break space: no input element): read as unchecked."""
+    if not tag[:6].isascii() or tag[6:7] not in INPUT_NAME_END:
+        return None
     text, pos, out = tag[len("<input"):], 0, {}
     if text.endswith(">"):
         text = text[:-1]
@@ -197,17 +202,19 @@ def input_attributes(tag):
         m = INPUT_ATTR_RE.match(text, pos)
         if not m:
             return None
-        name = m.group(1).lower()
+        name = m.group(1).lower() if m.group(1).isascii() else m.group(1)
         out.setdefault(name, next((g for g in m.group(2, 3, 4) if g is not None), ""))
         pos = m.end()
 
 
 def input_checked(tag):
-    """True only when a cleanly formed <input ...> tag has `type` exactly `checkbox` (any case) and carries the attribute named `checked`
-    (any case, with or without a value: HTML reads its presence). `data-checked`, `aria-checked`, a value that says checked, `data-type=checkbox`
-    and every tag input_attributes cannot read are not checked, so the box is open (#36 review): the safe side, never a false done."""
+    """True only when input_attributes reads the tag and its `type` value is exactly `checkbox` in ASCII letters of any case (no space
+    around it) and it carries the attribute named `checked` (with or without a value: HTML reads its presence). `data-checked`,
+    `aria-checked`, a value that says checked, `data-type=checkbox` and every tag input_attributes cannot read are open (#36 review): an
+    error here leaves the box open. Not read at all, as before: a tag split over two lines, a character reference (`type=&#99;heckbox`)."""
     a = input_attributes(tag)
-    return a is not None and a.get("type", "").strip().lower() == "checkbox" and "checked" in a
+    t = a.get("type", "") if a is not None else ""
+    return a is not None and t.isascii() and t.lower() == "checkbox" and "checked" in a
 TASK_ID_RE = re.compile(r"(?<![\w-])T[0-9]{3,}(?![\w-])")
 BOX_MARKS = "-~/_oO.*+!?xX"
 FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)")
@@ -2377,7 +2384,11 @@ for _n, _tag in (("data_checked", '<input type="checkbox" data-checked>'), ("ari
                  ("quoted_name", '<input type=checkbox "checked">'), ("value_runs_into_equals", "<input type=checkbox title=a=checked>"),
                  ("quoted_value_holds_gt", '<input type=checkbox title="checked > x">'), ("second_quoted_value", '<input type=checkbox title="a" "checked">'),
                  ("quote_after_name", '<input type=checkbox checked">'), ("lt_in_value", "<input type=checkbox title=a<checked>"),
-                 ("type_look_alike", '<input type="text" data-type="checkbox" checked>'), ("type_with_a_suffix", "<input type=checkboxes checked>")):
+                 ("type_look_alike", '<input type="text" data-type="checkbox" checked>'), ("type_with_a_suffix", "<input type=checkboxes checked>"),
+                 ("kelvin_in_checked", "<input type=checkbox chec\u212aed>"), ("nbsp_before_checked", '<input type="checkbox"\u00a0checked>'),
+                 ("type_with_a_trailing_space", '<input type="checkbox " checked>'), ("input_dash_x", "<input-x type=checkbox checked>"),
+                 ("nbsp_after_input", "<input\u00a0type=checkbox checked>"), ("first_type_wins", "<input type=text type=checkbox checked>"),
+                 ("kelvin_in_type", "<input type=chec\u212abox checked>")):
     scenario("tasks_input_open_" + _n, 1, "tasks-open", files={"tasks.md": T_TASKS + "- " + _tag + " T005 A\n"})
     scenario("checklist_input_open_" + _n, 1, "checklist-open", files={"checklists/requirements.md": T_CHECK + "- " + _tag + " CHK005 A\n"})
 for _n, _tag in (("upper_case", '<input type="checkbox" CHECKED>'), ("valued_first", '<input checked="checked" type="checkbox">'), ("empty_value", "<input type=checkbox checked=''>"),
@@ -2385,6 +2396,7 @@ for _n, _tag in (("upper_case", '<input type="checkbox" CHECKED>'), ("valued_fir
                  ("single_quoted_type", "<input type='checkbox' checked>"), ("upper_type", "<INPUT TYPE=CHECKBOX checked>")):
     scenario("tasks_input_done_" + _n, 0, files={"tasks.md": T_TASKS + "- " + _tag + " T005 A\n"})
     scenario("checklist_input_done_" + _n, 0, files={"checklists/requirements.md": T_CHECK + "- " + _tag + " CHK005 A\n"})
+scenario("checklist_has_no_note_exception", 1, "checklist-open", files={"checklists/requirements.md": T_CHECK + "- [x] T001 a\n- T001 note\n"})
 scenario("tasks_bare_box_is_not_a_task", 0, files={"tasks.md": T_TASKS + "[ ] T005 A paragraph, not a list item\n"})
 scenario("tasks_checked_input_is_done", 0, files={"tasks.md": T_TASKS + '<li><input type="checkbox" checked> T005 A</li>\n* [x] T006 B\n1. [X] T007 C\n'})
 # G-F7 (G-REV-3): an open box anywhere in a task-list line, a task id with no box, a table row, a lone CR; and what must stay quiet
@@ -2473,6 +2485,18 @@ def case_tasks_open_names_the_line_it_reads_as_a_task():
     expect(quiet.exit == 0 and quiet.keys == [], "a note led by a ticked id (#36) gave %r" % quiet.refusals)
     held = dict(judged({"tasks.md": T_TASKS + "- T005 pending\n"}).refusals).get("tasks-open", "")
     expect(held == "1 unchecked: T005 (tasks.md:6: - T005 pending)", "the no-box form's detail was %r" % held)
+
+
+def case_tasks_mention_boxed_lines_stay_counted():
+    # a line that carries a box keeps its own count: neither a mark head box nor a done head box with a blank box after it closes the id,
+    # so the box-less note after each stays open too; the refusal names only lines parse_tasks counts, and task_lines drops only notes
+    for text in ("- [-] T005 A\n- T005 note\n", "- [x] T005 A [ ] B\n- T005 note\n"):
+        got = parse_tasks(T_TASKS + text)
+        expect(got == (3, ["T005", "T005"], 5), "%r gave %r" % (text, got))
+    noted = T_TASKS + "- T001 blocks T002\n- [ ] T009 more\n"
+    where = open_task_where(noted, 8)
+    expect("T009" in where and "blocks" not in where, "the refusal named %r" % where)
+    expect(len(task_lines(noted)) == 4, "task_lines gave %r" % task_lines(noted))
 
 
 def case_tasks_open_stray_note_survives_long_order_notes():
@@ -4535,16 +4559,34 @@ PLANTS = [
     ("G-PD-206", "a box inside a code span keeps a note open (#36)", "    masked = CODE_SPAN_RE.sub(lambda m: \" \" * len(m.group()), line)\n    return not any(",
      "    masked = line\n    return not any(", ("scenario_tasks_mention_quiet_code_span_box",)),
     ("G-PD-207", "any attribute or value containing the word checked checks a checkbox (#36 review)",
-     '    return a is not None and a.get("type", "").strip().lower() == "checkbox" and "checked" in a\n', '    return bool(re.search(r"\\bchecked\\b", tag, re.I))\n',
+     '    return a is not None and t.isascii() and t.lower() == "checkbox" and "checked" in a\n', '    return bool(re.search(r"\\bchecked\\b", tag, re.I))\n',
      ("scenario_tasks_input_open_data_checked", "scenario_tasks_input_open_aria_checked_false", "scenario_tasks_input_open_value_says_checked", "scenario_checklist_input_open_data_checked")),
-    ("G-PD-208", "the checked attribute is read in lower case only (#36 review)", "        name = m.group(1).lower()\n", "        name = m.group(1)\n",
+    ("G-PD-208", "the checked attribute is read in lower case only (#36 review)", "        name = m.group(1).lower() if m.group(1).isascii() else m.group(1)\n", "        name = m.group(1)\n",
      ("scenario_tasks_input_done_upper_case",)),
     ("G-PD-209", "a malformed tag is read by skipping what does not parse (#36 review)", "        m = INPUT_ATTR_RE.match(text, pos)\n", "        m = INPUT_ATTR_RE.search(text, pos)\n",
-     ("scenario_tasks_input_open_quoted_name", "scenario_tasks_input_open_value_runs_into_equals", "scenario_tasks_input_open_quote_after_name")),
-    ("G-PD-210", "a checkbox is checked whatever its type attribute says (#36 review)", 'a.get("type", "").strip().lower() == "checkbox" and "checked" in a', '"checked" in a',
+     ("scenario_tasks_input_open_value_runs_into_equals",)),
+    ("G-PD-210", "a checkbox is checked whatever its type attribute says (#36 review)", 'a is not None and t.isascii() and t.lower() == "checkbox" and "checked" in a', 'a is not None and "checked" in a',
      ("scenario_tasks_input_open_type_look_alike", "scenario_tasks_input_open_type_with_a_suffix")),
     ("G-PD-211", "a single-quoted value is not read (#36 review)", """|'([^']*)'|""", """|'((?!)[^']*)'|""",
      ("scenario_tasks_input_done_single_quoted_type", "scenario_tasks_input_done_empty_value")),
+    ("G-PD-212", "a non-ASCII name is lower-cased, so a Kelvin sign reads as k (#36 review 5)", "        name = m.group(1).lower() if m.group(1).isascii() else m.group(1)\n",
+     "        name = m.group(1).lower()\n", ("scenario_tasks_input_open_kelvin_in_checked",)),
+    ("G-PD-213", "Unicode whitespace separates attributes (#36 review 5)", 'INPUT_GAP_RE = re.compile(r"[\\t\\n\\f\\r /]*")', 'INPUT_GAP_RE = re.compile(r"[\\s/]*")',
+     ("scenario_tasks_input_open_nbsp_before_checked",)),
+    ("G-PD-214", "the type value is stripped before it is compared (#36 review 5)", "t.isascii() and t.lower() == \"checkbox\" and \"checked\" in a", "t.strip().lower() == \"checkbox\" and \"checked\" in a",
+     ("scenario_tasks_input_open_type_with_a_trailing_space",)),
+    ("G-PD-215", "any tag that starts with <input is an input element (#36 review 5)", "    if not tag[:6].isascii() or tag[6:7] not in INPUT_NAME_END:\n        return None\n", "",
+     ("scenario_tasks_input_open_input_dash_x", "scenario_tasks_input_open_nbsp_after_input")),
+    ("G-PD-216", "the last of two same-named attributes wins (#36 review 5)", "        out.setdefault(name, next((g for g in m.group(2, 3, 4) if g is not None), \"\"))\n",
+     "        out[name] = next((g for g in m.group(2, 3, 4) if g is not None), \"\")\n", ("scenario_tasks_input_open_first_type_wins",)),
+    ("G-PD-217", "an id is closed by a head box of any kind, not only a done item (#36 review 5)", '        b = box(ln) if kind == "done" and tid is not None else None\n',
+     '        b = box(ln) if tid is not None else None\n', ("tasks_mention_boxed_lines_stay_counted",)),
+    ("G-PD-218", "the checklist reader takes the tasks note exception (#36 review 5)", '    return [(n, ln.strip()) for n, kind, _tid, ln in task_items(text) if kind != "done"]\n',
+     '    return [(n, ln.strip()) for n, kind, _tid, ln in task_entries(text) if kind != "done"]\n', ("scenario_checklist_has_no_note_exception",)),
+    ("G-PD-219", "the refusal names a note it dropped (#36 review 5)", "for n, kind, tid, ln in task_entries(text) if tid is not None and kind != \"done\"]",
+     "for n, kind, tid, ln in task_items(text) if tid is not None and kind != \"done\"]", ("tasks_mention_boxed_lines_stay_counted",)),
+    ("G-PD-220", "task_lines counts the notes (#36 review 5)", "    return [ln for _n, _k, tid, ln in task_entries(text) if tid is not None]\n",
+     "    return [ln for _n, _k, tid, ln in task_items(text) if tid is not None]\n", ("tasks_mention_boxed_lines_stay_counted",)),
     ("G-PD-202", "Spec Kit's task tags are read as boxes (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r"(?!)")',
      ("scenario_tasks_mention_quiet_order_notes",)),
     ("G-PD-203", "every bracket group is read as a Spec Kit tag (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r".*")',
