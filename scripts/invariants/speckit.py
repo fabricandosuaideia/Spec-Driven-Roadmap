@@ -576,7 +576,7 @@ SECTION_PINS = {
         '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'c3129746ef8076dcf1115235fe4a98b698e9560f4e3c2177990b92e6c98ae4ea',
         '## 2. The cycle for feature `F`': '63591dbd0cb6a864732d0a83a3a8db92f8d292f8a2e6e6433d004f798d6e0c74',
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '253101c17c74e907b1a340811e4f2a5fee6dfbcb42f3b23d6601c1f1a4485702',
-        '### 2b. One feature': '09d931b7110e61736611ab576ba7f83716895febe87ca9c8a3510b03c43d3219',
+        '### 2b. One feature': 'b5f3e8d0779201b27c944ff126af530ad3aadc283774c998e0955f90efd3d97b',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
         '## 3. The stop table': '6df30043d262fbbbcb3da3d969f557b0aae3a47a0e06184cbff3ed755964b413',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
@@ -591,7 +591,7 @@ SECTION_PINS = {
         '## 3. The procedure (do V1 to V9 in order)': '187251da6e76057c84c3bb6355186a99f0c1d8a234c55031b685512a15cc4f27',
         '### The mutation step (V5)': '640a6492b37b581dd9409ca3a72d675942c185414fee388ffe75f87932b69fc6',
         '## 4. The report': 'e89837a9837744a343d75de81f5e85965c00fd80810979ae7263dfdb5a9130ea',
-        "## 5. The gate's verdicts, exit codes and every refusal": '8f7544b82f535c903e0aebd8b9ffa0ec6cd9f7dd4cc42dd9bd7b84227fbe9426',
+        "## 5. The gate's verdicts, exit codes and every refusal": 'a7f042429eb9dfbc05bc25dcc7c5a7b7b2139fa3c638e4ad6682915765c61392',
         '## 6. The honest limit': '4f26046c19fe4a0b938f38379d17f4360c495a4413e57f569a16190fed759ea0',
     },
 }

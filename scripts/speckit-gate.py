@@ -448,7 +448,7 @@ def task_item(line):
     first cell begins with a task id (an id at the head of ANY cell counts when the row has a box that is not done). By design a done head box followed by a mark in the middle of the line (`- [x] T002 and [-] T003`) is done: only a blank box or an unchecked checkbox after it reopens the item. Its kind is `done` only when its box is exactly `[x]` or `[X]` at the head of the item and it carries
     no other box anywhere: otherwise `open`, `mark` or `other` (a box of any other form, ANYWHERE in the line: `- T004 [ ] x`,
     `- **[ ] T004** x`, `| T004 | [ ] |`) or, for a list item or a row that BEGINS with a task id and has no box at its head (`- T004 pending`),
-    `open` (parse_tasks reads such a line as a note, not a task, when it has no box at all and the same id has a visible done line: task_entries). A line that only mentions a task id in prose (`- depends on T004`) is not a task line. A box in the middle of an ordinary
+    `open` (parse_tasks reads such a line as a note, not a task, when it has no box and no other bracket group of one to three characters, Spec Kit's tags, a link and a reference aside, and the same id has a done line outside fences and comments: task_entries). A line that only mentions a task id in prose (`- depends on T004`) is not a task line. A box in the middle of an ordinary
     list item counts only when it is a blank `[ ]` or an unchecked checkbox (`[1]` or `[sic]` in prose is not a box). A table row whose
     FIRST cell is a task id and that has no box at all (`| T002 | pending |`) and an id in angle brackets (`- <T002>`) are open. What stays
     quiet, on purpose: an id in a later cell with no box (`| 1 | T002 | pending |`: a row of some other table that mentions an id), `- #T002 todo` (a
@@ -510,7 +510,8 @@ SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")  # Spec Kit's own task tags (`[P]`, `
 def _no_box_at_all(line):
     """True when the line has no box at its head and no bracket group of one to three characters anywhere (blank, done, a mark, a short
     word, a symbol, a footnote such as `[1]`: all read as boxes here, on the safe side) and no <input> checkbox, Spec Kit's `[P]` and
-    `[US1]` tags aside. A longer bracketed word (`[todo]`) is not a box to the gate, here as everywhere."""
+    `[US1]` tags (a full-width `［P］` too), a link and a reference aside. A longer bracketed word (`[todo]`) is not a box to the gate,
+    here as everywhere."""
     if box(line) is not None:
         return False
     masked = CODE_SPAN_RE.sub(lambda m: " " * len(m.group()), line)
@@ -524,7 +525,8 @@ def task_entries(text):
     under a ticked T001. A box-less line whose id has no such done line stays open (`- T004 pending`: a task whose box was dropped), and
     so does every line with a box. A done line inside a fence or a comment is never walked, and one that opens a comment of its own is
     `open` (see task_items). Limit: what the gate walks is what a renderer may still hide or show as text (a raw HTML block, an indented
-    code block), so a done line written there closes the id as it already counted as done; that needs a forged tick, the #37 class."""
+    code block), so a done line written there closes the id as it already counted as done; that needs a forged tick, which the gate
+    cannot tell from a real one (the verifier's V1 reading is the guard)."""
     items = task_items(text)
     closed = set()
     for _n, kind, tid, ln in items:
@@ -2375,7 +2377,7 @@ T_MENTIONS = "\n## Dependencies & Execution Order\n\n- T001 blocks everything\n-
 scenario("tasks_mention_quiet_order_notes", 0, files={"tasks.md": T_TASKS + T_MENTIONS})
 for _n, _text in (("arrow", "- T001 \u2192 T002 \u2192 T003\n"), ("quoted", "> - T002 then T003\n"), ("checked_input_closes", '<li><input type="checkbox" checked> T005 A</li>\n- T005 note\n')):
     scenario("tasks_mention_quiet_" + _n, 0, files={"tasks.md": T_TASKS + _text})
-for _n, _text in (("no_done_line", "- T005 blocks T001\n"), ("done_only_in_a_fence", "```\n- [x] T005 A\n```\n- T005 pending\n"), ("done_only_in_a_comment", "<!-- - [x] T005 A -->\n- T005 pending\n"),
+for _n, _text in (("no_done_line", "- T005 blocks T001\n"), ("done_only_in_a_fence", "```\n- [x] T005 A\n```\n- T005 pending\n"), ("done_only_in_a_comment", "<!--\n- [x] T005 A\n-->\n- T005 pending\n"),
                   ("ticked_and_open", "- [x] T005 A\n- [ ] T005 A\n"), ("mark_box_after_the_id", "- [x] T005 A\n- T005 [-] half\n"), ("word_box_after_the_id", "- [x] T005 A\n- T005 [no] later\n"),
                   ("blank_box_after_the_id", "- [x] T005 A\n- T005 [ ] again\n"), ("table_row_with_a_box", "- [x] T005 A\n| T005 | [ ] |\n"), ("done_line_not_led_by_the_id", "- [x] see T005 later\n- T005 pending\n"),
                   ("mark_head_box_is_not_done", "- [-] T005 A\n- T005 note\n"), ("done_box_then_open_box", "- [x] T005 A [ ] B\n- T005 note\n")):
@@ -4479,6 +4481,9 @@ PLANTS = [
      ("scenario_tasks_mention_open_mark_box_after_the_id", "scenario_tasks_mention_open_word_box_after_the_id", "scenario_tasks_mention_open_table_row_with_a_box")),
     ("G-PD-201", "a done line closes an id it only mentions (#36)", "        if head and head.group(1) == tid:\n", "        if b is not None:\n",
      ("scenario_tasks_mention_open_done_line_not_led_by_the_id",)),
+    ("G-PD-204", "a done line inside a closed comment closes an id (#36)", "    for _n, kind, tid, ln in items:\n        b = box(ln)",
+     "    for _n, kind, tid, ln in items + [(n, *(task_item(p) or (None, None)), p) for n, p in hidden_pieces(text)]:\n        b = box(ln)",
+     ("scenario_tasks_mention_open_done_only_in_a_comment",)),
     ("G-PD-202", "Spec Kit's task tags are read as boxes (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r"(?!)")',
      ("scenario_tasks_mention_quiet_order_notes",)),
     ("G-PD-203", "every bracket group is read as a Spec Kit tag (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r".*")',
