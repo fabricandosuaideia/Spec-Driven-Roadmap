@@ -43,6 +43,8 @@ merge) is still `done`: the gate cannot tell that from a later feature that legi
 the second to catch the first would turn every refactor into a regression of the features before it. It does
 not prove an agent ran the tests: that is what the independent verifier, the receipt and the merge gate are for. A Verdict
 PASS over a prose sentence that says the work is unfinished passes (a known-limit fixture documents it).
+A task whose whole line was deleted from tasks.md is not missed: the gate reads the file as it is, with no record of the ids the tasks
+step wrote (#37).
 """
 
 # --- sdrlib bootstrap: byte-identical in every script that imports it, compared by check-consistency.py ---
@@ -446,7 +448,7 @@ def task_item(line):
     first cell begins with a task id (an id at the head of ANY cell counts when the row has a box that is not done). By design a done head box followed by a mark in the middle of the line (`- [x] T002 and [-] T003`) is done: only a blank box or an unchecked checkbox after it reopens the item. Its kind is `done` only when its box is exactly `[x]` or `[X]` at the head of the item and it carries
     no other box anywhere: otherwise `open`, `mark` or `other` (a box of any other form, ANYWHERE in the line: `- T004 [ ] x`,
     `- **[ ] T004** x`, `| T004 | [ ] |`) or, for a list item or a row that BEGINS with a task id and has no box at its head (`- T004 pending`),
-    `open`. A line that only mentions a task id in prose (`- depends on T004`) is not a task line. A box in the middle of an ordinary
+    `open` (parse_tasks reads such a line as a note, not a task, when it has no box at all and the same id has a visible done line: task_entries). A line that only mentions a task id in prose (`- depends on T004`) is not a task line. A box in the middle of an ordinary
     list item counts only when it is a blank `[ ]` or an unchecked checkbox (`[1]` or `[sic]` in prose is not a box). A table row whose
     FIRST cell is a task id and that has no box at all (`| T002 | pending |`) and an id in angle brackets (`- <T002>`) are open. What stays
     quiet, on purpose: an id in a later cell with no box (`| 1 | T002 | pending |`: a row of some other table that mentions an id), `- #T002 todo` (a
@@ -502,11 +504,40 @@ def task_items(text):
     return out
 
 
+SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")  # Spec Kit's own task tags (`[P]`, `[US1]`): labels, not boxes
+
+
+def _no_box_at_all(line):
+    """True when the line carries no box of any form anywhere (blank, done, a mark, a word, a symbol, an <input> checkbox), Spec Kit's
+    `[P]` and `[US1]` tags aside, and no box at its head: the line states no status of its own."""
+    if box(line) is not None:
+        return False
+    masked = CODE_SPAN_RE.sub(lambda m: " " * len(m.group()), line)
+    return not any(not (k == "other" and SPECKIT_TAG_RE.fullmatch(inner)) for k, inner in _boxes_in(masked))
+
+
+def task_entries(text):
+    """task_items without the mentions (#36): a task-list line of kind `open` that has no box at all (`_no_box_at_all`) and whose id has a
+    visible done line of its own (`- [x] T001 ...`: kind `done`, the id first after the box) is a note about that task, not a second copy
+    of it: `- T001 blocks T002` under a ticked T001. A box-less line whose id has no such done line stays open (`- T004 pending`: a task
+    whose box was dropped), and so does every line with a box of any form. Only a visible done line closes an id: one inside a fence or a
+    comment is never walked, and a done line that opens a comment of its own is `open` (see task_items)."""
+    items = task_items(text)
+    closed = set()
+    for _n, kind, tid, ln in items:
+        b = box(ln) if kind == "done" and tid is not None else None
+        head = LEAD_ID_RE.match(b[1]) if b is not None else None
+        if head and head.group(1) == tid:
+            closed.add(tid)
+    return [it for it in items if not (it[1] == "open" and it[2] in closed and _no_box_at_all(it[3]))]
+
+
 def parse_tasks(text):
     """(done, [ids of open tasks], total) of the task lines (a list item with a box and a `T001`-style id) outside fences and comments.
-    Done is exactly `[x]` or `[X]`: every other box form of a task line is open."""
+    Done is exactly `[x]` or `[X]`: every other box form of a task line is open. A box-less note about a ticked task is not a task line
+    (task_entries)."""
     done, open_ids, total = 0, [], 0
-    for _n, kind, tid, _line in task_items(text):
+    for _n, kind, tid, _line in task_entries(text):
         if tid is None:
             continue
         total += 1
@@ -520,7 +551,7 @@ def parse_tasks(text):
 def open_task_where(text, limit):
     """` (tasks.md:40: - T001 -> T002 ...; ...)`: where each of the first `limit` open tasks parse_tasks counts sits, by the same walk and
     in the same order, so a line the builder meant as a note (`- T001 -> T002`) is named, not only its id. Location only: it decides nothing."""
-    where = ["tasks.md:%d: %s" % (n, clean(ln.strip(), 80)) for n, kind, tid, ln in task_items(text) if tid is not None and kind != "done"]
+    where = ["tasks.md:%d: %s" % (n, clean(ln.strip(), 80)) for n, kind, tid, ln in task_entries(text) if tid is not None and kind != "done"]
     return " (%s)" % "; ".join(where[:limit]) if where else ""
 
 
@@ -547,7 +578,7 @@ def writes_a_test(line):
 
 
 def task_lines(text):
-    return [ln for _n, _k, tid, ln in task_items(text) if tid is not None]
+    return [ln for _n, _k, tid, ln in task_entries(text) if tid is not None]
 
 
 def parse_requirements(text):
@@ -2336,6 +2367,16 @@ for _n, _line in (("hash_id", "- #T005 todo"), ("lowercase_id", "- t005"), ("das
 for _n, _line in (("done_bold_box", "- **[x] T005** done"), ("id_with_a_suffix", "- T005_notes are prose"), ("table_cell_without_box", "| 1 | T005 | pending |"), ("done_then_mark_mid_line", "- [x] T005 and [-] T006"),
                   ("link_to_a_reference", "- [x]: T005 reference"), ("prose_in_parentheses", "- (see T005)")):
     scenario("tasks_c1_quiet_" + _n, 0, files={"tasks.md": T_TASKS + _line + "\n"})
+# #36: a box-less line that begins with the id of a ticked task is a note about it, not a second, open copy; every other box-less or boxed form stays open
+T_MENTIONS = "\n## Dependencies & Execution Order\n\n- T001 blocks everything\n- T002 and T009 can run in parallel\n- **T001** must finish first\n1. T002 [P] can run with T003\n- T003 [US1] closes the story\n| T003 | after T002 |\n"
+scenario("tasks_mention_quiet_order_notes", 0, files={"tasks.md": T_TASKS + T_MENTIONS})
+for _n, _text in (("arrow", "- T001 \u2192 T002 \u2192 T003\n"), ("quoted", "> - T002 then T003\n"), ("checked_input_closes", '<li><input type="checkbox" checked> T005 A</li>\n- T005 note\n')):
+    scenario("tasks_mention_quiet_" + _n, 0, files={"tasks.md": T_TASKS + _text})
+for _n, _text in (("no_done_line", "- T005 blocks T001\n"), ("done_only_in_a_fence", "```\n- [x] T005 A\n```\n- T005 pending\n"), ("done_only_in_a_comment", "<!-- - [x] T005 A -->\n- T005 pending\n"),
+                  ("ticked_and_open", "- [x] T005 A\n- [ ] T005 A\n"), ("mark_box_after_the_id", "- [x] T005 A\n- T005 [-] half\n"), ("word_box_after_the_id", "- [x] T005 A\n- T005 [no] later\n"),
+                  ("blank_box_after_the_id", "- [x] T005 A\n- T005 [ ] again\n"), ("table_row_with_a_box", "- [x] T005 A\n| T005 | [ ] |\n"), ("done_line_not_led_by_the_id", "- [x] see T005 later\n- T005 pending\n"),
+                  ("mark_head_box_is_not_done", "- [-] T005 A\n- T005 note\n"), ("done_box_then_open_box", "- [x] T005 A [ ] B\n- T005 note\n")):
+    scenario("tasks_mention_open_" + _n, 1, "tasks-open", files={"tasks.md": T_TASKS + _text})
 scenario("tasks_c1_comment_opened_on_a_done_line", 1, "tasks-open", warns="hidden-open-row", files={"tasks.md": T_TASKS + "- [x] T005 A <!-- x\n- [ ] T006 hidden\n-->\n"})
 scenario("tasks_c1_comment_closed_on_its_line_stays_done", 0, files={"tasks.md": T_TASKS + "- [x] T005 A <!-- a note -->\n"})
 scenario("checklist_c1_comment_opened_on_a_done_item", 1, "checklist-open", warns="hidden-open-row", files={"checklists/requirements.md": T_CHECK + "- [x] CHK005 A <!-- x\n- [ ] CHK006 hidden\n-->\n"})
@@ -2372,22 +2413,24 @@ def case_a_fenced_task_example_is_not_counted():
 
 
 def case_tasks_open_names_the_line_it_reads_as_a_task():
-    # an order note that begins with a task id is read as an open task (the rule does not change); the refusal names its line and text
-    text = T_TASKS + "\n## Order\n\n- T001 \u2192 T002 \u2192 T003\n"
+    # a box-less line that begins with an id no done line closes is read as an open task; the refusal names its line and text
+    text = T_TASKS + "\n## Order\n\n- T009 \u2192 T002 \u2192 T003\n"
     res = judged({"tasks.md": text})
     detail = dict(res.refusals).get("tasks-open", "")
     expect(res.exit == 1 and res.keys == ["tasks-open"], "the order line gave %r" % res.refusals)
-    expect(detail == "1 unchecked: T001 (tasks.md:9: - T001 \u2192 T002 \u2192 T003)", "the tasks-open detail was %r" % detail)
+    expect(detail == "1 unchecked: T009 (tasks.md:9: - T009 \u2192 T002 \u2192 T003)", "the tasks-open detail was %r" % detail)
+    quiet = judged({"tasks.md": text.replace("- T009", "- T001")})
+    expect(quiet.exit == 0 and quiet.keys == [], "a note led by a ticked id (#36) gave %r" % quiet.refusals)
     held = dict(judged({"tasks.md": T_TASKS + "- T005 pending\n"}).refusals).get("tasks-open", "")
     expect(held == "1 unchecked: T005 (tasks.md:6: - T005 pending)", "the no-box form's detail was %r" % held)
 
 
 def case_tasks_open_stray_note_survives_long_order_notes():
     # two long order notes fill the first note past the 200-character cap; the stray-box note is capped alone, never cut off behind them
-    long = " \u2192 ".join("T00%d" % i for i in (1, 2, 3)) + " (" + "x" * 90 + ")"
-    text = T_TASKS + "\n## Order\n\n- " + long + "\n- " + long.replace("T001", "T002", 1) + "\n- [ ] write the release note\n"
+    long = " \u2192 ".join("T00%d" % i for i in (8, 2, 3)) + " (" + "x" * 90 + ")"
+    text = T_TASKS + "\n## Order\n\n- " + long + "\n- " + long.replace("T008", "T009", 1) + "\n- [ ] write the release note\n"
     detail = dict(judged({"tasks.md": text}).refusals).get("tasks-open", "")
-    expect(detail.startswith("2 unchecked: T001, T002 (tasks.md:"), "the open tasks' note was %r" % detail)
+    expect(detail.startswith("2 unchecked: T008, T009 (tasks.md:"), "the open tasks' note was %r" % detail)
     expect(detail.endswith("; 1 unchecked box(es) the task grammar does not read (`- [ ] T001`), line 11: - [ ] write the release note"),
            "the stray-box note was cut or lost: %r" % detail)
 
@@ -4425,6 +4468,18 @@ PLANTS = [
     ("W-9", "the report's Walked line is not read (Walked is not a key)", "|Gate|Round|Walked)", "|Gate|Round)", ("scenario_walk_listed_line_passes",)),
     ("W-10", "a walk config that cannot be read is an exception status does not catch", "        raise WalkUnreadable(sdrlib.EXIT_CANNOT, \"cannot gate: %s %s cannot be read",
      "        raise sdrlib.Cannot(\"cannot gate: %s %s cannot be read", ("walk_config_that_cannot_be_read_is_exit_2",)),
+    ("G-PD-198", "a box-less note about a ticked task is read as an open task (#36)", "    return [it for it in items if not (it[1] == \"open\" and it[2] in closed and _no_box_at_all(it[3]))]\n", "    return items\n",
+     ("scenario_tasks_mention_quiet_order_notes", "scenario_tasks_mention_quiet_arrow", "tasks_open_names_the_line_it_reads_as_a_task")),
+    ("G-PD-199", "a box-less line is a note whatever its id (#36)", "it[2] in closed and _no_box_at_all", "_no_box_at_all",
+     ("scenario_tasks_form_no_box", "scenario_tasks_mention_open_no_done_line", "scenario_tasks_mention_open_done_only_in_a_fence")),
+    ("G-PD-200", "a box after the id does not keep a note open (#36)", "    return not any(not (k == \"other\" and SPECKIT_TAG_RE.fullmatch(inner)) for k, inner in _boxes_in(masked))\n", "    return True\n",
+     ("scenario_tasks_mention_open_mark_box_after_the_id", "scenario_tasks_mention_open_word_box_after_the_id", "scenario_tasks_mention_open_table_row_with_a_box")),
+    ("G-PD-201", "a done line closes an id it only mentions (#36)", "        if head and head.group(1) == tid:\n", "        if b is not None:\n",
+     ("scenario_tasks_mention_open_done_line_not_led_by_the_id",)),
+    ("G-PD-202", "Spec Kit's task tags are read as boxes (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r"(?!)")',
+     ("scenario_tasks_mention_quiet_order_notes",)),
+    ("G-PD-203", "every bracket group is read as a Spec Kit tag (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r".*")',
+     ("scenario_tasks_mention_open_word_box_after_the_id",)),
     ("G-PD-197", "a tasks-open refusal names the ids and not the lines it read as open tasks", '    return " (%s)" % "; ".join(where[:limit]) if where else ""\n', '    return ""\n',
      ("tasks_open_names_the_line_it_reads_as_a_task",)),
     ("G-PD-1", "tasks-open counts fenced example lines", "    for n, _ln, kept in walked[0]:\n        if kept is None:\n            continue\n        t = task_item(kept)\n",

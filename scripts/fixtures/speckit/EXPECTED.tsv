@@ -143,6 +143,8 @@ fence-nbsp-hides-nothing	1	tasks-open	-	-	a no-break space before a fence marker
 fence-u3000-hides-nothing	1	tasks-open	-	-	an ideographic space before a fence marker is not a fence
 comment-start-indented-is-text	1	tasks-open	-	-	a comment start in indented code is text: no false fence-open, the open task counts
 tasks-no-box	1	tasks-open	-	-	a task id with no box at all is an open task, not silence: - T005 pending
+tasks-note-of-a-ticked-task	0	-	-	-	a box-less note that begins with the id of a task ticked on its own line is a note, not an open task (#36): - T001 blocks everything
+tasks-note-of-an-open-task	1	tasks-open	-	-	a box-less note whose id no done line closes is an open task: - T005 runs after T004
 tasks-box-in-bold	1	tasks-open	-	-	a box inside emphasis is still an unchecked box: - **[ ] T005** A task
 tasks-box-after-id	1	tasks-open	-	-	a box after the id is an unchecked box: - T005 [ ] A task
 tasks-table-row	1	tasks-open	-	-	a table row that begins with a task id and carries an unchecked box is an open task

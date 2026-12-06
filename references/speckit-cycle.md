@@ -108,8 +108,9 @@ are used by the steps; in each call's argument the directory line is its own las
    (section 4) Skill call 4 (`speckit-checklist`) follows, and call 2 goes before the plan.
 5. **Tasks.** Skill call 5 (`speckit-tasks`). **The task count.** The `task estimate` of the roadmap entry is a planning figure from the decomposition, not a quota: the real list may be longer or shorter than it. The limit is rule 3 of `SKILL.md`, eight tasks per feature: a list of up to eight is fine whatever the estimate said. Count the `T<n>` lines of `tasks.md` when step 5 ends: above eight the feature is too big for one build, so STOP there, write the disposition `BLOCKED: <F> needs <n> tasks and rule 3 allows 8: it must be split` (the rule on the first owner-only decision, in section 3 just after the wordings), and never trim the list or merge tasks to fit. A task added later to fix a finding of the verifier is not counted again.
    How the completion gate reads this file: every list item or table row that begins with a task id (`T001`) is a task, and it is done only when `[x]` or
-   `[X]` and a space follow the list marker (`- [x] T001`); so never begin a note, a dependency or an order line with a task id: write
-   `- Order: T001 → T002 → T003`, not `- T001 → T002 → T003`; a real task keeps its box and its id and is never reworded to get past the gate.
+   `[X]` and a space follow the list marker (`- [x] T001`); a line with no box that begins with the id of a task already ticked on its own line
+   is read as a note about it, but one whose task is not ticked is an open task. So begin a note, a dependency or an order line with a word:
+   write `- Order: T001 → T002 → T003`, not `- T001 → T002 → T003`; a real task keeps its box and its id and is never reworded to get past the gate.
    With a person present, Skill call 6 (`speckit-analyze`) runs after it when the tier asks for it.
 6. **Implement.** Skill call 7 (`speckit-implement`). Every task of `tasks.md` ends `[x]`.
 7. **PROVE.** The order is fixed, because `gate-run.py` refuses an uncommitted tree other than a feature's markdown, checklists and receipt under `specs/`, and the receipt records the commit it judged:

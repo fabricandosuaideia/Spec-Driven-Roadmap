@@ -8,6 +8,14 @@ A release is one number declared in three places — `metadata.version` in `SKIL
 
 ---
 
+## Unreleased
+
+**The completion gate reads a note about a ticked task as a note** (#36). A line with no box that begins with a task id (`- T001 blocks everything`, `- **T001** must finish first`, `| T003 | after T002 |`) was an open task, so a `## Dependencies & Execution Order` written by the tasks step refused a finished feature with `tasks-open` and cost a whole attempt. Such a line is now a note about the task when it carries no box of any form (Spec Kit's `[P]` and `[US1]` tags are not boxes) and the same id has a visible done line of its own (`- [x] T001 ...`, the id first after the box). A box-less line whose id no done line closes stays open (`- T004 pending`: a task whose box was dropped), and so does a line with a box of any form after the id, an id whose only done line is in a fence or a comment, and an id that is both `[x]` and `[ ]`. Rejected: exempting lines under named prose headings, which let a real task moved under such a heading without its box pass unticked. `references/verifier.md` (`tasks-open` row) and `references/speckit-cycle.md` step 5 say the new reading.
+- Run: `speckit-gate.py --selftest` 630 cases ok, 260 planted defects killed (6 new); `speckit-gate.py corpus scripts/fixtures/speckit` 208 cases ok (2 new); `check-consistency.py` 485 checks, 0 failed. NOT RUN: the benchmark, the release gate.
+- Known limit, unchanged: a task whose whole line is deleted from `tasks.md` is not missed by the gate (#37).
+
+---
+
 ## 5.0.0 — 2026-12-03
 
 **The completion gate requires a fault table at risk tier A and B, a launch must name its model, manager mode stops for destructive steps, and three owner keys arrive off by default: lessons, spin stop and a browser walk.**
