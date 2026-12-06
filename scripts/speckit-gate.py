@@ -43,8 +43,8 @@ merge) is still `done`: the gate cannot tell that from a later feature that legi
 the second to catch the first would turn every refactor into a regression of the features before it. It does
 not prove an agent ran the tests: that is what the independent verifier, the receipt and the merge gate are for. A Verdict
 PASS over a prose sentence that says the work is unfinished passes (a known-limit fixture documents it).
-A task whose whole line was deleted from tasks.md is not missed: the gate reads the file as it is, with no record of the ids the tasks
-step wrote (#37).
+A task whose whole line was deleted from tasks.md passes unnoticed: the gate reads the file as it is, with no record of the ids the
+tasks step wrote (#37).
 """
 
 # --- sdrlib bootstrap: byte-identical in every script that imports it, compared by check-consistency.py ---
@@ -508,8 +508,9 @@ SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")  # Spec Kit's own task tags (`[P]`, `
 
 
 def _no_box_at_all(line):
-    """True when the line carries no box of any form anywhere (blank, done, a mark, a word, a symbol, an <input> checkbox), Spec Kit's
-    `[P]` and `[US1]` tags aside, and no box at its head: the line states no status of its own."""
+    """True when the line has no box at its head and no bracket group of one to three characters anywhere (blank, done, a mark, a short
+    word, a symbol, a footnote such as `[1]`: all read as boxes here, on the safe side) and no <input> checkbox, Spec Kit's `[P]` and
+    `[US1]` tags aside. A longer bracketed word (`[todo]`) is not a box to the gate, here as everywhere."""
     if box(line) is not None:
         return False
     masked = CODE_SPAN_RE.sub(lambda m: " " * len(m.group()), line)
@@ -517,11 +518,13 @@ def _no_box_at_all(line):
 
 
 def task_entries(text):
-    """task_items without the mentions (#36): a task-list line of kind `open` that has no box at all (`_no_box_at_all`) and whose id has a
-    visible done line of its own (`- [x] T001 ...`: kind `done`, the id first after the box) is a note about that task, not a second copy
-    of it: `- T001 blocks T002` under a ticked T001. A box-less line whose id has no such done line stays open (`- T004 pending`: a task
-    whose box was dropped), and so does every line with a box of any form. Only a visible done line closes an id: one inside a fence or a
-    comment is never walked, and a done line that opens a comment of its own is `open` (see task_items)."""
+    """task_items without the mentions (#36): a task-list line of kind `open` (a list item, a row that begins with the id, or a row with the
+    id in a later cell) that has no box at all (`_no_box_at_all`) and whose id has a done line of its own outside fences and comments
+    (`- [x] T001 ...`: kind `done`, the id first after the box) is a note about that task, not a second copy of it: `- T001 blocks T002`
+    under a ticked T001. A box-less line whose id has no such done line stays open (`- T004 pending`: a task whose box was dropped), and
+    so does every line with a box. A done line inside a fence or a comment is never walked, and one that opens a comment of its own is
+    `open` (see task_items). Limit: what the gate walks is what a renderer may still hide or show as text (a raw HTML block, an indented
+    code block), so a done line written there closes the id as it already counted as done; that needs a forged tick, the #37 class."""
     items = task_items(text)
     closed = set()
     for _n, kind, tid, ln in items:
