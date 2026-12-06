@@ -179,6 +179,14 @@ VERIFIER_RE = re.compile(r"(independent|self-verified)(?:[ \t]+\(.*\))?")  # use
 LIST_RE = re.compile(r"^(?:\s*>)*\s*(?:[-*+]|[0-9]{1,9}[.)]|<li\b[^>]*>)[ \t]*", re.I)
 BOX_RE = re.compile(r"([\[\uff3b])([^\]\uff3d\n]{0,40})([\]\uff3d])")
 INPUT_RE = re.compile(r"<input\b[^>]*>", re.I)
+INPUT_ATTR_RE = re.compile(r"""([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?""")
+
+
+def input_checked(tag):
+    """True when an <input ...> tag carries the attribute named `checked` (any case, with or without a value: HTML reads its presence),
+    read attribute by attribute as a browser does: `data-checked`, `aria-checked="true"` and a value that says checked (`title="checked"`)
+    are not it, so such a checkbox renders unchecked and is open (#36 review)."""
+    return any(m.group(1).lower() == "checked" for m in INPUT_ATTR_RE.finditer(tag[len("<input"):]))
 TASK_ID_RE = re.compile(r"(?<![\w-])T[0-9]{3,}(?![\w-])")
 BOX_MARKS = "-~/_oO.*+!?xX"
 FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)")
@@ -402,7 +410,7 @@ def box(line):
     if tag:
         if not re.search(r"""\btype\s*=\s*["']?checkbox""", tag.group(), re.I):
             return None
-        return ("done" if re.search(r"\bchecked\b", tag.group(), re.I) else "open"), rest[tag.end():]
+        return ("done" if input_checked(tag.group()) else "open"), rest[tag.end():]
     b = BOX_RE.match(rest)
     if not b:
         return None
@@ -439,7 +447,7 @@ def _boxes_in(text):
             out.append(("mark" if len(inner.strip()) == 1 and inner.strip() in BOX_MARKS else "other", inner))
     for tag in INPUT_RE.finditer(text):
         if re.search(r"""\btype\s*=\s*["']?checkbox""", tag.group(), re.I):
-            out.append(("done" if re.search(r"\bchecked\b", tag.group(), re.I) else "open", tag.group()))
+            out.append(("done" if input_checked(tag.group()) else "open", tag.group()))
     return out
 
 
@@ -2341,6 +2349,15 @@ for _n, _line in (("x_space", "- [x ] T005 A"), ("dash", "- [-] T005 A"), ("tild
     scenario("tasks_box_" + _n, 1, "tasks-open", files={"tasks.md": T_TASKS + _line + "\n"})
     if _n not in ("odd_word",):
         scenario("checklist_box_" + _n, 1, "checklist-open", files={"checklists/requirements.md": T_CHECK + _line.replace("T005", "CHK005") + "\n"})
+# a checkbox is checked only by the attribute named `checked`: a look-alike attribute or value renders unchecked, so the task is open
+for _n, _tag in (("data_checked", '<input type="checkbox" data-checked>'), ("aria_checked_false", '<input type="checkbox" aria-checked="false">'),
+                 ("aria_checked_true", "<input type='checkbox' aria-checked='true'>"), ("value_says_checked", '<input type="checkbox" title="checked">'),
+                 ("unquoted_value_says_checked", "<input type=checkbox data-state=checked>")):
+    scenario("tasks_input_open_" + _n, 1, "tasks-open", files={"tasks.md": T_TASKS + "- " + _tag + " T005 A\n"})
+    scenario("checklist_input_open_" + _n, 1, "checklist-open", files={"checklists/requirements.md": T_CHECK + "- " + _tag + " CHK005 A\n"})
+for _n, _tag in (("upper_case", '<input type="checkbox" CHECKED>'), ("valued_first", '<input checked="checked" type="checkbox">'), ("empty_value", "<input type=checkbox checked=''>"),
+                 ("self_closing", '<input type="checkbox" checked/>')):
+    scenario("tasks_input_done_" + _n, 0, files={"tasks.md": T_TASKS + "- " + _tag + " T005 A\n"})
 scenario("tasks_bare_box_is_not_a_task", 0, files={"tasks.md": T_TASKS + "[ ] T005 A paragraph, not a list item\n"})
 scenario("tasks_checked_input_is_done", 0, files={"tasks.md": T_TASKS + '<li><input type="checkbox" checked> T005 A</li>\n* [x] T006 B\n1. [X] T007 C\n'})
 # G-F7 (G-REV-3): an open box anywhere in a task-list line, a task id with no box, a table row, a lone CR; and what must stay quiet
@@ -4490,6 +4507,11 @@ PLANTS = [
      ("scenario_tasks_mention_open_done_only_in_a_comment",)),
     ("G-PD-206", "a box inside a code span keeps a note open (#36)", "    masked = CODE_SPAN_RE.sub(lambda m: \" \" * len(m.group()), line)\n    return not any(",
      "    masked = line\n    return not any(", ("scenario_tasks_mention_quiet_code_span_box",)),
+    ("G-PD-207", "any attribute or value containing the word checked checks a checkbox (#36 review)",
+     '    return any(m.group(1).lower() == "checked" for m in INPUT_ATTR_RE.finditer(tag[len("<input"):]))\n', '    return bool(re.search(r"\\bchecked\\b", tag, re.I))\n',
+     ("scenario_tasks_input_open_data_checked", "scenario_tasks_input_open_aria_checked_false", "scenario_tasks_input_open_value_says_checked", "scenario_checklist_input_open_data_checked")),
+    ("G-PD-208", "the checked attribute is read in lower case only (#36 review)", 'm.group(1).lower() == "checked"', 'm.group(1) == "checked"',
+     ("scenario_tasks_input_done_upper_case",)),
     ("G-PD-202", "Spec Kit's task tags are read as boxes (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r"(?!)")',
      ("scenario_tasks_mention_quiet_order_notes",)),
     ("G-PD-203", "every bracket group is read as a Spec Kit tag (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r".*")',
