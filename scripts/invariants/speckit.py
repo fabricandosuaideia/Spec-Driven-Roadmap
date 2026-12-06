@@ -591,7 +591,7 @@ SECTION_PINS = {
         '## 3. The procedure (do V1 to V9 in order)': '187251da6e76057c84c3bb6355186a99f0c1d8a234c55031b685512a15cc4f27',
         '### The mutation step (V5)': '640a6492b37b581dd9409ca3a72d675942c185414fee388ffe75f87932b69fc6',
         '## 4. The report': 'e89837a9837744a343d75de81f5e85965c00fd80810979ae7263dfdb5a9130ea',
-        "## 5. The gate's verdicts, exit codes and every refusal": '5f58a82815234ae049528f7ba63e253bc8a01bde7b4943a42f3f1c8790519aa2',
+        "## 5. The gate's verdicts, exit codes and every refusal": 'e50d02150aa011d1699c16000b014a881903c9ec54ee8d019b69182d16b9e697',
         '## 6. The honest limit': '4f26046c19fe4a0b938f38379d17f4360c495a4413e57f569a16190fed759ea0',
     },
 }
