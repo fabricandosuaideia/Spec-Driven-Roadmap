@@ -1408,7 +1408,7 @@ def _selftest_body(t):
 def _selftest_refusal(expect, t, tmp, slow, fx):
     """H-F8: a gate is never measured with no memory cap and no timeout, and a confirmed hardware key gives the cap."""
     ran = os.path.join(tmp, "refusal-ran.log")
-    marker = '"%s" -c "open(%r, \'a\').write(\'x\')"' % (sys.executable.replace("\\", "/"), ran)
+    marker = '"%s" -c "open(%r, \'a\').write(\'x\')"' % (sys.executable.replace("\\", "/"), ran.replace("\\", "/"))  # memo R4.5: Git's sh strips backslashes
 
     def attempt(extra, **kw):
         if os.path.exists(ran):
