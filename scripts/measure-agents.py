@@ -498,7 +498,7 @@ def report(s, top, base=None):
 
 def _write(path, lines):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         for d in lines:
             fh.write(json.dumps(d) + "\n")
 
@@ -515,10 +515,26 @@ def _turn(mid, ts, inp, cw, cr, out, model="claude-sonnet-5-5", effort="high", v
 
 
 def selftest():
+    # sdrlib, loaded by path for the selftest alone (addendum B.1, the form of test-edit-guard.py's load): the run-time path of this script
+    # imports nothing, and its selftest takes posix_only, windows_only and not_run_suffix from the library (windows_port.py refuses a copy).
+    import importlib.util
+    sys.dont_write_bytecode = True  # the library is loaded for its helpers; no .pyc beside it
+    spec = importlib.util.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
+    try:
+        sdrlib = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sdrlib)
+    except Exception as exc:  # a missing or broken library is "could not run" (exit 2), never a traceback
+        sys.stderr.write("cannot import sdrlib: %s\n" % exc)
+        return 2
     tmp = tempfile.mkdtemp(prefix="measure-agents-selftest-")
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -536,7 +552,7 @@ def selftest():
             _turn("m3", "2026-08-01T10:00:00Z", 0, 0, 999999, 5),
         ])
         wf = os.path.join(root, sess, "subagents", "workflows", "wf_1")
-        meta = lambda name, desc: json.dump({"agentType": "workflow-subagent", "description": desc}, open(os.path.join(wf, name + ".meta.json"), "w"))
+        meta = lambda name, desc: json.dump({"agentType": "workflow-subagent", "description": desc}, open(os.path.join(wf, name + ".meta.json"), "w", encoding="utf-8", newline="\n"))
         # The run's journal says it started at 14:00:00Z and lasted 8 minutes. Inside that interval: two builders
         # (120 s and 0 s; the first ends on a StructuredOutput that carries `pass`, which must NOT count: it is no
         # verifier), and three verifiers (360 s, said refuse; 60 s, said pass; 60 s, said pass). Outside it, in the
@@ -566,14 +582,14 @@ def selftest():
                    "startTime": 1789048800000,
                    "logs": ["[roadmap-pipeline] feat-x: attempt 1 refused", "[roadmap-pipeline] feat-x: attempt 2 passed",
                             "[roadmap-pipeline] feat-x: attempt 3 passed verification, refused by the gate", "feat-x: merged"]},
-                  open(os.path.join(root, sess, "workflows", "wf_1.json"), "w"))
+                  open(os.path.join(root, sess, "workflows", "wf_1.json"), "w", encoding="utf-8", newline="\n"))
         # a decoy: a file shaped like a journal inside the transcripts' own folder, which is not one
         json.dump({"workflowName": "decoy", "agentCount": 99, "durationMs": 3600000, "startTime": 1789048800000},
-                  open(os.path.join(root, sess, "subagents", "workflows", "wf_9.json"), "w"))
+                  open(os.path.join(root, sess, "subagents", "workflows", "wf_9.json"), "w", encoding="utf-8", newline="\n"))
         sub = os.path.join(root, sess, "subagents")
         _write(os.path.join(sub, "agent-c.jsonl"), [_turn("d1", "2026-09-10T13:00:00Z", 0, 200, 0, 1)])
         json.dump({"agentType": "Explore", "description": "find things"},
-                  open(os.path.join(sub, "agent-c.meta.json"), "w"))
+                  open(os.path.join(sub, "agent-c.meta.json"), "w", encoding="utf-8", newline="\n"))
 
         w = DEFAULT_WEIGHTS
         s = summarise(measure([root], "2026-09-01", None, w), w)
@@ -618,8 +634,29 @@ def selftest():
                abs(epoch("2026-09-10T14:00:00.5Z") - epoch("2026-09-10T14:00:00Z") - 0.5) < 1e-6
                and abs(epoch("2026-09-10T14:00:00.123456789Z") - epoch("2026-09-10T14:00:00Z") - 0.123456) < 1e-6
                and epoch("not a time") is None)
-        expect("the project path is encoded the way Claude Code stores it",
-               encode_project("/root/.claude/x_y") == "-root--claude-x-y")
+        if not sdrlib.posix_only("drive letters", "the project path is encoded the way Claude Code stores it"):  # addendum C.3: abspath adds C:\ on Windows
+            expect("the project path is encoded the way Claude Code stores it",
+                   encode_project("/root/.claude/x_y") == "-root--claude-x-y")
+        name = "the project path is encoded the way Claude Code stores it (a drive letter and backslashes become '-')"
+        if not sdrlib.windows_only("drive letters", name):  # addendum C.3 (d): the Windows twin, the rule's output and not a claim about Claude Code
+            expect(name, encode_project("C:\\root\\.claude\\x_y") == "C--root--claude-x-y")
+        # addendum C.3 (d), every OS (lesson 6, the failure path): no session folder is exit 2 and names the folder it looked in
+        nowhere, config = os.path.join(tmp, "no-such-project"), os.path.join(tmp, "config-dir")
+        os.makedirs(config)
+        had = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = config
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = globals()["main"](["--project", nowhere])  # the module's entry: this function holds a local named `main`
+        finally:
+            if had is None:
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = had
+        looked = os.path.join(config, "projects", encode_project(nowhere))
+        expect("no session folder is exit 2 and names the folder it looked in",
+               rc == 2 and out.getvalue() == "" and ("Looked in %s " % looked) in err.getvalue() and "--transcripts" in err.getvalue())
         # What the other roles themselves returned: a builder and a prover with ready=false, a reviewer with a major
         # among minors (and one with only minors, and one with none), a merger with ok=false, a verifier (no stage),
         # a builder that never replied and a reviewer whose reply has another shape (neither is an outcome).
@@ -631,7 +668,7 @@ def selftest():
             n[0] += 1
             name = "agent-%d" % n[0]
             _write(os.path.join(wf2, name + ".jsonl"), [_turn("x%d" % n[0], "2026-09-10T14:00:00Z", 0, 100, 0, 1, reply=reply)])
-            json.dump({"agentType": "workflow-subagent", "description": desc}, open(os.path.join(wf2, name + ".meta.json"), "w"))
+            json.dump({"agentType": "workflow-subagent", "description": desc}, open(os.path.join(wf2, name + ".meta.json"), "w", encoding="utf-8", newline="\n"))
         agent2("build:f:1", {"ready": False, "summary": "", "blockers": ["x"]})
         agent2("build:f:2", {"ready": True, "summary": "", "blockers": []})
         agent2("build:f:3", None)
@@ -657,13 +694,19 @@ def selftest():
                and "the reviewer found a blocker or a major 1 of 3" in buf.getvalue() and "the merge failed 1 of 2" in buf.getvalue())
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 
 # --------------------------------------------------------------------------- main
 
 def main(argv=None):
+    if os.name == "nt":  # sdrlib's import-time line, inline: this script imports no sdrlib (UTF-8 on a Windows pipe, a lone surrogate as \udcff)
+        for _stream in (sys.stdout, sys.stderr):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (AttributeError, ValueError):  # a redirected stream (a selftest's StringIO) has no reconfigure
+                pass
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--project", default=".", help="the repository whose sessions to read (default: cwd)")
     ap.add_argument("--transcripts", action="append", default=[],
@@ -712,7 +755,7 @@ def main(argv=None):
     if args.save_baseline:
         s["window"] = [args.since, args.until]
         os.makedirs(os.path.dirname(os.path.abspath(args.save_baseline)), exist_ok=True)
-        with open(args.save_baseline, "w", encoding="utf-8") as fh:
+        with open(args.save_baseline, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(s, fh, indent=1)
         print("\nbaseline written: %s" % args.save_baseline)
     return 0

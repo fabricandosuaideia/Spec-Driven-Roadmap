@@ -45,8 +45,17 @@ nothing. The cgroup peak is the gate's only when its cgroup is not the caller's 
 A SIGINT while the module itself loads (after the interpreter has started and compiled the file) is exit 130 with one line and no traceback; nothing ran and nothing is recorded.
 
 Exit codes: 0 green; 1 red, `red-verdict`, `tree-dirty`, `tip-moved`; 2 cannot decide. The summary line is last (stderr under
---json, where stdout carries one canonical JSON object, a refusal's included). The Windows path of the runner is never run:
-`run_capped` uses /bin/sh.
+--json, where stdout carries one canonical JSON object, a refusal's included).
+
+On native Windows `run_capped` runs the gate under Git for Windows' sh, in a Job Object of its own (KILL_ON_JOB_CLOSE), and these
+differences are declared: before anything runs, the gate's first word is looked up in that shell (a word that does not resolve, a
+bash or sh that is WSL's, a Python that does not start: exit 2, nothing recorded); the started-marker is a file beside the log; a
+memory cap is the job's limit, and the peak is `unmeasured`; the claim's descriptor is not handed to the gate, because a gate-run
+that is killed closes its job and the gate dies with it (no orphan outlives it, so the claim ending with gate-run is right); a
+process still in the job after the run is exit 2 naming its pids, where POSIX reports it `abandoned` and keeps the verdict; a
+Ctrl-Break (SIGBREAK) to gate-run ends it as a SIGTERM does (exit 128 + the signal, a `killed` row, never a red); and a run that a
+signal ended records `peakSource` `floor`, as on POSIX (kept); an old unlocked claim is released before it is unlinked (Windows refuses to delete an
+open file), so a claim another gate-run holds open stays.
 """
 
 # K-F7: a SIGINT that lands while the module loads (the imports and the definitions take tens of milliseconds, before main installs its handler)
@@ -228,12 +237,25 @@ def prune_claims(directory, keep):
             token = sdrlib.lock(path, 0, info=False)
         except (OSError, sdrlib.SdrExit):
             continue  # held by a live gate, or not readable: it stays
+        if sdrlib.WINDOWS:  # WINDOWS-PORT-ADDENDUM Revision 13: Windows refuses to delete a file a process holds open, this lock's own handle included
+            release_then_unlink(token, path)
+            continue
         try:
             os.unlink(path)
         except OSError:
             pass
         finally:
             token.release()
+
+
+def release_then_unlink(token, path):
+    """Native Windows: release the claim's lock token, then unlink the claim. A claim another holder took in between is held open by it, so
+    its unlink fails and it stays (best effort, as prune_claims is)."""
+    token.release()
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 @contextlib.contextmanager
@@ -478,7 +500,7 @@ def cmd_receipt(root, args, command, T):
     if not same:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         sdrlib.write_atomic(path, data)
-    emit(args, dict(receipt, path=os.path.relpath(path, root)), None, "receipt %s for %s (code hash %s)" % ("kept" if same else "written", feature, code[:19]))
+    emit(args, dict(receipt, path=sdrlib.rel_shown(path, root)), None, "receipt %s for %s (code hash %s)" % ("kept" if same else "written", feature, code[:19]))
     return sdrlib.EXIT_OK
 
 
@@ -628,7 +650,7 @@ if how == "junk_red":
     print("FAILED tests/test_calc.py::test_junk - AssertionError")
     sys.exit(1)
 if how == "dellogs":
-    shutil.rmtree(os.environ["LOGDIR"])
+    shutil.rmtree(os.environ["LOGDIR"], ignore_errors=True)
     print("FAILED tests/test_calc.py::test_dellogs - AssertionError")
     sys.exit(1)
 if how == "manylines":
@@ -794,14 +816,14 @@ class World(object):
     def __init__(self, mod, tmp):
         self.mod, self.tmp, self.n, self.crashed = mod, tmp, 0, False
         self.runner = os.path.join(tmp, "runner.py")
-        with open(self.runner, "w", encoding="utf-8") as fh:
+        with open(self.runner, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(RUNNER)
         self.bins = {}
         for tag, body in (("ok", FAKE_SCOPE_OK), ("no", FAKE_SCOPE_NO), ("capfail", FAKE_SCOPE_CAPFAIL), ("startfail", FAKE_SCOPE_STARTFAIL),
                           ("nothing", FAKE_SCOPE_RUNSNOTHING)):
             d = os.path.join(tmp, "bin-" + tag)
             os.makedirs(d)
-            with open(os.path.join(d, "systemd-run"), "w") as fh:
+            with open(os.path.join(d, "systemd-run"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(body)
             os.chmod(os.path.join(d, "systemd-run"), 0o755)
             self.bins[tag] = d
@@ -859,7 +881,7 @@ class World(object):
                 os.environ[k] = v
         try:
             if child:
-                p = subprocess.run([sys.executable, self.mod.__file__, "--root", fx.root] + argv, capture_output=True, text=True)
+                p = subprocess.run([sys.executable, self.mod.__file__, "--root", fx.root] + argv, capture_output=True, text=True, encoding="utf-8")
                 return p.returncode, p.stdout, p.stderr
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -968,6 +990,8 @@ def case_a_changed_tree_a_changed_command_and_a_green_stage_run(w):
 
 
 def case_a_command_killed_by_sigkill_is_exit_2_infrastructure_killed(w):
+    if sdrlib.posix_only("SIGKILL", "a_command_killed_by_sigkill_is_exit_2_infrastructure_killed"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix()
     rc, out, err = fx.run(GATE_MODE="kill")
     h = fx.history()
@@ -976,6 +1000,8 @@ def case_a_command_killed_by_sigkill_is_exit_2_infrastructure_killed(w):
 
 
 def case_killedas_red_reads_a_killed_gate_as_red(w):
+    if sdrlib.posix_only("SIGKILL", "killedas_red_reads_a_killed_gate_as_red"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "killedAs": "red"})
     rc, out, err = fx.run(GATE_MODE="kill")
     return verdict_of(red=rc == 1, stage_red=[s["exit"] for s in fx.stages()] == [1], not_counted_as_killed=all(not h.get("killed") for h in fx.history()) or True,
@@ -983,6 +1009,8 @@ def case_killedas_red_reads_a_killed_gate_as_red(w):
 
 
 def case_pd60_the_fourth_killed_run_stops_and_a_later_call_runs_nothing(w):
+    if sdrlib.posix_only("SIGKILL", "pd60_the_fourth_killed_run_stops_and_a_later_call_runs_nothing"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix()
     codes = [fx.run(GATE_MODE="kill") for _ in range(4)]
     before = len(fx.ran())
@@ -992,6 +1020,8 @@ def case_pd60_the_fourth_killed_run_stops_and_a_later_call_runs_nothing(w):
 
 
 def case_pd64_a_relaunched_caller_does_not_reset_the_count(w):
+    if sdrlib.posix_only("SIGKILL", "pd64_a_relaunched_caller_does_not_reset_the_count"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix()
     for _ in range(3):
         fx.child(GATE_MODE="kill")
@@ -1000,6 +1030,8 @@ def case_pd64_a_relaunched_caller_does_not_reset_the_count(w):
 
 
 def case_an_edited_hardware_key_starts_the_count_again(w):
+    if sdrlib.posix_only("SIGKILL", "an_edited_hardware_key_starts_the_count_again"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
     fx = w.fix()
     for _ in range(4):
         fx.run(GATE_MODE="kill")
@@ -1010,12 +1042,16 @@ def case_an_edited_hardware_key_starts_the_count_again(w):
 
 
 def case_a_cap_that_cannot_be_enforced_is_exit_2(w):
+    if sdrlib.posix_only("systemd-run", "a_cap_that_cannot_be_enforced_is_exit_2"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "memCap": {"gate": "64M"}})
     rc, out, err = fx.run(**w.path_with("no"))
     return verdict_of(exit2=rc == 2, says=("cap-unenforceable" in out), nothing_ran=fx.ran() == [] and fx.stages() == [] and fx.history() == [])
 
 
 def case_a_cap_that_can_be_enforced_runs_in_a_scope_with_swap_at_zero(w):
+    if sdrlib.posix_only("systemd-run", "a_cap_that_can_be_enforced_runs_in_a_scope_with_swap_at_zero"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "memCap": {"gate": "64M"}})
     rc, out, err = fx.run(**w.path_with("ok"))
     lines = w.scope_lines()
@@ -1027,6 +1063,9 @@ def case_the_stage_records_load_workers_and_peak(w):
     fx = w.fix(hardware={"status": "confirmed", "workers": 3})
     rc, out, err = fx.run()
     st = (fx.stages() or [{}])[0]
+    if sdrlib.WINDOWS:  # WINDOWS-PORT-ADDENDUM Revision 13: no load average and no peak there (R2.4 m2: peakRssKiB None, peakSource `unmeasured`)
+        return verdict_of(load=st.get("load") is None, workers=st.get("workers") == 3, peak=st.get("peak") is None, peak_source=st.get("peakSource") == "unmeasured",
+                          history_has_them=fx.history()[0]["workers"] == 3 and fx.history()[0]["peak"] is None)
     return verdict_of(load=isinstance(st.get("load"), list) and len(st["load"]) == 2, workers=st.get("workers") == 3, peak=isinstance(st.get("peak"), int) and st["peak"] > 0,
                       history_has_them=fx.history()[0]["workers"] == 3 and isinstance(fx.history()[0]["peak"], int))
 
@@ -1125,10 +1164,10 @@ def case_a_corrupted_gate_stage_is_exit_2_and_runs_nothing_more(w):
     fx = w.fix()
     path = fx.stage_file()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("[1, 2]\n")
     rc, out, err = fx.run()
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("{not json")
     rc2, out2, _e = fx.run()
     return verdict_of(not_an_object=rc == 2, not_json=rc2 == 2, nothing_ran=fx.ran() == [], status_exit2=fx.run("--status")[0] == 2)
@@ -1143,8 +1182,8 @@ def case_the_refusals_before_any_run(w):
     elsewhere = os.path.join(w.tmp, "not-a-repo")
     os.makedirs(elsewhere)
     nogit = nogate.w.call(nogate, ["--root", elsewhere], {}) if False else None
-    p = subprocess.run([sys.executable, w.mod.__file__, "--root", elsewhere], capture_output=True, text=True)
-    p2 = subprocess.run([sys.executable, w.mod.__file__, "--root", os.path.join(w.tmp, "missing-dir")], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, w.mod.__file__, "--root", elsewhere], capture_output=True, text=True, encoding="utf-8")
+    p2 = subprocess.run([sys.executable, w.mod.__file__, "--root", os.path.join(w.tmp, "missing-dir")], capture_output=True, text=True, encoding="utf-8")
     notmain = w.fix()
     notmain.git("branch", "-m", "main", "trunk")
     r4 = notmain.run()
@@ -1162,9 +1201,9 @@ def case_a_corrupted_sdrlib_is_exit_2(w):
     d = os.path.join(w.tmp, "corrupt")
     os.makedirs(d)
     shutil.copy(w.mod.__file__, os.path.join(d, "gate-run.py"))
-    with open(os.path.join(d, "sdrlib.py"), "w") as fh:
+    with open(os.path.join(d, "sdrlib.py"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("def broken(:\n")
-    p = subprocess.run([sys.executable, os.path.join(d, "gate-run.py"), "--help"], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, os.path.join(d, "gate-run.py"), "--help"], capture_output=True, text=True, encoding="utf-8")
     return verdict_of(exit2=p.returncode == 2, says="cannot import sdrlib" in p.stderr, no_traceback="Traceback" not in p.stderr)
 
 
@@ -1266,6 +1305,8 @@ def case_no_command_flag_exists(w):
 
 
 def case_hardware_numbers_apply_only_when_confirmed(w):
+    if sdrlib.posix_only("systemd-run", "hardware_numbers_apply_only_when_confirmed"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     hw = {"workers": 2, "memCap": {"gate": "64M"}}
     seen = {}
     for status in ("confirmed", "declined", "proposed", None):
@@ -1276,6 +1317,19 @@ def case_hardware_numbers_apply_only_when_confirmed(w):
         seen[status] = (rc, "UNCAPPED" in out, fx.ran()[0].split("workers=")[1], len(w.scope_lines()) > before + 1)
     return verdict_of(confirmed=seen["confirmed"] == (0, False, "2", True), declined=seen["declined"] == (0, True, "None", False),
                       proposed=seen["proposed"] == (0, True, "None", False), absent=seen[None] == (0, True, "None", False))
+
+
+def case_hardware_workers_apply_only_when_confirmed(w):
+    """The portable half of hardware_numbers_apply_only_when_confirmed (item 4 review F1): with no memory cap, so no enforcer is asked, the
+    hardware workers reach the gate only when the status is confirmed."""
+    seen = {}
+    for status in ("confirmed", "declined", "proposed", None):
+        h = dict({"workers": 2}, status=status) if status is not None else {"workers": 2}
+        fx = w.fix(hardware=h)
+        rc, out, err = fx.run()
+        seen[status] = (rc, fx.ran()[0].split("workers=")[1] if fx.ran() else "nothing ran")
+    return verdict_of(confirmed=seen["confirmed"] == (0, "2"), declined=seen["declined"] == (0, "None"), proposed=seen["proposed"] == (0, "None"),
+                      absent=seen[None] == (0, "None"))
 
 
 def case_a_dirty_tree_names_its_paths_and_the_remedy(w):
@@ -1378,7 +1432,7 @@ def wait_for(pred, seconds, step=0.1):
 
 def pid_alive(pid):
     try:
-        with open("/proc/%d/stat" % pid) as fh:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as fh:
             return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return False
@@ -1394,6 +1448,8 @@ def reap(*pids):
 
 
 def case_a_cap_the_enforcer_cannot_start_is_infrastructure_never_a_red(w):
+    if sdrlib.posix_only("systemd-run", "a_cap_the_enforcer_cannot_start_is_infrastructure_never_a_red"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix()
     seen = {}
     for label, cap in (("fraction", "0.5"), ("absurd", "99999999999999999999T"), ("one", "1"), ("beyond_ram", "99999T"), ("below_a_mib", "64K"), ("long", "9" * 60)):
@@ -1418,27 +1474,37 @@ def case_a_history_ending_without_a_newline_does_not_swallow_the_next_row(w):
 
 
 def case_two_gate_runs_at_once_run_the_gate_once(w):
+    """On native Windows (WINDOWS-PORT-ADDENDUM Revision 13) a gate-run that is killed closes the Job Object its gate runs in
+    (KILL_ON_JOB_CLOSE): the gate dies with it and the claim with them, so the next run proceeds, where POSIX keeps the claim while the
+    orphaned gate lives. The killed holder is put in a job of this case's own (sdrlib's private _WinJob and _win_assign, as the Ctrl-Break
+    twin does), and nothing of it may be left in that job after the kill; it runs for a moment before it is in the job."""
     fx = w.fix()
     go = os.path.join(w.tmp, "go-%d" % w.n)
     a = b = c = None
     pid_c = None
+    job, left = None, None
     try:
         a = w.spawn(fx, [], {"GATE_MODE": "hold", "GATE_GO": go})
         started = wait_for(lambda: os.path.exists(go + ".started"), 90)
         rc_b, out_b, err_b = fx.child(GATE_MODE="green")
-        open(go, "w").close()
+        open(go, "w", encoding="utf-8", newline="\n").close()
         out_a = a.communicate(timeout=90)[0].decode("utf-8", "replace")
         ran_after_a = fx.ran()
         rc_c, out_c, _e = fx.child(GATE_MODE="green")
         # a holder that dies by SIGKILL leaves no claim behind
         go2 = go + "2"
         d = w.spawn(fx, ["--label", "dies"], {"GATE_MODE": "hold", "GATE_GO": go2})
+        if sdrlib.WINDOWS:  # Revision 13: the killed gate-run is in a job of this case's own, so the gate that dies with it is seen to die
+            job = sdrlib._WinJob()
+            sdrlib._win_assign(job, job.open_process(d.pid))
         wait_for(lambda: os.path.exists(go2 + ".started"), 90)
         d.kill()
         d.communicate(timeout=30)
+        if job is not None:
+            left = job.left_running(sdrlib.KILL_GRACE_S)
         # K-F5 (R2F7): the claim is held by the gate too, so it outlives a gate-run that was killed and cannot release it
         rc_orphan, out_orphan, _e3 = fx.child(GATE_MODE="green", RANLOG=fx.log + ".e")
-        open(go2, "w").close()
+        open(go2, "w", encoding="utf-8", newline="\n").close()
         for _ in range(150):
             rc_e, out_e, _e2 = fx.child(GATE_MODE="green", RANLOG=fx.log + ".e")
             if "gate-already-running" not in out_e:
@@ -1449,8 +1515,17 @@ def case_two_gate_runs_at_once_run_the_gate_once(w):
             if proc is not None and proc.poll() is None:
                 proc.kill()
                 proc.communicate()
-        open(go, "w").close()
-        open(go + "2", "w").close()
+        open(go, "w", encoding="utf-8", newline="\n").close()
+        open(go + "2", "w", encoding="utf-8", newline="\n").close()
+        if job is not None:
+            job.terminate()
+            job.close()
+    if sdrlib.WINDOWS:
+        return verdict_of(a_started=started, second_refused=rc_b == 2 and "gate-already-running" in out_b, a_green=a.returncode == 0 and "GREEN" in out_a,
+                          gate_ran_once_while_held=ran_after_a == ["gate hold workers=None"], released_after_the_run=rc_c == 0,
+                          the_gate_died_with_the_killed_gate_run=left == [],
+                          the_next_run_proceeds=rc_orphan == 0 and "gate-already-running" not in out_orphan,
+                          claim_is_released_when_the_gate_ends=rc_e == 0 and "gate-already-running" not in out_e)
     return verdict_of(a_started=started, second_refused=rc_b == 2 and "gate-already-running" in out_b, a_green=a.returncode == 0 and "GREEN" in out_a,
                       gate_ran_once_while_held=ran_after_a == ["gate hold workers=None"], released_after_the_run=rc_c == 0,
                       sigkilled_holder_keeps_the_claim_while_its_gate_lives=rc_orphan == 2 and "gate-already-running" in out_orphan,
@@ -1476,6 +1551,9 @@ def case_a_gate_that_changes_the_tree_gives_no_verdict(w):
 
 
 def case_a_30_mb_log_is_streamed_never_read_whole(w):
+    if sdrlib.posix_only("os.wait4", "a_30_mb_log_is_streamed_never_read_whole"):  # addendum E.4: the child's peak is read through os.wait4
+        return verdict_of()
+
     def measure(fx, mode):
         outpath = os.path.join(w.tmp, "out-%s-%d" % (mode, w.n))
         env = dict(os.environ, RANLOG=fx.log, RUNNER=w.runner, PYX=sys.executable, GATE_MODE=mode)
@@ -1504,6 +1582,8 @@ def case_a_30_mb_log_is_streamed_never_read_whole(w):
 
 
 def case_sigterm_and_sighup_end_the_gate_and_say_so(w):
+    if sdrlib.posix_only("SIGHUP", "sigterm_and_sighup_end_the_gate_and_say_so"):  # addendum E.1: signals sent to a child; no SIGHUP on Windows
+        return verdict_of()
     out = {}
     pids = []
     try:
@@ -1511,8 +1591,8 @@ def case_sigterm_and_sighup_end_the_gate_and_say_so(w):
             fx = w.fix()
             pidfile = fx.log + ".pid"
             p = w.spawn(fx, [], {"GATE_MODE": "sleep"})
-            got = wait_for(lambda: os.path.exists(pidfile) and open(pidfile).read().strip(), 90)
-            gate_pid = int(open(pidfile).read()) if got else 0
+            got = wait_for(lambda: os.path.exists(pidfile) and open(pidfile, encoding="utf-8").read().strip(), 90)
+            gate_pid = int(open(pidfile, encoding="utf-8").read()) if got else 0
             pids.append(gate_pid)
             p.send_signal(sig)
             text = p.communicate(timeout=90)[0].decode("utf-8", "replace")
@@ -1529,11 +1609,13 @@ def case_sigterm_and_sighup_end_the_gate_and_say_so(w):
 
 
 def case_a_descendant_that_left_the_group_is_reported_not_killed(w):
+    if sdrlib.posix_only("/proc", "a_descendant_that_left_the_group_is_reported_not_killed"):  # addendum E.4: pid_alive reads /proc
+        return verdict_of()
     fx = w.fix()
     esc = None
     try:
         rc, o, e = fx.child(GATE_MODE="escape")
-        esc = int(open(fx.log + ".esc").read())
+        esc = int(open(fx.log + ".esc", encoding="utf-8").read())
         h, st = fx.history(), fx.stages()
         survived = pid_alive(esc)
     finally:
@@ -1559,13 +1641,20 @@ def case_the_usage_and_json_refusals(w):
     ok = obj(js[1])
     od = obj(jd[1])
     ou = obj(ju[1])
-    killed = w.fix()
-    kr = killed.child(GATE_MODE="kill")
     return verdict_of(workers_refused=all(z[0] == 2 and "positive integer" in z[1] + z[2] for z in zero), subdirectory_refused=sub[0] == 2 and "root-not-top" in sub[1],
                       json_refusal_is_an_object=ok is not None and ok.get("exit") == 2 and last(js[2]).startswith("gate-run: ") and js[1].count("\n") == 1,
                       json_tree_dirty=od is not None and od.get("state") == "tree-dirty" and od.get("exit") == 1 and last(jd[2]).startswith("gate-run: tree-dirty"),
-                      json_usage_error=ou is not None and ou.get("exit") == 2 and last(ju[2]).startswith("gate-run: usage error"),
-                      summary_says_killed_once=last(kr[1]).startswith("gate-run: ") and "killed" in last(kr[1]) and last(kr[1]).count("infrastructure") == 1, nothing_ran=fx.ran() == [])
+                      json_usage_error=ou is not None and ou.get("exit") == 2 and last(ju[2]).startswith("gate-run: usage error"), nothing_ran=fx.ran() == [])
+
+
+def case_a_killed_gate_says_infrastructure_once(w):
+    """The kill-mode part of the_usage_and_json_refusals, on its own (item 4 review F1): the summary of a gate the runner kills names
+    `infrastructure` once."""
+    if sdrlib.posix_only("SIGKILL", "a_killed_gate_says_infrastructure_once"):  # memo 1.2 (item 2 review m9): the runner's GATE_MODE kill is os.kill(own pid, 9): TerminateProcess on Windows, never a SIGKILL
+        return verdict_of()
+    killed = w.fix()
+    kr = killed.child(GATE_MODE="kill")
+    return verdict_of(summary_says_killed_once=last(kr[1]).startswith("gate-run: ") and "killed" in last(kr[1]) and last(kr[1]).count("infrastructure") == 1)
 
 
 def case_an_incomplete_or_forged_stage_is_exit_2_never_a_green(w):
@@ -1575,10 +1664,10 @@ def case_an_incomplete_or_forged_stage_is_exit_2_never_a_green(w):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     got = {}
     for label, body in (("tiny_green", {"T": T, "exit": 0}), ("string_exit", {"T": T, "exit": "x"}), ("bool_exit", {"T": T, "exit": True}), ("no_exit", {"T": T})):
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(body, fh)
         got[label] = (fx.child("--status"), fx.child("--receipt", "calc"), fx.child())
-    with open(path, "w") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump({"T": T, "exit": 1}, fh)
     red = fx.child("--status")
     bad = all(r[0] == 2 and "Traceback" not in r[1] + r[2] and ("incomplete" in r[1] + r[2] or "cannot be read as a green" in r[1] + r[2]) for trio in got.values() for r in trio)
@@ -1587,8 +1676,18 @@ def case_an_incomplete_or_forged_stage_is_exit_2_never_a_green(w):
 
 def case_a_gate_that_deletes_its_log_directory_still_records_its_red(w):
     fx = w.fix()
-    rc, out, err = fx.child(GATE_MODE="dellogs", LOGDIR=os.path.join(sdrlib.store_dir(fx.root), "gate-logs"))
+    logdir = os.path.join(sdrlib.store_dir(fx.root), "gate-logs")
+    rc, out, err = fx.child(GATE_MODE="dellogs", LOGDIR=logdir)
     st = fx.stages()
+    if sdrlib.WINDOWS:  # the open log cannot be deleted there (no FILE_SHARE_DELETE): the case proves the red is recorded and the log survived the
+        # attempt; whether the log is read through the kept descriptor (K-F4-G50) cannot be told apart there, so that plant is NOT RUN on Windows
+        logs = [os.path.join(logdir, n) for n in os.listdir(logdir) if n.endswith(".log")] if os.path.isdir(logdir) else []
+        survived = False
+        for path in logs:
+            with open(path, "rb") as fh:
+                survived = survived or b"FAILED tests/test_calc.py::test_dellogs" in fh.read()
+        return verdict_of(red_is_exit_1=rc == 1 and "Traceback" not in err, stage_is_red=len(st) == 1 and st[0]["exit"] == 1 and st[0].get("flaky", {}).get("test") == "tests/test_calc.py::test_dellogs",
+                          the_open_log_survived=survived, history_row=len(fx.history()) == 1, refused_after=fx.child()[0] == 1)
     return verdict_of(red_is_exit_1=rc == 1 and "Traceback" not in err, stage_is_red=len(st) == 1 and st[0]["exit"] == 1 and st[0].get("flaky", {}).get("test") == "tests/test_calc.py::test_dellogs",
                       history_row=len(fx.history()) == 1, refused_after=fx.child()[0] == 1)
 
@@ -1631,6 +1730,8 @@ def case_the_printed_tail_is_the_last_lines_only(w):
 
 
 def case_postmerge_reads_the_gate_cap_and_the_stage_records_its_peak_source(w):
+    if sdrlib.posix_only("systemd-run", "postmerge_reads_the_gate_cap_and_the_stage_records_its_peak_source"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "memCap": {"gate": "64M", "barrier": "128M"}})
     before = len(w.scope_lines())
     rc, out, err = fx.run("--kind", "postmerge", **w.path_with("ok"))
@@ -1656,6 +1757,8 @@ def case_a_red_that_touches_the_tree_stays_owed(w):
 
 def case_an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red(w):
     """R2F2: an enforcer that passes the probe and then fails (exit 1) or runs nothing (exit 0) is the machinery failing: exit 2, nothing recorded."""
+    if sdrlib.posix_only("systemd-run", "an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red"):  # memo 1.2 (item 2 review m9): the fake systemd-run scripts of path_with: Windows enforces a cap through the job, never systemd-run
+        return verdict_of()
     fx = w.fix()
     seen = {tag: fx.child("--mem-cap", "64M", **w.path_with(tag)) for tag in ("startfail", "nothing")}
     nothing = fx.ran() == [] and fx.stages() == [] and fx.history() == []
@@ -1668,6 +1771,8 @@ def case_an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red(w):
 
 def case_main_called_in_process_passes_a_signal_on(w):
     """R2F3: a caller that installed its own handler (the self-test does) and runs main() as a function must still be ended by the signal."""
+    if sdrlib.posix_only("SIGTERM from another process", "main_called_in_process_passes_a_signal_on"):  # addendum E.1: TerminateProcess on Windows
+        return verdict_of()
     fx = w.fix()
     restore = sdrlib.exit_on_signals()
     killer = None
@@ -1685,13 +1790,15 @@ def case_main_called_in_process_passes_a_signal_on(w):
         restore()
         pidfile = fx.log + ".pid"
         if os.path.exists(pidfile):
-            reap(int(open(pidfile).read() or 0))
+            reap(int(open(pidfile, encoding="utf-8").read() or 0))
     return verdict_of(the_callers_handler_ends_the_caller=outcome == "terminated")
 
 
 def case_a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red(w):
     """K-F10 G03: `hardware.killedAs` red turns a gate killed by the MACHINE into a red; a signal sent to gate-run itself (the caller ended it) is never one, whatever
     killedAs says (the comment at the reading: "a signal to this process is never a red"). The row reads killed, exit 2, with the signal, and no red is owed."""
+    if sdrlib.posix_only("SIGTERM from another process", "a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red"):  # addendum E.1
+        return verdict_of()
     fx = w.fix(hardware={"status": "confirmed", "killedAs": "red"})
     restore = sdrlib.exit_on_signals()
     killer = None
@@ -1709,7 +1816,7 @@ def case_a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red(w):
         restore()
         pidfile = fx.log + ".pid"
         if os.path.exists(pidfile):
-            reap(int(open(pidfile).read() or 0))
+            reap(int(open(pidfile, encoding="utf-8").read() or 0))
     rows = fx.history()
     row = rows[-1] if rows else {}
     _T, _c, key = fx.tree_key()
@@ -1717,9 +1824,83 @@ def case_a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red(w):
                       carries_the_signal=row.get("signal") == signal.SIGTERM, no_stage=fx.stages() == [], no_red_owed=not sdrlib.red_in_history(fx.root, key))
 
 
+CTRL_BREAK_WAIT_S = 60              # the Ctrl-Break twin: how long gate-run has to end once the event was sent (a bound, not measured)
+
+
+def case_a_ctrl_break_to_gate_run_is_never_a_red(w):
+    """Addendum E.1, the native Windows twin of the case above (there `os.kill` of SIGTERM is TerminateProcess): gate-run, started as a
+    child in a new process group and put in a job of this case's own, gets a Ctrl-Break while its gate sleeps. It ends with 128 + SIGBREAK
+    (exit_on_signals), its one history row reads killed infrastructure with the signal, there is no stage and no red is owed, although
+    `hardware.killedAs` is red. Machine-dependent (`console control event`): only when sending the event raises does the case not run,
+    and it says so after the child's job is ended and the child is gone; an event sent that ends nothing within CTRL_BREAK_WAIT_S is a
+    failure. The child runs for a moment before it is in the job (sdrlib's suspended start is run_capped's own)."""
+    name = "a Ctrl-Break to gate-run is never a red"
+    if sdrlib.windows_only("console control event", name):
+        return verdict_of()
+    fx = w.fix(hardware={"status": "confirmed", "killedAs": "red"})
+    pidfile = fx.log + ".pid"
+    env = dict(os.environ, RANLOG=fx.log, RUNNER=w.runner, PYX=sys.executable, GATE_MODE="sleep")
+    job, sent, ended, why, left = None, None, False, None, []
+
+    def gate_pid_written():
+        if not os.path.exists(pidfile):
+            return False
+        with open(pidfile, encoding="utf-8") as fh:
+            return bool(fh.read().strip())
+    with open(os.path.join(w.tmp, "ctrl-break-%d.out" % w.n), "wb") as out:
+        p = subprocess.Popen([sys.executable, w.mod.__file__, "--root", fx.root], env=env, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        try:
+            job = sdrlib._WinJob()
+            sdrlib._win_assign(job, job.open_process(p.pid))
+            if not wait_for(gate_pid_written, 90):
+                why = "gate-run did not start its gate within 90 s"
+            elif p.poll() is not None:
+                why = "gate-run ended before the Ctrl-Break"
+            else:
+                try:
+                    os.kill(p.pid, signal.CTRL_BREAK_EVENT)
+                    sent = True
+                except OSError:
+                    sent = False
+                    if p.poll() is not None:   # the send failed because gate-run was gone, not for want of a console
+                        why = "gate-run ended before the Ctrl-Break"
+            if sent:
+                try:
+                    p.wait(timeout=CTRL_BREAK_WAIT_S)
+                    ended = True
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if job is not None:
+                job.terminate()
+                left = job.left_running(sdrlib.KILL_GRACE_S)
+                job.close()
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+    if why:
+        return False, why
+    if left:
+        return False, "processes still in the case's job after it was ended: pids %s" % ", ".join(str(n) for n in left)
+    if sent is False:
+        sdrlib.posix_only("console control event", name)
+        return verdict_of()
+    if not ended:
+        return False, "the Ctrl-Break was sent without error and gate-run did not end within %d s" % CTRL_BREAK_WAIT_S
+    rows = fx.history()
+    row = rows[-1] if rows else {}
+    _T, _c, key = fx.tree_key()
+    return verdict_of(ended_by_the_ctrl_break=p.returncode == 128 + signal.SIGBREAK, one_row=len(rows) == 1,
+                      read_as_killed_infrastructure=row.get("killed") is True and row.get("ran") == 2 and row.get("exit") == 2,
+                      carries_the_signal=row.get("signal") == signal.SIGBREAK, no_stage=fx.stages() == [], no_red_owed=not sdrlib.red_in_history(fx.root, key))
+
+
 def case_a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result(w):
     """R2F5, K-F7 R2F3: SIGTERM, and SIGINT too, land while the finished red waits for the history lock: it is delivered after the record, the row and the red
     are there, and the summary says the result was recorded."""
+    if sdrlib.posix_only("SIGTERM from another process", "a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result"):  # addendum E.1
+        return verdict_of()
     out_all = {}
     for label, sig, want in (("term", signal.SIGTERM, 143), ("int", signal.SIGINT, 130)):
         fx = w.fix()
@@ -1781,7 +1962,7 @@ def case_a_green_stage_needs_its_log_hash_and_old_claims_are_pruned(w):
             "exit": 0, "logSha256": "ab" * 32}
     got = {}
     for label, body in (("whole", full), ("no_log_hash", {k: v for k, v in full.items() if k != "logSha256"}), ("empty_log_hash", dict(full, logSha256=""))):
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(body, fh)
         got[label] = fx.child("--status")
     os.unlink(path)
@@ -1789,7 +1970,7 @@ def case_a_green_stage_needs_its_log_hash_and_old_claims_are_pruned(w):
     os.makedirs(cdir, exist_ok=True)
     old, fresh, held = (os.path.join(cdir, n + ".claim") for n in ("old", "fresh", "held"))
     for f in (old, fresh, held):
-        open(f, "w").close()
+        open(f, "w", encoding="utf-8", newline="\n").close()
     for f in (old, held):
         os.utime(f, (1000000000, 1000000000))  # 2001: older than any age limit
     token = sdrlib.lock(held, 0)
@@ -1827,7 +2008,7 @@ def _script_up_to(w, cut_at, tail):
     d = tempfile.mkdtemp(prefix="early-", dir=w.tmp)
     shutil.copy(os.path.join(os.path.dirname(w.mod.__file__), "sdrlib.py"), d)
     path = os.path.join(d, "gate-run.py")
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(src[:src.index(cut_at) + len(cut_at)] + tail)
     return path
 
@@ -1835,18 +2016,18 @@ def _script_up_to(w, cut_at, tail):
 def case_a_sigint_while_the_module_loads_is_exit_130_with_one_line(w):
     """K-F7 R2F6: a SIGINT sent right after the bootstrap (the module is still loading, main has installed nothing) ends the process at 130 with one line and
     no traceback, and writes nothing; one sent after the module loaded and before main's own handler is the guard's `interrupted` (also 130, no traceback)."""
-    early = _script_up_to(w, "# --- end bootstrap ---", "\nimport os as _o, time as _t\n_o.kill(_o.getpid(), 2)\n_t.sleep(30)\nraise SystemExit(0)\n")
+    early = _script_up_to(w, "# --- end bootstrap ---", "\nimport signal as _s, time as _t\n_s.raise_signal(2)\n_t.sleep(30)\nraise SystemExit(0)\n")
     t0 = time.monotonic()
-    r1 = subprocess.run([sys.executable, "-I", early], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    r1 = subprocess.run([sys.executable, "-I", early], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, encoding="utf-8")
     quick = time.monotonic() - t0 < 25
     src = open(w.mod.__file__, encoding="utf-8").read()
     last_line = "    return sdrlib.guard(NAME, " + "main)"   # split: the replacement below must not rewrite this very line
     d = tempfile.mkdtemp(prefix="late-", dir=w.tmp)
     shutil.copy(os.path.join(os.path.dirname(w.mod.__file__), "sdrlib.py"), d)
     late = os.path.join(d, "gate-run.py")
-    with open(late, "w", encoding="utf-8") as fh:
-        fh.write(src.replace(last_line, "    return sdrlib.guard(NAME, lambda: (os.kill(os.getpid(), 2), time.sleep(30)))"))
-    r2 = subprocess.run([sys.executable, "-I", late], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    with open(late, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(src.replace(last_line, "    return sdrlib.guard(NAME, lambda: (signal.raise_signal(2), time.sleep(30)))"))
+    r2 = subprocess.run([sys.executable, "-I", late], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, encoding="utf-8")
     return verdict_of(early_exit_130=r1.returncode == 130, early_says_it_never_started="interrupted before it started" in r1.stdout and r1.stdout.count("\n") == 1,
                       early_no_traceback="Traceback" not in r1.stderr + r1.stdout, early_did_not_run_on=quick,
                       late_exit_130=r2.returncode == 130, late_is_the_guards_line=r2.stdout.strip().splitlines()[-1:] == ["gate-run: interrupted"],
@@ -1902,6 +2083,7 @@ CASES = (
     ("status_reports_the_verdict_and_runs_nothing", case_status_reports_the_verdict_and_runs_nothing, False),
     ("no_command_flag_exists", case_no_command_flag_exists, False),
     ("hardware_numbers_apply_only_when_confirmed", case_hardware_numbers_apply_only_when_confirmed, False),
+    ("hardware_workers_apply_only_when_confirmed", case_hardware_workers_apply_only_when_confirmed, False),
     ("a_dirty_tree_names_its_paths_and_the_remedy", case_a_dirty_tree_names_its_paths_and_the_remedy, False),
     ("receipt_is_written_only_after_a_green_verdict", case_receipt_is_written_only_after_a_green_verdict, False),
     ("receipt_fields_and_hash_equal_code_hash", case_receipt_fields_and_hash_equal_code_hash, False),
@@ -1915,6 +2097,7 @@ CASES = (
     ("sigterm_and_sighup_end_the_gate_and_say_so", case_sigterm_and_sighup_end_the_gate_and_say_so, False),
     ("a_descendant_that_left_the_group_is_reported_not_killed", case_a_descendant_that_left_the_group_is_reported_not_killed, False),
     ("the_usage_and_json_refusals", case_the_usage_and_json_refusals, False),
+    ("a_killed_gate_says_infrastructure_once", case_a_killed_gate_says_infrastructure_once, False),
     ("an_incomplete_or_forged_stage_is_exit_2_never_a_green", case_an_incomplete_or_forged_stage_is_exit_2_never_a_green, False),
     ("a_gate_that_deletes_its_log_directory_still_records_its_red", case_a_gate_that_deletes_its_log_directory_still_records_its_red, False),
     ("a_history_lock_that_times_out_after_the_run_keeps_the_red", case_a_history_lock_that_times_out_after_the_run_keeps_the_red, False),
@@ -1924,6 +2107,7 @@ CASES = (
     ("an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red", case_an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red, False),
     ("main_called_in_process_passes_a_signal_on", case_main_called_in_process_passes_a_signal_on, False),
     ("a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red", case_a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red, False),
+    ("a Ctrl-Break to gate-run is never a red", case_a_ctrl_break_to_gate_run_is_never_a_red, False),
     ("a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result", case_a_signal_while_the_history_lock_is_awaited_keeps_the_finished_result, False),
     ("each_kind_keeps_its_own_record_when_the_commands_are_equal", case_each_kind_keeps_its_own_record_when_the_commands_are_equal, False),
     ("signal_rows_stay_out_of_the_kill_limit_and_plain_kills_stop_at_it", case_signal_rows_stay_out_of_the_kill_limit_and_plain_kills_stop_at_it, False),
@@ -1984,7 +2168,7 @@ PLANTS = (
     ("K-PD-G31 the history reader's bad-line handling swallows a line", [("    for row in sdrlib.history_rows(root):  # an unreadable history is Cannot (exit 2), the one reader\n", "    for row in []:\n"),
                                                                        ("    if sdrlib.red_in_history(root, sdrlib.gate_key(T, command, kind)):  # even", "    try:\n        hist = sdrlib.red_in_history(root, sdrlib.gate_key(T, command))\n    except sdrlib.Cannot:\n        hist = False\n    if hist:  # even")],
      "a_corrupt_gate_history_is_cannot_never_green"),
-    ("K-PD-G32 caps and workers are applied while the status is not confirmed", [('    confirmed = hard["status"] == "confirmed"\n', '    confirmed = hard["status"] != "declined"\n')], "hardware_numbers_apply_only_when_confirmed"),
+    ("K-PD-G32 caps and workers are applied while the status is not confirmed", [('    confirmed = hard["status"] == "confirmed"\n', '    confirmed = hard["status"] != "declined"\n')], "hardware_workers_apply_only_when_confirmed"),
     ("K-PD-G33 tree-dirty names no path and no remedy", [('% (", ".join(dirty[:DIRTY_SHOWN]), " and %d more" % (len(dirty) - DIRTY_SHOWN) if len(dirty) > DIRTY_SHOWN else ""), "tree-dirty")', '% ("", ""), "tree-dirty")'),
                                                         ("; commit them, delete them, or add them to .gitignore (the gate runs on the committed tree)", "")], "a_dirty_tree_names_its_paths_and_the_remedy"),
     ("K-F4-G34 workers zero is accepted", [("or int(text) < 1:", "or int(text) < 0:")], "workers_env_is_exported_and_declined_withholds_it"),
@@ -2008,7 +2192,7 @@ PLANTS = (
     ("K-F4-G46 --root may be a subdirectory", [("    if top.rc == 0 and top.text and os.path.realpath(top.text) != os.path.realpath(root):", "    if False:")], "the_usage_and_json_refusals"),
     ("K-F4-G47 a refusal under --json is not an object", [("        if not args.json:\n            raise\n        return refusal_json(args, exc)", "        raise")], "the_usage_and_json_refusals"),
     ("K-F4-G48 the summary says infrastructure twice", [('raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "killed%s" % (" %d times%s" % (n, stop) if stop else ""), "infrastructure")',
-                                                         'raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "infrastructure: killed%s" % (" %d times%s" % (n, stop) if stop else ""), "infrastructure")')], "the_usage_and_json_refusals"),
+                                                         'raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "infrastructure: killed%s" % (" %d times%s" % (n, stop) if stop else ""), "infrastructure")')], "a_killed_gate_says_infrastructure_once"),
     ("K-F4-G50 the log is reopened by its path after the run", [("            logsha, logbytes, tail, testname = read_log(logfh)\n", "            logsha, logbytes, tail, testname = read_log(open(logpath, 'rb'))\n")],
      "a_gate_that_deletes_its_log_directory_still_records_its_red"),
     ("K-F4-G51 a history lock timeout loses the red", [("            sdrlib.write_gate_stage(root, stage, command, args.kind)\n            raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, \"the history line", "            raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, \"the history line")],
@@ -2016,6 +2200,8 @@ PLANTS = (
     ("K-F5-G52 the gate never-started check is gone", [('    if not res["started"] and not signalled:\n', '    if False:\n')], "an_enforcer_that_fails_the_real_start_is_infrastructure_never_a_red"),
     ("K-F10-G03 a signal to gate-run is read like a machine kill (killedAs red turns it into a red)", [('    if signalled:\n        reading = sdrlib.Reading(sdrlib.EXIT_CANNOT, "infrastructure: killed")', '    if False:\n        reading = sdrlib.Reading(sdrlib.EXIT_CANNOT, "infrastructure: killed")')],
      "a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red"),
+    ("K-F10-G03w a signal to gate-run is read like a machine kill (killedAs red turns it into a red), sent as a Ctrl-Break", [('    if signalled:\n        reading = sdrlib.Reading(sdrlib.EXIT_CANNOT, "infrastructure: killed")', '    if False:\n        reading = sdrlib.Reading(sdrlib.EXIT_CANNOT, "infrastructure: killed")')],
+     "a Ctrl-Break to gate-run is never a red"),
     ("K-F5-G53 the entry always passes a signal on", [('    entry = __name__ == "__main__"\n', '    entry = False\n')], "sigterm_and_sighup_end_the_gate_and_say_so"),
     ("K-F5-G54 main always swallows the signal (the nested handlers)", [('    entry = __name__ == "__main__"\n', '    entry = True\n')], "main_called_in_process_passes_a_signal_on"),
     ("K-F7-G71 killed_count counts a row that carries a signal", [(' and "kind" not in row and "signal" not in row and row.get("killed") is True', ' and "kind" not in row and row.get("killed") is True')],
@@ -2039,6 +2225,15 @@ PLANTS = (
     ("K-F5-G62 a failed history write loses a red that touched the tree", [('            if reading.code != sdrlib.EXIT_REFUSED:  # a RED', '            if reading.code != sdrlib.EXIT_REFUSED or changed:  # a RED')],
      "a_history_lock_that_times_out_after_the_run_keeps_the_red"),
 )
+
+# WINDOWS-PORT-ADDENDUM Revision 13: plants no killer can kill on native Windows, each with its facility (addendum C's closed list). There each
+# is reported NOT RUN under its plant label (addendum B.1a item 3), counted neither killed nor survived; on POSIX it runs as before.
+NO_WINDOWS_KILLER = {
+    "K-F5-G61 a claim held by a live gate is pruned": "unlink of an open file",   # Windows refuses to delete the claim a live gate holds open, planted or not
+    "K-F5-G57 the claim descriptor is not handed to the gate (gate-run side)": "inherited descriptors",   # pass_fds is dropped there by design (A5)
+    "K-F4-G50 the log is reopened by its path after the run": "unlink of an open file",   # the gate cannot delete the log gate-run holds open there, so reading it by path reads the same bytes
+    "K-F5-L11 the claim descriptor is not handed to the gate": "inherited descriptors",   # a LIB_PLANTS row: it edits run_capped's POSIX branch, which Windows never reaches
+}
 
 # Planted defects in sdrlib.py (the plant runs gate-run.py as a real process beside the edited copy, so each named case runs it with
 # `child`): the fixes that live in the library, proven here end to end as well as in check-kernel.py.
@@ -2092,6 +2287,7 @@ def selftest(only=None, quick=False):
 
 def _selftest(only=None, quick=False):
     failures, total, killed = [], [0], [0]
+    not_run, ran = set(), set()   # addendum B.1a: the cases that said they did not run (sdrlib.NOT_RUN grew), and the cases that ran
     here = os.path.abspath(__file__)
     tmp = tempfile.mkdtemp(prefix="gate-run-selftest-")
 
@@ -2100,13 +2296,66 @@ def _selftest(only=None, quick=False):
         print("  %s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else " -- %s" % str(detail)[:600]))
         if not ok:
             failures.append(name)
+
+    def said_not_run():
+        """The case names sdrlib.NOT_RUN holds: the parent's list, the one every in-process load of this file shares (B.1a item 4)."""
+        return {case for _facility, case in sdrlib.NOT_RUN}
+
+    def plant_not_run(label, named, facility):
+        """B.1a item 3: a plant whose killer did not run is reported under its plant label, counted neither killed nor survived. On
+        native Windows posix_only prints it; on POSIX the killer can only be a windows_only twin, and windows_only prints it."""
+        plabel = "%s: killed by `%s`" % (label, named)
+        if not sdrlib.posix_only(facility, plabel):
+            sdrlib.windows_only(facility, plabel)
+
+    def grew_under_plant(label, named, n0, ok, crashed):
+        """True when the killer grew sdrlib.NOT_RUN under the plant: a failure when it ran in the case phase, else the plant is reported
+        as not run (a killer the case phase did not run, under --only)."""
+        grew = sdrlib.NOT_RUN[n0:]
+        if not grew:
+            return False
+        if named in ran:
+            expect("%s: killed by `%s`" % (label, named), False, "its killer ran unplanted and not under the plant")
+        elif [case for _f, case in grew] != [named]:
+            expect("%s: killed by `%s`" % (label, named), False, "a case said NOT RUN under another name, or more than once")
+        elif not ok or crashed:
+            expect("%s: killed by `%s`" % (label, named), False, "a case that said NOT RUN went on and failed")
+        else:
+            not_run.add(named)
+            plant_not_run(label, named, grew[0][0])
+        return True
+
+    def killer_did_not_run(label, named):
+        """True (and the plant reported) when the plant's named killer said, in the case phase, that it did not run. A killer among
+        NOT_RUN's cases that this run's case phase did not record is a failure, never a kill."""
+        if named not in not_run:
+            if named in said_not_run():
+                expect("%s: killed by `%s`" % (label, named), False, "its killer is among NOT_RUN's cases but this run did not record it")
+                return True
+            return False
+        plant_not_run(label, named, next(f for f, case in sdrlib.NOT_RUN if case == named))
+        return True
     try:
         base = load_module(here, "base")
         wanted = [(n, fn) for n, fn, q in CASES if (not only or only in n) and (q or not quick)]
         if not wanted and not (only and not quick):
             expect("--only %r matches a case" % only, False, "no case name contains it")
         for n, fn in wanted:
+            if n in said_not_run():
+                expect(n, False, "a case said NOT RUN under another name, or more than once")
+                continue
+            n0 = len(sdrlib.NOT_RUN)
             ok, detail, crashed = execute(base, tmp, fn)
+            grew = sdrlib.NOT_RUN[n0:]
+            if grew:   # B.1a item 1: no ok line and no count for a case that said it did not run, unless it said so wrongly
+                if [case for _f, case in grew] != [n]:
+                    expect(n, False, "a case said NOT RUN under another name, or more than once")
+                elif not ok or crashed:
+                    expect(n, False, "a case that said NOT RUN went on and failed: %s" % (detail,))
+                else:
+                    not_run.add(n)
+                continue
+            ran.add(n)
             expect(n + (" (raised a traceback)" if crashed and ok else ""), ok and not crashed, detail)
         names = {n: fn for n, fn, _q in CASES}
         whole = open(here, encoding="utf-8").read()
@@ -2130,15 +2379,22 @@ def _selftest(only=None, quick=False):
             if bad:
                 expect("%s: the plant's anchor is in the source exactly once" % label, False, bad)
                 continue
+            if killer_did_not_run(label, named):
+                continue
+            if label in NO_WINDOWS_KILLER and sdrlib.posix_only(NO_WINDOWS_KILLER[label], "%s: killed by `%s`" % (label, named)):
+                continue
             path = os.path.join(plantdir, "gate-run.py")
-            with open(path, "w", encoding="utf-8") as fh:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text + rest)
             try:
                 mutated = load_module(path, "p%d" % total[0])
             except Exception as exc:
                 expect("%s: killed by `%s`" % (label, named), False, "the plant does not load: %s" % exc)
                 continue
+            n0 = len(sdrlib.NOT_RUN)
             ok, detail, crashed = execute(mutated, tmp, names[named])
+            if grew_under_plant(label, named, n0, ok, crashed):
+                continue
             if crashed and not ok:
                 expect("%s: killed by `%s`" % (label, named), False, "killed by a traceback, not by the named check: %s" % (detail,))
                 continue
@@ -2160,23 +2416,31 @@ def _selftest(only=None, quick=False):
             if bad:
                 expect("%s: the plant's anchor is in sdrlib.py exactly once" % label, False, bad)
                 continue
-            with open(os.path.join(plantdir, "sdrlib.py"), "w", encoding="utf-8") as fh:
+            if killer_did_not_run(label, named):
+                continue
+            if label in NO_WINDOWS_KILLER and sdrlib.posix_only(NO_WINDOWS_KILLER[label], "%s: killed by `%s`" % (label, named)):
+                continue
+            with open(os.path.join(plantdir, "sdrlib.py"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
-            with open(os.path.join(plantdir, "gate-run.py"), "w", encoding="utf-8") as fh:
+            with open(os.path.join(plantdir, "gate-run.py"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(whole)
+            n0 = len(sdrlib.NOT_RUN)
             try:
                 ok, detail, _crashed = execute(load_module(os.path.join(plantdir, "gate-run.py"), "l%d" % total[0]), tmp, names[named])
             finally:
                 shutil.copy(os.path.join(os.path.dirname(here), "sdrlib.py"), os.path.join(plantdir, "sdrlib.py"))
+            if grew_under_plant(label, named, n0, ok, _crashed):
+                continue
             expect("%s: killed by `%s`" % (label, named), not ok, "the named case still passes")
             killed[0] += 1 if not ok else 0
         if not only and not quick:
-            r = subprocess.run([sys.executable, here, "--selftest-never-runs-here"], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, here, "--selftest-never-runs-here"], capture_output=True, text=True, encoding="utf-8")
             expect("an unknown option is exit 2 with the summary line, never a traceback", r.returncode == 2 and "gate-run:" in r.stdout and "Traceback" not in r.stderr, (r.returncode, r.stderr[-200:]))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d cases, %d failed, planted defects killed %d" % (total[0], len(failures), killed[0]))
-    sdrlib.summary(NAME, "selftest %s" % ("failed: " + "; ".join(failures) if failures else "%d cases ok, %d planted defects killed" % (total[0], killed[0])))
+    sdrlib.summary(NAME, "selftest %s%s" % ("failed: " + "; ".join(failures) if failures else "%d cases ok, %d planted defects killed" % (total[0], killed[0]),
+                                            sdrlib.not_run_suffix()))
     return 1 if failures else 0
 
 

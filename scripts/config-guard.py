@@ -423,6 +423,11 @@ def selftest():
             return code, out.getvalue(), err.getvalue()
 
     def expect(name, cond, detail=""):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -509,14 +514,40 @@ def selftest():
         c, o, e = r.guard(head=""); expect("an empty ref is exit 2", c == 2, o + e)
 
         odd = "we'ird\"name$x;y&z/`b`"
-        r = Repo(); r.git("checkout", "-q", "-b", odd); r.edit(tweaked(gate="true"))
-        c, o, e = r.guard(head=odd); expect("a branch name with a quote, a dollar sign and a semicolon is just a name", c == 1 and "config-edited: gate:" in o, o + e)
+        if not sdrlib.posix_only("Win32 file name: double quote", "a branch name with a quote, a dollar sign and a semicolon is just a name"):  # addendum C.1 (d)
+            r = Repo(); r.git("checkout", "-q", "-b", odd); r.edit(tweaked(gate="true"))
+            c, o, e = r.guard(head=odd); expect("a branch name with a quote, a dollar sign and a semicolon is just a name", c == 1 and "config-edited: gate:" in o, o + e)
+        # addendum C.1 (d), the twin: the same name held only in packed-refs, as a Windows clone holds it (git for Windows cannot write the loose
+        # ref file); machine-dependent: where git refuses to read that ref, it says NOT RUN.
+        name = "a branch name with a double quote that exists only in packed-refs (as a Windows clone holds it) is just a name"
+        r = Repo(); r.edit(tweaked(gate="true"))
+        tip = r.git("rev-parse", "feat").strip()
+        packed = os.path.join(r.dir, ".git", "packed-refs")
+        held = open(packed, "rb").read() if os.path.exists(packed) else b""
+        with open(packed, "wb") as fh:  # the whole file rewritten with the ref added (a fixture of this case's own repository)
+            fh.write(held + ("%s refs/heads/%s\n" % (tip, odd)).encode("utf-8"))
+        if r.git("rev-parse", "--verify", "--quiet", "refs/heads/" + odd, check=False).strip() == tip or not sdrlib.posix_only("git ref name with a double quote", name):
+            c, o, e = r.guard(head=odd); expect(name, c == 1 and "config-edited: gate:" in o, o + e)
 
+        def link_or_not_run(src, dst, name):
+            """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink
+            privilege (WinError 1314) the case says NOT RUN and this is False; any other error is raised as before."""
+            try:
+                os.symlink(src, dst)
+                return True
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", name):
+                    return False
+                raise
         r = Repo(); r.put(dump(tweaked(gate="true")), "docs/process/real.json")
-        os.remove(os.path.join(r.dir, CONFIG_GIT)); os.symlink("real.json", os.path.join(r.dir, CONFIG_GIT)); r.commit("link")
-        c, o, e = r.guard(); expect("a pipeline.json that is a symbolic link at the head is exit 2, never read", c == 2 and "symbolic link" in e, o + e)
-        r2 = Repo(); r2.git("checkout", "-q", "main"); os.remove(os.path.join(r2.dir, CONFIG_GIT)); os.symlink("elsewhere.json", os.path.join(r2.dir, CONFIG_GIT)); r2.commit("link on main")
-        c, o, e = r2.guard(); expect("and at the base too", c == 2 and "symbolic link" in e, o + e)
+        os.remove(os.path.join(r.dir, CONFIG_GIT))
+        if link_or_not_run("real.json", os.path.join(r.dir, CONFIG_GIT), "a pipeline.json that is a symbolic link at the head is exit 2, never read"):
+            r.commit("link")
+            c, o, e = r.guard(); expect("a pipeline.json that is a symbolic link at the head is exit 2, never read", c == 2 and "symbolic link" in e, o + e)
+        r2 = Repo(); r2.git("checkout", "-q", "main"); os.remove(os.path.join(r2.dir, CONFIG_GIT))
+        if link_or_not_run("elsewhere.json", os.path.join(r2.dir, CONFIG_GIT), "and at the base too"):
+            r2.commit("link on main")
+            c, o, e = r2.guard(); expect("and at the base too", c == 2 and "symbolic link" in e, o + e)
 
         r = Repo(); r.edit(raw=json.dumps(dict(BASE_CONFIG, big="x" * (MAX_BYTES + 10))))
         c, o, e = r.guard(); expect("a file over 1 MiB is exit 2 and is not read", c == 2 and "bytes" in e, o + e)
@@ -654,15 +685,17 @@ def selftest():
         expect("store, main config BASE_CONFIG: --json lists storeChanged with 12 hex or null, and the verdict is refused",
                c == 1 and doc.get("verdict") == "refused" and len(doc.get("storeChanged", [])) == 1 and doc["storeChanged"][0]["path"] == DATA
                and doc["storeChanged"][0]["oldBlob"] is None and re.fullmatch(r"[0-9a-f]{12}", doc["storeChanged"][0]["newBlob"] or "") is not None, o + e)
-        r = Repo(); r.put(store, "docs/process/real.json"); os.symlink("real.json", os.path.join(r.dir, DATA)); r.commit("link")
-        c, o, e = r.guard(); expect("store, main config BASE_CONFIG: a store file that is a symbolic link at the head is exit 2", c == 2 and "symbolic link" in e, o + e)
+        r = Repo(); r.put(store, "docs/process/real.json")
+        if link_or_not_run("real.json", os.path.join(r.dir, DATA), "store, main config BASE_CONFIG: a store file that is a symbolic link at the head is exit 2"):
+            r.commit("link")
+            c, o, e = r.guard(); expect("store, main config BASE_CONFIG: a store file that is a symbolic link at the head is exit 2", c == 2 and "symbolic link" in e, o + e)
 
         big = tweaked(); big["featureStatus"] = {"f%d" % i: "done" for i in range(LINES + 30)}  # plus the one the base had: LINES + 31 changed keys
         r = Repo(); r.edit(big)
         c, o, e = r.guard(); expect("more changed keys than the cap print the cap and say how many more", c == 1 and "and 31 more key(s)" in o and o.count("config-edited") == LINES + 1, str(o.count("config-edited")))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 

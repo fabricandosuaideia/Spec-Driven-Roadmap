@@ -21,6 +21,11 @@ line of the output judged is printed again (at most MAX_ECHO, then one line `...
 failures without a second run; the summary line stays the last line, unchanged. No key of the table may run this script itself (a
 judge that judges itself proves nothing; a selftest case holds the table to it).
 
+The suite runs in a session of its own (bounded.py), so a signal sent to this process never reaches it: a SIGTERM (the ceiling of a
+`timeout` around this script) or a SIGHUP (a closed terminal) used to end the judge and leave the whole suite running as an orphan. On
+either, this script kills every process group it started (bounded.py's sweep) and exits 128 + the signal's number, as a shell reports a
+death by that signal. A signal that was already ignored when this script started (SIG_IGN: `nohup` ignores SIGHUP) stays ignored.
+
 A case that needs a retired name cannot run on a machine without the local list of them (scripts/invariants/_vocab.py). Such a case is
 named a second time, under the key's `needsVocabulary`. Without the list, and only then, a required case with no ok line counts as NOT RUN
 when the suite printed its line `NOT RUN (no local vocabulary): <name>` AND the table lists it; the last line then ends with
@@ -39,7 +44,7 @@ no ok line; (6) a machine-dependent case with neither; (7) a K on the last line 
 NOT RUN lines; (8) a name with both an ok (or FAIL) line and a NOT RUN line. One `machine-dependent: <case>: ran` or `...: NOT RUN
 (<facility>)` line per machine-dependent case comes before the summary, which stays last. A name's ok line is the key's prefix line and,
 in the four plant keys (PLANT_KEYS), a `  planted <pid>: ...: killed` line for `planted <pid>`; its FAIL line is `  FAIL <name>` (alone
-or followed by two spaces), `  FAIL plant <pid> did not hold` for `plant held: <pid>` in the four Tally keys (TALLY_KEYS), and the
+or followed by two spaces), `  FAIL <name> -- <why>` (addendum Revision 12), `  FAIL plant <pid> did not hold` for `plant held: <pid>` in the four Tally keys (TALLY_KEYS), and the
 `: SURVIVED` line in the plant keys; the only normalisations, in judgement and in coverage alike, are the Tally `  (timing retry
 used)` suffix and a name the key lists under `nameRegex`. In the default table a `NOT RUN on native Windows` line is a refusal (a
 posix_only that fired on POSIX), and a name with an ok or FAIL line and a `NOT RUN on POSIX` line is refusal (8).
@@ -60,6 +65,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 
@@ -73,7 +79,8 @@ def _bounded():
     return mod
 
 
-run_group = _bounded().run_group
+_BOUNDED = _bounded()
+run_group = _BOUNDED.run_group
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -86,7 +93,8 @@ FACILITIES = ("Win32 file name: double quote", "Win32 file name: tab", "Win32 fi
               "Win32 file name: trailing dot or space", "case-insensitive file system", "drive letters", "SIGTERM from another process",
               "POSIX permission bits", "POSIX output",
               "git ref name with a double quote", "console control event", "NTFS lone-surrogate name", "symlink privilege", "memory cap enforcer",
-              "/proc", "fifo", "pty", "os.wait4", "dir_fd", "SIGHUP", "SIGKILL", "SIGQUIT SIGUSR1 SIGUSR2", "systemd-run", "/bin/sh")
+              "/proc", "fifo", "pty", "os.wait4", "dir_fd", "SIGHUP", "SIGKILL", "SIGQUIT SIGUSR1 SIGUSR2", "systemd-run", "/bin/sh",
+              "unlink of an open file", "peak memory of a run", "inherited descriptors")   # the last three: WINDOWS-PORT-ADDENDUM Revision 13
 NOT_RUN_WINDOWS = re.compile(r"^NOT RUN on native Windows \(([^()]+)\): (.+)$")
 NOT_RUN_POSIX = re.compile(r"^NOT RUN on POSIX \(([^()]+)\): (.+)$")
 NOT_RUN_COUNT = re.compile(r", (\d+) not run on native Windows$")
@@ -147,6 +155,20 @@ def verdict(table, keys, output, rc, state="present", release=False):
         out += problems + [summary(key, present, total, failed, skipped)]
         code = code if present + skipped == total and failed == 0 else 1
     return out, code
+
+
+def on_signal(signum, _frame):
+    """SIGTERM / SIGHUP: kill the suite's process group (and any other group this process started), then exit 128 + n."""
+    _BOUNDED.sweep()
+    raise SystemExit(128 + signum)
+
+
+def install_handlers():
+    """The handler for SIGTERM and, where the platform has it, SIGHUP; main() installs it before anything runs. A signal the caller set to
+    be ignored (nohup) is left ignored."""
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None and signal.getsignal(sig) != signal.SIG_IGN:
+            signal.signal(sig, on_signal)
 
 
 def execute(spec):
@@ -247,7 +269,7 @@ def has_fail_line(key, spec, lines, name):
         forms.append("  FAIL plant %s did not hold" % name[len("plant held: "):])
     for ln in lines:
         text = ln[:-len(TIMING_RETRY)] if ln.endswith(TIMING_RETRY) else ln
-        if any(text == f or text.startswith(f + "  ") for f in forms):
+        if any(text == f or text.startswith(f + "  ") or text.startswith(f + " -- ") for f in forms):  # Revision 12: `  FAIL <name> -- <why>` too
             return True
         if key in PLANT_KEYS and name.startswith("planted ") and ln.startswith("  " + name + ": ") and ": SURVIVED" in ln:
             return True
@@ -323,7 +345,8 @@ def posix_side_problems(lines, spec):
         if ln.startswith("NOT RUN on native Windows"):
             out.append("refused: a NOT RUN on native Windows line on POSIX: %r" % ln)
         m = NOT_RUN_POSIX.match(ln)
-        if m and ((spec["prefix"] + m.group(2)) in lines or any(x == "  FAIL " + m.group(2) or x.startswith("  FAIL " + m.group(2) + "  ") for x in lines)):
+        if m and ((spec["prefix"] + m.group(2)) in lines or any(x == "  FAIL " + m.group(2) or x.startswith("  FAIL " + m.group(2) + "  ")
+                                                                 or x.startswith("  FAIL " + m.group(2) + " -- ") for x in lines)):
             out.append("refused (8): %s has a verdict line and a NOT RUN on POSIX line" % m.group(2))
     return out
 
@@ -451,6 +474,7 @@ def parse_args(argv):
 def main(argv):
     if argv[:1] == ["--selftest"]:
         return selftest()
+    install_handlers()
     parsed, why = parse_args(list(argv))
     if parsed is None:
         print("require_cases: %s\n%s" % (why, USAGE), file=sys.stderr)
@@ -538,6 +562,74 @@ def main(argv):
     return code
 
 
+SIGNAL_CHILD = r"""
+import importlib.util, signal, sys
+spec = importlib.util.spec_from_file_location("sdr_require_child", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+signal.signal(signal.SIGHUP, signal.SIG_IGN if sys.argv[3] == "nohup" else signal.SIG_DFL)   # never what the caller left (nohup ignores it)
+m.load = lambda path=None: {"sleeper": {"command": ["sh", "-c", 'sleep 300 & echo $! > "$1"; wait', "x", sys.argv[2]], "final": "^0 failed$",
+                                        "prefix": "  ok   ", "cases": ["a"]}}
+sys.exit(m.main(["sleeper"]))
+"""
+
+
+def signal_case(sig, nohup=False):
+    """(ok, detail): a child runs this script's main() on a one-key table (load() replaced) whose command starts a `sleep` (in the suite's own
+    session) and writes its pid; `sig` is sent to the child, never to the sleep; the child must exit 128 + sig and the sleep must be gone.
+    With `nohup` the child starts with SIGHUP ignored: a SIGHUP first must change nothing (child and sleep alive a second later), then `sig`.
+    Every pid this case started is killed by exact pid in the end, whatever happened."""
+    import tempfile
+    import time
+    tmp = tempfile.mkdtemp(prefix="require-cases-signal-")
+    pidfile = os.path.join(tmp, "sleep.pid")
+    child = subprocess.Popen([sys.executable, "-B", "-c", SIGNAL_CHILD, os.path.abspath(__file__), pidfile, "nohup" if nohup else "-"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pid = None
+    try:
+        deadline = time.time() + 30
+        while time.time() < deadline and pid is None:
+            try:
+                with open(pidfile, encoding="utf-8") as fh:
+                    text = fh.read().strip()
+                pid = int(text) if text else None
+            except (OSError, ValueError):
+                pid = None
+            time.sleep(0.05)
+        if pid is None:
+            return False, "the sleep never wrote its pid (child exit %s)" % child.poll()
+        if nohup:
+            child.send_signal(signal.SIGHUP)
+            time.sleep(1.0)
+            if child.poll() is not None or not _BOUNDED.alive(pid):
+                return False, "an ignored SIGHUP ended the run: child exit %s, the sleep %s" % (child.poll(), "alive" if _BOUNDED.alive(pid) else "gone")
+        child.send_signal(sig)
+        try:
+            rc = child.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            return False, "the child did not exit within 60 s of the signal"
+        deadline = time.time() + 10
+        while time.time() < deadline and _BOUNDED.alive(pid):
+            time.sleep(0.05)
+        left = _BOUNDED.alive(pid)
+        return rc == 128 + sig and not left, "exit %s, the sleep (pid %d) %s" % (rc, pid, "still alive" if left else "gone")
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        if pid is not None and _BOUNDED.alive(pid):
+            os.kill(pid, signal.SIGKILL)
+        for name in ("sleep.pid",):
+            try:
+                os.remove(os.path.join(tmp, name))
+            except OSError:
+                pass
+        try:
+            os.rmdir(tmp)
+        except OSError:
+            pass
+
+
 def selftest():
     global TIMEOUT_S
     failed = 0
@@ -587,6 +679,18 @@ def selftest():
         expect("and one with no budget of its own is stopped at the default", outlived)
     finally:
         TIMEOUT_S = kept
+    for sig, name in ((signal.SIGTERM, "SIGTERM"), (getattr(signal, "SIGHUP", None), "SIGHUP")):
+        if sig is None or os.name != "posix":
+            continue
+        ok, why = signal_case(sig)
+        expect("%s to this script while it runs a suite kills the suite's process group and exits %d" % (name, 128 + sig), ok)
+        if not ok:
+            print("       " + why)
+    if os.name == "posix" and getattr(signal, "SIGHUP", None) is not None:
+        ok, why = signal_case(signal.SIGTERM, nohup=True)
+        expect("a SIGHUP ignored when the script started (nohup) stays ignored, and a SIGTERM still kills the suite's group and exits 143", ok)
+        if not ok:
+            print("       " + why)
     # several keys, one run: the table is an argument here, so no case depends on what the real table holds
     two = {"k1": dict(spec), "k2": dict(spec, cases=["b case"], timeout=1800), "other": dict(spec, command=["false"])}
     shared, why = shared_spec(two, ["k1", "k2"])
@@ -667,6 +771,11 @@ def selftest():
            and wj(tally_log, key="windows-bench-gate", spec=tally)[2] == 0
            and refused(wj(tally_log.replace(tally_nr, tally_nr + "  FAIL plant P1 did not hold  [a [bracketed] detail]\n"), key="windows-bench-gate", spec=tally), 8)
            and judge("k", spec, good.replace("  ok   a case\n", "  ok   a case\nNOT RUN on POSIX (junction): a case\n"), 0)[2] >= 1)
+    expect("a `  FAIL <name> -- <why>` line is that name's FAIL line (addendum Revision 12): refusal (8) on a Windows log and in the default table, "
+           "and never a prefix of a longer name",
+           refused(wj(both.replace("  ok   m1\n", "  FAIL m1 -- failed: planted\n")), 8)
+           and judge("k", spec, good.replace("  ok   a case\n", "  FAIL a case -- why\nNOT RUN on POSIX (junction): a case\n"), 0)[2] >= 2
+           and not has_fail_line("windows-x", wspec, ["  FAIL m1x -- why"], "m1"))
     cov_spec = dict(wspec, nameRegex={"r2 run N": r"r2 run \d+"})
     cov_log = "  ok   r1\n  ok   r2 run 7  (timing retry used)\n  ok   new one\nNOT RUN on POSIX (junction): twin\nNOT RUN on POSIX (junction): m1\n0 failed\n"
     plant_spec = dict(wspec, cases=["planted G-1"])

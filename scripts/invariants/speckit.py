@@ -535,6 +535,7 @@ RULE_SENTENCES = {
         "Run `check` on main after a merge; this exit is not a failure of the feature",
         "A line that only mentions an id in prose (`- depends on T004`, a paragraph) is not a task line",
         "and so is a list item or row that BEGINS with a task id and has no box at its head (`- T004 pending`)",
+        "`- T004 pending` with no done line for T004 stays open",
         "A lone carriage return is a line break.",
         "It is done only when its box is exactly `[x]` or `[X]` at the head of the item",
         "`--main` named anything but the project's configured main branch",
@@ -575,7 +576,7 @@ SECTION_PINS = {
         '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'c3129746ef8076dcf1115235fe4a98b698e9560f4e3c2177990b92e6c98ae4ea',
         '## 2. The cycle for feature `F`': '63591dbd0cb6a864732d0a83a3a8db92f8d292f8a2e6e6433d004f798d6e0c74',
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '253101c17c74e907b1a340811e4f2a5fee6dfbcb42f3b23d6601c1f1a4485702',
-        '### 2b. One feature': '7a742446a6b57cb30a353d6e411c29557c5f3c8659fe9c572eb8dfc8235313a4',
+        '### 2b. One feature': '7541ed56932722e754e03f7681c93a3d1573aba9d879e181c71e01228c98d682',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
         '## 3. The stop table': '6df30043d262fbbbcb3da3d969f557b0aae3a47a0e06184cbff3ed755964b413',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
@@ -587,10 +588,10 @@ SECTION_PINS = {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',
         '## 1. Who you are and what you must not do': '857ca94bae9b689a7b41dc72b661b3184a8182e993bff93d54b6f3da97fd6645',
         '## 2. Inputs': 'f973785f01518ddd52ab41fef09c36dc638d68c3bed27af5d2b1e770129774b2',
-        '## 3. The procedure (do V1 to V9 in order)': 'fa8e21c5f787198ab22e8b025eda9e92e955bec9197242396d641d6f0d11b437',
-        '### The mutation step (V5)': 'e7bf8c1f4d634f3a15964ea5efd6c3c5bdd0d8fe1f6babeff06c5ac894976660',
+        '## 3. The procedure (do V1 to V9 in order)': '187251da6e76057c84c3bb6355186a99f0c1d8a234c55031b685512a15cc4f27',
+        '### The mutation step (V5)': '640a6492b37b581dd9409ca3a72d675942c185414fee388ffe75f87932b69fc6',
         '## 4. The report': 'e89837a9837744a343d75de81f5e85965c00fd80810979ae7263dfdb5a9130ea',
-        "## 5. The gate's verdicts, exit codes and every refusal": '9a8e013df722bbaef65786149ef413b8f57e14a9a1b9ee3900e6932eb4623e69',
+        "## 5. The gate's verdicts, exit codes and every refusal": 'e120b2668974538f01780be8a642bd28944779a1d55f3a23b051289fa3922199',
         '## 6. The honest limit': '4f26046c19fe4a0b938f38379d17f4360c495a4413e57f569a16190fed759ea0',
     },
 }
@@ -603,6 +604,8 @@ SETUP_TITLES = ("Install check.", "The cache of the gate's language in `.gitigno
 RESIDUAL_WORDS = (("a forger with real old commits", "real old commits"), ("a forgeable receipt", "forgeable receipt"), ("a self-ticked checklist", "self-ticked checklist"),
                   ("a by-hand PASS", "by-hand pass"), ("text an agent reads and obeys sits outside the hash", "text an agent reads and obeys"), ("a frozen done certifies the recorded range only", "recorded range"), ("a later deletion or revert on main leaves the feature done (G-F12)", "later deletion or revert"), ("a hand-rewritten report with a correct hash", "hand-rewritten report"), ("role separation as the control", "role separation"),
                   ("a Faults row is the verifier's claim", "a table is not a mutant"), ("the tier is read from the roadmap", "the tier is the roadmap's"))
+# the sentence that says where a scoped round puts new mutants, from its first words to its last (no line break, no backtick inside it)
+SCOPED_MUTANTS = r"New mutants, a fault found by reading included, [^\n`]*? so a new assertion has failed once\."
 _HELP = {}
 
 
@@ -798,7 +801,8 @@ def text_group(ctx):
              "the rules the texts rest on are said in their sentences",
              "the honest limit names the residuals the gate cannot control",
              "the setup steps and the PROVE sequence are in their order, and no text says what a rule forbids",
-             "every section of the cycle and of the verifier is the pinned one")
+             "every section of the cycle and of the verifier is the pinned one",
+             "verifier.md's V9 and the pipeline's SCOPE say the scoped round's new-mutant sentence byte for byte")
     if gate is None or not cycle.strip() or not verifier.strip():
         for n in names:
             ctx.check("speckit: " + n, False, why or "the cycle or the verifier is missing or empty")
@@ -898,6 +902,9 @@ def text_group(ctx):
     # 10. every section of the two texts is the pinned one
     bad = pin_problems(CYCLE, cycle) + pin_problems(VERIFIER, verifier)
     ctx.check("speckit: " + names[9], not bad, "; ".join(bad[:12]) + " (a deliberate edit changes the pin in SECTION_PINS: `python3 scripts/invariants/speckit.py` prints the table)")
+    # 11. the scoped round's new-mutant sentence: one copy in V9, one in the SCOPE of the pipeline, the same bytes
+    found = [re.findall(SCOPED_MUTANTS, text) for text in (verifier, ctx.read(*PIPELINE.split("/")) or "")]
+    ctx.check("speckit: " + names[10], all(len(f) == 1 for f in found) and found[0] == found[1], "V9 %s, SCOPE %s" % (found[0], found[1]))
 
 
 def order_problems(gate, cycle):
@@ -1097,10 +1104,12 @@ def plants(ctx):
         ("the cycle's merge step stops asking for the branch-mode check on the tip (G-F7)", _edit(CYCLE, "and just before it `check` runs once more in `<R>`", "and later `check` runs in `<R>`"), True, "rules the texts rest on"),
         ("the cycle loses the merge-tip sentence (G-F7)", _edit(CYCLE, "on the exact tip that will be merged", "on the tip"), True, "rules the texts rest on"),
         ("a new refusal key is left out of the block (G-F7)", _edit(VERIFIER, "\nhead-not-in-branch\nhead-before-code-change\n", "\nhead-before-code-change\n"), True, "same set"),
+        ("the tasks-open rule's note exception drops the done line it needs (#36)", _edit(VERIFIER, "`- T004 pending` with no done line for T004 stays open", "`- T004 pending` stays open"), True, "rules the texts rest on"),
         ("the tasks-open rule loses the no-box form (G-F7)", _edit(VERIFIER, "has no box at its head (`- T004 pending`)", "has no box at its head"), True, "rules the texts rest on"),
         ("the main-not-configured rule is softened (G-F7)", _edit(VERIFIER, "The gate judges against the configured main and refuses.", "The gate judges against it."), True, "rules the texts rest on"),
         ("the gitignore command overwrites-prone form returns (G-F7)", _edit(CYCLE, "printf '\\n__pycache__/\\n' >> .gitignore", "printf '__pycache__/\\n' >> .gitignore"), True, "rules the texts rest on"),
         ("step 1 drops --fix-gitignore (G-F7)", _edit(CYCLE, "speckit-seed.py preflight --root <P> --fix-gitignore", "speckit-seed.py preflight --root <P>"), True, "rules the texts rest on"),
+        ("the scoped round's new-mutant sentence differs by one word between V9 and SCOPE", _edit(PIPELINE, "per test the fix added or changed, on a code line its Criteria row cites", "per test the fix added, on a code line its Criteria row cites"), True, "new-mutant sentence byte for byte"),
         ("an attempt ceiling differs from the brief's (G-F6)", _edit(VERIFIER, "A 5, B 4, C 3); at the ceiling", "A 5, B 4, C 9); at the ceiling"), True, "in their order"),
     ]
 
