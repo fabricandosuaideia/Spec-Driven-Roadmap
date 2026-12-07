@@ -2730,6 +2730,7 @@
    "one_run: a load of exactly the CPU count is quiet",
    "one_run: a load of nan is noisy",
    "one_run: a load of quiet is quiet",
+   "one_run: a load of unmeasured (None) is quiet",
    "pass order: pass i rotates the list by i; N counts the warm-up",
    "plan: --budget-min '1_0' is exit 2 and plans nothing",
    "plan: --budget-min '5 ' is exit 2 and plans nothing",
