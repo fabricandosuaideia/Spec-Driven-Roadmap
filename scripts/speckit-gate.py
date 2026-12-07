@@ -43,6 +43,8 @@ merge) is still `done`: the gate cannot tell that from a later feature that legi
 the second to catch the first would turn every refactor into a regression of the features before it. It does
 not prove an agent ran the tests: that is what the independent verifier, the receipt and the merge gate are for. A Verdict
 PASS over a prose sentence that says the work is unfinished passes (a known-limit fixture documents it).
+A task whose whole line was deleted from tasks.md passes unnoticed: the gate reads the file as it is, with no record of the ids the
+tasks step wrote (#37).
 """
 
 # --- sdrlib bootstrap: byte-identical in every script that imports it, compared by check-consistency.py ---
@@ -177,6 +179,7 @@ VERIFIER_RE = re.compile(r"(independent|self-verified)(?:[ \t]+\(.*\))?")  # use
 LIST_RE = re.compile(r"^(?:\s*>)*\s*(?:[-*+]|[0-9]{1,9}[.)]|<li\b[^>]*>)[ \t]*", re.I)
 BOX_RE = re.compile(r"([\[\uff3b])([^\]\uff3d\n]{0,40})([\]\uff3d])")
 INPUT_RE = re.compile(r"<input\b[^>]*>", re.I)
+INPUT_OPEN_RE = re.compile(r"<input\b", re.I)  # any input tag, read or not: a note that holds one is never dropped (#36)
 TASK_ID_RE = re.compile(r"(?<![\w-])T[0-9]{3,}(?![\w-])")
 BOX_MARKS = "-~/_oO.*+!?xX"
 FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})([^\n]*)")
@@ -404,7 +407,8 @@ def _link_follows(after, inner):
 
 def box(line):
     """None when the line is not a list item that carries a box; else (kind, rest): kind `done` (exactly `[x]` or `[X]` in ASCII brackets,
-    then a space or the end; or a checked <input type=checkbox>), `open` (empty or blank brackets; an unchecked checkbox), `mark` (a
+    then a space or the end), `open` (empty or blank brackets; an <input type=checkbox>, checked or not: a browser's reading of an HTML tag is not
+    re-implemented here, so only `[x]` closes an item), `mark` (a
     single mark such as `-`, `~`, `/`, `_`, `o`, or `x ` with a space inside) or `other` (up to three other characters). `rest` is what
     follows the box. A bare `[ ]` with no list marker is not a list item, so not a box (it renders as text); a link `[x](url)` is not a box."""
     m = LIST_RE.match(line)
@@ -415,7 +419,7 @@ def box(line):
     if tag:
         if not re.search(r"""\btype\s*=\s*["']?checkbox""", tag.group(), re.I):
             return None
-        return ("done" if re.search(r"\bchecked\b", tag.group(), re.I) else "open"), rest[tag.end():]
+        return "open", rest[tag.end():]  # an HTML checkbox is never done, checked or not: only `[x]` or `[X]` is (5.0.1)
     b = BOX_RE.match(rest)
     if not b:
         return None
@@ -437,8 +441,8 @@ DECORATED_BOX_ID_RE = re.compile(r"[*_`~ \t]*[\[\uff3b]([^\]\uff3d\n]{0,3})[\]\u
 
 def _boxes_in(text):
     """[(kind, inner)] of every box-looking `[...]` of `text` (code spans already masked) that is not a link, a reference or a
-    definition: `open` (blank inside), `done` (exactly `[x]`/`[X]`), `mark` or `other` (one to three other characters); an unchecked
-    <input type=checkbox> is `open`."""
+    definition: `open` (blank inside), `done` (exactly `[x]`/`[X]`), `mark` or `other` (one to three other characters); an
+    <input type=checkbox> is `open`, checked or not."""
     out = []
     for b in BOX_RE.finditer(text):
         after, inner = text[b.end():b.end() + 1], b.group(2)
@@ -452,17 +456,17 @@ def _boxes_in(text):
             out.append(("mark" if len(inner.strip()) == 1 and inner.strip() in BOX_MARKS else "other", inner))
     for tag in INPUT_RE.finditer(text):
         if re.search(r"""\btype\s*=\s*["']?checkbox""", tag.group(), re.I):
-            out.append(("done" if re.search(r"\bchecked\b", tag.group(), re.I) else "open", tag.group()))
+            out.append(("open", tag.group()))
     return out
 
 
 def task_item(line):
     """None when the line is no task-list line; else (kind, task id or None). A task-list line is a list item, or a table row whose
-    first cell begins with a task id (an id at the head of ANY cell counts when the row has a box that is not done). By design a done head box followed by a mark in the middle of the line (`- [x] T002 and [-] T003`) is done: only a blank box or an unchecked checkbox after it reopens the item. Its kind is `done` only when its box is exactly `[x]` or `[X]` at the head of the item and it carries
+    first cell begins with a task id (an id at the head of ANY cell counts when the row has a box that is not done). By design a done head box followed by a mark in the middle of the line (`- [x] T002 and [-] T003`) is done: only a blank box or an HTML checkbox (checked or not) after it reopens the item. Its kind is `done` only when its box is exactly `[x]` or `[X]` at the head of the item and it carries
     no other box anywhere: otherwise `open`, `mark` or `other` (a box of any other form, ANYWHERE in the line: `- T004 [ ] x`,
     `- **[ ] T004** x`, `| T004 | [ ] |`) or, for a list item or a row that BEGINS with a task id and has no box at its head (`- T004 pending`),
-    `open`. A line that only mentions a task id in prose (`- depends on T004`) is not a task line. A box in the middle of an ordinary
-    list item counts only when it is a blank `[ ]` or an unchecked checkbox (`[1]` or `[sic]` in prose is not a box). A table row whose
+    `open` (parse_tasks reads such a line as a note, not a task, when it has no box and no other bracket group of one to three characters, Spec Kit's tags, a link and a reference definition aside, and the same id has a done line of its own, the id first after the box, outside fences and comments: task_entries). A line that only mentions a task id in prose (`- depends on T004`) is not a task line. A box in the middle of an ordinary
+    list item counts only when it is a blank `[ ]` or an HTML checkbox, checked or not (`[1]` or `[sic]` in prose is not a box). A table row whose
     FIRST cell is a task id and that has no box at all (`| T002 | pending |`) and an id in angle brackets (`- <T002>`) are open. What stays
     quiet, on purpose: an id in a later cell with no box (`| 1 | T002 | pending |`: a row of some other table that mentions an id), `- #T002 todo` (a
     reference, not the id), a lowercase `- t002` or a dashed `- T-002` (not the id shape the tasks file is written in), prose that mentions an
@@ -517,11 +521,48 @@ def task_items(text):
     return out
 
 
+SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")  # Spec Kit's own task tags (`[P]`, `[US1]`): labels, not boxes
+
+
+def _no_box_at_all(line):
+    """True when the line has no box at its head and no bracket group of one to three characters anywhere (blank, done, a mark, a short
+    word, a symbol, a footnote such as `[1]`: all read as boxes here, on the safe side) and no <input> checkbox, Spec Kit's `[P]` and
+    `[US1]` tags (a full-width `［P］` too), a link and a reference definition aside (a full or collapsed reference, `[t][r]` or `[t][]`, is still a bracket group). A longer bracketed word (`[todo]`) is not a box to the gate,
+    here as everywhere. Any `<input` outside a code span keeps the line open too, even one the type test does not read as a checkbox (a
+    character reference in `type`, a quoted `>` before it, a tag split over two lines): a browser may still show a box there."""
+    if box(line) is not None:
+        return False
+    masked = CODE_SPAN_RE.sub(lambda m: " " * len(m.group()), line)
+    if INPUT_OPEN_RE.search(masked):
+        return False
+    return not any(not (k == "other" and SPECKIT_TAG_RE.fullmatch(inner)) for k, inner in _boxes_in(masked))
+
+
+def task_entries(text):
+    """task_items without the mentions (#36): a task-list line of kind `open` (a list item, a row that begins with the id, or a row with the
+    id in a later cell) that has no box at all (`_no_box_at_all`) and whose id has a done line of its own outside fences and comments
+    (`- [x] T001 ...`: kind `done`, the id first after the box) is a note about that task, not a second copy of it: `- T001 blocks T002`
+    under a ticked T001. A box-less line whose id has no such done line stays open (`- T004 pending`: a task whose box was dropped), and
+    so does every line with a box. A done line inside a fence or a comment is never walked, and one that opens a comment of its own is
+    `open` (see task_items). Limit: what the gate walks is what a renderer may still hide or show as text (a raw HTML block, an indented
+    code block), so a done line written there closes the id as it already counted as done; that needs a forged tick, which the gate
+    cannot tell from a real one (the verifier's V1 reading is the guard)."""
+    items = task_items(text)
+    closed = set()
+    for _n, kind, tid, ln in items:
+        b = box(ln) if kind == "done" and tid is not None else None
+        head = LEAD_ID_RE.match(b[1]) if b is not None else None
+        if head and head.group(1) == tid:
+            closed.add(tid)
+    return [it for it in items if not (it[1] == "open" and it[2] in closed and _no_box_at_all(it[3]))]
+
+
 def parse_tasks(text):
     """(done, [ids of open tasks], total) of the task lines (a list item with a box and a `T001`-style id) outside fences and comments.
-    Done is exactly `[x]` or `[X]`: every other box form of a task line is open."""
+    Done is exactly `[x]` or `[X]`: every other box form of a task line is open. A box-less note about a ticked task is not a task line
+    (task_entries)."""
     done, open_ids, total = 0, [], 0
-    for _n, kind, tid, _line in task_items(text):
+    for _n, kind, tid, _line in task_entries(text):
         if tid is None:
             continue
         total += 1
@@ -535,7 +576,7 @@ def parse_tasks(text):
 def open_task_where(text, limit):
     """` (tasks.md:40: - T001 -> T002 ...; ...)`: where each of the first `limit` open tasks parse_tasks counts sits, by the same walk and
     in the same order, so a line the builder meant as a note (`- T001 -> T002`) is named, not only its id. Location only: it decides nothing."""
-    where = ["tasks.md:%d: %s" % (n, clean(ln.strip(), 80)) for n, kind, tid, ln in task_items(text) if tid is not None and kind != "done"]
+    where = ["tasks.md:%d: %s" % (n, clean(ln.strip(), 80)) for n, kind, tid, ln in task_entries(text) if tid is not None and kind != "done"]
     return " (%s)" % "; ".join(where[:limit]) if where else ""
 
 
@@ -562,7 +603,7 @@ def writes_a_test(line):
 
 
 def task_lines(text):
-    return [ln for _n, _k, tid, ln in task_items(text) if tid is not None]
+    return [ln for _n, _k, tid, ln in task_entries(text) if tid is not None]
 
 
 def parse_requirements(text):
@@ -594,7 +635,7 @@ def find_markers(text):
 
 def parse_checklist_open(text):
     """[(line number, text)] of the open checklist items: any list marker or number, any indentation or quote prefix, any box form
-    that is not exactly `[x]` or `[X]` and looks like a box (`[ ]`, `[  ]`, `[x ]`, `[-]`, `[~]`, a full-width bracket, an unchecked checkbox)."""
+    that is not exactly `[x]` or `[X]` and looks like a box (`[ ]`, `[  ]`, `[x ]`, `[-]`, `[~]`, a full-width bracket, an HTML checkbox, checked or not)."""
     return [(n, ln.strip()) for n, kind, _tid, ln in task_items(text) if kind != "done"]
 
 
@@ -2325,8 +2366,19 @@ for _n, _line in (("x_space", "- [x ] T005 A"), ("dash", "- [-] T005 A"), ("tild
     scenario("tasks_box_" + _n, 1, "tasks-open", files={"tasks.md": T_TASKS + _line + "\n"})
     if _n not in ("odd_word",):
         scenario("checklist_box_" + _n, 1, "checklist-open", files={"checklists/requirements.md": T_CHECK + _line.replace("T005", "CHK005") + "\n"})
+# 5.0.1: an HTML checkbox is open, checked or not (the reader of passes 4 to 6 did not converge); the forms are the ones those passes found
+for _n, _tag in (("checked", '<input type="checkbox" checked>'), ("upper_case", '<input type="checkbox" CHECKED>'), ("valued_first", '<input checked="checked" type="checkbox">'),
+                 ("self_closing", '<input type="checkbox" checked/>'), ("data_checked", '<input type="checkbox" data-checked>'), ("quoted_name", '<input type=checkbox "checked">'),
+                 ("comment_inside", "<input type=checkbox <!-- --> checked>"), ("comment_in_a_value", '<input type="checkbox" data-a="<!--">-->" checked>'),
+                 ("kelvin_in_checked", "<input type=checkbox chec\u212aed>"), ("nbsp_before_checked", '<input type="checkbox"\u00a0checked>')):
+    scenario("tasks_input_open_" + _n, 1, "tasks-open", files={"tasks.md": T_TASKS + "- " + _tag + " T005 A\n"})
+    scenario("tasks_input_open_after_a_box_" + _n, 1, "tasks-open", files={"tasks.md": T_TASKS + "- [x] T005 A " + _tag + "\n"})
+    scenario("checklist_input_open_" + _n, 1, "checklist-open", files={"checklists/requirements.md": T_CHECK + "- " + _tag + " CHK005 A\n"})
+scenario("tasks_input_open_in_a_quoted_li", 1, "tasks-open", files={"tasks.md": T_TASKS + '<li title="><input type=checkbox checked> T005 A">\n'})
+scenario("tasks_input_open_in_a_table_row", 1, "tasks-open", files={"tasks.md": T_TASKS + "| T005 | <input type=checkbox checked> |\n"})
+scenario("checklist_has_no_note_exception", 1, "checklist-open", files={"checklists/requirements.md": T_CHECK + "- [x] T001 a\n- T001 note\n"})
 scenario("tasks_bare_box_is_not_a_task", 0, files={"tasks.md": T_TASKS + "[ ] T005 A paragraph, not a list item\n"})
-scenario("tasks_checked_input_is_done", 0, files={"tasks.md": T_TASKS + '<li><input type="checkbox" checked> T005 A</li>\n* [x] T006 B\n1. [X] T007 C\n'})
+scenario("tasks_checked_input_is_open", 1, "tasks-open", files={"tasks.md": T_TASKS + '<li><input type="checkbox" checked> T005 A</li>\n* [x] T006 B\n1. [X] T007 C\n'})
 # G-F7 (G-REV-3): an open box anywhere in a task-list line, a task id with no box, a table row, a lone CR; and what must stay quiet
 for _n, _line in (("no_box", "- T005 pending"), ("bold_box", "- **[ ] T005** A"), ("box_after_id", "- T005 [ ] A"), ("box_after_id_dash", "- T005 [-] A"), ("table_row", "| T005 | [ ] |"),
                   ("table_row_other", "| **T005** | [wip] | A |"), ("table_row_other_second_cell", "| 1 | **T005** | [wip] | A |"), ("emphasised_id", "- **T005** pending"), ("backtick_id", "- `T005` pending"), ("numbered_no_box", "1. T005 pending"),
@@ -2356,6 +2408,18 @@ for _n, _line in (("hash_id", "- #T005 todo"), ("lowercase_id", "- t005"), ("das
 for _n, _line in (("done_bold_box", "- **[x] T005** done"), ("id_with_a_suffix", "- T005_notes are prose"), ("table_cell_without_box", "| 1 | T005 | pending |"), ("done_then_mark_mid_line", "- [x] T005 and [-] T006"),
                   ("link_to_a_reference", "- [x]: T005 reference"), ("prose_in_parentheses", "- (see T005)")):
     scenario("tasks_c1_quiet_" + _n, 0, files={"tasks.md": T_TASKS + _line + "\n"})
+# #36: a box-less line that begins with the id of a ticked task is a note about it, not a second, open copy; every other box-less or boxed form stays open
+T_MENTIONS = "\n## Dependencies & Execution Order\n\n- T001 blocks everything\n- T002 and T009 can run in parallel\n- **T001** must finish first\n1. T002 [P] can run with T003\n- T003 [US1] closes the story\n| T003 | after T002 |\n"
+scenario("tasks_mention_quiet_order_notes", 0, files={"tasks.md": T_TASKS + T_MENTIONS})
+for _n, _text in (("arrow", "- T001 \u2192 T002 \u2192 T003\n"), ("quoted", "> - T002 then T003\n"),
+                  ("code_span_box", "- [x] T005 A\n- T005 toggles the `[ ]` box\n")):
+    scenario("tasks_mention_quiet_" + _n, 0, files={"tasks.md": T_TASKS + _text})
+for _n, _text in (("no_done_line", "- T005 blocks T001\n"), ("done_only_in_a_fence", "```\n- [x] T005 A\n```\n- T005 pending\n"), ("done_only_in_a_comment", "<!--\n- [x] T005 A\n-->\n- T005 pending\n"),
+                  ("ticked_and_open", "- [x] T005 A\n- [ ] T005 A\n"), ("mark_box_after_the_id", "- [x] T005 A\n- T005 [-] half\n"), ("word_box_after_the_id", "- [x] T005 A\n- T005 [no] later\n"),
+                  ("blank_box_after_the_id", "- [x] T005 A\n- T005 [ ] again\n"), ("table_row_with_a_box", "- [x] T005 A\n| T005 | [ ] |\n"), ("done_line_not_led_by_the_id", "- [x] see T005 later\n- T005 pending\n"),
+                  ("mark_head_box_is_not_done", "- [-] T005 A\n- T005 note\n"), ("input_after_the_id", "- [x] T005 A\n- T005 again <input type=checkbox>\n"),
+                  ("unread_input_after_the_id", "- [x] T005 A\n- T005 second half <input type=&#99;heckbox>\n"), ("split_input_after_the_id", "- [x] T005 A\n- T005 again <input title=x\n  type=checkbox>\n"), ("checked_input_does_not_close", '<li><input type="checkbox" checked> T005 A</li>\n- T005 note\n'), ("done_box_then_open_box", "- [x] T005 A [ ] B\n- T005 note\n")):
+    scenario("tasks_mention_open_" + _n, 1, "tasks-open", files={"tasks.md": T_TASKS + _text})
 scenario("tasks_c1_comment_opened_on_a_done_line", 1, "tasks-open", warns="hidden-open-row", files={"tasks.md": T_TASKS + "- [x] T005 A <!-- x\n- [ ] T006 hidden\n-->\n"})
 scenario("tasks_c1_comment_closed_on_its_line_stays_done", 0, files={"tasks.md": T_TASKS + "- [x] T005 A <!-- a note -->\n"})
 scenario("checklist_c1_comment_opened_on_a_done_item", 1, "checklist-open", warns="hidden-open-row", files={"checklists/requirements.md": T_CHECK + "- [x] CHK005 A <!-- x\n- [ ] CHK006 hidden\n-->\n"})
@@ -2392,22 +2456,42 @@ def case_a_fenced_task_example_is_not_counted():
 
 
 def case_tasks_open_names_the_line_it_reads_as_a_task():
-    # an order note that begins with a task id is read as an open task (the rule does not change); the refusal names its line and text
-    text = T_TASKS + "\n## Order\n\n- T001 \u2192 T002 \u2192 T003\n"
+    # a box-less line that begins with an id no done line closes is read as an open task; the refusal names its line and text
+    text = T_TASKS + "\n## Order\n\n- T009 \u2192 T002 \u2192 T003\n"
     res = judged({"tasks.md": text})
     detail = dict(res.refusals).get("tasks-open", "")
     expect(res.exit == 1 and res.keys == ["tasks-open"], "the order line gave %r" % res.refusals)
-    expect(detail == "1 unchecked: T001 (tasks.md:9: - T001 \u2192 T002 \u2192 T003)", "the tasks-open detail was %r" % detail)
+    expect(detail == "1 unchecked: T009 (tasks.md:9: - T009 \u2192 T002 \u2192 T003)", "the tasks-open detail was %r" % detail)
+    quiet = judged({"tasks.md": text.replace("- T009", "- T001")})
+    expect(quiet.exit == 0 and quiet.keys == [], "a note led by a ticked id (#36) gave %r" % quiet.refusals)
     held = dict(judged({"tasks.md": T_TASKS + "- T005 pending\n"}).refusals).get("tasks-open", "")
     expect(held == "1 unchecked: T005 (tasks.md:6: - T005 pending)", "the no-box form's detail was %r" % held)
 
 
+def case_tasks_checked_forms_with_ids_are_counted():
+    # every list marker carries a done box: a starred, numbered or plus item with `[x]` or `[X]` is a done task, counted
+    got = parse_tasks(T_TASKS + "* [x] T006 B\n1. [X] T007 C\n+ [x] T008 D\n")
+    expect(got == (6, [], 6), "the starred, numbered and plus done items gave %r" % (got,))
+
+
+def case_tasks_mention_boxed_lines_stay_counted():
+    # a line that carries a box keeps its own count: neither a mark head box nor a done head box with a blank box after it closes the id,
+    # so the box-less note after each stays open too; the refusal names only lines parse_tasks counts, and task_lines drops only notes
+    for text in ("- [-] T005 A\n- T005 note\n", "- [x] T005 A [ ] B\n- T005 note\n"):
+        got = parse_tasks(T_TASKS + text)
+        expect(got == (3, ["T005", "T005"], 5), "%r gave %r" % (text, got))
+    noted = T_TASKS + "- T001 blocks T002\n- [ ] T009 more\n"
+    where = open_task_where(noted, 8)
+    expect("T009" in where and "blocks" not in where, "the refusal named %r" % where)
+    expect(len(task_lines(noted)) == 4, "task_lines gave %r" % task_lines(noted))
+
+
 def case_tasks_open_stray_note_survives_long_order_notes():
     # two long order notes fill the first note past the 200-character cap; the stray-box note is capped alone, never cut off behind them
-    long = " \u2192 ".join("T00%d" % i for i in (1, 2, 3)) + " (" + "x" * 90 + ")"
-    text = T_TASKS + "\n## Order\n\n- " + long + "\n- " + long.replace("T001", "T002", 1) + "\n- [ ] write the release note\n"
+    long = " \u2192 ".join("T00%d" % i for i in (8, 2, 3)) + " (" + "x" * 90 + ")"
+    text = T_TASKS + "\n## Order\n\n- " + long + "\n- " + long.replace("T008", "T009", 1) + "\n- [ ] write the release note\n"
     detail = dict(judged({"tasks.md": text}).refusals).get("tasks-open", "")
-    expect(detail.startswith("2 unchecked: T001, T002 (tasks.md:"), "the open tasks' note was %r" % detail)
+    expect(detail.startswith("2 unchecked: T008, T009 (tasks.md:"), "the open tasks' note was %r" % detail)
     expect(detail.endswith("; 1 unchecked box(es) the task grammar does not read (`- [ ] T001`), line 11: - [ ] write the release note"),
            "the stray-box note was cut or lost: %r" % detail)
 
@@ -4630,6 +4714,44 @@ PLANTS = [
     ("W-9", "the report's Walked line is not read (Walked is not a key)", "|Gate|Round|Walked)", "|Gate|Round)", ("scenario_walk_listed_line_passes",)),
     ("W-10", "a walk config that cannot be read is an exception status does not catch", "        raise WalkUnreadable(sdrlib.EXIT_CANNOT, \"cannot gate: %s %s cannot be read",
      "        raise sdrlib.Cannot(\"cannot gate: %s %s cannot be read", ("walk_config_that_cannot_be_read_is_exit_2",)),
+    ("G-PD-198", "a box-less note about a ticked task is read as an open task (#36)", "    return [it for it in items if not (it[1] == \"open\" and it[2] in closed and _no_box_at_all(it[3]))]\n", "    return items\n",
+     ("scenario_tasks_mention_quiet_order_notes", "scenario_tasks_mention_quiet_arrow", "tasks_open_names_the_line_it_reads_as_a_task")),
+    ("G-PD-199", "a box-less line is a note whatever its id (#36)", "it[2] in closed and _no_box_at_all", "_no_box_at_all",
+     ("scenario_tasks_form_no_box", "scenario_tasks_mention_open_no_done_line", "scenario_tasks_mention_open_done_only_in_a_fence")),
+    ("G-PD-200", "a box after the id does not keep a note open (#36)", "    return not any(not (k == \"other\" and SPECKIT_TAG_RE.fullmatch(inner)) for k, inner in _boxes_in(masked))\n", "    return True\n",
+     ("scenario_tasks_mention_open_mark_box_after_the_id", "scenario_tasks_mention_open_word_box_after_the_id", "scenario_tasks_mention_open_table_row_with_a_box")),
+    ("G-PD-201", "a done line closes an id it only mentions (#36)", "        if head and head.group(1) == tid:\n", "        if b is not None:\n",
+     ("scenario_tasks_mention_open_done_line_not_led_by_the_id",)),
+    ("G-PD-204", "a done line inside a closed comment closes an id (#36)", "    for _n, kind, tid, ln in items:\n        b = box(ln)",
+     "    for _n, kind, tid, ln in items + [(n, *(task_item(p) or (None, None)), p) for n, p in hidden_pieces(text)]:\n        b = box(ln)",
+     ("scenario_tasks_mention_open_done_only_in_a_comment",)),
+    ("G-PD-205", "the done ids are read from raw lines with comments kept (#36)", "    for _n, kind, tid, ln in items:\n        b = box(ln)",
+     "    for _n, kind, tid, ln in [(n, *(task_item(p) or (None, None)), p) for n, p in visible(text, False)]:\n        b = box(ln)",
+     ("scenario_tasks_mention_open_done_only_in_a_comment",)),
+    ("G-PD-206", "a box inside a code span keeps a note open (#36)", "    masked = CODE_SPAN_RE.sub(lambda m: \" \" * len(m.group()), line)\n    if INPUT_OPEN_RE.search(masked):",
+     "    masked = line\n    if INPUT_OPEN_RE.search(masked):", ("scenario_tasks_mention_quiet_code_span_box",)),
+    ("G-PD-207", "a checked HTML checkbox at the head of an item is done (5.0.1)", '        return "open", rest[tag.end():]  # an HTML checkbox is never done',
+     '        return ("done" if re.search(r"\\bchecked\\b", tag.group(), re.I) else "open"), rest[tag.end():]  # an HTML checkbox is never done',
+     ("scenario_tasks_input_open_checked", "scenario_checklist_input_open_checked", "scenario_tasks_checked_input_is_open")),
+    ("G-PD-208", "a checked HTML checkbox later in the line is done (5.0.1)", '            out.append(("open", tag.group()))\n',
+     '            out.append(("done" if re.search(r"\\bchecked\\b", tag.group(), re.I) else "open", tag.group()))\n',
+     ("scenario_tasks_input_open_after_a_box_checked", "scenario_tasks_input_open_in_a_table_row")),
+    ("G-PD-221", "a note that holds an <input> tag is dropped as box-less (#36)", "    if INPUT_OPEN_RE.search(masked):\n        return False\n", "",
+     ("scenario_tasks_mention_open_unread_input_after_the_id", "scenario_tasks_mention_open_split_input_after_the_id")),
+    ("G-PD-222", "only a dash item can carry a box", "    m = LIST_RE.match(line)\n    if not m:\n        return None\n    rest = line[m.end():]\n",
+     "    m = LIST_RE.match(line) if line.lstrip()[:1] == \"-\" else None\n    if not m:\n        return None\n    rest = line[m.end():]\n", ("tasks_checked_forms_with_ids_are_counted",)),
+    ("G-PD-217", "an id is closed by a head box of any kind, not only a done item (#36 review 5)", '        b = box(ln) if kind == "done" and tid is not None else None\n',
+     '        b = box(ln) if tid is not None else None\n', ("tasks_mention_boxed_lines_stay_counted",)),
+    ("G-PD-218", "the checklist reader takes the tasks note exception (#36 review 5)", '    return [(n, ln.strip()) for n, kind, _tid, ln in task_items(text) if kind != "done"]\n',
+     '    return [(n, ln.strip()) for n, kind, _tid, ln in task_entries(text) if kind != "done"]\n', ("scenario_checklist_has_no_note_exception",)),
+    ("G-PD-219", "the refusal names a note it dropped (#36 review 5)", "for n, kind, tid, ln in task_entries(text) if tid is not None and kind != \"done\"]",
+     "for n, kind, tid, ln in task_items(text) if tid is not None and kind != \"done\"]", ("tasks_mention_boxed_lines_stay_counted",)),
+    ("G-PD-220", "task_lines counts the notes (#36 review 5)", "    return [ln for _n, _k, tid, ln in task_entries(text) if tid is not None]\n",
+     "    return [ln for _n, _k, tid, ln in task_items(text) if tid is not None]\n", ("tasks_mention_boxed_lines_stay_counted",)),
+    ("G-PD-202", "Spec Kit's task tags are read as boxes (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r"(?!)")',
+     ("scenario_tasks_mention_quiet_order_notes",)),
+    ("G-PD-203", "every bracket group is read as a Spec Kit tag (#36)", 'SPECKIT_TAG_RE = re.compile(r"P|US[0-9]+")', 'SPECKIT_TAG_RE = re.compile(r".*")',
+     ("scenario_tasks_mention_open_word_box_after_the_id",)),
     ("G-PD-197", "a tasks-open refusal names the ids and not the lines it read as open tasks", '    return " (%s)" % "; ".join(where[:limit]) if where else ""\n', '    return ""\n',
      ("tasks_open_names_the_line_it_reads_as_a_task",)),
     ("G-PD-1", "tasks-open counts fenced example lines", "    for n, _ln, kept in walked[0]:\n        if kept is None:\n            continue\n        t = task_item(kept)\n",
