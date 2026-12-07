@@ -2065,7 +2065,7 @@
    "scenario_tasks_c1_table_id_second_cell",
    "scenario_tasks_c1_underscored_id",
    "scenario_tasks_checked_forms",
-   "scenario_tasks_checked_input_is_done",
+   "scenario_tasks_checked_input_is_open",
    "scenario_tasks_empty",
    "scenario_tasks_fenced_example",
    "scenario_tasks_form_backtick_id",
