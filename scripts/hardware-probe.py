@@ -1036,8 +1036,10 @@ def inside_repository(path):
 def scratch_base():
     """The directory the selftest makes its scratch directories in: the first of /tmp, /var/tmp and /dev/shm that is writable and in no git repository,
     NEVER the caller's TMPDIR (a TMPDIR inside the project's own repository made `record` write a fingerprint into that repository's git directory).
-    When none qualifies (Windows): the platform's default, with git kept out of the parents by GIT_CEILING_DIRECTORIES in `selftest_sandbox`."""
-    for d in SCRATCH_CANDIDATES:
+    When none qualifies, and always on native Windows (where each candidate resolves to a folder at the root of the current drive; WINDOWS-PORT-ADDENDUM
+    Revision 14): the platform's default, `tempfile.gettempdir()` with TMPDIR removed, with git kept out of the parents by GIT_CEILING_DIRECTORIES in
+    `selftest_sandbox`."""
+    for d in (() if sdrlib.WINDOWS else SCRATCH_CANDIDATES):
         real = os.path.realpath(d)
         if os.path.isdir(real) and os.access(real, os.W_OK | os.X_OK) and not inside_repository(real):
             return real
@@ -1120,6 +1122,49 @@ def selftest():
     return t.finish()
 
 
+SCRATCH_WINDOWS_CASE = ("selftest scratch: with every candidate made to qualify, native Windows still takes the platform's temporary folder and never "
+                        "<drive>:\\tmp, \\var\\tmp or \\dev\\shm; POSIX takes /tmp")
+
+
+def scratch_legs():
+    """WINDOWS-PORT-ADDENDUM Revision 14, every OS: `scratch_base()` with every candidate made to qualify (`os.path.isdir` and `os.access` say True,
+    `inside_repository` says False), once with `sdrlib.WINDOWS` forced True and once forced False. -> (the Windows leg's base, the platform's temporary
+    folder it must equal, the POSIX leg's base). The platform's temporary folder is pointed (TEMP and TMP) at a fresh directory of its own for the Windows
+    leg, so it differs from /tmp on every OS (on Linux the default IS /tmp, and the old loop would pass unseen). Everything swapped is restored."""
+    leg = tempfile.mkdtemp(prefix="hp-scratch-leg-")
+    saved = (os.path.isdir, os.access, globals()["inside_repository"], os.environ.get("TMPDIR"), tempfile.tempdir, sdrlib.WINDOWS,
+             os.environ.get("TEMP"), os.environ.get("TMP"))
+
+    def put_env(key, value):
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+    try:
+        os.environ["TEMP"] = os.environ["TMP"] = leg
+        os.environ.pop("TMPDIR", None)
+        tempfile.tempdir = None
+        want = os.path.realpath(tempfile.gettempdir())
+        put_env("TMPDIR", saved[3])
+        tempfile.tempdir = saved[4]
+        os.path.isdir = lambda _p: True
+        os.access = lambda _p, _m, **_kw: True
+        globals()["inside_repository"] = lambda _p: False
+        sdrlib.WINDOWS = True
+        win = scratch_base()
+        sdrlib.WINDOWS = False
+        posix = scratch_base()
+    finally:
+        os.path.isdir, os.access, globals()["inside_repository"] = saved[0], saved[1], saved[2]
+        put_env("TMPDIR", saved[3])
+        tempfile.tempdir = saved[4]
+        sdrlib.WINDOWS = saved[5]
+        put_env("TEMP", saved[6])
+        put_env("TMP", saved[7])
+        shutil.rmtree(leg, ignore_errors=True)
+    return win, want, posix
+
+
 def _selftest_environment(t, base):
     """The seams the other cases stand on: where scratch goes, and where the CPU count comes from."""
     hostile = os.path.join(base, "hp-env-probe-repo")  # a caller whose TMPDIR is inside a repository: the base is chosen without reading it
@@ -1135,6 +1180,10 @@ def _selftest_environment(t, base):
            chosen == base and not inside_repository(chosen) and os.path.realpath(tempfile.gettempdir()) == base and os.environ.get("GIT_CEILING_DIRECTORIES") == base,
            "%s %s" % (chosen, base))
     t.plant("H-F8-scratch", chosen == base and not inside_repository(chosen))
+    win_got, win_want, posix_got = scratch_legs()
+    t.case(SCRATCH_WINDOWS_CASE, win_got == win_want and win_got != os.path.realpath("/tmp") and posix_got == os.path.realpath("/tmp"),
+           "%s %s %s" % (win_got, win_want, posix_got))
+    t.plant("H-W-scratch", win_got == win_want and win_got != os.path.realpath("/tmp"))
     plain = tempfile.mkdtemp(prefix="hp-ceiling-")
     try:
         git_says = sdrlib.git(plain, "rev-parse", "--git-dir").rc
