@@ -133,7 +133,7 @@ the person is writing in.
 
 `bash scripts/bump-version.sh <version>` writes the three declarations and then runs the release gate,
 which is `release_gate()` in that script. `bash scripts/bump-version.sh --gate-only` runs the same gate and
-writes nothing, and a failed gate prints that command. Write the `CHANGELOG.md` entry first — the gate checks it exists for the version being cut.
+writes nothing in the working tree, and a failed gate prints that command. Write the `CHANGELOG.md` entry first — the gate checks it exists for the version being cut.
 A release can only be cut by someone who holds the local list of retired names: the gate sets `SDR_RELEASE=1`, and with it a check that did not run for lack of the list is a failure
 (`a release is never cut by a scanner that did not run`).
 

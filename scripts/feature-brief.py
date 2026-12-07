@@ -49,7 +49,6 @@ except Exception as _exc:
 
 import argparse
 import difflib
-import glob
 import importlib.util
 import os
 import re
@@ -108,7 +107,7 @@ CR = _load_checker()
 def roadmap_files(root):
     docs = os.path.join(root, "docs")
     single = os.path.join(docs, "ROADMAP.md")
-    sections = sorted(p for p in glob.glob(os.path.join(docs, "ROADMAP-*.md"))
+    sections = sorted(p for p in sdrlib.names_matching(docs, "ROADMAP-*.md")
                       if os.path.basename(p) != "ROADMAP-INDEX.md")
     return ([single] if os.path.isfile(single) else []) + sections
 
@@ -165,8 +164,23 @@ def hidden_mask(text):
     return mask, (opened if (fence or comment) else None)
 
 
+def windows_case(path):
+    """The exit-2 message for a roadmap file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)):
+    native Windows opens `Roadmap.md` when `ROADMAP.md` is asked for, and git holds the other spelling. Reached only where
+    sdrlib.exact_name said no, which it never says on POSIX."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        os.path.join(folder, on_disk), want)
+
+
 def read_roadmap(path):
     """(raw text, text with every hidden line blanked). A file that is not UTF-8 or never closes a fence or a comment is exit 2."""
+    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b): exit 2 windows-case, never read
+        raise sdrlib.Cannot(windows_case(path))
     try:
         with open(path, encoding="utf-8") as fh:
             raw = fh.read()
@@ -298,7 +312,7 @@ def locate(root, name):
         known += names
         homes += [(path, raw, vis)] * names.count(name)
     if len(homes) > 1:
-        where = sorted(set(os.path.relpath(h[0], root) for h in homes))
+        where = sorted(set(sdrlib.rel_shown(h[0], root) for h in homes))
         raise sdrlib.Cannot("`%s` has %d `### %s` entries (%s): a feature name must be unique across the roadmap; nothing was printed"
                             % (name, len(homes), name, ", ".join(where) if len(where) > 1 else "all in " + where[0]))
     if homes:
@@ -504,13 +518,13 @@ def unit_ids(value):
 def specify_brief(root, name, path, text, fields):
     parts = ["# Specify input: `%s`" % name,
              "_From `%s`, printed by feature-brief.py --for specify. It is the WHAT of the feature only: no contract, no size, no "
-             "task estimate, no implementation. The roadmap file stays the source of truth._" % os.path.relpath(path, root), ""]
+             "task estimate, no implementation. The roadmap file stays the source of truth._" % sdrlib.rel_shown(path, root), ""]
     missing = "(the entry carries no such field)"
     parts += ["## Objective", "", entry_text(fields, "objective") or missing, ""]
     units = entry_text(fields, "scope-unit")
     parts += ["## Scope-units covered", "", units or missing, ""]
     parts += ["## Depends on (features already built)", "", entry_text(fields, "depends") or missing, ""]
-    qa = [qa_line(i) for i in question_items(text, name, os.path.relpath(path, root))]
+    qa = [qa_line(i) for i in question_items(text, name, sdrlib.rel_shown(path, root))]
     qa = [q for q in qa if q]
     parts += ["## Clarifications", "", "### Session %s" % sdrlib.today(), ""] + (qa or ["(no answered question for this feature)"]) + [""]
     _sp, _led, index_text = ledger_text(root)
@@ -523,7 +537,7 @@ def specify_brief(root, name, path, text, fields):
 
 
 def plan_brief(root, name, path, text, fields):
-    rel = os.path.relpath(path, root)
+    rel = sdrlib.rel_shown(path, root)
     parts = ["# Plan input: `%s`" % name,
              "_From `%s`, printed by feature-brief.py --for plan. What `plan`, `tasks` and `implement` need and `specify` must not "
              "see; the roadmap file stays the source of truth._" % rel, ""]
@@ -536,7 +550,7 @@ def plan_brief(root, name, path, text, fields):
         parts += ["None (the entry consumes no external contract)."]
     elif sp.endswith("ROADMAP-INDEX.md"):
         parts += ["Entry says: %s" % consumed, ""] + (contract_blocks(status_text, consumed) or [
-            "None matched `%s` — open `## Boundary Contracts` in %s." % (consumed, os.path.relpath(sp, root))])
+            "None matched `%s` — open `## Boundary Contracts` in %s." % (consumed, sdrlib.rel_shown(sp, root))])
     else:
         parts += ["Entry says: %s" % consumed, "", "(no ROADMAP-INDEX.md: the contract text is in the roadmap file)"]
     cfg = sdrlib.config(root)
@@ -563,12 +577,12 @@ def brief(root, name, mode=None):
     fields = next(f for n, f, _b in CR.parse_features(vis) if n == name)
     if entry_text(fields, "objective") is None:
         raise sdrlib.Cannot("`%s` in %s has no readable objective (no `- **objective** — <one sentence>` line, or it is empty): the brief would carry nothing to build from\n%s"
-                            % (name, os.path.relpath(path, root), EXPECTED_FORMAT))
+                            % (name, sdrlib.rel_shown(path, root), EXPECTED_FORMAT))
     if mode == "specify":
         return specify_brief(root, name, path, text, fields), path
     if mode == "plan":
         return plan_brief(root, name, path, text, fields), path
-    rel = lambda p: os.path.relpath(p, root)
+    rel = lambda p: sdrlib.rel_shown(p, root)
     parts = ["# Brief: `%s`" % name,
              "_From `%s`, printed by feature-brief.py. It is the roadmap's own text, cut to this "
              "feature; the roadmap file stays the source of truth._" % rel(path),
@@ -946,7 +960,7 @@ def fixture_tree(tmp):
     """A real git repository: two roadmap files, pipeline.json on main (the gate and its hint), one commit."""
     os.makedirs(os.path.join(tmp, "docs", "process"))
     for rel, text in (("docs/ROADMAP-INDEX.md", FIXTURE_INDEX), ("docs/ROADMAP-app.md", FIXTURE_APP), ("docs/process/pipeline.json", GOOD_CONFIG)):
-        with open(os.path.join(tmp, *rel.split("/")), "w", encoding="utf-8") as fh:
+        with open(os.path.join(tmp, *rel.split("/")), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
     sdrlib.git(tmp, "init", "-q", "-b", "main")
     sdrlib.git(tmp, "add", "-A")
@@ -1273,7 +1287,7 @@ def selftest():
         fixture_tree(root)
         results = checks(root)
         os.makedirs(os.path.join(nogit, "docs"))
-        with open(os.path.join(nogit, "docs", "ROADMAP-app.md"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(nogit, "docs", "ROADMAP-app.md"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(FIXTURE_APP)
         script = SELFTEST_FILE
         run_spec = sdrlib.run(script, ["app-tag", "--root", root, "--for", "specify"], timeout=60)
@@ -1289,7 +1303,20 @@ def selftest():
             ("`--for plan` outside a git repository is exit 2 and says so, never an empty gate", run_nogit.rc == 2 and "Traceback" not in run_nogit.err),
             ("an unknown feature is exit 2 with close names", run_missing.rc == 2 and "app-tag" in run_missing.err),
         ]
+        with_log = os.path.join(tmp, "with-log")
+        os.makedirs(os.path.join(with_log, "docs"))
+        for n, body in (("ROADMAP-app.md", FIXTURE_APP), ("roadmap-history.md", "# Roadmap history\n\n### app-old\n\nnarrative\n")):
+            with open(os.path.join(with_log, "docs", n), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(body)
+        results.append(("roadmap_files does not read docs/roadmap-history.md as a section",
+                        roadmap_files(with_log) == [os.path.join(with_log, "docs", "ROADMAP-app.md")]))
+        said = {case for _f, case in sdrlib.NOT_RUN}
         for name, ok in results:
+            if name in said:  # addendum B.1a item 2: a case that said it did not run prints no ok line and is not counted
+                if not ok:
+                    print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                    failed.append(name)
+                continue
             print(("  ok   " if ok else "  FAIL ") + name)
             n_ok += ok
             if not ok:
@@ -1302,15 +1329,24 @@ def selftest():
                 survivors.append(pid)
                 print("  PLANT-ERROR %s -- the planted text occurs %d times above the marker" % (pid, above.count(old)))
                 continue
+            if killer in {case for _f, case in sdrlib.NOT_RUN}:  # B.1a item 3: its killer said it did not run: reported, neither killed nor survived
+                facility = next(f for f, case in sdrlib.NOT_RUN if case == killer)
+                if not sdrlib.posix_only(facility, "planted %s" % pid):
+                    sdrlib.windows_only(facility, "planted %s" % pid)
+                continue
             mod = types.ModuleType("feature_brief_planted_%d" % index)
             mod.__dict__["__file__"] = SELFTEST_FILE
             exec(compile(above.replace(old, new, 1) + sep + below, SELFTEST_FILE, "exec"), mod.__dict__)
+            n0 = len(sdrlib.NOT_RUN)
             try:
                 got = dict(mod.checks(root))
             except Exception as exc:  # a plant that crashes the checks is killed by a crash: counted, said
                 got = {killer: False}
                 print("  (planted %s crashed the checks: %s)" % (pid, exc))
-            if killer in got and not got[killer]:
+            if killer in {case for _f, case in sdrlib.NOT_RUN[n0:]}:  # B.1a item 3: its killer ran in the case phase and said NOT RUN under the plant
+                survivors.append(pid)
+                print("  planted %s: %s: SURVIVED (its killer ran unplanted and not under the plant)" % (pid, what))
+            elif killer in got and not got[killer]:
                 killed += 1
                 print("  planted %s: %s: killed" % (pid, what))
             else:
@@ -1320,9 +1356,10 @@ def selftest():
         isolation.stop()
         shutil.rmtree(tmp, ignore_errors=True)
     if failed or survivors:
-        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)" % (len(failed), ", ".join(failed[:4]), len(survivors), ", ".join(survivors[:4])))
+        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:4]), len(survivors), ", ".join(survivors[:4]),
+                                                                                                                 sdrlib.not_run_suffix()))
         return 1
-    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed" % (n_ok, killed))
+    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s" % (n_ok, killed, sdrlib.not_run_suffix()))
     return 0
 
 

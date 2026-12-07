@@ -1019,6 +1019,7 @@
    "plants: with no sdrlib.py beside it says `cannot import sdrlib` and exits 2, with no traceback",
    "hook_guards: with no sdrlib.py beside it says `cannot import sdrlib` and exits 2, with no traceback",
    "cli_calls: with no sdrlib.py beside it says `cannot import sdrlib` and exits 2, with no traceback",
+   "check-roadmap: with no sdrlib.py beside it says `cannot import sdrlib` and exits 2, with no traceback",
    "test-edit-guard: when git refuses a repository as someone else's it exits 2 and prints one plain note that GIT_CONFIG* is ignored by design and safe.directory is the way",
    "triage-probe: when git refuses a repository as someone else's it exits 2 and prints one plain note that GIT_CONFIG* is ignored by design and safe.directory is the way",
    "refusal_mode: euid 0, release False, owner after the chown 65534 is `run`",

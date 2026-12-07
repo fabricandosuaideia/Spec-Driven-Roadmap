@@ -291,6 +291,11 @@ def selftest():
     counter = [0]
 
     def expect(name, cond, detail=""):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -306,13 +311,13 @@ def selftest():
         for rel, text in files.items():
             full = os.path.join(d, rel)
             os.makedirs(os.path.dirname(full), exist_ok=True)
-            with open(full, "w", encoding="utf-8", newline="") as fh:
+            with open(full, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
         if delegation is not None:
             quiet = ["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"]
             cfg = os.path.join(d, sdrlib.CONFIG_PATH)
             os.makedirs(os.path.dirname(cfg), exist_ok=True)
-            with open(cfg, "w", encoding="utf-8") as fh:
+            with open(cfg, "w", encoding="utf-8", newline="\n") as fh:
                 json.dump({"confirmed": True, "manager": {"delegation": delegation}}, fh)
             for args in (["init", "-q"], ["symbolic-ref", "HEAD", "refs/heads/main"], ["add", "-A"], ["commit", "-q", "-m", "base"]):
                 r = sdrlib.git(d, *(quiet + args))
@@ -441,7 +446,7 @@ def selftest():
                c1 == 0 and classes(o1) == [] and c2 == 0 and classes(o2) == ["rm-recursive"], o1 + e1 + o2 + e2)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 

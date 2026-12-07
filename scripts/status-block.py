@@ -45,6 +45,7 @@ Exit codes: 0 written, 1 refused (nothing written) or --selftest failed, 2 usage
 
 import argparse
 import datetime
+import fnmatch
 import glob
 import os
 import re
@@ -76,9 +77,20 @@ FEATURE_HEADING = re.compile(r"^###\s+`?([A-Za-z0-9][\w.-]*)`?(?:\s.*)?$")
 KEBAB_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)+$")
 
 
+def names_matching(directory, pattern):
+    """sdrlib.names_matching, inline (this script imports no sdrlib): [join(directory, name)] for every name matching the shell pattern
+    CASE-SENSITIVELY, as git and Linux read it (glob folds case on native Windows), with glob's hidden-name rule; [] when the directory
+    cannot be listed. On POSIX it equals glob.glob(join(directory, pattern)) for a pattern with no directory part (the selftest compares)."""
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    return [os.path.join(directory, n) for n in names if fnmatch.fnmatchcase(n, pattern) and (not n.startswith(".") or pattern.startswith("."))]
+
+
 def feature_names(docs_dir):
     names = set()
-    for path in glob.glob(os.path.join(docs_dir, "roadmap*.txt")):
+    for path in names_matching(docs_dir, "roadmap*.txt"):
         with open(path, encoding="utf-8-sig") as fh:
             names.update(l.strip() for l in fh if l.strip() and not l.lstrip().startswith("#"))
     return names
@@ -152,22 +164,39 @@ def link_refusal(path, history):
     """None, or the refusal, when the status file or the history is a symbolic link: replacing a link by a regular file (or appending through it)
     would change something that is not the roadmap, so nothing is written, archived or replaced. Nothing is followed and nothing is removed."""
     for what, p in (("the status file", path), ("the history file", history)):
-        if os.path.islink(p):
+        if is_link(p):
             return ("refused: %s %s is a symbolic link: this script neither writes through it nor replaces it by a regular file; "
                     "nothing was written. Point it at the real file, or replace the link yourself" % (what, p))
     return None
 
 
+def is_link(path):
+    """sdrlib.is_link, inline (this script imports no sdrlib at run time): a symbolic link and, on native Windows, any reparse point (a
+    junction too, which os.path.islink does not see). A path that cannot be read is False, as os.path.islink answers."""
+    try:
+        st = os.lstat(path)
+    except (OSError, ValueError):
+        return False
+    if os.name == "nt":
+        return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISLNK(st.st_mode)
+
+
 class dir_lock(object):
     """A non-blocking flock on the status file's directory, retried for a short while: two runs of this script (a seed and a loop's --last-run)
-    that read the same file and rename over each other lose one of the two edits, so the second one waits and then refuses (LockTimeout). Where
-    there is no fcntl (Windows) the lock is not taken and the changed-while-working check in write_atomic is all there is."""
+    that read the same file and rename over each other lose one of the two edits, so the second one waits and then refuses (LockTimeout). On
+    native Windows, where there is no fcntl, the same wait and refusal take an msvcrt lock on a file in the temporary folder named after the
+    directory (sdr-status-block-<16 hex of the sha256 of its normcase'd realpath>.lock), never a file in the project, which would dirty the
+    tree. Declared: two different Windows users writing one status file are not excluded from each other (their temporary folders differ);
+    the changed-while-working check in write_atomic still stands behind the lock on every system."""
 
     def __init__(self, path):
         self.dir = os.path.dirname(os.path.abspath(path))
         self.fd = None
 
     def __enter__(self):
+        if os.name == "nt":
+            return self._win_enter()
         try:
             import fcntl
         except ImportError:
@@ -189,7 +218,41 @@ class dir_lock(object):
                     raise LockTimeout("another run of this script holds %s (waited %.1f s): nothing was written; run again when it has finished" % (self.dir, wait))
                 time.sleep(0.05)
 
+    def _win_enter(self):
+        """native Windows (R2.7): the lock file in the temporary folder, locked with msvcrt, waited for and refused like the flock."""
+        import hashlib
+        import msvcrt
+        try:
+            wait = float(os.environ.get(LOCK_WAIT_ENV, LOCK_WAIT_S))
+        except ValueError:
+            wait = LOCK_WAIT_S
+        key = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(self.dir)))).hexdigest()[:16]
+        self.fd = os.open(os.path.join(tempfile.gettempdir(), "sdr-status-block-%s.lock" % key), os.O_RDWR | os.O_CREAT, 0o600)
+        end = time.monotonic() + max(wait, 0)
+        while not self._win_try(msvcrt):
+            if time.monotonic() >= end:
+                os.close(self.fd)
+                self.fd = None
+                raise LockTimeout("another run of this script holds %s (waited %.1f s): nothing was written; run again when it has finished" % (self.dir, wait))
+            time.sleep(0.05)
+        return self
+
+    def _win_try(self, msvcrt):
+        os.lseek(self.fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+
     def __exit__(self, *exc):
+        if os.name == "nt" and self.fd is not None:
+            import msvcrt
+            os.lseek(self.fd, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(self.fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
@@ -373,25 +436,41 @@ old status line
 
 
 def selftest():
+    # sdrlib, loaded by path for the selftest alone (addendum B.1, the form of test-edit-guard.py's load): the run-time path of this script
+    # imports nothing, and its selftest takes posix_only, windows_only and not_run_suffix from the library (windows_port.py refuses a copy).
+    import importlib.util
+    sys.dont_write_bytecode = True  # the library is loaded for its helpers; no .pyc beside it
+    spec = importlib.util.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
+    try:
+        sdrlib = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sdrlib)
+    except Exception as exc:  # a missing or broken library is "could not run" (exit 2), never a traceback
+        sys.stderr.write("cannot import sdrlib: %s\n" % exc)
+        return 2
     tmp = tempfile.mkdtemp(prefix="status-block-selftest-")
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
     try:
         docs = os.path.join(tmp, "docs")
         os.makedirs(docs)
-        with open(os.path.join(docs, "roadmap.txt"), "w") as fh:
+        with open(os.path.join(docs, "roadmap.txt"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write("notes-create\nnotes-list\n")
         rm = os.path.join(docs, "ROADMAP.md")
         hist = os.path.join(docs, HISTORY_NAME)
-        with open(rm, "w") as fh:
+        with open(rm, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(BLOATED)
         err = replace_body(rm, "_Regenerated on 2026-09-28._\n\n**Next feature**: `notes-list`\n", hist)
-        text = open(rm).read()
-        h = open(hist).read()
+        text = open(rm, encoding="utf-8").read()
+        h = open(hist, encoding="utf-8").read()
         expect("the rewrite succeeds", err is None)
         expect("a run's ### sub-heading is part of the block and leaves it", "Encerramento" not in text)
         expect("a run's narrative leaves the block", "Execucao autonoma" not in text)
@@ -402,12 +481,12 @@ def selftest():
         expect("a fenced ### inside the old block did not end it early", "```\n### notes-list\n```" in h)
         err = replace_body(rm, "fine\n### sneaky\n", hist)
         expect("a body carrying a heading is refused", err is not None)
-        expect("a refused body writes nothing", "sneaky" not in open(rm).read())
+        expect("a refused body writes nothing", "sneaky" not in open(rm, encoding="utf-8").read())
 
         err = set_last_run(rm, "2026-09-28 - notes-list - PASS", "the whole account", hist)
         err2 = set_last_run(rm, "2026-09-29 - notes-list - FAIL twice, stopped", "second account", hist)
-        text = open(rm).read()
-        h = open(hist).read()
+        text = open(rm, encoding="utf-8").read()
+        h = open(hist, encoding="utf-8").read()
         expect("last-run succeeds", err is None and err2 is None)
         expect("there is exactly one Last run line, the newest",
                text.count(LAST_RUN) == 1 and "FAIL twice" in text and "2026-09-28 - notes-list - PASS" not in text)
@@ -415,27 +494,27 @@ def selftest():
         expect("the account never enters the block", "whole account" not in text)
         expect("a multi-line last-run is refused", set_last_run(rm, "a\nb", "", hist) is not None)
         replace_body(rm, "_Regenerated again._\n", hist)
-        text = open(rm).read()
+        text = open(rm, encoding="utf-8").read()
         expect("a seed rewrite carries the Last run line over", text.count(LAST_RUN) == 1 and "FAIL twice" in text)
 
-        with open(rm, "w") as fh:
+        with open(rm, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(SINGLE_NO_CONTAINER)
         replace_body(rm, "new status\n", hist)
-        text = open(rm).read()
+        text = open(rm, encoding="utf-8").read()
         expect("a feature's bare ### entry ends the block", "### notes-create" in text and "new status" in text
                and "old status line" not in text)
 
-        with open(rm, "w") as fh:
+        with open(rm, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(SUPERSEDED_NEXT)
         replace_body(rm, "new status\n", hist)
-        text = open(rm).read()
+        text = open(rm, encoding="utf-8").read()
         expect("a superseded entry absent from the .txt still ends the block (it is never archived away)",
                "### `notes-old` — SUPERSEDED" in text and "replaced by notes-list" in text)
 
-        with open(rm, "w") as fh:
+        with open(rm, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("# Title\n\nintro\n\n### notes-create\n\n- x\n")
         replace_body(rm, "inserted\n", hist)
-        text = open(rm).read()
+        text = open(rm, encoding="utf-8").read()
         expect("a missing block is inserted after the H1",
                text.index("## Status") < text.index("intro") and "inserted" in text)
 
@@ -444,145 +523,164 @@ def selftest():
         me = os.path.abspath(__file__)
 
         def cli(*a):
-            return subprocess.run([sys.executable, me] + list(a), capture_output=True, text=True)
-        with open(rm, "w") as fh:
+            return subprocess.run([sys.executable, me] + list(a), capture_output=True, text=True, encoding="utf-8")
+        with open(rm, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(BLOATED)
         newbody = os.path.join(tmp, "body.md")
-        with open(newbody, "w") as fh:
+        with open(newbody, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("_Regenerated._\n")
         no_option = "--zz-not-an-option"  # an option this parser does not have
         r = cli(rm, no_option, newbody)
         expect(no_option + " is an unrecognised option (exit 2)", r.returncode == 2 and "unrecognized arguments" in r.stderr)
-        before_hist = open(hist).read()
+        before_hist = open(hist, encoding="utf-8").read()
         r = cli(rm, "--body", newbody)
         expect("--body prints the Step 8 reminder", r.returncode == 0 and NEXT_STEP_8 in r.stdout.splitlines())
         r2 = cli(rm, "--last-run", "2026-09-30 - notes-list - PASS")
         expect("--last-run does not print the Step 8 reminder", r2.returncode == 0 and NEXT_STEP_8 not in r2.stdout)
-        gained = open(hist).read()[len(before_hist):]
+        gained = open(hist, encoding="utf-8").read()[len(before_hist):]
         word = "Handoff"
-        expect("the history file never gains a " + word + " entry", word not in gained and word not in open(hist).read().split("\n")[2])
+        expect("the history file never gains a " + word + " entry", word not in gained and word not in open(hist, encoding="utf-8").read().split("\n")[2])
 
         # exactly one of --body and --last-run: both, or neither, is a usage error and writes nothing
-        with open(rm, "w") as fh:
+        with open(rm, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(BLOATED)
-        snap = (open(rm).read(), open(hist).read())
+        snap = (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read())
         r_both = cli(rm, "--body", newbody, "--last-run", "2026-10-01 - notes-list - PASS")
         r_none = cli(rm)
         expect("--body together with --last-run is a usage error (exit 2) and writes nothing",
-               r_both.returncode == 2 and "exactly one" in r_both.stderr and snap == (open(rm).read(), open(hist).read()))
+               r_both.returncode == 2 and "exactly one" in r_both.stderr and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
         expect("neither --body nor --last-run is a usage error (exit 2) and writes nothing",
-               r_none.returncode == 2 and "exactly one" in r_none.stderr and snap == (open(rm).read(), open(hist).read()))
+               r_none.returncode == 2 and "exactly one" in r_none.stderr and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
 
         # a run killed between the temporary write and the rename leaves `<file>.tmp-status-block`
         stale = rm + TMP_SUFFIX
-        with open(stale, "w") as fh:
+        with open(stale, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("half a status file from a killed run\n")
         r = cli(rm, "--body", newbody)
         expect("a stale temporary file of this script's own pattern is removed on the next start and the run succeeds",
-               r.returncode == 0 and not os.path.lexists(stale) and "removed" in r.stderr and "half a status file" not in open(rm).read()
-               and "_Regenerated._" in open(rm).read())
+               r.returncode == 0 and not os.path.lexists(stale) and "removed" in r.stderr and "half a status file" not in open(rm, encoding="utf-8").read()
+               and "_Regenerated._" in open(rm, encoding="utf-8").read())
         sentinel_dir = os.path.join(tmp, "sentinel")
         os.makedirs(sentinel_dir)
         sentinel = os.path.join(sentinel_dir, "victim.txt")
-        with open(sentinel, "w") as fh:
+        with open(sentinel, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("the victim, never to change\n")
         sentinel_hash = open(sentinel, "rb").read()
-        os.symlink(sentinel, stale)
-        snap = (open(rm).read(), open(hist).read())
-        r = cli(rm, "--body", newbody)
-        r2 = cli(rm, "--last-run", "2026-10-02 - notes-list - PASS")
-        expect("a symbolic link at the temporary name is refused, never followed, written through or removed, and nothing else is written",
-               r.returncode == 1 and r2.returncode == 1 and "not a regular file" in r.stderr and os.path.islink(stale)
-               and open(sentinel, "rb").read() == sentinel_hash and snap == (open(rm).read(), open(hist).read()))
-        os.remove(stale)
+        def link_or_not_run(src, dst, name):
+            """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink
+            privilege (WinError 1314) the case says NOT RUN and this is False; any other error is raised as before."""
+            try:
+                os.symlink(src, dst)
+                return True
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", name):
+                    return False
+                raise
+        linkable = link_or_not_run(sentinel, stale, "a symbolic link at the temporary name is refused, never followed, written through or removed, and nothing else is written")
+        snap = (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read())
+        if linkable:
+            r = cli(rm, "--body", newbody)
+            r2 = cli(rm, "--last-run", "2026-10-02 - notes-list - PASS")
+            expect("a symbolic link at the temporary name is refused, never followed, written through or removed, and nothing else is written",
+                   r.returncode == 1 and r2.returncode == 1 and "not a regular file" in r.stderr and is_link(stale)
+                   and open(sentinel, "rb").read() == sentinel_hash and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
+            os.remove(stale)
         os.makedirs(stale)
         r = cli(rm, "--body", newbody)
         expect("a directory at the temporary name is refused and left alone",
-               r.returncode == 1 and os.path.isdir(stale) and snap == (open(rm).read(), open(hist).read()))
+               r.returncode == 1 and os.path.isdir(stale) and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
         os.rmdir(stale)
 
         # a link planted AFTER the check, between it and the open (the seam stands where a race would): refused, nothing written, no history
         global BEFORE_OPEN
-        snap = (open(rm).read(), open(hist).read())
-        BEFORE_OPEN = lambda t: os.symlink(sentinel, t)
-        try:
-            e1 = replace_body(rm, "raced body\n", hist)
+        snap = (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read())
+        name = "a link planted after the check is refused with a message, no traceback, and neither the victim, the file nor the history changes"
+        if linkable or not sdrlib.posix_only("symlink privilege", name):
+            BEFORE_OPEN = lambda t: os.symlink(sentinel, t)
+            try:
+                e1 = replace_body(rm, "raced body\n", hist)
+                os.remove(stale)
+                e2 = set_last_run(rm, "2026-10-03 - raced", "raced account", hist)
+            finally:
+                BEFORE_OPEN = None
+            expect("a link planted after the check is refused with a message, no traceback, and neither the victim, the file nor the history changes",
+                   e1 is not None and e2 is not None and "appeared or cannot be created" in e1 and open(sentinel, "rb").read() == sentinel_hash
+                   and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
             os.remove(stale)
-            e2 = set_last_run(rm, "2026-10-03 - raced", "raced account", hist)
-        finally:
-            BEFORE_OPEN = None
-        expect("a link planted after the check is refused with a message, no traceback, and neither the victim, the file nor the history changes",
-               e1 is not None and e2 is not None and "appeared or cannot be created" in e1 and open(sentinel, "rb").read() == sentinel_hash
-               and snap == (open(rm).read(), open(hist).read()))
-        os.remove(stale)
         # a symbolic link where the status file or the history stands: refused up front, nothing followed, nothing replaced, nothing archived
         real = os.path.join(tmp, "real-roadmap.md")
         shutil.copy(rm, real)
         linked_rm = os.path.join(docs, "LINKED.md")
-        os.symlink(real, linked_rm)
-        snap_real, snap_hist = open(real).read(), open(hist).read()
-        r1 = cli(linked_rm, "--body", newbody)
-        r2 = cli(linked_rm, "--last-run", "2026-10-04 - linked")
-        expect("a symbolic link as the status file is refused (exit 1) for --body and --last-run: still a link, the target and the history unchanged",
-               r1.returncode == 1 and r2.returncode == 1 and "symbolic link" in r1.stderr and os.path.islink(linked_rm)
-               and open(real).read() == snap_real and open(hist).read() == snap_hist)
-        os.remove(linked_rm)
-        saved_hist = hist + ".saved"
-        os.rename(hist, saved_hist)
-        os.symlink(sentinel, hist)
-        snap_rm = open(rm).read()
-        r1 = cli(rm, "--body", newbody)
-        r2 = cli(rm, "--last-run", "2026-10-05 - linked history", "--note", newbody)
-        expect("a symbolic link as the history file is refused for both writes: the file, the link and its target are unchanged",
-               r1.returncode == 1 and r2.returncode == 1 and "history file" in r1.stderr and os.path.islink(hist)
-               and open(sentinel, "rb").read() == sentinel_hash and open(rm).read() == snap_rm)
-        os.remove(hist)
+        name = "a symbolic link as the status file is refused (exit 1) for --body and --last-run: still a link, the target and the history unchanged"
+        if linkable or not sdrlib.posix_only("symlink privilege", name):
+            os.symlink(real, linked_rm)
+            snap_real, snap_hist = open(real, encoding="utf-8").read(), open(hist, encoding="utf-8").read()
+            r1 = cli(linked_rm, "--body", newbody)
+            r2 = cli(linked_rm, "--last-run", "2026-10-04 - linked")
+            expect("a symbolic link as the status file is refused (exit 1) for --body and --last-run: still a link, the target and the history unchanged",
+                   r1.returncode == 1 and r2.returncode == 1 and "symbolic link" in r1.stderr and is_link(linked_rm)
+                   and open(real, encoding="utf-8").read() == snap_real and open(hist, encoding="utf-8").read() == snap_hist)
+            os.remove(linked_rm)
+        name = "a symbolic link as the history file is refused for both writes: the file, the link and its target are unchanged"
+        if linkable or not sdrlib.posix_only("symlink privilege", name):
+            saved_hist = hist + ".saved"
+            os.rename(hist, saved_hist)
+            os.symlink(sentinel, hist)
+            snap_rm = open(rm, encoding="utf-8").read()
+            r1 = cli(rm, "--body", newbody)
+            r2 = cli(rm, "--last-run", "2026-10-05 - linked history", "--note", newbody)
+            expect("a symbolic link as the history file is refused for both writes: the file, the link and its target are unchanged",
+                   r1.returncode == 1 and r2.returncode == 1 and "history file" in r1.stderr and is_link(hist)
+                   and open(sentinel, "rb").read() == sentinel_hash and open(rm, encoding="utf-8").read() == snap_rm)
+            os.remove(hist)
+            os.rename(saved_hist, hist)
         # a link planted at the history's name AFTER the check, before the archive: the append never follows it, the rename does not happen
-        os.rename(saved_hist, hist)
-        BEFORE_OPEN = lambda t: (os.remove(hist), os.symlink(sentinel, hist))
-        try:
-            e5 = replace_body(rm, "history raced\n", hist)
-        finally:
-            BEFORE_OPEN = None
-        expect("a history link planted after the check is not written through and the status file is not replaced",
-               e5 is not None and open(sentinel, "rb").read() == sentinel_hash and open(rm).read() == snap_rm and not os.path.lexists(stale))
+        name = "a history link planted after the check is not written through and the status file is not replaced"
+        if linkable or not sdrlib.posix_only("symlink privilege", name):
+            BEFORE_OPEN = lambda t: (os.remove(hist), os.symlink(sentinel, hist))
+            try:
+                e5 = replace_body(rm, "history raced\n", hist)
+            finally:
+                BEFORE_OPEN = None
+            expect("a history link planted after the check is not written through and the status file is not replaced",
+                   e5 is not None and open(sentinel, "rb").read() == sentinel_hash and open(rm, encoding="utf-8").read() == snap_rm and not os.path.lexists(stale))
         os.remove(hist)
-        with open(hist, "w") as fh:
+        with open(hist, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("# Roadmap history\n")
         # an edit between the read and the rename (another editor, a run that did not take the lock) is refused, never lost
-        BEFORE_OPEN = lambda t: open(rm, "a").write("an editor's line\n")
+        BEFORE_OPEN = lambda t: open(rm, "a", encoding="utf-8", newline="\n").write("an editor's line\n")
         try:
             e6 = replace_body(rm, "overwrites the editor\n", hist)
         finally:
             BEFORE_OPEN = None
         expect("a file that changed after it was read is refused and keeps the edit; no temporary file is left and nothing is archived",
-               e6 is not None and "changed while" in e6 and "an editor's line" in open(rm).read() and "overwrites the editor" not in open(rm).read()
-               and not os.path.lexists(stale) and open(hist).read() == "# Roadmap history\n")
+               e6 is not None and "changed while" in e6 and "an editor's line" in open(rm, encoding="utf-8").read() and "overwrites the editor" not in open(rm, encoding="utf-8").read()
+               and not os.path.lexists(stale) and open(hist, encoding="utf-8").read() == "# Roadmap history\n")
         # two processes: the lock of the directory
         holder = dir_lock(rm)
         holder.__enter__()
         try:
             env = dict(os.environ, **{LOCK_WAIT_ENV: "0.3"})
-            snap_rm = open(rm).read()
+            snap_rm = open(rm, encoding="utf-8").read()
             t0 = time.monotonic()
-            r = subprocess.run([sys.executable, me, rm, "--last-run", "2026-10-06 - held"], capture_output=True, text=True, env=env)
+            r = subprocess.run([sys.executable, me, rm, "--last-run", "2026-10-06 - held"], capture_output=True, text=True, env=env, encoding="utf-8")
             waited = time.monotonic() - t0
         finally:
             holder.__exit__(None, None, None)
         expect("a second run while another holds the directory waits, then is refused with exit 2 and writes nothing",
-               r.returncode == 2 and "holds" in r.stderr and open(rm).read() == snap_rm and waited < LOCK_WAIT_S)
+               r.returncode == 2 and "holds" in r.stderr and open(rm, encoding="utf-8").read() == snap_rm and waited < LOCK_WAIT_S)
         r = cli(rm, "--last-run", "2026-10-06 - after the release")
-        expect("and once the first has finished the same call succeeds", r.returncode == 0 and "after the release" in open(rm).read())
+        expect("and once the first has finished the same call succeeds", r.returncode == 0 and "after the release" in open(rm, encoding="utf-8").read())
         # two writers at once: every --last-run lands, exactly one Last run line remains, each run's account is in the history
         procs = [subprocess.Popen([sys.executable, me, rm, "--last-run", "2026-10-07 - writer %d run %d" % (w, i), "--note", newbody],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for w in range(2) for i in range(4)]
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8") for w in range(2) for i in range(4)]
         codes = [pp.wait() for pp in procs]
         for pp in procs:
             pp.stderr.close()
         expect("eight concurrent --last-run calls all succeed, leave one Last run line and archive every run",
-               codes == [0] * 8 and open(rm).read().count(LAST_RUN) == 1 and open(hist).read().count("run: 2026-10-07 - writer") == 8)
+               codes == [0] * 8 and open(rm, encoding="utf-8").read().count(LAST_RUN) == 1 and open(hist, encoding="utf-8").read().count("run: 2026-10-07 - writer") == 8)
         # a rename that fails after the temporary write: the file is as it was and the temporary file is gone
-        snap = (open(rm).read(), open(hist).read())
+        snap = (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read())
         real_replace = os.replace
         os.replace = lambda a, b: (_ for _ in ()).throw(OSError("no space left"))
         try:
@@ -590,15 +688,48 @@ def selftest():
         finally:
             os.replace = real_replace
         expect("a rename that fails is a refusal, the file is unchanged and no temporary file is left",
-               e3 is not None and "no space left" in e3 and open(rm).read() == snap[0] and not os.path.lexists(stale))
-        n0 = open(hist).read().count("as it stood before this rewrite")
+               e3 is not None and "no space left" in e3 and open(rm, encoding="utf-8").read() == snap[0] and not os.path.lexists(stale))
+        n0 = open(hist, encoding="utf-8").read().count("as it stood before this rewrite")
         e4 = replace_body(rm, "lands after all\n", hist)
         expect("the history entry is written before the rename, so a rewrite that lands has its old body archived",
-               e4 is None and open(hist).read().count("as it stood before this rewrite") == n0 + 1
-               and "lands after all" in open(rm).read())
+               e4 is None and open(hist, encoding="utf-8").read().count("as it stood before this rewrite") == n0 + 1
+               and "lands after all" in open(rm, encoding="utf-8").read())
+        # R2.7 (amendment R1), every OS: POSIX through the flock, native Windows through the msvcrt lock
+        holder = dir_lock(rm)
+        holder.__enter__()
+        try:
+            first = set_last_run(rm, "2026-10-08 - first run", "first account", hist)
+            env = dict(os.environ, **{LOCK_WAIT_ENV: "0.3"})
+            t0 = time.monotonic()
+            second = subprocess.run([sys.executable, me, rm, "--last-run", "2026-10-08 - second run", "--note", newbody],
+                                    capture_output=True, text=True, encoding="utf-8", env=env)
+            waited = time.monotonic() - t0
+            held = open(rm, encoding="utf-8").read()
+        finally:
+            holder.__exit__(None, None, None)
+        again = cli(rm, "--last-run", "2026-10-08 - second run", "--note", newbody)
+        expect("two runs on one status file: the second waits, then refuses, and no edit is lost",
+               first is None and second.returncode == 2 and "holds" in second.stderr and waited >= 0.3
+               and "first run" in held and "second run" not in held and again.returncode == 0 and "2026-10-08 - second run" in open(rm, encoding="utf-8").read()
+               and "first account" in open(hist, encoding="utf-8").read() and open(hist, encoding="utf-8").read().count("run: 2026-10-08 - second run") == 1)
+        # addendum C.2, every OS: the inline names_matching (this script imports no sdrlib) against glob, and its case-sensitivity
+        d = os.path.join(tmp, "names")
+        os.makedirs(d)
+        for n in ("roadmap-a.txt", "roadmap.txt", ".roadmap-h.txt", "notes.txt", "roadmap.md"):
+            open(os.path.join(d, n), "w", encoding="utf-8", newline="\n").close()
+        expect("the inline names_matching equals glob.glob on names that differ by more than case, hidden names included",
+               len(names_matching(d, "roadmap*.txt")) == 2 and all(
+                   sorted(os.path.basename(p) for p in names_matching(d, pat)) == sorted(os.path.basename(p) for p in glob.glob(os.path.join(d, pat)))
+                   for pat in ("roadmap*.txt", ".roadmap*.txt", "*")))
+        d = os.path.join(tmp, "names-case")
+        os.makedirs(d)
+        for n in ("ROADMAP-B.txt", "roadmap-a.txt"):
+            open(os.path.join(d, n), "w", encoding="utf-8", newline="\n").close()
+        expect("the inline names_matching does not take ROADMAP-B.txt for roadmap*.txt",
+               [os.path.basename(p) for p in names_matching(d, "roadmap*.txt")] == ["roadmap-a.txt"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 
@@ -612,6 +743,12 @@ def read_arg(value):
 
 
 def main(argv=None):
+    if os.name == "nt":  # sdrlib's import-time line, inline: this script imports no sdrlib (UTF-8 on a Windows pipe, a lone surrogate as \udcff)
+        for _stream in (sys.stdout, sys.stderr):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+            except (AttributeError, ValueError):  # a redirected stream (a selftest's StringIO) has no reconfigure
+                pass
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("status_file", nargs="?", help="docs/ROADMAP-INDEX.md or docs/ROADMAP.md")
     ap.add_argument("--body", help="file holding the new body, or - for stdin")
