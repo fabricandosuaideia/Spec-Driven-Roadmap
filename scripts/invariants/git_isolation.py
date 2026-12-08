@@ -758,7 +758,11 @@ def plants(ctx):
         ("(K-F12) the same with the hook's py() updated too (must pass)", lambda w: (
             _edit_file(w, "scripts/sdrlib.py", "\"GIT_NAMESPACE\", \"GIT_WORK_TREE\"", "\"GIT_NAMESPACE\", \"GIT_ZZNEW\", \"GIT_WORK_TREE\""),
             _edit_file(w, "scripts/hooks/install.sh", "GIT_NAMESPACE GIT_PREFIX", "GIT_NAMESPACE GIT_PREFIX GIT_ZZNEW"),
-            _edit_file(w, HOOK_PY, "-u GIT_NAMESPACE python3", "-u GIT_NAMESPACE -u GIT_ZZNEW python3")), False, "hook"),
+            _edit_file(w, HOOK_PY, "-u GIT_NAMESPACE python3", "-u GIT_NAMESPACE -u GIT_ZZNEW python3"),
+            _edit_file(w, "scripts/bump-version.sh", "-u GIT_NAMESPACE -u GIT_WORK_TREE", "-u GIT_NAMESPACE -u GIT_ZZNEW -u GIT_WORK_TREE"),   # each of its two git lines
+            _edit_file(w, "scripts/bump-version.sh", "-u GIT_NAMESPACE -u GIT_WORK_TREE", "-u GIT_NAMESPACE -u GIT_ZZNEW -u GIT_WORK_TREE"),   # each of its two git lines
+            _edit_file(w, "scripts/windows-lane.sh", "-u GIT_NAMESPACE -u GIT_WORK_TREE", "-u GIT_NAMESPACE -u GIT_ZZNEW -u GIT_WORK_TREE"),   # each of its two git lines
+            _edit_file(w, "scripts/windows-lane.sh", "-u GIT_NAMESPACE -u GIT_WORK_TREE", "-u GIT_NAMESPACE -u GIT_ZZNEW -u GIT_WORK_TREE")), False, "hook"),
         ("(K-F12) GIT_PREFIX removed from the hook's py()", lambda w: _edit_file(w, HOOK_PY, "-u GIT_PREFIX ", ""), True, "hook"),
         ("(K-F12) the hook has no py() function", lambda w: _edit_file(w, HOOK_PY, "py() {", "pz() {"), True, "hook"),
         ("(K-F12) (2) asyncio.create_subprocess_exec with git as the first positional argument", _script(z, "    return asyncio.create_subprocess_exec(\"git\", \"status\")\n", "import asyncio\n" + HEAD), True, scrub),

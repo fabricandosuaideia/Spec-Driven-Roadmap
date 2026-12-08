@@ -33,6 +33,10 @@ test. A command with a `file.ext:LINE` selector is refused (exit 2) before anyth
 
 Prints one JSON object on stdout. Exit codes: 0 classified, 1 --selftest failed, 2 usage or git failed, or the test
 command did not run the test (it selected none on HEAD, or its runner or module is missing: nothing is classified).
+
+The test and setup commands run under the gate's shell (`sdrlib.shell_argv`: /bin/sh on POSIX, Git for Windows' sh on native
+Windows). On native Windows the test command's first word is looked up in that shell, in each tree before its first run: a word
+that does not resolve, a bash or sh that is WSL's, or a Python that does not start is exit 2 and nothing is classified.
 """
 
 import argparse
@@ -67,7 +71,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 
 def git(root, *argv):
-    r = subprocess.run(["git", "-C", root] + list(argv), capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", root] + list(argv), capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
         note = sdrlib.git_refusal_note(r.stderr)
         raise RuntimeError("git %s failed: %s%s" % (argv[0], r.stderr.strip(), "\ntriage-probe: " + note if note else ""))
@@ -109,7 +113,7 @@ class Trees:
         wt = tempfile.mkdtemp(prefix="triage-probe-")
         self.made.append(wt)
         git(self.root, "worktree", "add", "--detach", wt, commit)
-        if self.setup and subprocess.run(self.setup, shell=True, cwd=wt, stdout=subprocess.DEVNULL,
+        if self.setup and subprocess.run(sdrlib.shell_argv(self.setup), cwd=wt, stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL).returncode != 0:
             raise RuntimeError("the project's setup failed at %s" % commit)
         return wt
@@ -238,8 +242,9 @@ def fails(tree, test, runs, absent=None):
     the test, and the old probe stopped there with a misleading "fix its selector" (review of 3.48.0's draft).
     A command whose runner or module is missing did not run the test either: it is an error on every tree."""
     n = 0
+    sdrlib.check_first_word(test, tree, None)  # native Windows (R4.5): the first word, in the gate shell, in this tree; POSIX: None
     for _ in range(runs):
-        r = subprocess.run(test, shell=True, cwd=tree, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(sdrlib.shell_argv(test), cwd=tree, capture_output=True, text=True, errors="replace", encoding="utf-8")
         missing = runner_missing(test, r.returncode, r.stdout + r.stderr)
         if missing is not None:
             raise RuntimeError(MISSING_RUNNER % (r.returncode, missing))
@@ -352,8 +357,14 @@ def classify(root, base, head, test, runs, setup="", merged=()):
 
 def selftest():
     failures = []
+    shims, path0 = None, os.environ.get("PATH", "")
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -363,12 +374,19 @@ def selftest():
 
     def commit(msg, files):
         for path, body in files.items():
-            with open(os.path.join(repo, path), "w") as fh:
+            with open(os.path.join(repo, path), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(body)
         subprocess.run(["git", "-C", repo, "add", "-A"], check=True, env=env)
         subprocess.run(["git", "-C", repo, "commit", "-qm", msg], check=True, env=env)
         return git(repo, "rev-parse", "HEAD")
     try:
+        if sdrlib.WINDOWS:  # addendum D.5: Git's sh starts this Python as python3 (and python3.<minor>), first on PATH
+            shims = tempfile.mkdtemp(prefix="triage-probe-selftest-shim-")
+            drive, rest = os.path.splitdrive(sys.executable)
+            for shim in ("python3", "python%d.%d" % sys.version_info[:2]):
+                with open(os.path.join(shims, shim), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write('#!/bin/sh\nexec "/%s%s" "$@"\n' % (drive.rstrip(":").lower(), rest.replace("\\", "/")))
+            os.environ["PATH"] = shims + os.pathsep + path0
         subprocess.run(["git", "init", "-q", repo], check=True)
         test = "python3 -c \"import calc,sys; sys.exit(0 if calc.add(2,2)==4 else 1)\""
         c0 = commit("base", {"calc.py": "def add(a, b):\n    return a + b\n", "notes.txt": "0\n"})
@@ -388,7 +406,7 @@ def selftest():
         flaky = tempfile.mkdtemp(prefix="triage-probe-selftest-flaky-")
         try:
             once = ("python3 -c \"import os,sys; p=os.path.join(%r,'calls'); first=not os.path.exists(p); "
-                    "open(p,'a').close(); sys.exit(1 if first else 0)\"" % flaky)
+                    "open(p,'a').close(); sys.exit(1 if first else 0)\"" % flaky.replace(os.sep, "/"))
             r = classify(repo, c0, "HEAD", once, 3, merged=merged)
             expect("a test that fails on some runs of HEAD and none of BASE is intermittent, and names no commit",
                    r["kind"] == "intermittent" and r["failedOnHead"] == 1 and r["failedOnBase"] == 0
@@ -402,7 +420,7 @@ def selftest():
             g = lambda *a: subprocess.run(["git", "-C", repo2] + list(a), check=True, env=env, capture_output=True)
             subprocess.run(["git", "init", "-q", "-b", "main", repo2], check=True)
             def put(path, body, msg):
-                with open(os.path.join(repo2, path), "w") as fh:
+                with open(os.path.join(repo2, path), "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(body)
                 g("add", "-A"); g("commit", "-qm", msg)
                 return git(repo2, "rev-parse", "HEAD")
@@ -446,7 +464,7 @@ def selftest():
             h = lambda *a: subprocess.run(["git", "-C", repo3] + list(a), check=True, env=env, capture_output=True)
             subprocess.run(["git", "init", "-q", "-b", "main", repo3], check=True)
             def put3(path, body, msg):
-                with open(os.path.join(repo3, path), "w") as fh:
+                with open(os.path.join(repo3, path), "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(body)
                 h("add", "-A"); h("commit", "-qm", msg)
                 return git(repo3, "rev-parse", "HEAD")
@@ -520,7 +538,7 @@ def selftest():
                                ("helper.py", "OK = True\n"),
                                ("test_imp.py", "import unittest\nimport helper\n\n\nclass T(unittest.TestCase):\n"
                                                "    def test_ok(self):\n        self.assertTrue(helper.OK)\n")):
-                with open(os.path.join(repo4, path), "w") as fh:
+                with open(os.path.join(repo4, path), "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(body)
             k("add", "-A"); k("commit", "-qm", "base")
             p0 = git(repo4, "rev-parse", "HEAD")
@@ -541,13 +559,15 @@ def selftest():
                and r["kind"] == "regression" and r.get("commit") == p1)
         expect("a -m module whose package the head deleted is a regression, not a missing runner",
                r2["kind"] == "regression" and r2.get("commit") == p1)
-        for shape in ("cd . && python3 -m no_such_runner_for_selftest", "python%d.%d -m no_such_runner_for_selftest" % sys.version_info[:2],
-                      "python3 -B -m no_such_runner_for_selftest", "VAR=1 python3 -m no_such_runner_for_selftest",
-                      "env python3 -m no_such_runner_for_selftest"):
+        # WINDOWS-PORT-ADDENDUM Revision 13: the version-named shape runs as it is and is NAMED with a fixed label, so the case name is one on every Python
+        for label, shape in (("cd . && python3 -m no_such_runner_for_selftest",) * 2,
+                             ("python3.X -m no_such_runner_for_selftest", "python%d.%d -m no_such_runner_for_selftest" % sys.version_info[:2]),
+                             ("python3 -B -m no_such_runner_for_selftest",) * 2, ("VAR=1 python3 -m no_such_runner_for_selftest",) * 2,
+                             ("env python3 -m no_such_runner_for_selftest",) * 2):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", shape])
-            expect("a missing runner is not a failing test whatever the command's shape: %s" % shape,
+            expect("a missing runner is not a failing test whatever the command's shape: %s" % label,
                    rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue()
                    and "its runner or module is missing (exit 1: No module named no_such_runner_for_selftest)" in err.getvalue())
         # Review 2 of the fix: wrappers, joined flags, a subshell and a pipe, end to end (each of these tools exists wherever the
@@ -575,26 +595,41 @@ def selftest():
         fake = tempfile.mkdtemp(prefix="triage-probe-selftest-uv-")
         try:
             uv = os.path.join(fake, "uv")
-            with open(uv, "w") as fh:
+            with open(uv, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("#!/bin/sh\nshift\nwhile [ \"${1#--}\" != \"$1\" ]; do shift; done\n"
                          "command -v \"$1\" >/dev/null 2>&1 && exec \"$@\"\n"
                          "echo \"error: Failed to spawn: \\`$1\\`\" >&2\nexit 2\n")
             os.chmod(uv, 0o755)
-            for shape, said in (("%s run --frozen no_such_pytest_for_selftest -q" % uv, "exit 2: error: Failed to spawn"),
-                                ("%s run --frozen python3 -m no_such_runner_for_selftest" % uv,
+            ufake, uvx = fake.replace(os.sep, "/"), uv.replace(os.sep, "/")  # addendum D.5: the path as Git's sh reads it
+            for shape, said in (("%s run --frozen no_such_pytest_for_selftest -q" % uvx, "exit 2: error: Failed to spawn"),
+                                ("%s run --frozen python3 -m no_such_runner_for_selftest" % uvx,
                                  "exit 1: No module named no_such_runner_for_selftest")):
                 out, err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", shape])
-                expect("a missing runner behind uv run is not a failing test: %s" % shape.replace(fake, "<dir>"),
+                    rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", shape.replace(uvx, '"%s"' % uvx, 1)])
+                expect("a missing runner behind uv run is not a failing test: %s" % shape.replace(ufake, "<dir>"),
                        rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue() and said in err.getvalue())
         finally:
             shutil.rmtree(fake, ignore_errors=True)
+        if not sdrlib.posix_only("/bin/sh", "a command the shell cannot start (exit 127) is not a failing test"):  # addendum Revision 11 (1)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", "no_such_runner_for_selftest -q"])
+            expect("a command the shell cannot start (exit 127) is not a failing test",
+                   rc == 2 and out.getvalue() == "" and "its runner or module is missing (exit 127: " in err.getvalue())
+        # Addendum Revision 11 (2): `cd . &&` is a form R4.5 does not check, so the shell's 127 is read on every system.
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", "no_such_runner_for_selftest -q"])
-        expect("a command the shell cannot start (exit 127) is not a failing test",
+            rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", "cd . && no_such_runner_for_selftest -q"])
+        expect("a command the shell cannot start after `cd . &&` (exit 127) is not a failing test, on every system",
                rc == 2 and out.getvalue() == "" and "its runner or module is missing (exit 127: " in err.getvalue())
+        # Addendum Revision 11 (3): on native Windows the first-word check refuses the bare word before the shell runs it.
+        missing = "a command whose first word the gate shell cannot find is exit 2 gate-command-missing (native Windows)"
+        if not sdrlib.windows_only("first-word check R4.5", missing):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main(["--root", repo, "--base", c0, "--head", a1, "--test", "no_such_runner_for_selftest -q"])
+            expect(missing, rc == 2 and out.getvalue() == "" and err.getvalue().startswith("gate-command-missing"))
         expect("a passing run that prints `No module named` for its own -m module is no error",
                runner_missing("python3 -m pytest", 0, "No module named pytest") is None
                and runner_missing("python3 -m pytest", 1, "No module named pytest") == "No module named pytest")
@@ -604,7 +639,10 @@ def selftest():
         expect("the probe refuses a line-number command before running anything", rc == 2 and "line" in err.getvalue())
     finally:
         shutil.rmtree(repo, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+        if shims is not None:
+            os.environ["PATH"] = path0
+            shutil.rmtree(shims, ignore_errors=True)
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))
     return 1 if failures else 0
 
 
@@ -636,6 +674,9 @@ def main(argv=None):
         print(json.dumps(classify(os.path.abspath(a.root), a.base, a.head, a.test, max(1, a.runs), a.setup, a.merged)))
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
+        return 2
+    except sdrlib.SdrExit as e:  # sdrlib's Cannot (the gate shell, the test's first word on native Windows) is not a RuntimeError
+        print(e.message, file=sys.stderr)
         return 2
     return 0
 

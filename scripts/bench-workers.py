@@ -35,8 +35,8 @@ order does not spread, and noise worse than the cases above (the bound for the t
 A timing that is not a finite number above 0 is a refusal (`refused`, exit 1). A suggestion is withheld (`no recommendation: noisy runs (N of M ...)`) unless MORE THAN HALF of the runs of the winner AND of the default it beats were quiet (exactly half noisy is withheld) and the middle run of each (the one that carries its median) was quiet; a run is noisy when its load, before or after it, was above the CPU count (bench-gate's `usable_cpus`: the affinity; NOT the cgroup's cpu quota, which `effective_cpus` uses for `plan` only) or was not a finite number; the sweep prints how many good runs were noisy. A run that is noisy but kept is still in the medians: the rule withholds, it does not repair. The result is kept in <git common dir>/sdr/workers.json. Nothing here
 writes pipeline.json or any `hardware` value.
 
-What the `noisy` flag is, and is not: a run is noisy when the 1-minute load average, read before or after it, was above the CPUs this process may use (or could not be
-read). It says "the machine had at least as much work queued as CPUs", not "this timing is wrong": on a 32-CPU machine it almost never fires, and on a 2-CPU laptop it fires
+What the `noisy` flag is, and is not: a run is noisy when the 1-minute load average, read before or after it, was above the CPUs this process may use (or was not a
+finite number; a load that could not be read, as on native Windows, is unmeasured and NOT noisy). It says "the machine had at least as much work queued as CPUs", not "this timing is wrong": on a 32-CPU machine it almost never fires, and on a 2-CPU laptop it fires
 whenever anything else runs (the same limit as bench-gate.py's, stated there as its limit 4). What protects against a false suggestion is NOT the flag but the spread rule above:
 the simulation in `--selftest` flags no run at all in its first table and still keeps identical candidates under 2 percent of false suggestions in every cell; the flag only
 withholds a suggestion further, never makes one.
@@ -57,6 +57,7 @@ except Exception as _exc:
 # --- end bootstrap ---
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -268,7 +269,7 @@ def decide(results):
     loaded = [c for c in pair if not quiet_majority(runs_of[c])]
     if loaded:  # a suggestion that rests on runs made mostly on a loaded machine is a measurement of the load, not of the candidate
         out.update(verdict="no-recommendation", text="no recommendation: noisy runs (%d of %d runs of %s): a suggestion needs MORE THAN HALF of the runs of each of them quiet, "
-                   "and the middle run (the one that carries the median) quiet; %s fell short (load above the CPU count, or unreadable). Measure again when the machine is quieter"
+                   "and the middle run (the one that carries the median) quiet; %s fell short (load above the CPU count, or not a finite number). Measure again when the machine is quieter"
                    % (n_noisy, n_runs, " and ".join(cand_label(c) for c in pair), " and ".join(cand_label(c) for c in loaded)))
         return out
     lo, hi = (min(loads), max(loads)) if loads else (None, None)
@@ -285,10 +286,12 @@ def read_state_json(path):
     device: it is opened O_NONBLOCK and judged on the open descriptor, so a FIFO never waits for a writer) or cannot be read or parsed. The kernel's read_json
     opens with a plain open, which waits forever on a FIFO."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     except FileNotFoundError:
         return None
     except OSError as exc:
+        if os.path.isdir(path):  # WINDOWS-PORT-ADDENDUM Revision 13: native Windows refuses to open a directory (EACCES): the fstat branch's refusal
+            raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "%s is a directory, not a regular file: remove or move it (a person decides; nothing here deletes it)" % path)
         raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "%s exists and cannot be read: %s" % (path, exc))
     try:
         mode = os.fstat(fd).st_mode
@@ -575,7 +578,7 @@ def sweep(a, p, cfg, gate, n_runs):
     for c, m in (verdict.get("medians") or {}).items():
         print("N=%-8s median %.3f s  spread %.3f s" % (c, m, verdict["spreads"][c]))
     if verdict.get("noisy"):
-        print("%d good run(s) were noisy (load above the CPU count, or unreadable): measure again when the machine is quieter" % verdict["noisy"])
+        print("%d good run(s) were noisy (load above the CPU count, or not a finite number): measure again when the machine is quieter" % verdict["noisy"])
     print(verdict["text"])
     if rows:
         print("recorded in %s" % target)
@@ -655,6 +658,10 @@ class Tally:
         self.kit = None
 
     def case(self, name, cond, detail=""):
+        if said_not_run(name[:-len(RETRY_NOTE)] if name.endswith(RETRY_NOTE) else name):  # addendum B.1a item 2: a case that said NOT RUN prints no ok line
+            if cond:
+                return
+            detail = NOT_RUN_FAILED
         if cond:
             self.ok += 1
             print("  ok   " + name)
@@ -666,13 +673,19 @@ class Tally:
         """A case that measures real time: `attempt()` -> (logic_ok, timing_ok, detail); only a failed timing assertion is run once more (hardware-probe.retry_timing)."""
         passed, used, detail = self.kit.retry_timing(attempt)
         self.retries += used
-        self.case(name + ("  (timing retry used)" if used else ""), passed, detail)
+        self.case(name + (RETRY_NOTE if used else ""), passed, detail)
 
     def skip(self, name, why):
+        if sdrlib.WINDOWS:  # addendum D.7: on native Windows a skip names no facility, so it is a failure, never an rc-2 `not executed`
+            return self.case(name + " (skipped on native Windows with no facility named)", False, why)
         self.skipped += 1
         print("  not executed %s  [%s]" % (name, why))
 
     def plant(self, pid, killed, detail=""):
+        if said_not_run("plant held: %s" % pid):  # addendum B.1a item 2: the name a plant's NOT RUN line carries
+            if killed:
+                return
+            detail = NOT_RUN_FAILED
         if killed:
             self.killed += 1
             print("  ok   plant held: %s" % pid)
@@ -682,13 +695,49 @@ class Tally:
 
     def finish(self):
         print("\n%d failed, %d not executed, %d timing retries used" % (self.failed, self.skipped, self.retries))
-        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)" % (self.ok, self.killed))
+        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)%s" % (self.ok, self.killed, sdrlib.not_run_suffix()))
         return 1 if self.failed else (2 if self.skipped else 0)
+
+
+RETRY_NOTE = "  (timing retry used)"  # what Tally.timed appends to a case's name; Tally.case looks a name up without it (addendum B.2's normalisation)
+NOT_RUN_FAILED = "a case that said NOT RUN went on and failed"
+
+
+def said_not_run(name):
+    """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
+    return any(case == name for _facility, case in sdrlib.NOT_RUN)
+
+TALLY_RULE_TWO = ("Tally: a name that said NOT RUN gets no ok line and no count, and a False verdict on it prints its FAIL form "
+                  "(addendum B.1a item 2)")
+
+
+def tally_rule_two():
+    """(name, holds, detail): a probe Tally with one case name and one plant label put into sdrlib.NOT_RUN (taken out again after): a True
+    verdict prints nothing and counts nothing; a False one prints `  FAIL <name>  [a case that said NOT RUN went on and failed]` and
+    `  FAIL plant <pid> did not hold  [...]`, counted failed. Every OS: the pairs are put in by hand, never by posix_only."""
+    import contextlib as _cl
+    import io as _io
+    probe, pairs = Tally(), [("fifo", "a probe case that said NOT RUN"), ("fifo", "plant held: P-PROBE")]
+    sdrlib.NOT_RUN.extend(pairs)
+    buf = _io.StringIO()
+    try:
+        with _cl.redirect_stdout(buf):
+            probe.case("a probe case that said NOT RUN", True)
+            probe.plant("P-PROBE", True)
+            probe.case("a probe case that said NOT RUN", False)
+            probe.plant("P-PROBE", False)
+    finally:
+        for pair in pairs:
+            sdrlib.NOT_RUN.remove(pair)
+    want = ["  FAIL a probe case that said NOT RUN  [a case that said NOT RUN went on and failed]",
+            "  FAIL plant P-PROBE did not hold  [a case that said NOT RUN went on and failed]"]
+    got = buf.getvalue().splitlines()
+    return TALLY_RULE_TWO, got == want and probe.ok == 0 and probe.killed == 0 and probe.failed == 2, "%r ok=%d killed=%d failed=%d" % (got, probe.ok, probe.killed, probe.failed)
 
 
 def alive(pid):
     try:
-        with open("/proc/%d/stat" % pid) as f:
+        with open("/proc/%d/stat" % pid, encoding="utf-8") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return False
@@ -797,6 +846,7 @@ def selftest():
     average (`child_argv`). The sweeps that decide from REAL timings assert an order of durations that are at least twice apart, and run once more when only that fails."""
     kit = sdrlib.load_sibling("hardware-probe.py", "hardware_probe")
     t = Tally()
+    t.case(*tally_rule_two())  # item 3 review m2: every OS
     t.kit = kit
     fx = os.path.join(HERE, "fixtures", "hardware")
     with kit.selftest_sandbox():
@@ -813,7 +863,7 @@ def _project(tmp, name, gate, setup=""):
     repo = os.path.join(tmp, name)
     os.makedirs(os.path.join(repo, "docs", "process"))
     sdrlib.git(repo, "init", "-q", "-b", "main")
-    with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w") as f:
+    with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"confirmed": True, "gate": gate, "setup": setup}, f)
     sdrlib.git(repo, "add", "-A")
     sdrlib.git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
@@ -959,6 +1009,73 @@ def _simulation(t):
         inj_over += ["%s %.2f%%" % (label, r) for r in rates if r >= 2.0]
     t.case("decide: identical candidates with loaded runs injected give a suggestion in under 2 percent of %d trials in every cell (worst %.2f percent)" % (SIM_TRIALS, inj_worst), not inj_over, "; ".join(inj_over))
     t.plant("H-F7-R2F1d", not inj_over)
+
+
+_ABSENT = object()  # os_swapped: the marker of a name this platform's `os` does not have
+
+
+@contextlib.contextmanager
+def os_swapped(**fakes):
+    """Replace functions of `os` for one case and put back exactly what was there (addendum D.3): each name is saved with getattr(os, name, _ABSENT), and
+    a name the platform does not have (os.sched_getaffinity on native Windows) is removed again with delattr, so the injected cases run there too."""
+    saved = {name: getattr(os, name, _ABSENT) for name in fakes}
+    try:
+        for name, fake in fakes.items():
+            setattr(os, name, fake)
+        yield
+    finally:
+        for name, old in saved.items():
+            if old is _ABSENT:
+                if hasattr(os, name):
+                    delattr(os, name)
+            else:
+                setattr(os, name, old)
+
+
+# Every case name and plant label of _selftest's sweep section (what follows the enforcer test there), in a Linux run's order, as that run prints them
+# (addendum D.7): the sweeps run through pty_run, so on native Windows each name says NOT RUN (pty), one line per name; the grouped skip `the remaining
+# sweeps` stands for these names and is never printed there. A plant label printed twice (H-A-RF1) is listed once: posix_only says a pair once.
+SWEEP_PTY_CASES = (
+    "sweep on the scaling fake: the smallest candidate reaching 90 percent of the best, a record in the git directory, git status clean (a run slowed by the host "
+    "withholds the suggestion: that one fact is run once more, the rest is not)",
+    "sweep: the record holds the fingerprint, the gate's sha256, one row per run and a peak",
+    "show: prints the sweep and the decision",
+    "sweep: ran exactly N = %d gate runs (warm-up included)" % run_count(["default", 2, 4, 8, 16], DEFAULT_PASSES),
+    "sweep on a gate that ignores the variable: `no difference: keep the runner's default` with the hint, and no suggestion (a host stall that makes the medians "
+    "differ is run once more)",
+    "plant held: H-PD-17",
+    "sweep: a candidate that fails (N=8 here) is excluded and named, with no timing",
+    "sweep: a gate sleeping past the run timeout is killed, excluded as failed, and no process of its group survives",
+    "plant held: H-PD-16",
+    "sweep: a set-up that fails is exit 2 `the sweep could not start`, no traceback, no record, no worktree and no temporary directory left",
+    "plant held: H-A-RF7",
+    "show: a record of the wrong shape (a list, a number, a string, a bad decision, candidates, passes or peak, not JSON) is exit 2, no traceback",
+    "plant held: H-A-RF11",
+    "signal 15 sent to the sweep: exit 143, the gate's `sleep` is dead, no worktree and no temporary directory is left",
+    "plant held: H-A-RF1",
+    "signal 1 sent to the sweep: exit 129, the gate's `sleep` is dead, no worktree and no temporary directory is left",
+    "sweep: a 1.8-second budget on a slow gate stops with `incomplete: budget` and no recommendation",
+    "sweep: a slow first run (1.5 s against 0.1 s) is the discarded warm-up: it is in the record as such and in no median or spread (a host stall of 0.5 s in a "
+    "0.1 s run is run once more)",
+    "sweep: an SDR_TEST_WORKERS already in the person's environment never reaches a `default` run (the warm-up and every default pass read `unset`)",
+    "plant held: H-A-RF3b",
+    "sweep: it runs the MAIN branch's tree even when HEAD is another branch (every run read `main`, none `other`)",
+    "sweep: a 1.8-second budget cuts a 3-second warm-up short: it is not timed and nothing is recorded",
+) + tuple("plan: %s %s is exit 2, a number above 0 and finite is required" % fv for fv in (
+    ("--run-timeout-s", "nan"), ("--run-timeout-s", "inf"), ("--run-timeout-s", "0"), ("--run-timeout-s", "-1"),
+    ("--budget-min", "nan"), ("--budget-min", "inf"), ("--budget-min", "-2"), ("--run-timeout-s", "1e999"))) + (
+    "sweep: a budget-aborted sweep keeps the complete workers.json byte for byte and writes the aborted one beside it",
+    "plant held: H-A-RF8",
+    "prior_is_complete: a corrupt record counts as finished (never overwritten), an absent one and an incomplete one do not; `show` of a corrupt one is exit 2 "
+    "naming it",
+    "show: still shows the complete record, and says an incomplete sweep exists beside it",
+    "sweep: with no earlier record the aborted sweep is written to workers.json, marked not complete",
+    "sweep: a failed warm-up is named with its output, the sweep stops with no recommendation, and the row stays in the record",
+    "sweep: a failing gate printing 200 MB leaves the parent's peak resident set below 100 MB (TARGET bound)",
+    "plant held: H-PD-19",
+    "sweep: a run killed by a 64M cap is `killed`, never timed as a slow pass",
+    "plant held: H-PD-20",
+)
 
 
 def _selftest(t, fx, tmp):
@@ -1118,19 +1235,20 @@ def _selftest(t, fx, tmp):
     t.case("decide: a load that is not a finite number never reaches the printed range", d["verdict"] == "suggestion" and "nan" not in d["text"] and "inf" not in d["text"], str(d))
     # H-F7 (R2F2, R2F7): the CPU count is the shared one, and a nan load is a noisy run
     bgm = _sibling("bench_gate", "bench-gate.py")
-    saved = (os.sched_getaffinity, os.cpu_count, bgm.usable_cpus)
-    os.sched_getaffinity, os.cpu_count = (lambda _pid: {0, 1}), (lambda: 12)
+    saved = bgm.usable_cpus
     try:
-        c_two = cpu_count()
-        bgm.usable_cpus = lambda: 7
-        c_seven = cpu_count()
+        with os_swapped(sched_getaffinity=lambda _pid: {0, 1}, cpu_count=lambda: 12):
+            c_two = cpu_count()
+            bgm.usable_cpus = lambda: 7
+            c_seven = cpu_count()
     finally:
-        os.sched_getaffinity, os.cpu_count, bgm.usable_cpus = saved
+        bgm.usable_cpus = saved
     t.case("cpu_count: it IS bench-gate's usable_cpus (affinity 2 of 12 gives 2; a replaced usable_cpus gives its own answer), never a second reading", c_two == 2 and c_seven == 7, "%s %s" % (c_two, c_seven))
     t.plant("H-F7-bw-cpucount", c_seven == 7)
     saved_run = sdrlib.run_capped
     try:
-        for label, ld, want in (("nan", [float("nan"), 0.1], True), ("exactly the CPU count", [cpu_count(), cpu_count()], False), ("quiet", [0.1, 0.1], False)):
+        for label, ld, want in (("nan", [float("nan"), 0.1], True), ("exactly the CPU count", [cpu_count(), cpu_count()], False), ("quiet", [0.1, 0.1], False),
+                               ("unmeasured (None)", None, False)):  # WINDOWS-PORT-ADDENDUM Revision 14: sdrlib.run_capped's load on native Windows
             sdrlib.run_capped = lambda cmd, cwd, env, cap, timeout_s, log, _ld=ld: {"reading": sdrlib.Reading(sdrlib.EXIT_OK, ""), "rc": 0, "durationS": 1.0, "timedOut": False,
                                                                                    "peakRssKiB": 1, "load": _ld}
             row = one_run(bgm, "true", tmp, "default", "1G", 5, tmp, 0)
@@ -1148,6 +1266,11 @@ def _selftest(t, fx, tmp):
         except subprocess.TimeoutExpired:
             return None, "hung after 10 s"
     for kind in ("fifo", "directory"):
+        if kind == "fifo" and any([sdrlib.posix_only("fifo", name) for name in (  # memo 1.2: fifos (a list, so every name says it)
+                "show: a workers.json that is a fifo is exit 2, not a regular file, no traceback, and nothing is waited for", "plant held: H-F7-R2F5c",
+                "prior_is_complete: a fifo is treated as a finished record (never overwritten), not waited for",
+                "plan: a --config that is a fifo is exit 2, no traceback, nothing is waited for")]):
+            continue
         d = os.path.join(tmp, "f7-%s" % kind)
         os.makedirs(d)
         (os.mkfifo if kind == "fifo" else os.mkdir)(os.path.join(d, RECORD))
@@ -1274,21 +1397,29 @@ def _selftest(t, fx, tmp):
     t.case("run: the terminal refusal comes before the missing-flag check", rc == 2 and "a terminal is required" in out, out)
     # a terminal on one side only is not a person at a terminal: stdin piped with stdout a terminal, and the other way round
     right = phrase(run_count(["default", 2], 1), 20)
-    for label, stdin_tty, stdout_tty in (("stdin piped, stdout a terminal", False, True), ("stdin a terminal, stdout piped", True, False)):
-        rc, out = half_tty_run(["run"] + _flags(scal, "default,2", 1), stdin_tty, stdout_tty, right)
-        t.case("run: %s, even with the right phrase on stdin, is exit 2 `a terminal is required` and the gate never ran" % label,
-               rc == 2 and "a terminal is required" in out and not os.path.exists(marker), "rc %s\n%s" % (rc, out))
-    t.plant("H-A-RF3", rc == 2 and not os.path.exists(marker))
-    # the phrase is exact: a wrong N, a wrong W, the word `run` alone, the phrase with something after it, a different case
-    flags1 = _flags(scal, "default,2", 1)
-    assert right == "run 3 gate runs, at most 1 minutes", right
-    for label, typed in (("a wrong N", right.replace("run 3 ", "run 4 ")), ("a wrong W", right.replace("at most 1 ", "at most 2 ")),
-                         ("the word run alone", "run"), ("a phrase that merely starts with run", "run it, please"),
-                         ("the right phrase with a word after it", right + " now"), ("the right phrase in capitals", right.upper()),
-                         ("an empty line", "")):
-        rc, out, _ = pty_run(["run"] + flags1, typed=typed)
-        t.case("run: %s (%r) is exit 2 `not the phrase` and no gate ran" % (label, typed), rc == 2 and "not the phrase" in out and not os.path.exists(marker), out)
-    t.plant("H-A-RF3", rc == 2 and not os.path.exists(marker))
+    # memo 1.2 (bench-workers' pty_run and half_tty_run rows): on native Windows these cases and their plant say NOT RUN under their Linux names
+    pty_cases_a = ["run: %s, even with the right phrase on stdin, is exit 2 `a terminal is required` and the gate never ran" % label
+                   for label in ("stdin piped, stdout a terminal", "stdin a terminal, stdout piped")] + ["plant held: H-A-RF3"]
+    pty_cases_a += ["run: %s (%r) is exit 2 `not the phrase` and no gate ran" % (label, typed) for label, typed in (
+        ("a wrong N", right.replace("run 3 ", "run 4 ")), ("a wrong W", right.replace("at most 1 ", "at most 2 ")), ("the word run alone", "run"),
+        ("a phrase that merely starts with run", "run it, please"), ("the right phrase with a word after it", right + " now"),
+        ("the right phrase in capitals", right.upper()), ("an empty line", ""))]
+    if not any([sdrlib.posix_only("pty", name) for name in pty_cases_a]):
+        for label, stdin_tty, stdout_tty in (("stdin piped, stdout a terminal", False, True), ("stdin a terminal, stdout piped", True, False)):
+            rc, out = half_tty_run(["run"] + _flags(scal, "default,2", 1), stdin_tty, stdout_tty, right)
+            t.case("run: %s, even with the right phrase on stdin, is exit 2 `a terminal is required` and the gate never ran" % label,
+                   rc == 2 and "a terminal is required" in out and not os.path.exists(marker), "rc %s\n%s" % (rc, out))
+        t.plant("H-A-RF3", rc == 2 and not os.path.exists(marker))
+        # the phrase is exact: a wrong N, a wrong W, the word `run` alone, the phrase with something after it, a different case
+        flags1 = _flags(scal, "default,2", 1)
+        assert right == "run 3 gate runs, at most 1 minutes", right
+        for label, typed in (("a wrong N", right.replace("run 3 ", "run 4 ")), ("a wrong W", right.replace("at most 1 ", "at most 2 ")),
+                             ("the word run alone", "run"), ("a phrase that merely starts with run", "run it, please"),
+                             ("the right phrase with a word after it", right + " now"), ("the right phrase in capitals", right.upper()),
+                             ("an empty line", "")):
+            rc, out, _ = pty_run(["run"] + flags1, typed=typed)
+            t.case("run: %s (%r) is exit 2 `not the phrase` and no gate ran" % (label, typed), rc == 2 and "not the phrase" in out and not os.path.exists(marker), out)
+        t.plant("H-A-RF3", rc == 2 and not os.path.exists(marker))
     # the kernel's rule: a signal death is `killed` (code 2, not ok) with a cap AND with none, even from a library that read it as a plain failure;
     # a plain exit 1 is code 1 and not ok; an exit 0 is ok. A sweep row never turns a kill into a slow or a failed pass, or into an ok.
     bgm = _sibling("bench_gate", "bench-gate.py")
@@ -1314,36 +1445,76 @@ def _selftest(t, fx, tmp):
            row_ok and row_plain_ok, str(rows))
     t.plant("H-A-RF12", row_ok and row_plain_ok)
     # ---- the checks that need a terminal (a real pty)
-    rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1), typed="yes please")
-    t.case("run: a wrong typed phrase is exit 2 and no gate ran", rc == 2 and "not the phrase" in out and not os.path.exists(marker), out)
-    for flag in ("--cap", "--run-timeout-s", "--budget-min"):
-        argv = _flags(scal, "default,2", 1)
-        i = argv.index(flag)
-        del argv[i:i + 2]
-        rc, out, _ = pty_run(["run"] + argv)
-        t.case("run: %s missing is exit 2, nothing runs" % flag, rc == 2 and flag in out and not os.path.exists(marker), out)
-    rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1, cap="none"))
-    t.case("run: --cap none is exit 2", rc == 2 and "--cap none is refused" in out and not os.path.exists(marker), out)
-    t.plant("H-PD-14", rc == 2 and not os.path.exists(marker))
-    bindir = os.path.join(tmp, "only-git")
-    os.makedirs(bindir)
-    os.symlink(shutil.which("git"), os.path.join(bindir, "git"))
-    nopath = dict(os.environ, PATH=bindir)
-    rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1), env=nopath)
-    t.case("run: with no enforcer it is exit 2 `cap-unenforceable`, never uncapped", rc == 2 and "cap-unenforceable" in out and not os.path.exists(marker), out)
-    t.plant("H-PD-15", rc == 2 and not os.path.exists(marker))
-    for badcap in ("0", "0G", "4G\n", "\u0664G", "lots"):
-        rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1, cap=badcap), typed=right)
-        t.case("run: --cap %r is exit 2, refused naming the cap, and no gate ran" % badcap, rc == 2 and "refused: --cap" in out
-               and not os.path.exists(marker), out)
-    t.plant("H-A-RF6", rc == 2 and not os.path.exists(marker))
-    unconf = _project(tmp, "unconfirmed", "true")
-    with open(os.path.join(unconf, "pipeline.json"), "w") as f:
-        json.dump({"confirmed": False, "gate": "true"}, f)
-    rc, out, _ = pty_run(["run"] + _flags(unconf, "default,2", 1, cap="1G") + ["--config", os.path.join(unconf, "pipeline.json")])
-    t.case("run: an unconfirmed gate is refused", rc == 1 and "the gate is not confirmed" in out, out)
+    pty_cases_b = ["run: a wrong typed phrase is exit 2 and no gate ran"] + ["run: %s missing is exit 2, nothing runs" % flag for flag in ("--cap", "--run-timeout-s", "--budget-min")]
+    pty_cases_b += ["run: --cap none is exit 2", "plant held: H-PD-14", "run: with no enforcer it is exit 2 `cap-unenforceable`, never uncapped", "plant held: H-PD-15"]
+    pty_cases_b += ["run: --cap %r is exit 2, refused naming the cap, and no gate ran" % badcap for badcap in ("0", "0G", "4G\n", "\u0664G", "lots")]
+    pty_cases_b += ["plant held: H-A-RF6", "run: an unconfirmed gate is refused"]
+    if not any([sdrlib.posix_only("pty", name) for name in pty_cases_b]):  # memo 1.2: pty_run
+        rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1), typed="yes please")
+        t.case("run: a wrong typed phrase is exit 2 and no gate ran", rc == 2 and "not the phrase" in out and not os.path.exists(marker), out)
+        for flag in ("--cap", "--run-timeout-s", "--budget-min"):
+            argv = _flags(scal, "default,2", 1)
+            i = argv.index(flag)
+            del argv[i:i + 2]
+            rc, out, _ = pty_run(["run"] + argv)
+            t.case("run: %s missing is exit 2, nothing runs" % flag, rc == 2 and flag in out and not os.path.exists(marker), out)
+        rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1, cap="none"))
+        t.case("run: --cap none is exit 2", rc == 2 and "--cap none is refused" in out and not os.path.exists(marker), out)
+        t.plant("H-PD-14", rc == 2 and not os.path.exists(marker))
+        bindir = os.path.join(tmp, "only-git")
+        os.makedirs(bindir)
+        os.symlink(shutil.which("git"), os.path.join(bindir, "git"))
+        nopath = dict(os.environ, PATH=bindir)
+        rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1), env=nopath)
+        t.case("run: with no enforcer it is exit 2 `cap-unenforceable`, never uncapped", rc == 2 and "cap-unenforceable" in out and not os.path.exists(marker), out)
+        t.plant("H-PD-15", rc == 2 and not os.path.exists(marker))
+        for badcap in ("0", "0G", "4G\n", "\u0664G", "lots"):
+            rc, out, _ = pty_run(["run"] + _flags(scal, "default,2", 1, cap=badcap), typed=right)
+            t.case("run: --cap %r is exit 2, refused naming the cap, and no gate ran" % badcap, rc == 2 and "refused: --cap" in out
+                   and not os.path.exists(marker), out)
+        t.plant("H-A-RF6", rc == 2 and not os.path.exists(marker))
+        unconf = _project(tmp, "unconfirmed", "true")
+        with open(os.path.join(unconf, "pipeline.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"confirmed": False, "gate": "true"}, f)
+        rc, out, _ = pty_run(["run"] + _flags(unconf, "default,2", 1, cap="1G") + ["--config", os.path.join(unconf, "pipeline.json")])
+        t.case("run: an unconfirmed gate is refused", rc == 1 and "the gate is not confirmed" in out, out)
 
+    # item 3 review m1: the sweep group's names that need no pty, as every-OS twins run here (the originals stay in the sweep group below)
+    nopty = " (a project made without a pty)"
+    for flag, val in (("--run-timeout-s", "nan"), ("--run-timeout-s", "inf"), ("--run-timeout-s", "0"), ("--run-timeout-s", "-1"),
+                      ("--budget-min", "nan"), ("--budget-min", "inf"), ("--budget-min", "-2"), ("--run-timeout-s", "1e999")):
+        argv = _flags(scal, "default,2", 3)
+        argv[argv.index(flag) + 1] = val
+        rc, out = plain_run(["plan"] + argv)
+        t.case("plan: %s %s is exit 2, a number above 0 and finite is required" % (flag, val) + nopty, rc == 2 and "finite number above 0" in out and "Traceback" not in out, out)
+    wrong = []
+    for label, doc in (("a list", "[]"), ("a number", "7"), ("a string", '"x"'), ("decision a number", '{"decision": 5}'),
+                       ("decision without a verdict", '{"decision": {"text": "t"}}'),
+                       ("candidates a string", '{"id": "i", "passes": 3, "candidates": "default", "decision": {"verdict": "tie", "text": "t"}}'),
+                       ("passes a string", '{"id": "i", "passes": "3", "candidates": ["default"], "decision": {"verdict": "tie", "text": "t"}}'),
+                       ("peak a string", '{"id": "i", "passes": 3, "peakKiB": "big", "candidates": ["default"], "decision": {"verdict": "tie", "text": "t"}}'),
+                       ("{not json", "{not json")):
+        sd = os.path.join(tmp, "show-nopty-%d" % len(wrong))
+        os.makedirs(sd)
+        with open(os.path.join(sd, RECORD), "w", encoding="utf-8", newline="\n") as f:
+            f.write(doc)
+        rc, out = plain_run(["show", "--root", scal, "--state-dir", sd])
+        wrong.append(rc == 2 and "Traceback" not in out and (RECORD in out))
+    t.case("show: a record of the wrong shape (a list, a number, a string, a bad decision, candidates, passes or peak, not JSON) is exit 2, no traceback" + nopty,
+           all(wrong), str(wrong))
+    t.plant("H-A-RF11" + nopty, all(wrong))
+    corrupt_dir = os.path.join(tmp, "corrupt-state-nopty")
+    os.makedirs(corrupt_dir)
+    corrupt = os.path.join(corrupt_dir, RECORD)
+    with open(corrupt, "w", encoding="utf-8", newline="\n") as f:
+        f.write("{not json")
+    rc_c, out_c = plain_run(["show", "--state-dir", corrupt_dir])
+    t.case("prior_is_complete: a corrupt record counts as finished (never overwritten), an absent one and an incomplete one do not; `show` of a corrupt one is exit 2 naming it"
+           + nopty, prior_is_complete(corrupt) is True and prior_is_complete(os.path.join(corrupt_dir, "absent.json")) is False and rc_c == 2 and RECORD in out_c
+           and "Traceback" not in out_c, "%s %s" % (rc_c, out_c))
     # ---- the sweeps, each on a throwaway repository of its own
+    if any([sdrlib.posix_only("pty", name) for name in SWEEP_PTY_CASES]):  # addendum D.7: every sweep runs through pty_run, so on native Windows each name
+        return                                                              # says NOT RUN (pty), one line per name, before the enforcer test
     enforcer = sdrlib.find_enforcer() is not None
     n_scal = run_count(["default", 2, 4, 8, 16], DEFAULT_PASSES)
     phrase_scal = phrase(n_scal, 30)
@@ -1369,7 +1540,7 @@ def _selftest(t, fx, tmp):
                and "cpus" in rec["fingerprint"])
         rc2, out2 = plain_run(["show", "--root", scal])
         t.case("show: prints the sweep and the decision", rc2 == 0 and ("suggestion: %s" % rec["decision"]["suggestion"]) in out2, out2)
-        runs_seen = open(marker).read().count("run workers=")
+        runs_seen = open(marker, encoding="utf-8").read().count("run workers=")
         t.case("sweep: ran exactly N = %d gate runs (warm-up included)" % n_scal, runs_seen == n_scal, str(runs_seen))
     else:
         t.skip("sweep on the scaling fake", "find_enforcer() is None here: a sweep never runs uncapped")
@@ -1403,7 +1574,7 @@ def _selftest(t, fx, tmp):
     pidfile = os.path.join(tmp, "hung.pid")
     hung = _project(tmp, "hung", "sleep 60 & echo $! > %s; wait" % pidfile)
     rc, out, _ = pty_run(["run"] + _flags(hung, "default,2", 1, "1", "5", "2G"), typed=phrase(run_count(["default", 2], 1), 1))
-    child = int(open(pidfile).read().strip()) if os.path.exists(pidfile) else 0
+    child = int(open(pidfile, encoding="utf-8").read().strip()) if os.path.exists(pidfile) else 0
     for _i in range(20):
         if not alive(child):
             break
@@ -1431,7 +1602,7 @@ def _selftest(t, fx, tmp):
                        ("{not json", "{not json")):
         sd = os.path.join(tmp, "show-%d" % len(wrong))
         os.makedirs(sd)
-        with open(os.path.join(sd, RECORD), "w") as f:
+        with open(os.path.join(sd, RECORD), "w", encoding="utf-8", newline="\n") as f:
             f.write(doc)
         rc, out = plain_run(["show", "--root", scal, "--state-dir", sd])
         wrong.append(rc == 2 and "Traceback" not in out and (RECORD in out))
@@ -1445,13 +1616,13 @@ def _selftest(t, fx, tmp):
         sigrepo = _project(tmp, "sig%d" % sig, "sleep 8 & echo $! > %s; wait" % sigpid)
 
         def hit(pid, sig=sig, sigpid=sigpid):
-            if os.path.exists(sigpid) and open(sigpid).read().strip():
+            if os.path.exists(sigpid) and open(sigpid, encoding="utf-8").read().strip():
                 os.kill(pid, sig)
                 return True
             return False
         rc, out, _ = pty_run(["run"] + _flags(sigrepo, "default,2", 3, "60", "5", "2G"), typed=phrase(run_count(["default", 2], 3), 60),
                              env=dict(os.environ, TMPDIR=sigtmp), after_typed=hit, limit_s=60)
-        child = int(open(sigpid).read().strip()) if os.path.exists(sigpid) and open(sigpid).read().strip() else 0
+        child = int(open(sigpid, encoding="utf-8").read().strip()) if os.path.exists(sigpid) and open(sigpid, encoding="utf-8").read().strip() else 0
         for _i in range(30):
             if not alive(child):
                 break
@@ -1483,21 +1654,21 @@ def _selftest(t, fx, tmp):
     leak = _project(tmp, "leak", "%s %s 0.3 %s" % (py, os.path.join(fx, "fake-gate-scaling.py"), os.path.join(tmp, "leak.marker")))
     rc, out, _ = pty_run(["run"] + _flags(leak, "default,2", 3, "20", "5", "2G"), typed=phrase(run_count(["default", 2], 3), 20),
                          env=dict(os.environ, SDR_TEST_WORKERS="7"))
-    seen = open(os.path.join(tmp, "leak.marker")).read().split("\n") if os.path.exists(os.path.join(tmp, "leak.marker")) else []
+    seen = open(os.path.join(tmp, "leak.marker"), encoding="utf-8").read().split("\n") if os.path.exists(os.path.join(tmp, "leak.marker")) else []
     t.case("sweep: an SDR_TEST_WORKERS already in the person's environment never reaches a `default` run (the warm-up and every default pass read `unset`)",
            seen.count("run workers=unset") == 4 and seen.count("run workers=2") == 3 and "run workers=7" not in seen, str(seen))
     t.plant("H-A-RF3b", seen.count("run workers=unset") == 4 and "run workers=7" not in seen)
     tree = _project(tmp, "tree", "sh -c 'cat which.txt >> %s; sleep 0.1'" % os.path.join(tmp, "tree.marker"))
-    with open(os.path.join(tree, "which.txt"), "w") as f:
+    with open(os.path.join(tree, "which.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("main\n")
     sdrlib.git(tree, "add", "-A")
     sdrlib.git(tree, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "which")
     sdrlib.git(tree, "checkout", "-q", "-b", "other")
-    with open(os.path.join(tree, "which.txt"), "w") as f:
+    with open(os.path.join(tree, "which.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("other\n")
     sdrlib.git(tree, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "other")
     rc, out, _ = pty_run(["run"] + _flags(tree, "default,2", 3, "20", "5", "2G"), typed=phrase(run_count(["default", 2], 3), 20))
-    said = open(os.path.join(tmp, "tree.marker")).read().split() if os.path.exists(os.path.join(tmp, "tree.marker")) else []
+    said = open(os.path.join(tmp, "tree.marker"), encoding="utf-8").read().split() if os.path.exists(os.path.join(tmp, "tree.marker")) else []
     t.case("sweep: it runs the MAIN branch's tree even when HEAD is another branch (every run read `main`, none `other`)",
            len(said) == 7 and set(said) == {"main"}, str(said) + out)
     # a budget that cuts a run short stops it there: nothing past the deadline is timed
@@ -1513,18 +1684,18 @@ def _selftest(t, fx, tmp):
         t.case("plan: %s %s is exit 2, a number above 0 and finite is required" % (flag, val), rc == 2 and "finite number above 0" in out and "Traceback" not in out, out)
     # an aborted sweep never replaces a finished record: it is written beside it
     finished = os.path.join(sdrlib.store_dir(ign), RECORD)
-    before = open(finished).read()
+    before = open(finished, encoding="utf-8").read()
     rc, out, _ = pty_run(["run"] + _flags(ign, "default,2,4", 6, "20", "0.01", "2G"), typed=phrase(run_count(["default", 2, 4], 6), 20))
     beside = sdrlib.read_json(os.path.join(sdrlib.store_dir(ign), INCOMPLETE_RECORD))
     t.case("sweep: a budget-aborted sweep keeps the complete workers.json byte for byte and writes the aborted one beside it",
-           rc == 2 and "incomplete: budget" in out and open(finished).read() == before and beside and beside["decision"]["verdict"] == "incomplete"
+           rc == 2 and "incomplete: budget" in out and open(finished, encoding="utf-8").read() == before and beside and beside["decision"]["verdict"] == "incomplete"
            and "is kept in" in out, "rc %s\n%s" % (rc, out))
-    t.plant("H-A-RF8", open(finished).read() == before and beside is not None)
+    t.plant("H-A-RF8", open(finished, encoding="utf-8").read() == before and beside is not None)
     # the kernel raises its exit 2 as the base class `SdrExit` (not `Cannot`) for a corrupt file: an unreadable record is still never overwritten and `show` still names it
     corrupt_dir = os.path.join(tmp, "corrupt-state")
     os.makedirs(corrupt_dir)
     corrupt = os.path.join(corrupt_dir, RECORD)
-    with open(corrupt, "w") as f:
+    with open(corrupt, "w", encoding="utf-8", newline="\n") as f:
         f.write("{not json")
     rc_c, out_c = plain_run(["show", "--state-dir", corrupt_dir])
     t.case("prior_is_complete: a corrupt record counts as finished (never overwritten), an absent one and an incomplete one do not; `show` of a corrupt one is exit 2 naming it",

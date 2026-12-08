@@ -48,11 +48,11 @@ One roadmap per run, as for the loop: across roadmaps, producer names are provis
 section is decomposed, and the seam between sections is where a person re-seeds.
 
 Exit codes: 0 printed (or config written), 1 refused (unconfirmed config, nothing pending, a
-gate that could not be run) or --selftest failed, 2 usage.
+gate that could not be run) or --selftest failed, 2 usage (or, on native Windows, a file read by its fixed name
+spelled in another case on disk: `windows-case`).
 """
 
 import argparse
-import glob
 import importlib.util
 import json
 import os
@@ -154,7 +154,7 @@ def detect_gate(root):
         parts = ["%s %s" % (runner, s) for s in ("typecheck", "lint", "test") if s in scripts]
         if parts:
             return " && ".join(parts)
-    if os.path.isfile(os.path.join(root, "pyproject.toml")) or glob.glob(os.path.join(root, "tests", "test_*.py")):
+    if os.path.isfile(os.path.join(root, "pyproject.toml")) or sdrlib.names_matching(os.path.join(root, "tests"), "test_*.py"):
         return "python3 -m pytest -q"
     if os.path.isfile(os.path.join(root, "Makefile")):
         return "make test"
@@ -162,7 +162,7 @@ def detect_gate(root):
 
 
 def git(root, *argv):
-    r = subprocess.run(["git", "-C", root] + list(argv), capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", root] + list(argv), capture_output=True, text=True, encoding="utf-8")
     return r.stdout.strip() if r.returncode == 0 else None
 
 
@@ -195,6 +195,29 @@ def feature_worktrees(root):
     return found
 
 
+class WindowsCase(Exception):
+    """Exit 2 (addendum C.2 (b)): a file this run reads by its fixed name is spelled in another case on disk, which only native Windows
+    answers to (sdrlib.exact_name is True on POSIX). Not a RuntimeError, so main's refusal (exit 1) never takes it."""
+
+
+def windows_case(path, root):
+    """The exit-2 line for a file read by its fixed name whose name on disk is spelled in another case: native Windows opens
+    `Roadmap.txt` when `roadmap.txt` is asked for, and git holds the other spelling."""
+    folder, want = os.path.split(path)
+    try:
+        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
+    except OSError:
+        on_disk = want
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+        sdrlib.rel_shown(os.path.join(folder, on_disk), root), want)
+
+
+def exact_or_refuse(root, path):
+    """WindowsCase when `path` exists under another spelling than its own (addendum C.2 (b)); nothing on POSIX, nothing for a missing file."""
+    if os.path.lexists(path) and not sdrlib.exact_name(path):
+        raise WindowsCase(windows_case(path, root))
+
+
 BARRIER_FILE = "spec-driven-roadmap-barrier.json"
 
 
@@ -213,7 +236,7 @@ def record_barrier(root, main_branch, sha):
                       capture_output=True).returncode != 0:
         raise RuntimeError("%s is not on %s: a barrier proves a commit of the main branch" % (sha, main_branch))
     path = barrier_state_path(root)
-    if os.path.islink(path):
+    if sdrlib.is_link(path):
         raise RuntimeError("%s is a symbolic link: the record is never written through one (it could carry the write anywhere). Move it away and run again" % path)
     # A temporary file of its own name, made with O_EXCL (which never follows a link planted at that name) and O_NOFOLLOW, in the same directory: a fixed
     # `<record>.tmp` was written through a link planted there, by a process that may be root. Then fsync and an atomic rename.
@@ -232,11 +255,7 @@ def record_barrier(root, main_branch, sha):
         except OSError:
             pass
         raise
-    dfd = os.open(os.path.dirname(path), os.O_RDONLY)
-    try:
-        os.fsync(dfd)
-    finally:
-        os.close(dfd)
+    sdrlib.fsync_dir(os.path.dirname(path))  # addendum D.1: the same open, fsync, close on POSIX; nothing on native Windows, which cannot open a directory
     return full
 
 
@@ -249,7 +268,7 @@ def barrier_pending(root, cfg):
         return None
     main_branch = cfg.get("mainBranch") or "main"
     path = barrier_state_path(root)
-    if os.path.islink(path):
+    if sdrlib.is_link(path):
         raise RuntimeError("%s is a symbolic link: the barrier record is a plain file inside the git directory, so what it points at is not read as one. "
                            "Delete the link once you know the current %s passes the barrier gate" % (path, main_branch))
     if not os.path.isfile(path):
@@ -282,7 +301,7 @@ def _script(script, *argv):
         raise RuntimeError("%s is missing: this script will not guess" % os.path.basename(script))
     try:
         r = subprocess.run([sys.executable, script] + list(argv), cwd=HERE, capture_output=True, text=True,
-                           timeout=SCRIPT_TIMEOUT_S)
+                           timeout=SCRIPT_TIMEOUT_S, encoding="utf-8")
     except subprocess.TimeoutExpired:
         return -9, [], ["%s timed out after %d s" % (os.path.basename(script), SCRIPT_TIMEOUT_S)]
     except OSError as e:
@@ -418,8 +437,9 @@ def read_config(path):
     """(value, None), or (None, why): the working-tree pipeline.json as bytes the parser accepts. A symbolic link is refused (the
     runners read the committed copy, so a link here could show anything), and so is anything that is not a regular file."""
     try:
-        mode = os.lstat(path).st_mode
-        if stat.S_ISLNK(mode):
+        st = os.lstat(path)
+        mode = st.st_mode
+        if sdrlib.is_link(st):
             return None, "it is a symbolic link; the file must be a regular one, committed on the main branch"
         if not stat.S_ISREG(mode):
             return None, "it is not a regular file"
@@ -669,9 +689,11 @@ def plan(root, roadmap_rel, cfg):
     roadmap = os.path.join(root, roadmap_rel)
     txt = os.path.join(root, "docs", "roadmap.txt") if os.path.basename(roadmap) == "ROADMAP.md" else \
         os.path.join(root, "docs", "roadmap-%s.txt" % os.path.basename(roadmap)[len("ROADMAP-"):-len(".md")])
+    for p in (roadmap, txt, os.path.join(root, "docs", "ROADMAP-INDEX.md")):  # addendum C.2 (b): read, or (the index) picks the status file
+        exact_or_refuse(root, p)
     order = CR.txt_names(txt)
     if not order:
-        raise RuntimeError("no build order at %s" % os.path.relpath(txt, root))
+        raise RuntimeError("no build order at %s" % sdrlib.rel_shown(txt, root))
     with open(roadmap, encoding="utf-8") as fh:
         text = fh.read()
     entries = {n: f for n, f, _b in CR.parse_features(text)}
@@ -1028,6 +1050,8 @@ def index_sections(root):
     numbered list in `## Ordering` (table order when that list names none of them). A single-section
     project is one section: docs/ROADMAP.md, already decomposed by Phase 2."""
     path = os.path.join(root, "docs", "ROADMAP-INDEX.md")
+    for p in (path, os.path.join(root, "docs", "ROADMAP.md")):  # addendum C.2 (b): read, or (the single roadmap) decides the one section
+        exact_or_refuse(root, p)
     if not os.path.isfile(path):
         if os.path.isfile(os.path.join(root, "docs", "ROADMAP.md")):
             return [{"slug": "roadmap", "roadmap": "docs/ROADMAP.md", "txt": "docs/roadmap.txt", "dependsOn": []}]
@@ -1063,6 +1087,8 @@ def section_states(root, cfg=None):
     """Each section, with `decomposed`, the features still to build, and the doubtful ones."""
     out = []
     for sec in index_sections(root):
+        for p in (os.path.join(root, sec["txt"]), os.path.join(root, sec["roadmap"])):  # addendum C.2 (b): both are read
+            exact_or_refuse(root, p)
         names = CR.txt_names(os.path.join(root, sec["txt"]))
         decomposed = bool(names) and os.path.isfile(os.path.join(root, sec["roadmap"]))
         pending, doubtful = [], {}
@@ -1145,7 +1171,7 @@ def _contract_cases(tmp, expect, real):
     fake = os.path.join(tmp, "contract-fakes")
     os.makedirs(fake)
     for n in ("speckit-gate.py", "speckit-seed.py", "hardware-probe.py", "gate-facts.py"):
-        with open(os.path.join(fake, n), "w") as fh:
+        with open(os.path.join(fake, n), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(FAKE_SCRIPT)
     for var, n in (("GATE_SCRIPT", "speckit-gate.py"), ("SEED_SCRIPT", "speckit-seed.py"), ("PROBE_SCRIPT", "hardware-probe.py"),
                    ("FACTS_SCRIPT", "gate-facts.py")):
@@ -1155,25 +1181,25 @@ def _contract_cases(tmp, expect, real):
     ident = ["-c", "user.email=t@t", "-c", "user.name=t"]
 
     def table(over=None):
-        with open(os.path.join(fake, "table.json"), "w") as fh:
+        with open(os.path.join(fake, "table.json"), "w", encoding="utf-8", newline="\n") as fh:
             json.dump(dict(FAKE_OK, **(over or {})), fh)
         if os.path.exists(os.path.join(fake, "calls.log")):
             os.remove(os.path.join(fake, "calls.log"))
 
     def calls():
         path = os.path.join(fake, "calls.log")
-        return [json.loads(ln) for ln in open(path).read().splitlines()] if os.path.exists(path) else []
+        return [json.loads(ln) for ln in open(path, encoding="utf-8").read().splitlines()] if os.path.exists(path) else []
 
     def project(name, committed, working="same"):
         d = os.path.join(tmp, "contract-" + name)
         for sub in (os.path.join("docs", "process"), os.path.join(SPECS, "n-one")):
             os.makedirs(os.path.join(d, sub))
-        with open(os.path.join(d, "docs", "roadmap.txt"), "w") as fh:
+        with open(os.path.join(d, "docs", "roadmap.txt"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write("n-one\n")
-        with open(os.path.join(d, "docs", "ROADMAP.md"), "w") as fh:
+        with open(os.path.join(d, "docs", "ROADMAP.md"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write("# R\n\n### n-one\n\n- **objective** \u2014 one.\n- **size** \u2014 Small\n- **implicit dimensions present** \u2014 none\n"
                      "- **external contract consumed** \u2014 none\n")
-        with open(os.path.join(d, SPECS, "n-one", "notes.txt"), "w") as fh:
+        with open(os.path.join(d, SPECS, "n-one", "notes.txt"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write("x\n")
         put(d, committed)
         subprocess.run(["git", "init", "-q", "-b", "master", d], check=True)
@@ -1186,7 +1212,7 @@ def _contract_cases(tmp, expect, real):
     def put(d, value):
         path = os.path.join(d, CONFIG)
         if os.path.lexists(path):
-            if os.path.isdir(path) and not os.path.islink(path):
+            if os.path.isdir(path) and not sdrlib.is_link(path):
                 os.rmdir(path)
             else:
                 os.remove(path)
@@ -1271,7 +1297,7 @@ def _contract_cases(tmp, expect, real):
         dd = project("dirty", LAUNCH_CONFIG)
         rc, out, err = run(dd)
         expect("a clean tree launches", rc == 0 and out != "")
-        for how, change in (("an unstaged edit", lambda: open(os.path.join(dd, "docs", "ROADMAP.md"), "a").write("x\n")), ):
+        for how, change in (("an unstaged edit", lambda: open(os.path.join(dd, "docs", "ROADMAP.md"), "a", encoding="utf-8", newline="\n").write("x\n")), ):
             change()
             rc, out, err = run(dd)
             expect("%s of a tracked file refuses the launch, names the file and prints nothing to plan on" % how, rc == 1 and out == "" and "docs/ROADMAP.md" in err and "uncommitted changes" in err and "Traceback" not in err)
@@ -1279,18 +1305,24 @@ def _contract_cases(tmp, expect, real):
         rc, out, err = run(dd)
         expect("a staged edit is dirty too", rc == 1 and "docs/ROADMAP.md" in err)
         subprocess.run(["git", "-C", dd, "checkout", "-q", "HEAD", "--", "docs/ROADMAP.md"], check=True)
-        with open(os.path.join(dd, "untracked.txt"), "w") as fh:
+        with open(os.path.join(dd, "untracked.txt"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write("x\n")
         rc, out, err = run(dd)
         expect("an untracked file is not a change to a tracked one: the pipeline's own files may be untracked", rc == 0 and out != "")
         names = ["f%d.txt" % i for i in range(7)] + ["ev\x1b[2Jil.txt"]
-        for n in names:
-            with open(os.path.join(dd, n), "w") as fh:
+        for n in names[:-1]:
+            with open(os.path.join(dd, n), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("1\n")
         subprocess.run(["git", "-C", dd, "add", "-A"], check=True)
         subprocess.run(["git", "-C", dd] + ident + ["commit", "-q", "-m", "more tracked files"], check=True)
-        for n in names:
-            with open(os.path.join(dd, n), "a") as fh:
+        # WINDOWS-PORT-ADDENDUM Revision 13: NTFS refuses a control character in a file name, so the ESC name is committed through the index
+        # alone (every OS) and never written to the working tree: there it is a tracked file that is missing, as dirty as an edited one
+        for args in (("config", "user.email", "t@t"), ("config", "user.name", "t")):
+            subprocess.run(["git", "-C", dd] + list(args), check=True)
+        with sdrlib.git_isolation(dd):  # as commit_paths' docstring asks, here and not only through main's isolation of the whole selftest
+            sdrlib.commit_paths(dd, {names[-1]: b"1\n"}, "refs/heads/master", "a tracked file named with a control character")
+        for n in names[:-1]:
+            with open(os.path.join(dd, n), "a", encoding="utf-8", newline="\n") as fh:
                 fh.write("2\n")
         rc, out, err = run(dd)
         expect("more than five dirty files name the first five and count the rest", rc == 1 and "8 tracked file(s)" in err and " and 3 more" in err and err.count(".txt") == 5)
@@ -1308,6 +1340,8 @@ def _contract_cases(tmp, expect, real):
                 os.environ.pop("GIT_CEILING_DIRECTORIES", None)
             else:
                 os.environ["GIT_CEILING_DIRECTORIES"] = ceiling
+        # the ESC name's commit is taken back through the index alone, so no checkout below ever writes that name (Revision 13)
+        subprocess.run(["git", "-C", dd, "-c", "core.protectNTFS=false", "reset", "-q", "--mixed", "HEAD~1"], check=True)
         subprocess.run(["git", "-C", dd, "reset", "-q", "--hard", "HEAD"], check=True)
         subprocess.run(["git", "-C", dd, "mv", "f0.txt", "moved.txt"], check=True)
         expect("a staged rename is one path (the new name), not two: the source is the next record and is skipped", dirty_tracked(dd) == ["moved.txt"])
@@ -1395,37 +1429,57 @@ def _contract_cases(tmp, expect, real):
                all(ok for _l, ok in seen_bad))
         expect("a pipeline.json with a key written twice is refused naming the key, not read with the last one winning",
                "appears twice" in run(project("dup-wt", LAUNCH_CONFIG, variants[-1][1]))[2])
+        def link_or_not_run(src, dst, name):
+            """addendum D.4: a file-symlink case is machine-dependent. True when the link was made; on native Windows without the symlink
+            privilege (WinError 1314) the case says NOT RUN and this is False; any other error is raised as before."""
+            try:
+                os.symlink(src, dst)
+                return True
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == 1314 and sdrlib.posix_only("symlink privilege", name):
+                    return False
+                raise
         dd = project("link", LAUNCH_CONFIG)
         os.remove(os.path.join(dd, CONFIG))
-        os.symlink(sentinel, os.path.join(dd, CONFIG))
-        rc, out, err = run(dd)
-        rc_cc, _o, err_cc = run(dd, "--check-config")
-        expect("a working-tree pipeline.json that is a symbolic link is refused even when it reads the same as the committed copy",
-               rc == 1 and out == "" and "symbolic link" in err and rc_cc == 2 and "symbolic link" in err_cc)
-        dd = project("dir", LAUNCH_CONFIG, None)
-        os.makedirs(os.path.join(dd, CONFIG))
-        rc, out, err = run(dd)
-        dd2 = project("fifo", LAUNCH_CONFIG, None)
-        os.mkfifo(os.path.join(dd2, CONFIG))
-        rc2, out2, err2 = run(dd2)
-        expect("a pipeline.json that is a directory or a named pipe is refused without being opened",
-               rc == 1 and rc2 == 1 and "not a regular file" in err and "not a regular file" in err2)
+        if link_or_not_run(sentinel, os.path.join(dd, CONFIG), "a working-tree pipeline.json that is a symbolic link is refused even when it reads the same as the committed copy"):
+            rc, out, err = run(dd)
+            rc_cc, _o, err_cc = run(dd, "--check-config")
+            expect("a working-tree pipeline.json that is a symbolic link is refused even when it reads the same as the committed copy",
+                   rc == 1 and out == "" and "symbolic link" in err and rc_cc == 2 and "symbolic link" in err_cc)
+        if not sdrlib.posix_only("fifo", "a pipeline.json that is a directory or a named pipe is refused without being opened"):  # memo 1.2: mkfifo
+            dd = project("dir", LAUNCH_CONFIG, None)
+            os.makedirs(os.path.join(dd, CONFIG))
+            rc, out, err = run(dd)
+            dd2 = project("fifo", LAUNCH_CONFIG, None)
+            os.mkfifo(os.path.join(dd2, CONFIG))
+            rc2, out2, err2 = run(dd2)
+            expect("a pipeline.json that is a directory or a named pipe is refused without being opened",
+                   rc == 1 and rc2 == 1 and "not a regular file" in err and "not a regular file" in err2)
         dd = project("init-link", LAUNCH_CONFIG, None)
         victim = os.path.join(tmp, "contract-victim", "target.json")
         os.makedirs(os.path.dirname(victim))
-        os.symlink(victim, os.path.join(dd, CONFIG))
-        rc, out, err = run(dd, "--init")
-        expect("--init does not write through a dangling symbolic link",
-               rc == 1 and "exists" in err and not os.path.exists(victim))
+        if link_or_not_run(victim, os.path.join(dd, CONFIG), "--init does not write through a dangling symbolic link"):
+            rc, out, err = run(dd, "--init")
+            expect("--init does not write through a dangling symbolic link",
+                   rc == 1 and "exists" in err and not os.path.exists(victim))
 
         dd = os.path.join(tmp, "contract-initp")
         victim_dir = os.path.join(tmp, "contract-initp-victim")
         os.makedirs(dd)
         os.makedirs(victim_dir)
-        os.symlink(victim_dir, os.path.join(dd, "docs"))
-        rc, out, err = run(dd, "--init")
-        expect("--init does not write through a symbolic link in the directory above pipeline.json",
-               rc == 1 and "symbolic link" in err and os.listdir(victim_dir) == [])
+        if link_or_not_run(victim_dir, os.path.join(dd, "docs"), "--init does not write through a symbolic link in the directory above pipeline.json"):
+            rc, out, err = run(dd, "--init")
+            expect("--init does not write through a symbolic link in the directory above pipeline.json",
+                   rc == 1 and "symbolic link" in err and os.listdir(victim_dir) == [])
+        name = "--init does not write through a junction in the directory above pipeline.json"
+        if not sdrlib.windows_only("junction", name):  # addendum D.4: a directory link gets a junction twin (no privilege needed; Windows only)
+            dd = os.path.join(tmp, "contract-initj")
+            victim_dir = os.path.join(tmp, "contract-initj-victim")
+            os.makedirs(dd)
+            os.makedirs(victim_dir)
+            sdrlib.junction(os.path.join(dd, "docs"), victim_dir)
+            rc, out, err = run(dd, "--init")
+            expect(name, rc == 1 and "symbolic link" in err and os.listdir(victim_dir) == [])
         dd = project("master-hint", {k: v for k, v in LAUNCH_CONFIG.items() if k != "mainBranch"})
         rc, out, err = run(dd)
         expect("a repository whose branch is master and whose pipeline.json names no mainBranch is refused, saying what to set",
@@ -1494,6 +1548,11 @@ def selftest():
     failures = []
 
     def expect(name, cond):
+        if name in {case for _f, case in sdrlib.NOT_RUN}:  # addendum B.1a item 2: a case that said it did not run prints no ok line
+            if not cond:
+                print("  FAIL %s -- a case that said NOT RUN went on and failed" % name)
+                failures.append(name)
+            return
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
@@ -1507,7 +1566,7 @@ def selftest():
         path = os.path.join(root, SPECS, name, REPORT)
         if not os.path.isfile(path):
             return "not-done", []
-        text = open(path).read()
+        text = open(path, encoding="utf-8").read()
         if "UNREADABLE" in text:
             return "undecided", ["cannot gate: the report cannot be read"]
         if "PASS" in text:
@@ -1524,11 +1583,11 @@ def selftest():
         # a fake Spec Kit install: the seeder and the gate are replaced above, but the tree looks like one
         os.makedirs(os.path.join(root, ".specify", "memory"))
         os.makedirs(os.path.join(root, ".claude", "skills", "speckit-specify"))
-        open(os.path.join(root, ".specify", "memory", "constitution.md"), "w").write("x")
-        open(os.path.join(root, ".claude", "skills", "speckit-specify", "SKILL.md"), "w").write("x")
+        open(os.path.join(root, ".specify", "memory", "constitution.md"), "w", encoding="utf-8", newline="\n").write("x")
+        open(os.path.join(root, ".claude", "skills", "speckit-specify", "SKILL.md"), "w", encoding="utf-8", newline="\n").write("x")
         os.makedirs(os.path.join(root, "docs"))
-        open(os.path.join(root, "docs", "roadmap.txt"), "w").write("n-done\nn-fail\nn-ask\nn-big\nn-next\n")
-        open(os.path.join(root, "docs", "ROADMAP.md"), "w").write("""# R
+        open(os.path.join(root, "docs", "roadmap.txt"), "w", encoding="utf-8", newline="\n").write("n-done\nn-fail\nn-ask\nn-big\nn-next\n")
+        open(os.path.join(root, "docs", "ROADMAP.md"), "w", encoding="utf-8", newline="\n").write("""# R
 
 ## Status
 
@@ -1571,7 +1630,7 @@ x
 """)
         for n, verdict in (("n-done", "PASS"), ("n-fail", "FAIL")):
             os.makedirs(os.path.join(root, SPECS, n))
-            open(os.path.join(root, SPECS, n, REPORT), "w").write("**Verdict**: %s\n" % verdict)
+            open(os.path.join(root, SPECS, n, REPORT), "w", encoding="utf-8", newline="\n").write("**Verdict**: %s\n" % verdict)
         subprocess.run(["git", "init", "-q", "-b", "master", root], check=True)
         subprocess.run(["git", "-C", root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q",
                         "--allow-empty", "-m", "init"], check=True)
@@ -1759,18 +1818,18 @@ x
         import io
         import contextlib
         os.makedirs(os.path.dirname(os.path.join(root, CONFIG)), exist_ok=True)
-        json.dump(dict(cfg, mainBranch="master"), open(os.path.join(root, CONFIG), "w"))  # this repository's branch is master
+        json.dump(dict(cfg, mainBranch="master"), open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))  # this repository's branch is master
         out_cc = io.StringIO()
         with contextlib.redirect_stdout(out_cc), contextlib.redirect_stderr(io.StringIO()):
             rc_cc = main(["--root", root, "--check-config"])
         expect("--check-config on a valid file says so and plans nothing", rc_cc == 0 and "0 problem(s)" in out_cc.getvalue())
-        json.dump(dict(cfg, mainBranch="main"), open(os.path.join(root, CONFIG), "w"))
+        json.dump(dict(cfg, mainBranch="main"), open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         out_mb = io.StringIO()
         with contextlib.redirect_stdout(out_mb), contextlib.redirect_stderr(io.StringIO()):
             rc_mb = main(["--root", root, "--check-config"])
         expect("--check-config names a mainBranch this repository does not have (the planner refuses it too)",
                rc_mb == 1 and "PROBLEM  mainBranch 'main' is not a branch" in out_mb.getvalue())
-        json.dump(dict(cfg, passes=1, manager={"delegation": "x", "passes": 2}, postMerg="y", gateOrder="x"), open(os.path.join(root, CONFIG), "w"))
+        json.dump(dict(cfg, passes=1, manager={"delegation": "x", "passes": 2}, postMerg="y", gateOrder="x"), open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         out_cc = io.StringIO()
         with contextlib.redirect_stdout(out_cc), contextlib.redirect_stderr(io.StringIO()):
             rc_cc = main(["--root", root, "--check-config"])
@@ -1784,7 +1843,7 @@ x
                [p for p in config_problems(DEFAULT_CONFIG) if not p.startswith("gate is empty")] == [])
         expect("--check-config lists every problem of a bad file at once",
                rc_cc == 1 and "passes" in said and "postMerg" in said and "gateOrder" in said and said.count("PROBLEM") >= 2)
-        json.dump(dict(cfg, mainBranch="master", postMerge="bash docs/process/migrate.sh", setup="npm ci && make"), open(os.path.join(root, CONFIG), "w"))
+        json.dump(dict(cfg, mainBranch="master", postMerge="bash docs/process/migrate.sh", setup="npm ci && make"), open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         out_cc = io.StringIO()
         with contextlib.redirect_stdout(out_cc), contextlib.redirect_stderr(io.StringIO()):
             rc_cc = main(["--root", root, "--check-config"])
@@ -1797,20 +1856,20 @@ x
         rc = main(["--root", root])
         expect("without a confirmed pipeline.json nothing is printed", rc == 1)
         rc = main(["--root", root, "--init"])
-        written = json.load(open(os.path.join(root, CONFIG)))
+        written = json.load(open(os.path.join(root, CONFIG), encoding="utf-8"))
         expect("--init writes an unconfirmed config", rc == 0 and written["confirmed"] is False)
         expect("--init detects the real main branch", written["mainBranch"] == "master")
         expect("--init leaves the barrier and the model for the user to set",
                written["barrierGate"] is None and written["model"] is None)
         written.update(confirmed=True, gate="make check", mainBranch="main", featureStatus={"n-fail": "build"}, model="session")
-        json.dump(written, open(os.path.join(root, CONFIG), "w"))
+        json.dump(written, open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         import io
         import contextlib
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = main(["--root", root])
         expect("a mainBranch that is not a branch is refused", rc == 1)
         written["mainBranch"] = "master"
-        json.dump(written, open(os.path.join(root, CONFIG), "w"))
+        json.dump(written, open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             rc = main(["--root", root])
@@ -1818,7 +1877,7 @@ x
                rc == 0 and os.path.join(SKILL_DIR, "scripts", "roadmap-pipeline.js") in err.getvalue())
 
         # manager mode: sections come from the index, in the order its ## Ordering list gives
-        open(os.path.join(root, "docs", "ROADMAP-INDEX.md"), "w").write("""# I
+        open(os.path.join(root, "docs", "ROADMAP-INDEX.md"), "w", encoding="utf-8", newline="\n").write("""# I
 
 ## Roadmaps
 
@@ -1844,22 +1903,22 @@ x
                "n-fail" in section_states(root)[0]["doubtful"])
         # n-next is done and depends on n-done; make it depend on n-big (pending) instead
         core = os.path.join(root, "docs", "ROADMAP-core.md")
-        body = open(core).read()
-        open(core, "w").write(body.replace("- **depends on** — n-done", "- **depends on** — n-big"))
+        body = open(core, encoding="utf-8").read()
+        open(core, "w", encoding="utf-8", newline="\n").write(body.replace("- **depends on** — n-done", "- **depends on** — n-big"))
         os.makedirs(os.path.join(root, SPECS, "n-next"))
-        open(os.path.join(root, SPECS, "n-next", REPORT), "w").write("**Verdict**: PASS\n")
+        open(os.path.join(root, SPECS, "n-next", REPORT), "w", encoding="utf-8", newline="\n").write("**Verdict**: PASS\n")
         d2 = section_states(root, {"featureStatus": {"n-fail": "build"}})[0]["doubtful"]
         expect("a pending feature a finished one depends on is doubtful (a question gate with no discharge line)",
                d2.get("n-big", "").startswith("finished feature n-next depends on it"))
-        open(core, "w").write(body)
+        open(core, "w", encoding="utf-8", newline="\n").write(body)
         shutil.rmtree(os.path.join(root, SPECS, "n-next"))
-        written = json.load(open(os.path.join(root, CONFIG)))
+        written = json.load(open(os.path.join(root, CONFIG), encoding="utf-8"))
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = main(["--root", root, "--manager"])
         expect("manager mode refuses without the owner's written delegation", rc == 1)
         written["manager"] = dict(written.get("manager") or {}, delegation="decide everything; I review later",
                                   delegatedOn="2026-09-29", stopAt=["late"])
-        json.dump(written, open(os.path.join(root, CONFIG), "w"))
+        json.dump(written, open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = main(["--root", root, "--manager"])
@@ -1871,28 +1930,28 @@ x
                os.path.join(SKILL_DIR, "scripts", "manager-pipeline.js") in err.getvalue())
         expect("autonomy is decide unless the owner raises it", margs.get("autonomy") == "decide")
         written["manager"]["autonomy"] = "unblock"
-        json.dump(written, open(os.path.join(root, CONFIG), "w"))
+        json.dump(written, open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             main(["--root", root, "--manager"])
         expect("the owner's unblock reaches the manager", json.loads(out.getvalue()).get("autonomy") == "unblock")
         written["manager"]["autonomy"] = "everything"
-        json.dump(written, open(os.path.join(root, CONFIG), "w"))
+        json.dump(written, open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = main(["--root", root, "--manager"])
         expect("an autonomy level that does not exist is refused", rc == 1)
         written["manager"]["autonomy"] = "decide"
-        json.dump(written, open(os.path.join(root, CONFIG), "w"))
+        json.dump(written, open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         for typo in (["lat"], ["Late"], ["docs/ROADMAP-late.md"], ["core", " late"]):
             written["manager"]["stopAt"] = typo
-            json.dump(written, open(os.path.join(root, CONFIG), "w"))
+            json.dump(written, open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
             err = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 rc = main(["--root", root, "--manager"])
             expect("a stopAt naming no section (%s) is refused, naming it and the real slugs" % typo[-1],
                    rc == 1 and typo[-1] in err.getvalue() and "core" in err.getvalue() and "late" in err.getvalue())
         written["manager"]["stopAt"] = []
-        json.dump(written, open(os.path.join(root, CONFIG), "w"))
+        json.dump(written, open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         os.remove(os.path.join(root, "docs", "ROADMAP-INDEX.md"))
         os.rename(os.path.join(root, "docs", "ROADMAP-core.md"), os.path.join(root, "docs", "ROADMAP.md"))
         os.rename(os.path.join(root, "docs", "roadmap-core.txt"), os.path.join(root, "docs", "roadmap.txt"))
@@ -1910,7 +1969,7 @@ x
 
         def land(path, body="x\n"):
             os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
-            open(os.path.join(root, path), "w").write(body)
+            open(os.path.join(root, path), "w", encoding="utf-8", newline="\n").write(body)
             subprocess.run(["git", "-C", root, "add", path], check=True, env=env)
             subprocess.run(["git", "-C", root, "commit", "-qm", "add " + path], check=True, env=env)
             return git(root, "rev-parse", "master")
@@ -1919,6 +1978,10 @@ x
         h0 = git(root, "rev-parse", "master")
         record_barrier(root, "master", h0)
         expect("with the head proved nothing is owed", barrier_pending(root, gated) is None)
+        sha = record_barrier(root, "master", h0)  # again, on the same commit: a rerun is idempotent
+        with open(barrier_state_path(root), encoding="utf-8") as fh:
+            kept = json.load(fh)
+        expect("record_barrier writes the record and returns the sha", sha == h0 and kept == {"main": "master", "sha": h0})  # addendum D.1 (d): every OS
         h1 = land("src/a.py")
         expect("code merged after the last green barrier is owed a barrier, from that commit",
                barrier_pending(root, gated) == {"base": h0, "head": h1})
@@ -1930,7 +1993,7 @@ x
         expect("commits that only touch docs, specs and .specify owe nothing", barrier_pending(root, gated) is None)
         h3 = land("src/b.py")
         orphan = subprocess.run(["git", "-C", root, "commit-tree", "-m", "orphan", git(root, "rev-parse", "master^{tree}")],
-                                capture_output=True, text=True, env=env, check=True).stdout.strip()
+                                capture_output=True, text=True, env=env, check=True, encoding="utf-8").stdout.strip()
         try:
             record_barrier(root, "master", orphan)
             refused = ""
@@ -1939,7 +2002,7 @@ x
         expect("a commit that is not on the main branch cannot be recorded as proved", "not on master" in refused)
         expect("and the refused record left the old one standing", barrier_pending(root, gated) == {"base": h1, "head": h3})
         state = barrier_state_path(root)
-        json.dump({"main": "master", "sha": orphan}, open(state, "w"))
+        json.dump({"main": "master", "sha": orphan}, open(state, "w", encoding="utf-8", newline="\n"))
         try:
             barrier_pending(root, gated)
             unreachable = ""
@@ -1947,11 +2010,11 @@ x
             unreachable = str(e)
         expect("a recorded commit the main branch no longer contains is refused, naming the file to delete",
                "not an ancestor" in unreachable and os.path.basename(state) in unreachable)
-        json.dump({"main": "master", "sha": h1}, open(state, "w"))
-        written = json.load(open(os.path.join(root, CONFIG)))
+        json.dump({"main": "master", "sha": h1}, open(state, "w", encoding="utf-8", newline="\n"))
+        written = json.load(open(os.path.join(root, CONFIG), encoding="utf-8"))
         written.update(barrierGate="make all", mainBranch="master",
                        featureStatus={"n-fail": "done", "n-big": "done", "n-next": "done"})
-        json.dump(written, open(os.path.join(root, CONFIG), "w"))
+        json.dump(written, open(os.path.join(root, CONFIG), "w", encoding="utf-8", newline="\n"))
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             rc = main(["--root", root])
@@ -1979,7 +2042,7 @@ x
         cfgp = os.path.join(root, CONFIG)
 
         def check_with(over):
-            with open(cfgp, "w", encoding="utf-8") as fh:
+            with open(cfgp, "w", encoding="utf-8", newline="\n") as fh:
                 json.dump(dict(written, **over), fh)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -2028,7 +2091,7 @@ x
                and "could not be checked" in said_c[2] and "out of date" not in said_c[2] and said_c[0] == "")
 
         os.makedirs(os.path.join(root, SPECS, "n-next"))
-        open(os.path.join(root, SPECS, "n-next", REPORT), "w").write("UNREADABLE\n")
+        open(os.path.join(root, SPECS, "n-next", REPORT), "w", encoding="utf-8", newline="\n").write("UNREADABLE\n")
         said = refusal()
         shutil.rmtree(os.path.join(root, SPECS, "n-next"))
         expect("a gate that could not decide makes the feature doubtful and names the first line",
@@ -2038,7 +2101,7 @@ x
         fake_dir = os.path.join(tmp, "fakegate")
         os.makedirs(fake_dir)
         fake_script = os.path.join(fake_dir, "speckit-gate.py")
-        with open(fake_script, "w") as fh:
+        with open(fake_script, "w", encoding="utf-8", newline="\n") as fh:
             fh.write("import os, sys\n"
                      "mode = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mode')).read().strip()\n"
                      "if mode == 'pass':\n    print('speckit-gate: x done (frozen mode)'); sys.exit(0)\n"
@@ -2054,9 +2117,9 @@ x
         globals()["GATE_SCRIPT"] = fake_script
         try:
             for mode in ("pass", "refused", "refused-no-summary", "crash", "crash-after-refused", "cannot", "killed", "137"):
-                open(os.path.join(fake_dir, "mode"), "w").write(mode)
+                open(os.path.join(fake_dir, "mode"), "w", encoding="utf-8", newline="\n").write(mode)
                 verdicts[mode] = real["gate_verdict"](root, "n-fail", "master")
-            open(os.path.join(fake_dir, "mode"), "w").write("pass")
+            open(os.path.join(fake_dir, "mode"), "w", encoding="utf-8", newline="\n").write("pass")
             verdicts["no-directory"] = real["gate_verdict"](root, "n-no-such-feature", "master")
         finally:
             globals()["GATE_SCRIPT"] = real_script
@@ -2072,7 +2135,7 @@ x
         cfgrepo = os.path.join(tmp, "cfgrepo")
         os.makedirs(os.path.join(cfgrepo, "docs", "process"))
         subprocess.run(["git", "init", "-q", "-b", "master", cfgrepo], check=True)
-        json.dump(cfg, open(os.path.join(cfgrepo, CONFIG), "w"))  # the keys --init writes, nulls included: absent is not null
+        json.dump(cfg, open(os.path.join(cfgrepo, CONFIG), "w", encoding="utf-8", newline="\n"))  # the keys --init writes, nulls included: absent is not null
         subprocess.run(["git", "-C", cfgrepo, "add", CONFIG], check=True, env=env)
         subprocess.run(["git", "-C", cfgrepo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "config"], check=True)
         on_main = real["config_not_on_main"]
@@ -2192,7 +2255,7 @@ x
         expect("an invalid walk is printed `walk: invalid (see PROBLEM)` by --check-config, never `on` and never `off`, beside its PROBLEM line and exit 1",
                all(c == 1 and "walk: invalid (see PROBLEM)" in o.splitlines() and any(ln.startswith("PROBLEM") and "walk " in ln for ln in o.splitlines())
                    for c, o in ((cw_bad, wout_bad), (cw_badf, wout_badf))))
-        with open(cfgp, "w", encoding="utf-8") as fh:
+        with open(cfgp, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(dict(written, walk=dict(walk_good, features=["n-next", "no-such-feature"])), fh)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -2238,7 +2301,7 @@ x
         pre_ok, pre_lines = real["preflight"](rt)
         for rel, body in ((".specify/memory/constitution.md", "x\n"), (".claude/skills/speckit-specify/SKILL.md", "x\n"), ("specs/x/spec.md", "# x\n")):
             os.makedirs(os.path.dirname(os.path.join(rt, rel)), exist_ok=True)
-            open(os.path.join(rt, rel), "w").write(body)
+            open(os.path.join(rt, rel), "w", encoding="utf-8", newline="\n").write(body)
         subprocess.run(["git", "-C", rt, "add", "-A"], check=True)
         subprocess.run(["git", "-C", rt, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "tree"], check=True)
         gate_v, gate_lines = real["gate_verdict"](rt, "x", "master")
@@ -2255,7 +2318,7 @@ x
         for n in seams:
             globals()[n] = real[n]
         shutil.rmtree(tmp, ignore_errors=True)
-    print("\n%d failed" % len(failures))
+    print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
 
@@ -2388,6 +2451,9 @@ def main(argv=None):
         return 2
     root = os.path.abspath(a.root)
     cfg_path = os.path.join(root, CONFIG)
+    if os.path.lexists(cfg_path) and not sdrlib.exact_name(cfg_path):  # addendum C.2 (b): the config is read by every mode below
+        print(windows_case(cfg_path, root), file=sys.stderr)
+        return 2
     if a.check_config:
         return check_config(root, cfg_path, a.roadmap)
     if a.init:
@@ -2398,12 +2464,12 @@ def main(argv=None):
         walked = root
         for part in rel_dir.split(os.sep):  # a link anywhere in the directory chain would carry the write elsewhere
             walked = os.path.join(walked, part)
-            if os.path.islink(walked):
-                print("%s is a symbolic link: --init does not write through it. Replace it with a real directory first." % os.path.relpath(walked, root), file=sys.stderr)
+            if sdrlib.is_link(walked):
+                print("%s is a symbolic link: --init does not write through it. Replace it with a real directory first." % sdrlib.rel_shown(walked, root), file=sys.stderr)
                 return 1
         cfg = dict(DEFAULT_CONFIG, gate=detect_gate(root), mainBranch=detect_main(root))
         os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
-        with open(cfg_path, "w", encoding="utf-8") as fh:
+        with open(cfg_path, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(cfg, fh, indent=1)
         print("wrote %s with gate %r — confirm the command every feature must pass before it merges "
               "(typecheck, lint, the whole suite — or the affected tests, when the project keeps its whole "
@@ -2439,6 +2505,9 @@ def main(argv=None):
     if a.manager:
         try:
             margs = manager_args(root, cfg)
+        except WindowsCase as e:  # addendum C.2 (b): exit 2, never the refusal below
+            print(str(e), file=sys.stderr)
+            return 2
         except RuntimeError as e:
             print(str(e), file=sys.stderr)
             return 1
@@ -2467,6 +2536,9 @@ def main(argv=None):
         return 2
     try:
         args, info = plan(root, rel, cfg)
+    except WindowsCase as e:  # addendum C.2 (b): exit 2, never the refusal below
+        print(str(e), file=sys.stderr)
+        return 2
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 1

@@ -26,7 +26,7 @@
 #      so the divergence has to be reconciled and committed as its own fix first.
 #
 # Usage:  scripts/bump-version.sh <new-version>
-#         scripts/bump-version.sh --gate-only     (the release gate alone; writes nothing)
+#         scripts/bump-version.sh --gate-only     (the release gate alone; writes nothing in the working tree)
 #         scripts/bump-version.sh 3.5.0
 #
 # The new version must be bare `MAJOR.MINOR.PATCH` (no leading `v`, no pre-release suffix)
@@ -47,7 +47,7 @@ MARKET_FILE="$REPO_ROOT/.claude-plugin/marketplace.json"
 
 SEMVER_GREP='[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*'
 
-# The command that runs the release gate again and writes nothing. Printed after every failed gate.
+# The command that runs the release gate again and writes nothing in the working tree. Printed after every failed gate.
 RERUN_GATE='bash scripts/bump-version.sh --gate-only'
 
 # 1 while `--gate-only` runs: the gate's last message must not say that a version was bumped when none was.
@@ -84,7 +84,7 @@ release gate:
 <new-version> must be bare MAJOR.MINOR.PATCH and strictly greater than the current version.
 The script aborts without writing anything if the three declarations already disagree.
 
---gate-only runs the same release gate on the tree as it is and writes nothing: no version
+--gate-only runs the same release gate on the tree as it is and writes nothing in the working tree: no version
 is read from the command line and the three declarations are left untouched (they must
 agree, whatever the version). Its exit status is the gate's.
 
@@ -197,7 +197,7 @@ refuse_divergence() {
 # What every failed gate ends with, whichever line of release_gate refused: the command that runs it again.
 # It prints and nothing else: the exit status stays the one the gate ended the script with.
 gate_failed() {
-    printf '\n%s\n  %s\n' "To run the release gate again (it writes nothing):" "$RERUN_GATE" >&2
+    printf '\n%s\n  %s\n' "To run the release gate again (it writes nothing in the working tree):" "$RERUN_GATE" >&2
 }
 
 # The gate, as a PLAIN call. Never `release_gate || ...` and never inside an `if`: bash switches `set -e` off inside a
@@ -211,14 +211,14 @@ run_gate() {
 }
 
 # `--gate-only`: the release gate on the tree as it is. Reads the three declarations only to refuse a
-# divergence; writes nothing.
+# divergence; writes nothing in the working tree.
 gate_only() {
     GATE_ONLY=1
     locate_all
     refuse_divergence \
         "Reconcile them by hand and commit that as its own fix, then run the gate." \
         "The gate was not run: it audits one release, and these files do not name one."
-    printf 'gate only: version %s, nothing is written\n' "${VERSIONS[0]}"
+    printf 'gate only: version %s, nothing in the working tree is written\n' "${VERSIONS[0]}"
     run_gate
 }
 
@@ -288,11 +288,20 @@ release_gate() {
     fi
     printf '\n%s\n' "Running the consistency check before you release..."
     local ok=0
+    # The self-tests' logs go to a run directory of this gate run under the git common directory (never the working tree): the coverage block
+    # after the self-test loop reads them. One directory per run, so two gates in two worktrees never read each other's logs; removed at the end.
+    local sdrcommon sdrlogs
+    sdrcommon=$(env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_PREFIX git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir) || { printf '\n! %s\n' "the git directory of $REPO_ROOT cannot be read: the self-tests' logs have nowhere to go, so the release is refused." >&2; return 1; }
+    case "$sdrcommon" in /*) ;; *) printf '\n! %s\n' "the git directory of $REPO_ROOT is not an absolute path ($sdrcommon), so the release is refused." >&2; return 1 ;; esac
+    mkdir -p -- "$sdrcommon/sdr/selftest-logs"
+    sdrlogs=$(mktemp -d "$sdrcommon/sdr/selftest-logs/run.XXXXXX") || { printf '\n! %s\n' "no run directory could be made under $sdrcommon/sdr/selftest-logs, so the release is refused." >&2; return 1; }
     python3 "$checker" --root "$REPO_ROOT" || ok=1
 
     # Every suite that has a key in scripts/fixtures/pipeline/required-cases.json runs through require_cases.py by that key: a suite that
     # prints `0 failed` after silently losing a case is a pass only when the case names it must print are among its lines. No line of this
     # gate passes --output-file (the gate judges a run it made, never a captured output); check-consistency.py requires every key on a line.
+    # The coverage block after the self-test loop reads the outputs the loop wrote in this same gate run, in its own run directory, never a
+    # captured output from elsewhere.
 
     # The conversion's refusals, which nobody exercises by hand: the happy path
     # runs every time the script is used, and a guard that stopped working would
@@ -316,7 +325,7 @@ release_gate() {
     # for releases while a script with a self-test stood outside them. check-consistency.py reads THIS
     # block (the scan matches the argparse declaration, so a comment that mentions the flag does not count): between the two markers there may be no literal script name, and the scan below must be there.
     # selftest-loop:begin
-    local scr selftests=()
+    local scr stem selftests=()
     while IFS= read -r scr; do selftests+=("$scr"); done < <(grep -l -e 'add_argument("--selftest"' "$REPO_ROOT"/scripts/*.py | sort)
     if [[ ${#selftests[@]} -eq 0 ]]; then
         printf '\n! %s\n' "no script under scripts/ carries a --selftest - the self-tests did not run." >&2
@@ -324,9 +333,19 @@ release_gate() {
     fi
     for scr in "${selftests[@]}"; do
         printf '\n%s\n' "Running the $(basename "$scr") self-test..."
-        python3 "$scr" --selftest || ok=1
+        stem=${scr##*/}; stem=${stem%.py}
+        python3 "$scr" --selftest 2>&1 | tee "$sdrlogs/$stem.log" || ok=1
     done
     # selftest-loop:end
+    # The Windows case table covers every case a Linux run of a shipped self-test prints: each key that --script-keys names (one per shipped
+    # self-test; none while the table holds only windows-kernel) is checked against the log the loop above just wrote.
+    # windows-coverage:begin
+    local wkeys wkey
+    wkeys=$(python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" --table "$REPO_ROOT/scripts/fixtures/pipeline/required-cases-windows.json" --script-keys) || ok=1
+    for wkey in $wkeys; do
+        python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" --table "$REPO_ROOT/scripts/fixtures/pipeline/required-cases-windows.json" --coverage "$wkey" --output-file "$sdrlogs/${wkey#windows-}.log" || ok=1
+    done
+    # windows-coverage:end
     # The scripts above whose self-test has required cases, again by key: the loop proves each exits 0, these that the named cases ran.
     # The loop names no script and stays read from disk; these lines are the keys' (each self-test runs twice, the price of the loop staying generic).
     printf '\n%s\n' "Running the required cases of the self-tests that have a key..."
@@ -386,11 +405,22 @@ release_gate() {
         ok=1
     fi
 
+    # The Windows lane, LAST (after every other step): check-windows.py's replay and the shipped self-tests run by the native Windows Python
+    # (scripts/windows-lane.sh), when one answers within 60 s; its logs go under the git common directory. Without one the release is NOT fully audited.
+    local winpy="${SDR_WIN_PY:-$(command -v py.exe 2>/dev/null)}"
+    if [ -n "$winpy" ] && [ -x "$winpy" ] && timeout 60 "$winpy" -3 -c "import sys" >/dev/null 2>&1; then
+        bash "$REPO_ROOT/scripts/windows-lane.sh" "$REPO_ROOT" "$(env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_PREFIX git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir)/sdr/windows-lane" "$winpy" || ok=1
+    else
+        printf '\n! %s\n' "native Windows Python not reachable — the Windows cases did not run: this release is NOT fully audited (Windows is optional, so this is a warning, not a refusal)." >&2
+    fi
+
+    [[ "$sdrlogs" == "$sdrcommon/sdr/selftest-logs/run."* ]] && rm -rf -- "$sdrlogs"
+
     if [[ $ok -eq 0 ]]; then
         return 0
     fi
     if [[ $GATE_ONLY -eq 1 ]]; then
-        printf '\n%s\n' "✗ A release check failed (gate only: nothing was written)." >&2
+        printf '\n%s\n' "✗ A release check failed (gate only: nothing in the working tree was written)." >&2
     else
         printf '\n%s\n' "✗ The version was bumped, but a release check failed." >&2
     fi

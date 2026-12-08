@@ -71,6 +71,7 @@ QUESTIONS = [
      "yes"),
 ]
 NO_LIMIT_BYTES = 1 << 60  # a cgroup v1 "unlimited" memory limit is a number near 2**63
+PLATFORM = sys.platform   # read by read_machine and parse_platform (addendum E.2): the selftest sets it to "linux" around its fixture trees, so they read the same on every OS
 
 
 def nm(reason, incomplete=False):
@@ -89,7 +90,7 @@ READ_LIMIT = 1 << 20   # the most read_file returns: no file this script reads i
 def open_plain(path):
     """The file opened for reading without blocking, or OSError when it is not a regular file. A FIFO opened the ordinary way waits for a writer
     that never comes (a hang); a directory or a device is not a file this script may read."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
         mode = os.fstat(fd).st_mode
         if stat.S_ISDIR(mode):
@@ -320,7 +321,9 @@ def parse_cgroup(proc, sysroot, kind):
 
 
 def parse_platform(proc):
-    if not sys.platform.startswith("linux"):
+    if not PLATFORM.startswith("linux"):
+        if PLATFORM == "win32":  # native Windows: the memory total is read too (windows_memory)
+            return ok("not linux", "not linux (native Windows): nothing but cpus and the memory total can be read")
         return ok("not linux", "not linux: nothing but cpus can be read")
     try:
         rel = read_file(os.path.join(proc, "sys", "kernel", "osrelease")).strip().lower()
@@ -335,10 +338,25 @@ def parse_platform(proc):
     return ok("linux wsl=%s" % wsl, "linux; wsl: %s" % wsl)
 
 
+def windows_memory():
+    """{field: reading} for native Windows, where there is no meminfo: MemTotal from sdrlib.physical_memory_bytes (GlobalMemoryStatusEx there), in kB like
+    meminfo's; MemAvailable and SwapTotal are not read. A count that cannot be read is not measured, never a default."""
+    out = {k: nm("not read on native Windows") for k in ("MemAvailable", "SwapTotal")}
+    total = sdrlib.physical_memory_bytes()
+    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+        out["MemTotal"] = nm("unreadable: the platform gave no physical memory count")
+    else:
+        kib = total // 1024
+        out["MemTotal"] = ok(kib, "%d kB (%.1f GiB)" % (kib, kib / 1048576.0))
+    return out
+
+
 def read_machine(proc="/proc", sysroot="/sys"):
     """-> ordered {label: reading}. Every source is a value or nm(reason)."""
-    linux = sys.platform.startswith("linux")
+    linux = PLATFORM.startswith("linux")
     mem = parse_meminfo(proc) if linux else {k: nm("not linux") for k in ("MemTotal", "MemAvailable", "SwapTotal")}
+    if PLATFORM == "win32":  # native Windows (memo 2.4): the memory total from the platform's own count; cpus come from os.cpu_count (parse_cpus)
+        mem = windows_memory()
     r = {"cpus": parse_cpus()}
     r["cpu quota"] = parse_cgroup(proc, sysroot, "cpu") if linux else nm("not linux")
     r["memory total"] = mem["MemTotal"]
@@ -804,6 +822,9 @@ def proposal_lines(r, fp, rec, note):
         out.append("propose memCap example: %s of %s = %.1f GiB, UNMEASURED, a fraction you choose, not a recommendation"
                    % (word, "the effective memory (the cgroup limit, not the %.1f GiB total)" % (fp["memTotalKiB"] / 1048576.0) if limited_mem
                       else "memory total", mem_kib / 1048576.0 / frac))
+    if sdrlib.WINDOWS:  # memo 2.4 (open point P22): said only where it is true
+        out.append("propose memCap note: on native Windows a cap limits the memory a run COMMITS (its Job Object), not its resident memory as on Linux, so a "
+                   "cap chosen on Linux is not the same number here: UNMEASURED on this machine")
     out.append("propose swap: MemorySwapMax=0 for a capped scope, and mem_limit equal to memswap_limit in compose, so a cap is a limit and "
                "not a slowdown: UNMEASURED on this machine")
     out.append("propose lanes: no number from the CPU count; run bench-gate.py --lanes N for the largest N the gate survives, and count every "
@@ -911,6 +932,10 @@ class Tally:
         self.killed = 0
 
     def case(self, name, cond, detail=""):
+        if said_not_run(name):  # addendum B.1a item 2: a case that said NOT RUN prints no ok line
+            if cond:
+                return
+            detail = NOT_RUN_FAILED
         if cond:
             self.ok += 1
             print("  ok   " + name)
@@ -919,6 +944,10 @@ class Tally:
             print("  FAIL %s%s" % (name, "  [%s]" % detail if detail else ""))
 
     def plant(self, pid, killed, detail=""):
+        if said_not_run("plant held: %s" % pid):  # addendum B.1a item 2: the name a plant's NOT RUN line carries
+            if killed:
+                return
+            detail = NOT_RUN_FAILED
         if killed:
             self.killed += 1
             print("  ok   plant held: %s" % pid)
@@ -928,8 +957,58 @@ class Tally:
 
     def finish(self):
         print("\n%d failed, %d not executed" % (self.failed, self.skipped))
-        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)" % (self.ok, self.killed))
+        sdrlib.summary(NAME, "selftest %d cases ok, %d planted-defect assertions held (scenario assertions, not source mutations)%s" % (self.ok, self.killed, sdrlib.not_run_suffix()))
         return 1 if self.failed else (2 if self.skipped else 0)
+
+
+NOT_RUN_FAILED = "a case that said NOT RUN went on and failed"
+
+
+def symlink_privilege_missing(name):
+    """addendum D.4: a file-symlink case is machine-dependent. It attempts a symbolic link first, in a scratch directory of its own; only on
+    WinError 1314 (native Windows without the symlink privilege) the case says NOT RUN through posix_only and this is True."""
+    probe = tempfile.mkdtemp(prefix="hp-symlink-probe-")
+    try:
+        os.symlink(os.path.join(probe, "target"), os.path.join(probe, "link"))
+        return False
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            return sdrlib.posix_only("symlink privilege", name)
+        raise
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+
+
+def said_not_run(name):
+    """True when `name` is a case of sdrlib.NOT_RUN: this process's list, the one every in-process load of a sibling shares (addendum B.1a item 4)."""
+    return any(case == name for _facility, case in sdrlib.NOT_RUN)
+
+TALLY_RULE_TWO = ("Tally: a name that said NOT RUN gets no ok line and no count, and a False verdict on it prints its FAIL form "
+                  "(addendum B.1a item 2)")
+
+
+def tally_rule_two():
+    """(name, holds, detail): a probe Tally with one case name and one plant label put into sdrlib.NOT_RUN (taken out again after): a True
+    verdict prints nothing and counts nothing; a False one prints `  FAIL <name>  [a case that said NOT RUN went on and failed]` and
+    `  FAIL plant <pid> did not hold  [...]`, counted failed. Every OS: the pairs are put in by hand, never by posix_only."""
+    import contextlib as _cl
+    import io as _io
+    probe, pairs = Tally(), [("fifo", "a probe case that said NOT RUN"), ("fifo", "plant held: P-PROBE")]
+    sdrlib.NOT_RUN.extend(pairs)
+    buf = _io.StringIO()
+    try:
+        with _cl.redirect_stdout(buf):
+            probe.case("a probe case that said NOT RUN", True)
+            probe.plant("P-PROBE", True)
+            probe.case("a probe case that said NOT RUN", False)
+            probe.plant("P-PROBE", False)
+    finally:
+        for pair in pairs:
+            sdrlib.NOT_RUN.remove(pair)
+    want = ["  FAIL a probe case that said NOT RUN  [a case that said NOT RUN went on and failed]",
+            "  FAIL plant P-PROBE did not hold  [a case that said NOT RUN went on and failed]"]
+    got = buf.getvalue().splitlines()
+    return TALLY_RULE_TWO, got == want and probe.ok == 0 and probe.killed == 0 and probe.failed == 2, "%r ok=%d killed=%d failed=%d" % (got, probe.ok, probe.killed, probe.failed)
 
 
 def run_main(argv):
@@ -959,8 +1038,10 @@ def inside_repository(path):
 def scratch_base():
     """The directory the selftest makes its scratch directories in: the first of /tmp, /var/tmp and /dev/shm that is writable and in no git repository,
     NEVER the caller's TMPDIR (a TMPDIR inside the project's own repository made `record` write a fingerprint into that repository's git directory).
-    When none qualifies (Windows): the platform's default, with git kept out of the parents by GIT_CEILING_DIRECTORIES in `selftest_sandbox`."""
-    for d in SCRATCH_CANDIDATES:
+    When none qualifies, and always on native Windows (where each candidate resolves to a folder at the root of the current drive; WINDOWS-PORT-ADDENDUM
+    Revision 14): the platform's default, `tempfile.gettempdir()` with TMPDIR removed, with git kept out of the parents by GIT_CEILING_DIRECTORIES in
+    `selftest_sandbox`."""
+    for d in (() if sdrlib.WINDOWS else SCRATCH_CANDIDATES):
         real = os.path.realpath(d)
         if os.path.isdir(real) and os.access(real, os.W_OK | os.X_OK) and not inside_repository(real):
             return real
@@ -1029,11 +1110,61 @@ def retry_timing(attempt, retries=1):
 
 
 def selftest():
+    global PLATFORM
     t = Tally()
+    t.case(*tally_rule_two())  # item 3 review m2: every OS
     with selftest_sandbox() as base, fake_cpus(FAKE_CPUS):
         _selftest_environment(t, base)
-        _selftest_body(t)
+        saved = PLATFORM
+        PLATFORM = "linux"  # addendum E.2: the fixture trees are Linux's /proc and /sys, read the same on every OS
+        try:
+            _selftest_body(t)
+        finally:
+            PLATFORM = saved
     return t.finish()
+
+
+SCRATCH_WINDOWS_CASE = ("selftest scratch: with every candidate made to qualify, native Windows still takes the platform's temporary folder and never "
+                        "<drive>:\\tmp, \\var\\tmp or \\dev\\shm; POSIX takes /tmp")
+
+
+def scratch_legs():
+    """WINDOWS-PORT-ADDENDUM Revision 14, every OS: `scratch_base()` with every candidate made to qualify (`os.path.isdir` and `os.access` say True,
+    `inside_repository` says False), once with `sdrlib.WINDOWS` forced True and once forced False. -> (the Windows leg's base, the platform's temporary
+    folder it must equal, the POSIX leg's base). The platform's temporary folder is pointed (TEMP and TMP) at a fresh directory of its own for the Windows
+    leg, so it differs from /tmp on every OS (on Linux the default IS /tmp, and the old loop would pass unseen). Everything swapped is restored."""
+    leg = tempfile.mkdtemp(prefix="hp-scratch-leg-")
+    saved = (os.path.isdir, os.access, globals()["inside_repository"], os.environ.get("TMPDIR"), tempfile.tempdir, sdrlib.WINDOWS,
+             os.environ.get("TEMP"), os.environ.get("TMP"))
+
+    def put_env(key, value):
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+    try:
+        os.environ["TEMP"] = os.environ["TMP"] = leg
+        os.environ.pop("TMPDIR", None)
+        tempfile.tempdir = None
+        want = os.path.realpath(tempfile.gettempdir())
+        put_env("TMPDIR", saved[3])
+        tempfile.tempdir = saved[4]
+        os.path.isdir = lambda _p: True
+        os.access = lambda _p, _m, **_kw: True
+        globals()["inside_repository"] = lambda _p: False
+        sdrlib.WINDOWS = True
+        win = scratch_base()
+        sdrlib.WINDOWS = False
+        posix = scratch_base()
+    finally:
+        os.path.isdir, os.access, globals()["inside_repository"] = saved[0], saved[1], saved[2]
+        put_env("TMPDIR", saved[3])
+        tempfile.tempdir = saved[4]
+        sdrlib.WINDOWS = saved[5]
+        put_env("TEMP", saved[6])
+        put_env("TMP", saved[7])
+        shutil.rmtree(leg, ignore_errors=True)
+    return win, want, posix
 
 
 def _selftest_environment(t, base):
@@ -1051,6 +1182,10 @@ def _selftest_environment(t, base):
            chosen == base and not inside_repository(chosen) and os.path.realpath(tempfile.gettempdir()) == base and os.environ.get("GIT_CEILING_DIRECTORIES") == base,
            "%s %s" % (chosen, base))
     t.plant("H-F8-scratch", chosen == base and not inside_repository(chosen))
+    win_got, win_want, posix_got = scratch_legs()
+    t.case(SCRATCH_WINDOWS_CASE, win_got == win_want and win_got != os.path.realpath("/tmp") and posix_got == os.path.realpath("/tmp"),
+           "%s %s %s" % (win_got, win_want, posix_got))
+    t.plant("H-W-scratch", win_got == win_want and win_got != os.path.realpath("/tmp"))
     plain = tempfile.mkdtemp(prefix="hp-ceiling-")
     try:
         git_says = sdrlib.git(plain, "rev-parse", "--git-dir").rc
@@ -1140,6 +1275,19 @@ def _selftest_body(t):
     rc, out, err = run_main(["read", "--proc-root", p("no-such-dir"), "--sys-root", p("no-such-dir")])
     t.case("read: /proc absent is exit 2 with honest text and no traceback",
            rc == 2 and "Traceback" not in err and "incomplete reading" in out, out + err)
+    saved_platform = globals()["PLATFORM"]
+    globals()["PLATFORM"] = "win32"  # the native Windows reading, forced so that it runs on every OS: on Linux too it reads no /proc and no /sys
+    try:
+        rc, out, err = run_main(["read", "--proc-root", p("no-such-dir"), "--sys-root", p("no-such-dir")])
+    finally:
+        globals()["PLATFORM"] = saved_platform
+    total = sdrlib.physical_memory_bytes()
+    want = "%d kB" % (total // 1024) if isinstance(total, int) and total > 0 else "no count"
+    t.case("read: on native Windows (PLATFORM win32) cpus and the memory total come from the platform's own counts, nothing is read from /proc or /sys, "
+           "and the reading is complete",
+           rc == 0 and re.search(r"^memory total\s+%s \(" % want, out, re.M) is not None and re.search(r"^cpus\s+%d$" % FAKE_CPUS, out, re.M) is not None
+           and re.search(r"^memory available\s+not measured \(not read on native Windows\)", out, re.M) is not None
+           and re.search(r"^platform\s+not linux \(native Windows\)", out, re.M) is not None and "Traceback" not in err, out + err)
     t.plant("H-PD-5", forbidden_in_code(read_file(os.path.abspath(__file__))) == [] and
             all(forbidden_in_code(src) for src in ("import " + "gl" + "ob\n", "import os\nos." + "wa" + "lk('x')\n",
                                                   "x = '/mnt/" + "c/Us" + "ers/me'\n", "from os import " + "wa" + "lk\n")),
@@ -1176,7 +1324,7 @@ def _selftest_body(t):
     # under --json stdout is ONE JSON object on every path, error paths included
     ok_args = ["--proc-root", p("proc-ok"), "--sys-root", p("sys-ok")]
     corrupt = tempfile.mkdtemp(prefix="hp-selftest-")
-    with open(os.path.join(corrupt, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(corrupt, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         f.write("{not json")
     bad_json = []
     for label, argv, want_rc in (("an incomplete reading", ["read", "--proc-root", p("proc-meminfo-dir"), "--sys-root", p("sys-ok")], 2),
@@ -1283,6 +1431,8 @@ def _selftest_hostile(t, p, tmp):
         os.remove(path)
         os.symlink(os.path.basename(path), path)
     for label, edit in (("a directory", isdir), ("a symlink loop", loop)):
+        if edit is loop and symlink_privilege_missing("hostile: memory.max as %s is `not measured (unparseable ...)` and exit 2, never `no limit`" % label):
+            continue
         rc, out, err = read_of(tree(edit))
         good = rc == 2 and "Traceback" not in err and re.search(r"^memory limit\s+not measured \(unparseable", out, re.M) is not None
         t.case("hostile: memory.max as %s is `not measured (unparseable ...)` and exit 2, never `no limit`" % label, good, out + err)
@@ -1314,27 +1464,31 @@ def _selftest_hostile(t, p, tmp):
         os.mkfifo(path)
     for label, edit, needle in (("sys memory.max", fifo_mem, r"^memory limit\s+not measured \(unparseable"), ("proc meminfo", fifo_meminfo, r"^memory total\s+not measured"),
                                 ("proc loadavg", fifo_loadavg, r"^load\s+not measured")):
+        names = ["hostile: a FIFO as %s does not hang the reading and is `not measured` (not a regular file)" % label] + (["plant held: H-A-R2F8"] if label == "sys memory.max" else [])
+        if any([sdrlib.posix_only("fifo", name) for name in names]):  # memo 1.2: fifos (a list, so every name says it)
+            continue
         rc, out, err = read_sub(tree(edit))
         good = rc in (0, 2) and "HUNG" not in err and re.search(needle, out, re.M) is not None
         t.case("hostile: a FIFO as %s does not hang the reading and is `not measured` (not a regular file)" % label, good, "rc %s\n%s%s" % (rc, out[:300], err))
         if label == "sys memory.max":
             t.plant("H-A-R2F8", good)
-    fdir = tempfile.mkdtemp(prefix="hp-fifo-")
-    try:
-        fpath = os.path.join(fdir, "meminfo")
-        os.mkfifo(fpath)
-        holder = os.open(fpath, os.O_RDWR | os.O_NONBLOCK)  # a writer that is there: the FIFO holds readable text, and still is not a file to read
+    if not sdrlib.posix_only("fifo", "read_file: a FIFO that holds readable text is refused as not a regular file (OSError), never read"):  # memo 1.2: fifos
+        fdir = tempfile.mkdtemp(prefix="hp-fifo-")
         try:
-            os.write(holder, b"MemTotal:       1000 kB\n")
+            fpath = os.path.join(fdir, "meminfo")
+            os.mkfifo(fpath)
+            holder = os.open(fpath, os.O_RDWR | os.O_NONBLOCK)  # a writer that is there: the FIFO holds readable text, and still is not a file to read
             try:
-                got = read_file(fpath)
-            except OSError as exc:
-                got = exc
+                os.write(holder, b"MemTotal:       1000 kB\n")
+                try:
+                    got = read_file(fpath)
+                except OSError as exc:
+                    got = exc
+            finally:
+                os.close(holder)
+            t.case("read_file: a FIFO that holds readable text is refused as not a regular file (OSError), never read", isinstance(got, OSError), repr(got))
         finally:
-            os.close(holder)
-        t.case("read_file: a FIFO that holds readable text is refused as not a regular file (OSError), never read", isinstance(got, OSError), repr(got))
-    finally:
-        shutil.rmtree(fdir, ignore_errors=True)
+            shutil.rmtree(fdir, ignore_errors=True)
     big = os.path.join(tempfile.mkdtemp(prefix="hp-big-"), "meminfo")
     try:
         with open(big, "wb") as f:
@@ -1365,9 +1519,10 @@ def _selftest_hostile(t, p, tmp):
         path = os.path.join(root, "sys", mem)
         os.remove(path)
         os.symlink("no-such-target", path)
-    rc, out, _ = read_of(tree(dangling))
-    t.case("hostile: a level whose file is absent (ENOENT, here a dangling symlink) is skipped, and the ancestors' limit stands", rc == 0
-           and re.search(r"^memory limit\s+no limit", out, re.M) is not None, out)
+    if not symlink_privilege_missing("hostile: a level whose file is absent (ENOENT, here a dangling symlink) is skipped, and the ancestors' limit stands"):
+        rc, out, _ = read_of(tree(dangling))
+        t.case("hostile: a level whose file is absent (ENOENT, here a dangling symlink) is skipped, and the ancestors' limit stands", rc == 0
+               and re.search(r"^memory limit\s+no limit", out, re.M) is not None, out)
     rc, out, _ = read_of(tree(lambda root: os.remove(os.path.join(root, "sys", mem))))
     t.case("hostile: a level with no memory.max at all is skipped (ENOENT), exit 0", rc == 0 and "incomplete" not in out, out)
     rc, out, err = read_of(tree(put("self/cgroup", "0::/a/../../../etc\n", "proc")))
@@ -1405,13 +1560,13 @@ def _selftest_records(t, p, tmp):
 
     def write_cfg(name, cfg):
         path = os.path.join(tmp, name)
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(cfg, f)
         return path
 
     def commit_cfg(repo, cfg):
         os.makedirs(os.path.join(repo, "docs", "process"), exist_ok=True)
-        with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w") as f:
+        with open(os.path.join(repo, "docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(cfg, f)
         sdrlib.git(repo, "add", "-A")
         return sdrlib.git(repo, *ident, "commit", "-q", "-m", "cfg").rc
@@ -1437,7 +1592,7 @@ def _selftest_records(t, p, tmp):
     def with_record(mutate):
         d = json.loads(json.dumps(rec))
         mutate(d)
-        with open(rec_path, "w") as f:
+        with open(rec_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(d, f)
         return run_main(["check", "--root", repo] + machine_args)
     rc, out, _ = with_record(lambda d: d["fingerprint"].update(cpus=d["fingerprint"]["cpus"] + 1))
@@ -1452,7 +1607,7 @@ def _selftest_records(t, p, tmp):
     t.plant("H-PD-6", rc == 0 and "confirmed and fresh" in out)
     rc, out, _ = with_record(lambda d: d.update(hardwareKeySha256="0" * 64))
     t.case("check: a changed hardware key asks again", rc == 1 and "asking owed: the hardware key changed since the fingerprint was recorded" in out, out)
-    with open(rec_path, "w") as f:
+    with open(rec_path, "w", encoding="utf-8", newline="\n") as f:
         f.write("{not json")
     rc, out, err = run_main(["check", "--root", repo] + machine_args)
     t.case("check: a corrupt record is exit 2 and names the file, not 'no record'", rc == 2 and RECORD in err and "asking owed" not in out, err)
@@ -1462,7 +1617,7 @@ def _selftest_records(t, p, tmp):
            rc == 1 and "hardware-probe: asking owed: no fingerprint is recorded for this clone" in out, out)
 
     prop = os.path.join(tmp, "proposed.json")
-    with open(prop, "w") as f:
+    with open(prop, "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(good, hardware=dict(good["hardware"], status="proposed")), f)
     st = os.path.join(tmp, "state")
     rc, out, _ = run_main(["record", "--config", prop, "--state-dir", st] + machine_args)
@@ -1477,6 +1632,9 @@ def _selftest_records(t, p, tmp):
     t.case("check: --check and check give the same output", (rc2, out2) == (rc, out))
     # H-F7 (R2F5): a hardware.json that is a FIFO or a directory is refused with exit 2, never waited for (a child process, 10 s at most)
     for kind in ("fifo", "directory"):
+        if kind == "fifo" and any([sdrlib.posix_only("fifo", name) for name in (  # memo 1.2: fifos (a list, so every name says it)
+                "check: a hardware.json that is a fifo is exit 2 naming the file, no traceback, nothing is waited for", "plant held: H-F7-R2F5d")]):
+            continue
         sd = os.path.join(tmp, "f7-%s" % kind)
         os.makedirs(sd)
         (os.mkfifo if kind == "fifo" else os.mkdir)(os.path.join(sd, RECORD))
@@ -1571,7 +1729,7 @@ def _selftest_records(t, p, tmp):
     gate_cmd = "true"
     fp = machine(argparse.Namespace(proc_root=p("proc-ok"), sys_root=p("sys-ok"), wslconfig=None, wslconfig_values=None))[1]
     os.makedirs(st, exist_ok=True)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"fingerprint": fp, "gateSha256": hashlib.sha256(gate_cmd.encode()).hexdigest(), "peakKiB": 9 * 1048576}, f)
     capped = write_cfg("capped.json", dict(good, hardware=dict(full, memCap={"gate": "1G", "barrier": "1G", "mutant": "1G", "setup": "1G"})))
     rc, out, _ = run_main(["check", "--config", capped, "--state-dir", st] + machine_args)
@@ -1601,7 +1759,7 @@ def selftest_propose(t, p):
 def _selftest_propose(t, p, tmp):
     machine_args = ["--proc-root", p("proc-ok"), "--sys-root", p("sys-ok")]
     cfg = os.path.join(tmp, "pipeline.json")
-    with open(cfg, "w") as f:
+    with open(cfg, "w", encoding="utf-8", newline="\n") as f:
         json.dump({"gate": "true"}, f)
     st = os.path.join(tmp, "state")
     os.makedirs(st)
@@ -1644,7 +1802,7 @@ def _selftest_propose(t, p, tmp):
         ident = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
         sdrlib.git(d, *ident, "commit", "-q", "--allow-empty", "-m", "x")
         if cfg_text is not None:
-            with open(os.path.join(d, "docs", "process", "pipeline.json"), "w") as fh:
+            with open(os.path.join(d, "docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(cfg_text)
             sdrlib.git(d, "add", "-A")
             sdrlib.git(d, *ident, "commit", "-q", "-m", "cfg")
@@ -1697,32 +1855,32 @@ def _selftest_propose(t, p, tmp):
     sha = hashlib.sha256(b"true").hexdigest()
     rec = {"id": "sw1", "fingerprint": fp, "gateSha256": sha, "peakKiB": 2097152,
            "decision": {"verdict": "suggestion", "suggestion": 4, "spread": 0.3}}
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(rec, f)
     rc, o, _ = run_main(base)
     t.case("propose: a matching sweep relabels workers `MEASURED by sweep` and gives the recorded peak as a lower bound",
            rc == 0 and "propose workers: 4; MEASURED by sweep sw1 on this fingerprint, spread 0.3 s" in o
            and "propose memCap gate: at least 2097152 KiB" in o and lint_marked(o) == [], o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, decision={"verdict": "suggestion", "suggestion": 4, "spread": 0.3, "noisy": 3}), f)
     rc, o, _ = run_main(base)
     t.case("propose: the MEASURED workers line carries the sweep's noisy count", rc == 0 and ", noisy runs 3" in o, o)
     t.plant("H-REV-5b", ", noisy runs 3" in o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, decision={"verdict": "no-recommendation", "noisy": 14}), f)
     rc, o, _ = run_main(base)
     t.case("propose: a no-recommendation sweep also shows its noisy count", rc == 0 and "no-recommendation, noisy runs 14" in o, o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, fingerprint=dict(fp, cpus=fp["cpus"] + 3)), f)
     rc, o, _ = run_main(base)
     t.case("propose: a sweep for another fingerprint is ignored and said so",
            "a sweep exists for another machine or command: not used" in o and "MEASURED by sweep" not in o, o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, gateSha256="0" * 64), f)
     rc, o, _ = run_main(base)
     t.case("propose: a sweep for another gate command is ignored and said so",
            "a sweep exists for another machine or command: not used" in o and "MEASURED by sweep" not in o, o)
-    with open(os.path.join(st, WORKERS_RECORD), "w") as f:
+    with open(os.path.join(st, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         json.dump(dict(rec, decision=[1, 2]), f)
     rc, o, e = run_main(base)
     t.case("propose: a sweep record whose decision is not an object is not used, with no traceback", rc == 0 and "Traceback" not in e

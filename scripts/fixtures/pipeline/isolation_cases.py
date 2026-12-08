@@ -185,6 +185,7 @@ LEGACY = (  # scripts that load sdrlib.py by path: (name, path under the root, a
     ("convert-to-multi", "scripts/convert-to-multi.py"), ("run-benchmark", "scripts/run-benchmark.py"), ("check-conversion-guards", "scripts/check-conversion-guards.py"),
     ("check-clauses", "scripts/clauses/check-clauses.py"), ("kernel-contract", "scripts/fixtures/hardware/kernel-contract.py"),
     ("plants", "scripts/fixtures/pipeline/plants.py"), ("hook_guards", "scripts/fixtures/pipeline/hook_guards.py"), ("cli_calls", "scripts/fixtures/pipeline/cli_calls.py"),
+    ("check-roadmap", "scripts/check-roadmap.py"),
 )
 
 
