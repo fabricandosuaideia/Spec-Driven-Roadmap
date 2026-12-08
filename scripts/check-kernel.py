@@ -1106,7 +1106,7 @@ def _hw_world():
     full = {"status": "confirmed", "workers": 4, "isolation": "scope", "memCap": {"gate": "2G", "barrier": "3G", "mutant": "1G", "setup": "512M"}, "killedAs": "red"}
     return {"full": _hw_repo("full", full), "absent": _hw_repo("absent", None), "badkill": _hw_repo("badkill", {"killedAs": "maybe"}),
             "notobj": _hw_repo("notobj", "x"), "badcap": _hw_repo("badcap", {"memCap": "1G"}),
-            "partial": _hw_repo("partial", {"status": "declined"})}
+            "partial": _hw_repo("partial", {"status": "declined"}), "null": _raw_config_repo("hw-null", '{"hardware": null}')}
 
 
 DEFAULT_HW = {"status": None, "workers": "default", "isolation": "none", "memCap": {"gate": "none", "barrier": "none", "mutant": "none", "setup": "none"},
@@ -1115,20 +1115,25 @@ HARDWARE_CHECKS = (
     ("the key is read in its documented shape", lambda L, w: L.hardware(w["full"]) == {"status": "confirmed", "workers": 4, "isolation": "scope",
                                                                                     "memCap": {"gate": "2G", "barrier": "3G", "mutant": "1G", "setup": "512M"}, "killedAs": "red"}),
     ("an absent key gives the documented defaults", lambda L, w: L.hardware(w["absent"]) == DEFAULT_HW),
+    ("a null key (what `plan-pipeline.py --init` writes until the owner answers) gives the documented defaults, as an absent one (5.0.2)",
+     lambda L, w: L.hardware(w["null"]) == DEFAULT_HW),
     ("absent keys inside a present one give the defaults", lambda L, w: L.hardware(w["partial"]) == dict(DEFAULT_HW, status="declined")),
     ("a killedAs outside infrastructure|red is exit 2", lambda L, w: _raises_exit_2(lambda LL: LL.hardware(w["badkill"]), L)),
     ("a hardware key that is not an object is exit 2", lambda L, w: _raises_exit_2(lambda LL: LL.hardware(w["notobj"]), L)),
     ("a memCap that is not an object is exit 2", lambda L, w: _raises_exit_2(lambda LL: LL.hardware(w["badcap"]), L)),
-    ("a falsy `hardware` that is not an object ([], 0, null, an empty text) is exit 2, not absent (K-A2-RF9)",
-     lambda L, w: all(_raises_exit_2(lambda LL, r=_raw_config_repo("hwf", '{"hardware": %s}' % v): LL.hardware(r), L) for v in ("[]", "0", "null", '""', "false"))),
+    ("a falsy `hardware` that is not an object ([], 0, an empty text, false) is exit 2, not absent (K-A2-RF9; null is absent since 5.0.2)",
+     lambda L, w: all(_raises_exit_2(lambda LL, r=_raw_config_repo("hwf", '{"hardware": %s}' % v): LL.hardware(r), L) for v in ("[]", "0", '""', "false"))),
     ("a falsy `memCap` that is not an object is exit 2 (K-A2-RF9)",
      lambda L, w: all(_raises_exit_2(lambda LL, r=_raw_config_repo("mcf", '{"hardware": {"memCap": %s}}' % v): LL.hardware(r), L) for v in ("[]", "0", "null", '""'))),
     ("a falsy `killedAs` ([], 0, null, an empty text) is exit 2, not the default (K-A2-RF9)",
      lambda L, w: all(_raises_exit_2(lambda LL, r=_raw_config_repo("kaf", '{"hardware": {"killedAs": %s}}' % v): LL.hardware(r), L) for v in ("[]", "0", "null", '""'))),
 )
 HARDWARE_PLANTS = (
-    ("a falsy hardware is read as absent (K-A2-RF9)", [('    hw = cfg["hardware"] if "hardware" in cfg else {}', '    hw = cfg.get("hardware") or {}')],
-     "a falsy `hardware` that is not an object ([], 0, null, an empty text) is exit 2, not absent (K-A2-RF9)"),
+    ("a falsy hardware is read as absent (K-A2-RF9)", [('    hw = cfg["hardware"] if cfg.get("hardware") is not None else {}', '    hw = cfg.get("hardware") or {}')],
+     "a falsy `hardware` that is not an object ([], 0, an empty text, false) is exit 2, not absent (K-A2-RF9; null is absent since 5.0.2)"),
+    ("a null hardware is refused again, so every gate-run of a project fresh from --init is exit 2 (5.0.2)",
+     [('    hw = cfg["hardware"] if cfg.get("hardware") is not None else {}', '    hw = cfg["hardware"] if "hardware" in cfg else {}')],
+     "a null key (what `plan-pipeline.py --init` writes until the owner answers) gives the documented defaults, as an absent one (5.0.2)"),
     ("a falsy memCap is read as absent (K-A2-RF9)", [('    cap = hw["memCap"] if "memCap" in hw else {}', '    cap = hw.get("memCap") or {}')], "a falsy `memCap` that is not an object is exit 2 (K-A2-RF9)"),
     ("a falsy killedAs is the default (K-A2-RF9)", [('    killed = hw["killedAs"] if "killedAs" in hw else KILLED_AS[0]', '    killed = hw.get("killedAs") or KILLED_AS[0]')],
      "a falsy `killedAs` ([], 0, null, an empty text) is exit 2, not the default (K-A2-RF9)"),

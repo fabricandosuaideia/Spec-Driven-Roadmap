@@ -1167,10 +1167,12 @@ KILLED_AS = ("infrastructure", "red")
 
 def hardware(root):
     """The `hardware` key of main's pipeline.json: {status, workers, isolation, memCap{gate,barrier,mutant,setup},
-    killedAs}. `status` is returned exactly as written (`proposed`, `confirmed`, `declined`, None when the key is absent): applying
-    the numbers is the consumer's rule. An absent key gives each runner's defaults."""
+    killedAs}. `status` is returned exactly as written (`proposed`, `confirmed`, `declined`, None when the key is absent or null):
+    applying the numbers is the consumer's rule. An absent key gives each runner's defaults, and so does a null one (5.0.2):
+    `plan-pipeline.py --init` writes `"hardware": null` until the owner answers, and plan-pipeline and hardware-probe read null as
+    not set."""
     cfg = config(root)
-    hw = cfg["hardware"] if "hardware" in cfg else {}  # only a MISSING key is absent: [] , 0, null and "" are refused
+    hw = cfg["hardware"] if cfg.get("hardware") is not None else {}  # absent and null are "not answered"; [], 0, "" and false are refused
     if not isinstance(hw, dict):
         raise SdrExit(EXIT_CANNOT, "pipeline.json `hardware` is not an object")
     cap = hw["memCap"] if "memCap" in hw else {}

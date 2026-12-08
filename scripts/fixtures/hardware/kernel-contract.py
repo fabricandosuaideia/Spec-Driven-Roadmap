@@ -687,6 +687,7 @@ STUB_MUTANTS = (
     ("EXIT_SIGINT 130 -> 131", "EXIT_SIGINT = 130", "EXIT_SIGINT = 131"),
     ("EXIT_CANNOT 2 -> 3", "EXIT_CANNOT = 2", "EXIT_CANNOT = 3"),
     ("killedAs red comparison", 'if killed_as == "red":', 'if killed_as == "blue":'),
+    ("a null hardware key is refused again (5.0.2)", 'if cfg.get("hardware") is not None else {}', 'if "hardware" in cfg else {}'),
     ("a script's exit 1 read as 2", "    if rc == EXIT_REFUSED:\n        if summary_ok:", "    if rc == EXIT_CANNOT:\n        if summary_ok:"),
     ("the killed reason text", '            return Reading(EXIT_CANNOT, "infrastructure: killed")\n        return Reading(EXIT_REFUSED, "exit %s" % rc)', '            return Reading(EXIT_CANNOT, "infrastructure: died")\n        return Reading(EXIT_REFUSED, "exit %s" % rc)'),
     ("the killed reason text (a script's exit)", '    if is_infrastructure_rc(rc):\n        return Reading(EXIT_CANNOT, "infrastructure: killed")\n    if rc == EXIT_CANNOT', '    if is_infrastructure_rc(rc):\n        return Reading(EXIT_CANNOT, "infrastructure: died")\n    if rc == EXIT_CANNOT'),
@@ -863,8 +864,12 @@ def _surface_cases(m, tmp):
     case("hardware: an absent key is status None and the defaults (workers default, isolation none, killedAs infrastructure)",
          hw["status"] is None and hw["workers"] == "default" and hw["isolation"] == "none" and hw["killedAs"] == "infrastructure"
          and set(hw["memCap"].values()) == {"none"}, str(hw))
-    case("hardware: a hardware key that is not an object is exit 2 (a list, null, 0)",
-         all(exit2(m, m.hardware, _hardware_repo(m, tmp, "hw-bad%d" % i, '{"hardware": %s}' % v)) is not None for i, v in enumerate(("[]", "null", "0"))))
+    null_repo = _hardware_repo(m, tmp, "hw-null", '{"hardware": null}')
+    refused = raises(m.SdrExit, m.hardware, null_repo)
+    case("hardware: a null key (what plan-pipeline.py --init writes) is the absent key: the same answer, never exit 2 (5.0.2)",
+         refused is None and m.hardware(null_repo) == hw, "refused: %s" % refused if refused is not None else str(m.hardware(null_repo)))
+    case("hardware: a hardware key that is not an object is exit 2 (a list, 0, an empty text)",
+         all(exit2(m, m.hardware, _hardware_repo(m, tmp, "hw-bad%d" % i, '{"hardware": %s}' % v)) is not None for i, v in enumerate(("[]", "0", '""'))))
     case("hardware: memCap that is not an object is exit 2",
          exit2(m, m.hardware, _hardware_repo(m, tmp, "hw-cap", '{"hardware": {"memCap": "2G"}}')) is not None)
     case("hardware: killedAs other than infrastructure or red is exit 2",

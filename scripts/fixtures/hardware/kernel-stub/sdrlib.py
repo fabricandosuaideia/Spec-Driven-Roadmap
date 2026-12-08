@@ -314,9 +314,9 @@ KILLED_AS = ("infrastructure", "red")
 
 
 def hardware(root):
-    """The `hardware` key of main's pipeline.json, as the real library returns it (status as written, None when the key is absent)."""
+    """The `hardware` key of main's pipeline.json, as the real library returns it (status as written, None when the key is absent or null)."""
     cfg = config(root)
-    hw = cfg["hardware"] if "hardware" in cfg else {}
+    hw = cfg["hardware"] if cfg.get("hardware") is not None else {}
     if not isinstance(hw, dict):
         raise SdrExit(EXIT_CANNOT, "pipeline.json `hardware` is not an object")
     cap = hw["memCap"] if "memCap" in hw else {}
