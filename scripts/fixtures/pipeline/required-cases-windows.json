@@ -2203,8 +2203,8 @@
    "planted G-PD-150": "symlink privilege",
    "planted G-T-8c": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2820,
+  "ceilingRow": "native Windows walls 2026-12-07: py 3.13 1848.9 s, py 3.12 1695.0 s"
  },
  "windows-speckit-seed": {
   "command": [
@@ -2449,8 +2449,8 @@
    "preflight_pointer_shared_and_foreign": "symlink privilege",
    "preflight_specify_is_a_link": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2400,
+  "ceilingRow": "native Windows walls 2026-12-07/08: py 3.13 1566.5 s, py 3.12 1530.9 s"
  },
  "windows-hardware-probe": {
   "command": [
@@ -3309,7 +3309,7 @@
    "source: a path through a linked directory is refused (and its accepting case lands)": "symlink privilege",
    "source: a symlinked source file is refused (and its accepting case lands)": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 1320,
+  "ceilingRow": "native Windows walls 2026-12-07/08: py 3.13 757.9 s, py 3.12 850.6 s"
  }
 }
