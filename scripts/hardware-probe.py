@@ -511,10 +511,12 @@ def hardware_key_problems(hw, peak_kib=None, fp=None):
     ka = hw.get("killedAs", "infrastructure")
     if ka not in ("infrastructure", "red"):
         out.append("hardware.killedAs: must be infrastructure or red, not %r" % (ka,))
-    caps = hw.get("memCap")
-    if caps is not None:
+    # Only a MISSING memCap is "not set": null, like [], 0 and "", is a problem (5.0.2). sdrlib.hardware, which every runner reads the key through,
+    # refuses any memCap that is not an object, so a null one passed here would pass the launch and then refuse every gate-run.
+    if "memCap" in hw:
+        caps = hw["memCap"]
         if not isinstance(caps, dict):
-            out.append("hardware.memCap: must be an object with %s" % " ".join(CAP_ROLES))
+            out.append("hardware.memCap: must be an object with %s, or left out for no cap, not %s" % (" ".join(CAP_ROLES), json.dumps(caps)))
         else:
             for k in sorted(caps):
                 if k not in CAP_ROLES:
@@ -541,7 +543,7 @@ def hardware_key_warnings(hw):
     if isinstance(hw, dict):
         if hw.get("killedAs") == "red":
             out.append("hardware: killedAs is red, so a run killed by a memory cap now counts as a refusal, not as infrastructure")
-        if hw.get("status") == "confirmed" and hw.get("memCap") is None:
+        if hw.get("status") == "confirmed" and "memCap" not in hw:
             out.append("hardware: memCap is not set, so runs are UNCAPPED on this machine")
     return out
 
@@ -1526,6 +1528,10 @@ def _selftest_records(t, p, tmp):
     t.case("schema: a memCap missing a role, with an unknown role, or not an object is a problem",
            probs(dict(full, memCap={"gate": "4G"})) != [] and probs(dict(full, memCap=dict(full["memCap"], extra="1G"))) != []
            and probs(dict(full, memCap=[1])) != [])
+    no_cap = {k: v for k, v in full.items() if k != "memCap"}
+    t.case("schema: a memCap of null, [], 0, an empty text or false is a problem; a missing memCap is not (5.0.2: the runners refuse every memCap that is not an object)",
+           all(any(x.startswith("hardware.memCap: must be an object") for x in probs(dict(full, memCap=v))) for v in (None, [], 0, "", False))
+           and probs(no_cap) == [], str([probs(dict(full, memCap=v)) for v in (None, [], 0, "", False)] + [probs(no_cap)]))
     t.case("schema: an unknown key is a problem", any("unknown key" in x for x in probs(dict(full, speed="fast"))))
     t.case("schema: a key that is not an object (list, bool, string, None-as-type) is a problem, not a crash",
            all(len(probs(v)) == 1 for v in ([], True, "confirmed", 7)))
