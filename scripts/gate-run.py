@@ -1278,6 +1278,29 @@ def case_hardware_numbers_apply_only_when_confirmed(w):
                       proposed=seen["proposed"] == (0, True, "None", False), absent=seen[None] == (0, True, "None", False))
 
 
+def case_a_project_fresh_from_init_with_a_confirmed_gate_runs_it(w):
+    """5.0.2: `plan-pipeline.py --init` writes `"hardware": null` until the owner answers the machine question, and an owner who declines it
+    leaves it so. A project that then confirms only its gate runs that gate, uncapped and with no workers, as with no hardware key (5.0.1
+    refused every run: `hardware` is not an object). The file is the real --init's, so a change to what --init writes is seen here; run
+    as a child, so a planted sdrlib.py beside the script is the one read."""
+    init_dir = os.path.join(w.tmp, "init")
+    os.makedirs(init_dir)
+    sdrlib.git(init_dir, "init", "-q", "-b", "main")
+    pp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plan-pipeline.py")
+    r = subprocess.run([sys.executable, "-B", pp, "--root", init_dir, "--init"], capture_output=True, text=True)
+    try:
+        with open(os.path.join(init_dir, "docs", "process", "pipeline.json"), encoding="utf-8") as fh:
+            cfg = json.load(fh)
+    except (OSError, ValueError):
+        cfg = {}
+    fx = w.fix()
+    fx.set_main(dict(cfg, gate=GATE, confirmed=True))
+    rc, out, err = fx.child()
+    return verdict_of(init_ran=r.returncode == 0, init_writes_null_hardware=isinstance(cfg, dict) and "hardware" in cfg and cfg["hardware"] is None,
+                      green=rc == 0 and last(out).startswith("gate-run: GREEN"), uncapped="UNCAPPED" in out, ran_once=fx.ran() == ["gate green workers=None"],
+                      no_refusal="not an object" not in out + err)
+
+
 def case_a_dirty_tree_names_its_paths_and_the_remedy(w):
     fx = w.fix()
     for i in range(12):
@@ -1902,6 +1925,7 @@ CASES = (
     ("status_reports_the_verdict_and_runs_nothing", case_status_reports_the_verdict_and_runs_nothing, False),
     ("no_command_flag_exists", case_no_command_flag_exists, False),
     ("hardware_numbers_apply_only_when_confirmed", case_hardware_numbers_apply_only_when_confirmed, False),
+    ("a_project_fresh_from_init_with_a_confirmed_gate_runs_it", case_a_project_fresh_from_init_with_a_confirmed_gate_runs_it, False),
     ("a_dirty_tree_names_its_paths_and_the_remedy", case_a_dirty_tree_names_its_paths_and_the_remedy, False),
     ("receipt_is_written_only_after_a_green_verdict", case_receipt_is_written_only_after_a_green_verdict, False),
     ("receipt_fields_and_hash_equal_code_hash", case_receipt_fields_and_hash_equal_code_hash, False),
@@ -2058,6 +2082,8 @@ LIB_PLANTS = (
     ("K-F5-L13 a green stage need not carry its log hash", [('for f in ("tip", "main0", "logSha256"):', 'for f in ("tip", "main0"):')], "a_green_stage_needs_its_log_hash_and_old_claims_are_pruned"),
     ("K-F4-L7 a green is read from a stage with no record in it", [("    if code == 0:  # a red stands", "    if False:  # a red stands")], "an_incomplete_or_forged_stage_is_exit_2_never_a_green"),
     ("K-F4-L8 a stage whose exit is not a number is read", [("    if not isinstance(code, int) or isinstance(code, bool):\n", "    if False:\n")], "an_incomplete_or_forged_stage_is_exit_2_never_a_green"),
+    ("K-502-L15 a null hardware key is refused again (every gate-run of a project fresh from --init is exit 2)",
+     [('    hw = cfg["hardware"] if cfg.get("hardware") is not None else {}', '    hw = cfg["hardware"] if "hardware" in cfg else {}')], "a_project_fresh_from_init_with_a_confirmed_gate_runs_it"),
 )
 
 

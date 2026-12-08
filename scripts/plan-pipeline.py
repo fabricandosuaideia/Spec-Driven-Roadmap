@@ -532,7 +532,7 @@ def launch_refusals(root, cfg):
     if rc == 1:
         raise RuntimeError("the hardware key is not confirmed for this machine:\n%s\nrun `python3 %s --root %s`, read its UNMEASURED "
                            "proposals with the owner, set `hardware` in %s (status `confirmed`, or `declined`), commit it on the main "
-                           "branch and run `hardware-probe.py record`: the numbers are the owner's" % ("\n".join(lines), PROBE_SCRIPT, root, CONFIG))
+                           "branch and, for `confirmed` only, run `hardware-probe.py record` (a `declined` needs no record): the numbers are the owner's" % ("\n".join(lines), PROBE_SCRIPT, root, CONFIG))
     raise RuntimeError("hardware-probe.py check could not read its input (exit %s): %s" % (rc, "; ".join(lines) or "no output"))
 
 

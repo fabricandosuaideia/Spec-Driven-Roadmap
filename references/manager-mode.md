@@ -167,7 +167,8 @@ section against the code as the previous ones left it.
    (the reviewer counts at tier A only, the only tier it runs at); the value stays the owner's.
    **Four more keys the owner confirms**, each described with its price in handover-prompt.md, Step 10:
    `hardware` (what the machine may do: workers, memory cap, lanes, from the probe's proposals marked "not measured"; a launch with
-   it unanswered is refused, and the numbers are the owner's, never the skill's); `noVerdict` (a role stopped by something that is not the
+   it unanswered (`null`) is refused, an owner's no is written as `{"status": "declined"}` and runs uncapped, and the numbers are the
+   owner's, never the skill's); `noVerdict` (a role stopped by something that is not the
    work spends no attempt, and a run of such stops ends the run: a flaky host ends a run early instead of burning each feature's attempts);
    `mainGate` (the main branch's own gate runs first when no run proved that commit: one extra gate run at each launch whose main
    commit is unproved); and `spinStop` (off unless set to `"feature"`: a feature refused twice the same way ends
