@@ -283,6 +283,8 @@ PYEXE = "/usr/bin/python3" if os.access("/usr/bin/python3", os.X_OK) else sys.ex
 ALLOWED_PROGRAMS = frozenset(("bash", "sh", "cat", "cp", "mv", "rm", "mkdir", "mktemp", "chmod", "find", "sort", "cmp", "diff", "head", "tail", "wc", "tr", "dirname", "tar", "gzip", "rmdir"))
 PWSH_PROGRAMS = frozenset(("uname", "ls", "readlink", "env", "sed", "grep", "dirname", "basename", "id", "whoami", "stty", "tput", "locale", "getent", "ldd", "sleep", "date"))
 NEVER_PROGRAMS = frozenset(("python3", "python", "py", "pip", "pip3", "pipx", "git", "wget", "curl", "uv", "uvx", "specify"))
+# git stays a sentinel stub: install.ps1 calls `git --exec-path` only on Windows (its python3-in-Git-Bash check), and this suite runs PowerShell on Linux, where
+# that check is skipped; a run of this suite on native Windows would first have to allow and name that one call.
 # One more program gets a sentinel stub and is never a plain link: a package runner whose name is an entry of the local list of retired names (the old
 # install command began with it), so this file does not hold it. main() reads it into RUNNER; on a machine without the list it has no stub, and the
 # two cases that plant a run of it are NOT RUN.
@@ -1185,6 +1187,10 @@ def branch_runs(kind, cmd, flag, tmp, base, new_tree, old_tree, new_v):
         expect("%s: and nothing was written for it" % label, not os.path.exists(os.path.join(proj, ".claude")))
     r = run(cmd, proj_for("version-unknown-install"), broken_archive(tmp, new_tree, kind + "-noversion", lambda tree: open(os.path.join(tree, "SKILL.md"), "w", encoding="utf-8").write("---\nname: x\n---\nbody\n")))
     clean("an archive whose SKILL.md carries no version installs as version unknown", r, 0, r"\(version unknown\) installed")
+    proj = proj_for("python-version")
+    open(os.path.join(proj, ".python-version"), "w", encoding="utf-8").write("3.10.11\n")  # pyenv-win would run 3.10.11 here: install.ps1 on Windows names the file in a warning (never reads it)
+    r = run(cmd, proj, base)
+    clean("a .python-version in the project changes nothing the installer does (on Windows install.ps1 warns that pyenv-win would use it there)", r, 0, r"installed at")
     bad = proj_for("bogus-option")
     r = run(cmd + [flag("bogus")], bad, base)
     expect("%s: an option it does not know is refused and nothing is installed" % label,  # (P-23) and with `Unknown option`, the usage and exit 2, the same in both installers
@@ -1356,16 +1362,24 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
     ("a TMPDIR holding a newline", r"TMPDIR holds a newline", None),
     ("a symbolic link of the installed copy is listed", r"^    symlink  ", r"^    symlink  "),
     ("an empty folder of the installed copy is listed", r"^    emptydir ", r"^    emptydir "),
+    ("python found as py -3 or python, said so (not as python3)", None, r"Python 3\.11 or later: found as '"),
+    # install.ps1 on Windows only (PowerShell on Linux skips the check: see UNREACHABLE), so required only of a run that is not POSIX
+    ("python3 in Git Bash: the version", None, None if os.name == "posix" else r"python3 in Git Bash \(checked outside this folder\): 3\.\d+\.\d+"),
+    ("python3 in Git Bash: not found, the Store's shortcut, no answer in time, or too old", None, None if os.name == "posix" else r"WARNING python3 in Git Bash: (?!not checked|a \.python-version)"),
+    ("python3 in Git Bash: not checked (no git, no Git for Windows' bash.exe or timeout.exe, or a git root under the Windows folder or WindowsApps)", None, None if os.name == "posix" else r"WARNING python3 in Git Bash: not checked"),
+    ("python3 in Git Bash: a .python-version in the project folder or a parent (the python-version scenario)", None, None if os.name == "posix" else r"WARNING python3 in Git Bash: a \.python-version file is in this folder or a parent"),
 )
 # Conditionals of each installer (a line that starts with if/elif/elseif/case/switch/while/for/foreach/try/catch, and every line with && or ||
 # / -and / -or that is not a comment or printed text): a change of the count means a branch was added or removed, and the table above
 # (and the scenarios behind it) has to be looked at again. Not a proof that every branch is in the table: the tripwire for the day one is not.
-CONDITIONALS = {"install.sh": 120, "install.ps1": 117}
+CONDITIONALS = {"install.sh": 120, "install.ps1": 156}
 UNREACHABLE = (  # branches no run can reach, with the reason (the coverage check names them, so they are never mistaken for covered ones)
     ("install.ps1: the unreadable-folder branches (could not be read completely, could not be verified, the previous copy could not be removed)", "the snap-packaged PowerShell of this host cannot start as another user, so the case is skipped and said so; install.sh's three are reached"),
     ("install.ps1: could not move the old copy aside / could not put the new one in place; install.sh the same", "needs a failing rename on a writable parent: no portable way to make one in this suite (not run)"),
     ("install.ps1: an archive that holds a link: refused", "Expand-Archive writes a zip member that is marked as a link out as a plain file (the case hostile_archives checks that no link comes out); the refusal is a belt for a host that would create one"),
     ("install.ps1: Get-Real's walk of Target (a link followed through Target, relative to its folder, at most 16 deep) and the current folder that cannot be resolved: refused", "unreachable on PowerShell 7: the walk is the Windows PowerShell 5.1 branch (no ResolveLinkTarget there); a whole run from a filesystem folder that ResolveLinkTarget cannot resolve is not made here (not run), and a location that is not a folder (Env:, HKCU:) skips the refusal by design; get_real_cases runs the walk, the refusal and the Env: skip extracted from install.ps1 on this host"),
+    ("install.ps1: the python3-in-Git-Bash check (the version; not found; in WindowsApps, not run; no answer in time; too old; could not run; not checked; a .python-version in the project or a parent, which the python-version scenario creates; one above the folder the check ran in, which no scenario creates)",
+     "Windows only: on PowerShell 7 on Linux $onWindows is false, so the check is skipped and git, Git's timeout.exe and bash.exe are never called (git keeps its sentinel stub); reached by a native Windows run of install.ps1, not by this suite"),
     ("install.sh / install.ps1: a local change, no terminal: refused", "the guard before it already refuses an existing install without a terminal and without --force/--check, so this one is reached only when the terminal opens once and not the second time"),
 )
 
@@ -1488,8 +1502,10 @@ def raw_python_cases(kind, cmd_for, installer, tmp, base):
     old = "python3 -I -c 'import sys; sys.exit(" if kind == "sh" else "@('-I', '-c', 'import sys; sys.exit("
     new = "python3 -c 'import re, sys; sys.exit(" if kind == "sh" else "@('-c', 'import re, sys; sys.exit("
     proj, marker = project("ast-plant")
-    r = run(cmd_for(mutant(tmp, kind + "-noI" + ext, text, old, new)), proj, base, record=False, scen={"py": "raw"})
-    expect("%s: a planted python call without -I runs the project's re.py (the case sees it)" % label, os.path.exists(marker), (r.stdout + r.stderr)[-300:])
+    # install.ps1 runs the test from a new empty folder of its temporary folder as well: the plant takes that away too (Push-Location to the project), or no -I could be seen
+    noi_base = text if kind == "sh" else open(mutant(tmp, "ps1-cwd-project" + ext, text, "    Push-Location -LiteralPath $neutral\n", "    Push-Location -LiteralPath .\n"), encoding="utf-8").read()
+    r = run(cmd_for(mutant(tmp, kind + "-noI" + ext, noi_base, old, new)), proj, base, record=False, scen={"py": "raw"})
+    expect("%s: a planted python call without -I%s runs the project's re.py (the case sees it)" % (label, "" if kind == "sh" else ", run from the project folder,"), os.path.exists(marker), (r.stdout + r.stderr)[-300:])
     # PYTHONPATH
     proj, marker = project("pythonpath")
     pp = os.path.join(tmp, "%s-pythonpath-dir" % kind)
@@ -1534,7 +1550,9 @@ def raw_python_cases(kind, cmd_for, installer, tmp, base):
     os.makedirs(proj)
     for prog in ("python3", "uv"):
         write_stub(os.path.join(proj, prog), 'echo ran >> "%s"\nexit 0\n' % marker)
-    r = run(cmd_for(mutant(tmp, kind + "-nopathfilter" + ext, text, anchor, repl)), proj, base, record=False, extra_env=env)
+    # install.ps1 runs its Python test from a new empty folder, so a `.` kept in PATH there would name that empty folder: the plant starts from noi_base (the test
+    # run from the project folder, as above), or the case could not see the current folder's executable run
+    r = run(cmd_for(mutant(tmp, kind + "-nopathfilter" + ext, noi_base, anchor, repl)), proj, base, record=False, extra_env=env)
     expect("%s: a planted installer that keeps `.` in PATH runs the executable of the current folder (the case sees it)" % label, os.path.exists(marker), (r.stdout + r.stderr)[-300:])
     # the environment of a program the installer runs: no startup file, no module path
     proj = os.path.join(tmp, "%s-envprobe" % kind)
@@ -1923,6 +1941,46 @@ done''', 'cp -r -- "$SRC_DIR/references" "$STAGE/"')
 KEYWORDS = frozenset("if then else elif fi for do done while until case esac in function select time ! [[ ]] { } ( ) ;; foreach try catch finally switch return exit param throw break continue elseif trap".split())
 SH_BUILTINS = frozenset("shopt echo printf read exit return local set unset export shift continue break command exec cd pwd true false test [ : type declare readonly builtin compgen".split())
 PS_NATIVE = frozenset(("py", "python3", "python", "specify", "uv"))
+# install.ps1's only two lines that name git (Windows only: its python3-in-Git-Bash check): the lookup and `git --exec-path`. They are taken out, exactly and once each,
+# before the command words are read; git stays outside every allow-list, so a git anywhere else (a clone, a config) is an unknown word.
+PS_GIT_LINES = ("        if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {\n",
+                "                $execPath = [string](@($null | git --exec-path 2> $null) | Select-Object -First 1)\n")
+
+
+# And what that check runs (the same pins as scripts/invariants/installer_text.py's PS_PINNED, kept here so this suite judges on its own): every assignment to one of
+# these names is one of the exact lines, and each exact line is there once.
+PS_PINNED = (
+    ("probe", r"""$probe = 'exec </dev/null >v.txt 2>/dev/null; p=$(command -v python3 2>/dev/null) || exit 93; shopt -s nocasematch; case $p in */microsoft/windowsapps/*) exit 94;; esac; /usr/bin/timeout 20 python3 -I -c ''import sys; print(sys.version)'' 2>/dev/null; r=$?; case $r in 125|126|127) exit 95;; esac; exit $r'"""),
+    ("envDropped", "$envDropped = 'GIT_EXEC_PATH', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS', 'CDPATH'"),
+    ("gitBash", "$gitBash = $null"), ("gitTimeout", "$gitTimeout = $null"),
+    ("gitBash", "elseif ((Test-Path -LiteralPath $bashExe -PathType Leaf) -and (Test-Path -LiteralPath $timeoutExe -PathType Leaf)) { $gitBash = $bashExe; $gitTimeout = $timeoutExe }"),
+    ("bashExe", "$bashExe = Join-Path $gitRoot 'bin\\bash.exe'"), ("timeoutExe", "$timeoutExe = Join-Path $gitRoot 'usr\\bin\\timeout.exe'"),
+    ("gitRoot", "$gitRoot = (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent ([IO.Path]::GetFullPath($execPath.Trim()))))).TrimEnd('\\', '/')"),
+    ("neutral", "$neutral = Join-Path $Tmp ('cwd-' + [Guid]::NewGuid().ToString('N'))"),
+    (None, "New-Item -ItemType Directory -Path $neutral | Out-Null"), (None, "$env:NoDefaultCurrentDirectoryInExePath = '1'"), (None, "Push-Location -LiteralPath $neutral"),
+    (None, "if ($pushed) { Pop-Location }"), (None, "$env:NoDefaultCurrentDirectoryInExePath = $noCwdKept"))
+# No other line of code (after the header) changes the location or touches NoDefaultCurrentDirectoryInExePath: the project folder stays out of the Python test and the check.
+PS_LOCATION = re.compile(r"\b(?:Set-Location|Push-Location|Pop-Location|pushd|popd|chdir)\b|(?:^|[;{(]\s*)cd\b|NoDefaultCurrentDirectoryInExePath", re.I)
+PS_LOCATION_LINES = ("Push-Location -LiteralPath $neutral", "if ($pushed) { Pop-Location }", "$noCwdKept = $env:NoDefaultCurrentDirectoryInExePath",
+                     "$env:NoDefaultCurrentDirectoryInExePath = '1'", "$env:NoDefaultCurrentDirectoryInExePath = $noCwdKept")
+
+
+def ps_pin_findings(text):
+    names = "|".join(sorted({n for n, _l in PS_PINNED if n}))
+    allowed = {line for _n, line in PS_PINNED}
+    assign = re.compile(r"\$(?:script:|global:|local:|private:|variable:)?\{?(?:%s)\}?\s*(?:[-+*/]?=)(?!=)|(?:Set|New)-Variable\b[^;]*\b(?:%s)\b|foreach\s*\(\s*\$(?:%s)\b" % (names, names, names), re.I)
+    lines = [ln.strip() for ln in text.split("\n")]
+    out = [s[:100] for s in lines if not s.startswith("#") and s not in allowed and assign.search(s)]
+    code = [ln.strip() for ln in text.split("[CmdletBinding()]", 1)[-1].split("\n")]
+    out += [s[:100] for s in code if not s.startswith(("#", "Write-")) and s not in PS_LOCATION_LINES and PS_LOCATION.search(s)]
+    return out + ["%r is there %d times" % (line[:60], lines.count(line)) for _n, line in PS_PINNED if lines.count(line) != 1]
+
+
+def ps_without_git_lines(text):
+    for line in PS_GIT_LINES:
+        if text.count(line) == 1:
+            text = text.replace(line, "")
+    return text
 
 
 def command_words(text, kind):
@@ -1992,8 +2050,29 @@ def allowlist_cases(tmp):
     funcs_ps = set(re.findall(r"^\s*function\s+([\w-]+)", ps_text, re.M))
     unknown_sh = sorted(w for w in command_words(sh_text, "sh") if w not in ALLOWED_PROGRAMS | SH_BUILTINS | KEYWORDS | funcs_sh | PS_NATIVE | {"curl"})
     expect("install.sh: every command word of its source is in the toolbox allowlist, a builtin, a keyword or a function of the installer", not unknown_sh, "not allowed: %s" % unknown_sh)
-    unknown_ps = sorted(w for w in command_words(ps_text, "ps1") if w not in PS_NATIVE | KEYWORDS | funcs_ps and not w.startswith("$") and w not in ("Where-Object", "ForEach-Object", "Select-Object", "Sort-Object"))
-    expect("install.ps1: every native program its source calls is one of py, python3, python, specify, uv (cmdlets are the PowerShell host's)", not unknown_ps, "not allowed: %s" % unknown_ps)
+    def unknown_in(text):
+        return sorted(w for w in command_words(ps_without_git_lines(text), "ps1") if w not in PS_NATIVE | KEYWORDS | funcs_ps and not w.startswith("$") and w not in ("Where-Object", "ForEach-Object", "Select-Object", "Sort-Object"))
+    unknown_ps = unknown_in(ps_text)
+    expect("install.ps1: every native program its source calls is one of py, python3, python, specify, uv, and git only on its two exact lines of the Windows check (cmdlets are the PowerShell host's)", not unknown_ps, "not allowed: %s" % unknown_ps)
+    for what, old, new in (("a `git clone` in the Windows branch", "        $gitWhy = 'git was not found on PATH'\n", "        $gitWhy = 'git was not found on PATH'\n        git clone x *> $null\n"),
+                           ("a `git config --global` in the main flow", "    $global:LASTEXITCODE = 0\n", "    git config --global core.hooksPath x\n    $global:LASTEXITCODE = 0\n")):
+        planted = ps_text.replace(old, new, 1)
+        expect("install.ps1: %s is an unknown command word (git is allowed only on its two exact lines; the case sees it)" % what, planted != ps_text and "git" in unknown_in(planted), "unknown: %s" % unknown_in(planted))
+    expect("install.ps1: what its Git Bash check runs is pinned (the exact probe, drop list, empty folder and only assignments of $gitBash, $gitTimeout, $bashExe, $timeoutExe, $gitRoot)", not ps_pin_findings(ps_text), "\n".join(ps_pin_findings(ps_text)))
+    for what, old, new in (("a probe that runs a `git clone` first", "2>/dev/null; p=$(command -v python3", "2>/dev/null; git clone x; p=$(command -v python3"),
+                           ("a foreach that rebinds $gitTimeout", "            $bashOut = @()\n", "            foreach ($gitTimeout in @('curl')) { }\n            $bashOut = @()\n"),
+                           ("$gitRoot reassigned", "                    $rootReal = Get-Real $gitRoot\n", "                    $gitRoot = 'E:\\x'\n                    $rootReal = Get-Real $gitRoot\n"),
+                           ("NoDefaultCurrentDirectoryInExePath no longer set", "    $env:NoDefaultCurrentDirectoryInExePath = '1'\n", ""),
+                           ("Push-Location to the project folder", "    Push-Location -LiteralPath $neutral\n", "    Push-Location -LiteralPath .\n"),
+                           ("NoDefaultCurrentDirectoryInExePath set to $null after its pinned line", "    $env:NoDefaultCurrentDirectoryInExePath = '1'\n", "    $env:NoDefaultCurrentDirectoryInExePath = '1'\n    $env:NoDefaultCurrentDirectoryInExePath = $null\n"),
+                           ("Pop-Location right after the pinned Push-Location", "    Push-Location -LiteralPath $neutral\n", "    Push-Location -LiteralPath $neutral\n    Pop-Location\n"),
+                           ("Set-Location back to the installer's folder", "    $pushed = $true\n", "    $pushed = $true\n    Set-Location -LiteralPath $PSScriptRoot\n"),
+                           ("$variable:gitTimeout assigned", "            $bashOut = @()\n", "            $variable:gitTimeout = 'curl'\n            $bashOut = @()\n"),
+                           ("$gitTimeout reassigned to curl", "            $bashOut = @()\n", "            $gitTimeout = 'curl'\n            $bashOut = @()\n"),
+                           ("a second assignment of $probe", "            $bashOut = @()\n", "            $probe = 'id'\n            $bashOut = @()\n"),
+                           ("the drop list reduced to one name", "$envDropped = 'GIT_EXEC_PATH', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS', 'CDPATH'", "$envDropped = 'GIT_EXEC_PATH'")):
+        planted = ps_text.replace(old, new, 1)
+        expect("install.ps1: %s is found by the pins (the case sees it)" % what, planted != ps_text and bool(ps_pin_findings(planted)), "the pins missed it")
     expect("the extractor sees a planted command word (apt-get) in an unconditional position in each installer",
            "apt-get" in command_words(sh_text.replace(SH_ANCHOR, 'apt-get --version\n' + SH_ANCHOR, 1), "sh") and "apt-get" in command_words(ps_text.replace("    $global:LASTEXITCODE = 0\n", "    apt-get --version *> $null\n    $global:LASTEXITCODE = 0\n", 1), "ps1"))
     box_sh, box_ps = toolbox(True, "sh"), toolbox(True, "ps1")

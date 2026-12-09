@@ -12,16 +12,19 @@ prints the command (and installs nothing); the installers print a pointer to it.
 - no pin and no pin reader: none of `SPECKIT_PIN`, `INSTALL_ARGS`, `github/spec-kit`, `import ast`, `uvx` and no `@v<number>` literal in the text;
 - the pointer: the text after `Next steps` names `speckit-seed.py` and `preflight`, says the preflight `installs nothing` and tells the person to `commit .specify/`, and
   `preflight` is a subcommand the seeder really registers (read by `ast`, the file is never imported or run);
-- the header comment holds the threat model, says it is a tripwire, and names `python3 -I -c` as the only program run besides curl, tar and the core utilities;
+- the header comment holds the threat model, says it is a tripwire, and names `python3 -I -c` as the only program run besides curl, tar and the core utilities
+  (install.ps1 adds, on Windows only, `git --exec-path` and Git for Windows' own timeout.exe running its bash.exe by absolute path: the python3-in-Git-Bash check);
 - no line of CODE (comments, printed text and here-documents left out) that runs a command: `eval`, `Invoke-Expression`/`iex`, `bash -c`, `sh -c`, `source`,
-  `Start-Process`, `exec` (but the guards' `exec 3` and the one re-execution under `env -i`), a pipe to a shell, `uvx`, `pip install`, `specify init`;
+  `Start-Process`, `exec` (but the guards' `exec 3` and the one re-execution under `env -i`), a pipe to a shell, `uvx`, `pip install`, `specify init`, a call
+  operator on a variable other than the python candidate and, in install.ps1 only, the one exact Git Bash call (`PS_GIT_BASH_CALL`); git is started only on the one
+  exact line `PS_GIT_EXEC_LINE` of install.ps1;
 - the small surface (see `surface`): only listed command words, no variable-led or quoted command word, no backtick, `trap` and `exec` only on exact lines, no executed
   here-document, and per program a table of option patterns that make it run something else (`find -exec`, `tar --to-command`, `sort --compress-program`,
-  `curl -K`, any `python3` that is not `-I -c`, `export PATH=`); `$( )` bodies are scanned as code even inside a printed string; PowerShell rules are case-insensitive;
+  `curl -K`, any `python3` that is not `-I -c` (in install.ps1 a `'-c'` that is not `'-I', '-c'`, outside the exact Git Bash call), `export PATH=`); `$( )` bodies are scanned as code even inside a printed string; PowerShell rules are case-insensitive;
 - no print statement interpolates a variable that is not on a short list of checked ones, except through `shown` / `Get-Shown`.
 
 And ONE Python minimum for the skill's own scripts, read from every place that states it (see `PY_MIN_PLACES` and `python_minimum`): the version test and the two
-messages of each installer, the module docstring of `scripts/sdrlib.py` and of `scripts/config-guard.py`, the helper-scripts sentence of each README. They must all
+messages of each installer, install.ps1's message for a Python found as `py -3` or `python` and its python3-in-Git-Bash version test, the module docstring of `scripts/sdrlib.py` and of `scripts/config-guard.py`, the helper-scripts sentence of each README. They must all
 name the same version, and a place that cannot be read is a failure, never a skip. What Spec Kit itself needs (`It needs Python ...`) is another program's
 requirement and is not read. A tree with no `SKILL.md` is not a skill tree (the checker's selftest runs every plug-in once on a base copy that holds only the rails'
 files, no README): there the READMEs are not judged, said out loud, and the installers and the docstrings still are.
@@ -90,8 +93,9 @@ def code_lines(text, powershell):
 # The SURFACE of the installers is held small instead of guarded form by form. The rule is: the code of install.sh may START only the words of an explicit list of programs,
 # builtins, keywords and its own functions (a word in command position after `if`, `while`, `;`, `&&`, `||`, `|`, `(`, `{`, `then`, `else`, `do`, `!` or a case arm; the
 # bodies of `$( )` are code even inside a printed string); no command word may be a variable, a quoted string or an absolute path; no backtick; `trap` and `exec` only on
-# exact lines; a here-document only for `cat`; per program a table of option patterns that make it run something else; install.ps1 may not use `&` except on `$cand[0]` and
-# `specify`, may not dot-source, and has none of the PowerShell families below (matched case-insensitively). THE LIMIT, said once: this is a tripwire for an accidental
+# exact lines; a here-document only for `cat`; per program a table of option patterns that make it run something else; install.ps1 may not use `&` except on `$cand[0]`,
+# `specify` and the one exact Git Bash call (PS_GIT_BASH_CALL: Git for Windows' own timeout.exe running its bash.exe, both found from `git --exec-path`, on
+# Windows only), may not dot-source, and has none of the PowerShell families below (matched case-insensitively). THE LIMIT, said once: this is a tripwire for an accidental
 # edit; it does not try to be complete against every evasion of a shell or of PowerShell.
 # The programs install.sh starts (not builtins): the list its header names under "What this installer RUNS" (a check below compares the two).
 SH_PROGRAMS = frozenset("cat cp mv rm rmdir mkdir mktemp chmod find sort cmp diff head tail wc tr tar curl python3".split())
@@ -104,7 +108,69 @@ SH_LINES = (r"trap cleanup EXIT", r"trap - EXIT", r"trap 'exit (?:130|143|129)' 
             r'exec /usr/bin/env -i "\$\{_a\[@\]\}" "\$BASH" "\$_s" --sdr-clean-env "\$@"',
             r'if \[\[ "\$\{1-\}" != "--sdr-clean-env" .*; then', r'for _v in "\$\{!SDR_@\}" HOME .*; do', r'\[\[ -n "\$\{!_v\+x\}" \]\] && _a\+=\("\$_v=\$\{!_v\}"\)',
             r'_a=\(\)', r'\[\[ "\$\{1-\}" == "--sdr-clean-env" \]\] && shift')
-PS_ALLOWED_AMP = re.compile(r"&\s+(?:\$cand\[0\]\s+@|specify\s+--version)")
+# The one call of install.ps1 that starts a program held in a variable other than the python candidate: Git for Windows' own usr\bin\timeout.exe running its own
+# bin\bash.exe (both by absolute path) on the fixed probe; its `'-c'` is bash's, and the python3 inside $probe runs `-I -c`.
+PS_GIT_BASH_CALL = r"\$gitTimeout\s+@\('-k', '5', '30', \$gitBash, '--noprofile', '--norc', '-c', \$probe\)"
+PS_ALLOWED_AMP = re.compile(r"&\s+(?:\$cand\[0\]\s+@|specify\s+--version|" + PS_GIT_BASH_CALL + r")")
+# The one line of install.ps1 that may start git (Windows only): `git --exec-path` with an empty, closed stdin, nothing else. git is NOT a native word anywhere else.
+PS_GIT_EXEC_LINE = r"\$execPath = \[string\]\(@\(\$null \| git --exec-path 2> \$null\) \| Select-Object -First 1\)"
+
+
+# What the Git Bash check runs is pinned too, not only its form: every assignment in install.ps1 to one of the names below (or a foreach that rebinds one) must be one of
+# these exact lines (stripped), and the lines marked once must be there exactly once. Any other assignment (a second $probe, $gitTimeout = 'curl', a shorter drop list,
+# another $gitRoot) is a finding. The lines with no name keep the project folder out of the Python test and the check (the empty folder, the variable that stops cmd.exe
+# from looking in the current folder, the move into it). A tripwire: a value reached some other way (Set-Variable, a scope prefix) is looked for by name too, and
+# anything else is out of its reach.
+PS_PROBE_LINE = r"""$probe = 'exec </dev/null >v.txt 2>/dev/null; p=$(command -v python3 2>/dev/null) || exit 93; shopt -s nocasematch; case $p in */microsoft/windowsapps/*) exit 94;; esac; /usr/bin/timeout 20 python3 -I -c ''import sys; print(sys.version)'' 2>/dev/null; r=$?; case $r in 125|126|127) exit 95;; esac; exit $r'"""
+PS_ENV_DROP_LINE = "$envDropped = 'GIT_EXEC_PATH', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS', 'CDPATH'"
+PS_PINNED = (  # (name or None, exact allowed line, must occur exactly once)
+    ("probe", PS_PROBE_LINE, True), ("envDropped", PS_ENV_DROP_LINE, True),
+    ("gitBash", "$gitBash = $null", True), ("gitTimeout", "$gitTimeout = $null", True),
+    ("gitBash", "elseif ((Test-Path -LiteralPath $bashExe -PathType Leaf) -and (Test-Path -LiteralPath $timeoutExe -PathType Leaf)) { $gitBash = $bashExe; $gitTimeout = $timeoutExe }", True),
+    ("bashExe", "$bashExe = Join-Path $gitRoot 'bin\\bash.exe'", True), ("timeoutExe", "$timeoutExe = Join-Path $gitRoot 'usr\\bin\\timeout.exe'", True),
+    ("gitRoot", "$gitRoot = (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent ([IO.Path]::GetFullPath($execPath.Trim()))))).TrimEnd('\\', '/')", True),
+    ("neutral", "$neutral = Join-Path $Tmp ('cwd-' + [Guid]::NewGuid().ToString('N'))", True),
+    (None, "New-Item -ItemType Directory -Path $neutral | Out-Null", True),
+    (None, "$env:NoDefaultCurrentDirectoryInExePath = '1'", True),
+    (None, "Push-Location -LiteralPath $neutral", True), (None, "if ($pushed) { Pop-Location }", True),
+    (None, "$env:NoDefaultCurrentDirectoryInExePath = $noCwdKept", True))
+
+
+def ps_exempt(line):
+    """A PowerShell line with the exact Git Bash call, the exact `git --exec-path` line and the exact (pinned) probe taken out: what is left is judged like any other code."""
+    line = re.sub(r"&\s+" + PS_GIT_BASH_CALL, "", line)
+    return "" if re.fullmatch(r"\s*" + PS_GIT_EXEC_LINE + r"\s*", line) or line.strip() == PS_PROBE_LINE else line
+
+
+PS_LOCATION = re.compile(r"\b(?:Set-Location|Push-Location|Pop-Location|pushd|popd|chdir)\b|(?:^|[;{(]\s*)cd\b|NoDefaultCurrentDirectoryInExePath", re.I)
+PS_LOCATION_LINES = ("Push-Location -LiteralPath $neutral", "if ($pushed) { Pop-Location }", "$noCwdKept = $env:NoDefaultCurrentDirectoryInExePath",
+                     "$env:NoDefaultCurrentDirectoryInExePath = '1'", "$env:NoDefaultCurrentDirectoryInExePath = $noCwdKept")
+
+
+def ps_pin_findings(text):
+    """The assignments to the pinned names that are not their exact lines, and the exact lines that are not there exactly once."""
+    out = []
+    names = "|".join(sorted({n for n, _l, _o in PS_PINNED if n}))
+    allowed = {line for _n, line, _o in PS_PINNED}
+    assign = re.compile(r"\$(?:script:|global:|local:|private:|variable:)?\{?(?:%s)\}?\s*(?:[-+*/]?=)(?!=)|(?:Set|New)-Variable\b[^;]*\b(?:%s)\b|foreach\s*\(\s*\$(?:%s)\b" % (names, names, names), re.I)
+    lines = [ln.strip() for ln in text.split("\n")]
+    for s in lines:
+        if s.startswith("#") or s in allowed:
+            continue
+        if assign.search(s):
+            out.append("%s (an assignment to a pinned name of the Git Bash check that is not its exact line)" % s[:100])
+    # The project folder stays out of the Python test and the check: no other line of code changes the location or touches NoDefaultCurrentDirectoryInExePath.
+    for s in (ln.strip() for ln in code_lines(text, True)):
+        if s in PS_LOCATION_LINES:
+            continue
+        if PS_LOCATION.search(s):
+            out.append("%s (a line that changes the location or NoDefaultCurrentDirectoryInExePath outside its exact lines)" % s[:100])
+    for _n, line, once in PS_PINNED:
+        if once and lines.count(line) != 1:
+            out.append("the exact line %r is there %d times (it must be there once)" % (line[:60], lines.count(line)))
+    return out
+
+
 PS_SURFACE = (r"Add-Type", r"New-Object", r"Invoke-CimMethod", r"Invoke-WmiMethod", r"Invoke-Item", r"Invoke-Command", r"Invoke-RestMethod", r"Start-Job", r"Start-Process", r"Set-Alias", r"New-Alias",
               r"Import-Module", r"\[scriptblock\]", r"\[Reflection\.", r"\[Activator\]", r"ExecutionContext", r"InvokeCommand", r"\.Invoke\(", r"Process\]::Start", r"&\s*[\"'.(]",
               r"(?:^|[;{(]\s*)\.\s+[\$\"'(.\w]", r"(?:^|[;{(]\s*)\.[\\/]", r"Invoke-WebRequest(?!\s+-Uri \$Url -OutFile \$OutFile -UseBasicParsing)", r"\[Diagnostics\.", r"\[System\.Diagnostics\.")
@@ -181,13 +247,14 @@ def surface(text, powershell):
         raw = ln.strip()
         if powershell:
             out += ["%s (surface rule %s)" % (raw[:100], rx) for rx in PS_SURFACE if re.search(rx, raw, re.I)]
-            if re.search(r"'-c'", raw) and not re.search(r"'-I',\s*'-c'", raw):
+            rest = ps_exempt(raw)
+            if re.search(r"'-c'", rest) and not re.search(r"'-I',\s*'-c'", rest):
                 out.append("%s (a python call that is not -I -c)" % raw[:100])
-            for mm in re.finditer(r"(?:^|[;{|(]\s*)([A-Za-z][\w.-]*)\b(?!\s*=)", re.sub(r"'[^']*'", "''", re.sub(r'"(?:[^"`]|`.)*"', '""', raw))):
+            for mm in re.finditer(r"(?:^|[;{|(]\s*)([A-Za-z][\w.-]*)\b(?!\s*=)", re.sub(r"'[^']*'", "''", re.sub(r'"(?:[^"`]|`.)*"', '""', rest))):
                 w = mm.group(1)
                 if w.lower() not in PS_KEYWORDS and not re.fullmatch(r"[A-Z][A-Za-z]+-[A-Z][A-Za-z]+", w) and w not in PS_NATIVE:
                     out.append("%s (the word %r starts a command and is not a keyword, a cmdlet or one of the programs the installer calls)" % (raw[:100], w))
-            out += ["%s (a call operator other than on the python candidate or specify --version)" % raw[:100] for m in re.finditer(r"(?<![>&])&(?!&)\s*\S", raw) if not PS_ALLOWED_AMP.match(raw[m.start():])]
+            out += ["%s (a call operator other than on the python candidate, specify --version or the exact Git Bash call)" % raw[:100] for m in re.finditer(r"(?<![>&])&(?!&)\s*\S", raw) if not PS_ALLOWED_AMP.match(raw[m.start():])]
             continue
         if "`" in raw:
             out.append("%s (a backtick substitution)" % raw[:100])
@@ -261,13 +328,14 @@ def print_findings(text, powershell):
 
 
 PS_KEYWORDS = frozenset("if else elseif foreach try catch finally return exit function param switch while for break continue throw foreach-object where-object select-object sort-object".split())
-PS_NATIVE = frozenset(("py", "python3", "python", "specify", "uv"))
+PS_NATIVE = frozenset(("py", "python3", "python", "specify", "uv"))  # git is not here: only the exact line PS_GIT_EXEC_LINE may start it
 QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 
 
 def executions(text, powershell):
     """The forbidden constructs in the code lines, and in what stands OUTSIDE the quotes of the printing lines (`echo "x" | bash` prints and runs)."""
-    found = ["%s (rule %s)" % (ln.strip()[:100], rx) for ln in code_lines(text, powershell) for rx in FORBIDDEN if re.search(rx, ln)]
+    # install.ps1 only: the one exact Git Bash call is taken out of its line before the rules run (install.sh has no such exemption)
+    found = ["%s (rule %s)" % (ln.strip()[:100], rx) for ln in code_lines(text, powershell) for rx in FORBIDDEN if re.search(rx, ps_exempt(ln) if powershell else ln)]
     for ln in text.split("\n"):
         s = ln.strip()
         if re.match(r"(?:echo|print_\w+|Write-\w+)\b", s):
@@ -292,13 +360,17 @@ NO_PIN = ("SPECKIT_PIN", "INSTALL_ARGS", "github/spec-kit", "import ast", "uvx "
 PY_TEST = r"sys\.version_info >= \((\d+), ?(\d+)\)"
 PY_FOUND = r"  python3: (\d+\.\d+) or later"
 PY_WARNING = r"WARNING python3: not found or older than (\d+\.\d+) - Spec Kit and this skill's scripts need (\d+\.\d+) or later"
+PY_FOUND_AS = r"  Python (\d+\.\d+) or later: found as '"
+PY_GIT_BASH_TEST = r"\[int\]\$Matches\[1\] -eq (\d+) -and \[int\]\$Matches\[2\] -ge (\d+)\)"
 PY_DOCSTRING = r"Python (\d+\.\d+) or later, standard library only"
 PY_README = r"(?:Python(?: 3)? helper scripts|scripts auxiliares e[mn] Python(?: 3)?) \(Python (\d+\.\d+) (?:or later|ou posterior|o posterior),"
 PY_MIN_PLACES = tuple((name, what, rx, "text") for name in INSTALLERS for what, rx in (("the version test", PY_TEST), ("the message when Python is new enough", PY_FOUND),
                                                                                       ("the warning when it is not", PY_WARNING))) + (
     ("scripts/sdrlib.py", "the docstring sentence", PY_DOCSTRING, "docstring"), ("scripts/config-guard.py", "the docstring sentence", PY_DOCSTRING, "docstring"),
     ("README.md", "the helper-scripts sentence", PY_README, "text"), ("README.pt-BR.md", "the helper-scripts sentence", PY_README, "text"),
-    ("README.es.md", "the helper-scripts sentence", PY_README, "text"))
+    ("README.es.md", "the helper-scripts sentence", PY_README, "text"),
+    # install.ps1 only: the message when the Python found is `py -3` or `python`, and the version test of the python3-in-Git-Bash check (Windows only)
+    ("install.ps1", "the message when Python is found under another name", PY_FOUND_AS, "text"), ("install.ps1", "the python3-in-Git-Bash version test", PY_GIT_BASH_TEST, "text"))
 
 
 def python_minimum(ctx):
@@ -325,7 +397,7 @@ def python_minimum(ctx):
             unread.append((place, "the statement is there %d times (it must be there once)" % len(hits)))
             continue
         groups = hits[0].groups()
-        seen += [(place, "%s.%s" % groups)] if rx == PY_TEST else [(place, g) for g in groups]
+        seen += [(place, "%s.%s" % groups)] if rx in (PY_TEST, PY_GIT_BASH_TEST) else [(place, g) for g in groups]
     return seen, unread, left_out
 
 
@@ -345,8 +417,9 @@ def run(ctx):
                   "speckit-seed.py" in text and " preflight" in steps and "installs nothing" in steps and "commit .specify/" in steps and ".claude/skills/" in steps and "preflight" in subs,
                   "the text after `Next steps` lacks the pointer, `installs nothing`, `commit .specify/` or the `.claude/skills/` the preflight also needs tracked (skills-untracked), or the seeder has no `preflight`")
         header = re.split(r"set -euo pipefail|\[CmdletBinding\(\)\]", text, 1)[0]
-        ctx.check("installer_text: the header of %s holds the threat model, says the scans are a tripwire and names python3 -I -c as the only program run besides curl, tar and the core utilities" % name,
-                  "THREAT MODEL" in header and "TRIPWIRE" in header.upper() and "-I -c" in header and "OUT of scope" in header, "the header comment lacks one of: THREAT MODEL, tripwire, -I -c, OUT of scope")
+        ctx.check("installer_text: the header of %s holds the threat model, says the scans are a tripwire and names what it runs (python3 -I -c besides curl, tar and the core utilities; install.ps1 on Windows also git --exec-path, Git's timeout.exe and bash.exe)" % name,
+                  "THREAT MODEL" in header and "TRIPWIRE" in header.upper() and "-I -c" in header and "OUT of scope" in header and (not ps or all(w in header for w in ("git --exec-path", "timeout.exe", "bash.exe"))),
+                  "the header comment lacks one of: THREAT MODEL, tripwire, -I -c, OUT of scope (install.ps1: git --exec-path, timeout.exe, bash.exe)")
         if not ps:
             m = re.search(r"What this installer RUNS besides the shell's own builtins: curl, tar and the core utilities \(([^;)]*);", header.replace("\n# ", " "))
             named = (set(re.findall(r"[a-z0-9]+", m.group(1))) | {"curl", "tar"}) if m else None
@@ -356,8 +429,12 @@ def run(ctx):
         ctx.check("installer_text: %s has no line of code that runs a command (static: no eval, iex, call operator on the command, bash -c, pipe to a shell, uvx, specify init)" % name,
                   not found, "\n".join(found))
         extra = surface(text, ps)
-        ctx.check("installer_text: %s keeps to the small surface (listed command words only; no wrapper, variable-led or quoted command word, backtick, trap, executed here-document, find -exec, tar --to-command; PowerShell: no Add-Type, New-Object, dot-sourcing, call operator beyond the two it needs)" % name,
+        ctx.check("installer_text: %s keeps to the small surface (listed command words only; no wrapper, variable-led or quoted command word, backtick, trap, executed here-document, find -exec, tar --to-command; PowerShell: no Add-Type, New-Object, dot-sourcing, call operator beyond the three it needs)" % name,
                   not extra, "\n".join(extra))
+        if ps:
+            pins = ps_pin_findings(text)
+            ctx.check("installer_text: install.ps1 pins what its Git Bash check runs (the exact probe, drop list, empty folder lines, NoDefaultCurrentDirectoryInExePath and location lines, and only assignments of $gitBash, $gitTimeout, $bashExe, $timeoutExe and $gitRoot; no other assignment or location change)",
+                      not pins, "\n".join(pins))
         ctx.check("installer_text: the scan of %s finds code at all (a scanner that skips everything is not a pass)" % name, len(code_lines(text, ps)) > 40,
                   "%d code lines" % len(code_lines(text, ps)))
         printed = print_findings(text, ps)
@@ -366,7 +443,7 @@ def run(ctx):
 
     seen, unread, left_out = python_minimum(ctx)
     versions = sorted({v for _p, v in seen})
-    ctx.check("installer_text: one Python minimum everywhere (the version test and the two messages of each installer, the docstrings of scripts/sdrlib.py and scripts/config-guard.py, the helper-scripts sentence of each README; a place that cannot be read is a failure)",
+    ctx.check("installer_text: one Python minimum everywhere (the version test and the two messages of each installer, install.ps1's found-as message and Git Bash test, the docstrings of scripts/sdrlib.py and scripts/config-guard.py, the helper-scripts sentence of each README; a place that cannot be read is a failure)",
               not unread and len(versions) == 1,
               "\n".join(["versions stated: %s" % (versions or "none")] + ["%s: %s" % (p, v) for p, v in seen] + ["%s: CANNOT BE READ (%s)" % (p, why) for p, why in unread]))
     if left_out:
@@ -457,7 +534,9 @@ def _minimum_plants():
         ("python minimum: README.es.md names another version", _edit("README.es.md", "(Python 3.11 o posterior, ", "(Python 3.9 o posterior, "), True, only),
         ("python minimum: the statement deleted from one README (a place that cannot be read)", _edit("README.es.md", "(Python 3.11 o posterior, solo", "(solo"), True, only),
         ("python minimum: the statement deleted from the docstring of scripts/sdrlib.py", _edit("scripts/sdrlib.py", "Python 3.11 or later, standard library only (ctypes on native Windows; those paths are tested by scripts/check-windows.py). A script", "Standard library only (ctypes on native Windows; those paths are tested by scripts/check-windows.py). A script"), True, only),
-        ("python minimum: the message deleted from install.ps1", _edit("install.ps1", "    if ($pyOk) { Write-Host '  python3: 3.11 or later' }\n", ""), True, only),
+        ("python minimum: the message deleted from install.ps1", _edit("install.ps1", "    if ($pyOk -and $pyWord -eq 'python3') { Write-Host '  python3: 3.11 or later' }\n    elseif ($pyOk)", "    if ($pyOk)"), True, only),
+        ("python minimum: the message of install.ps1 for a Python found as py -3 or python names another version", _edit("install.ps1", "\"  Python 3.11 or later: found as '\"", "\"  Python 3.12 or later: found as '\""), True, only),
+        ("python minimum: the python3-in-Git-Bash test of install.ps1 accepts another version", _edit("install.ps1", "[int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 11)", "[int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 10)"), True, only),
         ("python minimum: what Spec Kit itself needs moves to another version (another program's requirement: must pass)", _edit("install.sh", "It needs Python 3.11 or later and uv.", "It needs Python 3.12 or later and uv."), False, None),
     ]
 
@@ -491,6 +570,32 @@ def _plants(ctx):
         ("install.sh: a bare uvx call", _insert("install.sh", sh_anchor, "uvx --from x specify"), True, "install.sh has no line of code that runs"),
         ("install.ps1: the call operator on a variable", _insert("install.ps1", ps_anchor, "    & $installCommand"), True, "install.ps1 has no line of code"),
         ("install.ps1: Invoke-Expression in a try/catch", _insert("install.ps1", ps_anchor, "    try { Invoke-Expression $x } catch { }"), True, "install.ps1 has no line of code"),
+        ("install.ps1: a `git clone` in the Windows branch (git is allowed only on its exact --exec-path line)",
+         _edit("install.ps1", "        $gitWhy = 'git was not found on PATH'\n", "        $gitWhy = 'git was not found on PATH'\n        git clone x *> $null\n"), True, "install.ps1 keeps to the small surface"),
+        ("install.ps1: the probe runs a `git clone` first (what $probe holds is pinned)", _edit("install.ps1", "2>/dev/null; p=$(command -v python3", "2>/dev/null; git clone x; p=$(command -v python3"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: a foreach that rebinds $gitTimeout", _edit("install.ps1", "            $bashOut = @()\n", "            foreach ($gitTimeout in @('curl')) { }\n            $bashOut = @()\n"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: $gitRoot reassigned", _edit("install.ps1", "                    $rootReal = Get-Real $gitRoot\n", "                    $gitRoot = 'E:\\x'\n                    $rootReal = Get-Real $gitRoot\n"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: NoDefaultCurrentDirectoryInExePath no longer set (cmd.exe may look in the project folder)", _edit("install.ps1", "    $env:NoDefaultCurrentDirectoryInExePath = '1'\n", ""), True, "pins what its Git Bash check runs"),
+        ("install.ps1: the Python test and the check run from the project folder (Push-Location to .)", _edit("install.ps1", "    Push-Location -LiteralPath $neutral\n", "    Push-Location -LiteralPath .\n"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: the empty folder is not made", _edit("install.ps1", "    New-Item -ItemType Directory -Path $neutral | Out-Null\n", ""), True, "pins what its Git Bash check runs"),
+        ("install.ps1: NoDefaultCurrentDirectoryInExePath set to $null after its pinned line", _edit("install.ps1", "    $env:NoDefaultCurrentDirectoryInExePath = '1'\n", "    $env:NoDefaultCurrentDirectoryInExePath = '1'\n    $env:NoDefaultCurrentDirectoryInExePath = $null\n"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: Pop-Location right after the pinned Push-Location", _edit("install.ps1", "    Push-Location -LiteralPath $neutral\n", "    Push-Location -LiteralPath $neutral\n    Pop-Location\n"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: Set-Location back to the installer's folder before the check", _edit("install.ps1", "    $pushed = $true\n", "    $pushed = $true\n    Set-Location -LiteralPath $PSScriptRoot\n"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: $variable:gitTimeout assigned", _edit("install.ps1", "            $bashOut = @()\n", "            $variable:gitTimeout = 'curl'\n            $bashOut = @()\n"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: $gitTimeout reassigned to curl before the call", _edit("install.ps1", "            $bashOut = @()\n", "            $gitTimeout = 'curl'\n            $bashOut = @()\n"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: a second assignment of $probe", _edit("install.ps1", "            $bashOut = @()\n", "            $probe = 'id'\n            $bashOut = @()\n"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: the environment drop list reduced to one name", _edit("install.ps1", "$envDropped = 'GIT_EXEC_PATH', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS', 'CDPATH'", "$envDropped = 'GIT_EXEC_PATH'"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: $timeoutExe pointed at another program", _edit("install.ps1", "$timeoutExe = Join-Path $gitRoot 'usr\\bin\\timeout.exe'", "$timeoutExe = Join-Path $gitRoot 'mingw64\\bin\\curl.exe'"), True, "pins what its Git Bash check runs"),
+        ("install.ps1: a `git config --global` anywhere", _insert("install.ps1", ps_anchor, "    git config --global core.hooksPath x"), True, "install.ps1 keeps to the small surface"),
+        ("install.ps1: a python3 '-c' appended to the exact Git Bash call line",
+         _edit("install.ps1", "'-c', $probe) *> $null; $bashRc", "'-c', $probe) *> $null; python3 '-c' 'import sys'; $bashRc"), True, "install.ps1 keeps to the small surface"),
+        ("install.sh: the Git Bash call operator of install.ps1 planted in install.sh (no line of code rule)", _insert("install.sh", sh_anchor, "& $gitTimeout x"), True, "install.sh has no line of code"),
+        ("install.sh: the Git Bash call operator of install.ps1 planted in install.sh (small surface)", _insert("install.sh", sh_anchor, "& $gitTimeout x"), True, "install.sh keeps to the small surface"),
+        ("install.ps1: the header (and the code) no longer name Git's timeout.exe", _edit("install.ps1", "timeout.exe", "timeout"), True, "threat model"),
+        ("install.ps1: the python3-in-Git-Bash check runs a bare `bash` (found on PATH, which can be WSL's launcher) instead of Git's own bash.exe",
+         _edit("install.ps1", "'30', $gitBash, '--noprofile'", "'30', 'bash', '--noprofile'"), True, "install.ps1 keeps to the small surface"),
+        ("install.ps1: the python3-in-Git-Bash check calls `bash` from PATH directly, without Git's timeout.exe",
+         _edit("install.ps1", "& $gitTimeout @('-k', '5', '30', $gitBash, '--noprofile', '--norc', '-c', $probe)", "bash --noprofile --norc -c $probe"), True, "install.ps1 keeps to the small surface"),
         ("install.sh: everything after set -e hidden in an unterminated here-document (the scan would see no code)", _edit("install.sh", "set -euo pipefail\n", "set -euo pipefail\ncat << 'ZZ'\n"), True, "finds code at all"),
         ("(P-23) the header names gzip again (a program the installer never runs)", _edit("install.sh", "(cp, mv, rm, rmdir, mkdir,", "(gzip, cp, mv, rm, rmdir, mkdir,"), True, "exactly the programs of the scan"),
         ("(P-23) the header forgets rmdir (the installer does run it)", _edit("install.sh", "(cp, mv, rm, rmdir, mkdir,", "(cp, mv, rm, mkdir,"), True, "exactly the programs of the scan"),

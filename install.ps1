@@ -8,7 +8,8 @@
     $HOME\.claude\skills\spec-driven-roadmap\ with -Global.
 
     Uses only built-in PowerShell cmdlets - no curl, tar, bash, WSL or Git Bash
-    required. Requires PowerShell 5.1 or later (ships with Windows 10+).
+    required; on Windows it also uses Git for Windows' own bash.exe, when present, to
+    check python3. Requires PowerShell 5.1 or later (ships with Windows 10+).
 
     THREAT MODEL. This installer is written by the maintainer. Its hostile inputs are (a) the project folder it runs in (a cloned repository: file and folder names, the
     SKILL.md frontmatter and the user-modified files of an installed copy), (b) the release archive (only the files the release lists are installed) and (c) the environment (PATH,
@@ -16,7 +17,14 @@
     TRIPWIRE against someone adding a command by accident, not a proof against an editor who means harm.
 
     What this installer RUNS besides those cmdlets: a Python (`py -3`, `python3` or `python`) with `-I -c` to test that it is 3.11 or later (-I is isolated mode: the current
-    folder and PYTHON* variables are ignored). It reads no Spec Kit pin, runs no `specify` and prints no install command: the seeder's preflight does, and the person runs it.
+    folder and PYTHON* variables are ignored); on Windows only, `git --exec-path`, then Git for Windows' own `<git root>\usr\bin\timeout.exe` running its
+    `<git root>\bin\bash.exe` (both by absolute path, `<git root>` being the third parent of `git --exec-path`, never a `bash` from PATH; a git root under the
+    Windows folder or WindowsApps, a drive root, or one inside the current folder or the installed copy is not used; the exec path must be absolute) to see whether
+    `python3` starts Python 3.11 or later in Git Bash, the shell Claude Code runs commands in there. git, timeout.exe and bash run with GIT_EXEC_PATH, BASH_ENV, ENV,
+    SHELLOPTS, BASHOPTS, CDPATH and every exported bash function (BASH_FUNC_*) removed from their environment; the probe runs `python3 -I -c` under Git's
+    `/usr/bin/timeout`, and never runs a `python3` found in WindowsApps (the Microsoft Store's shortcut, or a Store Python's alias), which it tells by the path text
+    `command -v` prints (a PATH entry written in 8.3 form or reached through a link can escape that test). The Python test and this check run from a new empty folder
+    of the installer's temporary folder, with NoDefaultCurrentDirectoryInExePath=1, so a cmd.exe shim (pyenv-win's) never runs a program of the project folder. It reads no Spec Kit pin, runs no `specify` and prints no install command: the seeder's preflight does, and the person runs it.
     Nothing is run from the folder you are in: PATH entries that are not absolute paths, the current folder and anything inside it, and anything inside the installed copy are dropped from PATH
     before any program is looked up (by resolved path), and the six named PYTHON* variables (PYTHONPATH, PYTHONSTARTUP, PYTHONHOME, PYTHONUSERBASE, PYTHONINSPECT, PYTHONWARNINGS) are removed. Start it with `powershell -NoProfile -File install.ps1` (the script relaunches nothing;
     -NoProfile keeps your profile, which is also code, out of it; PowerShell has no exported functions to clear). No path, folder name, version or archive text is printed except through
@@ -492,9 +500,39 @@ try {
     # (scripts\speckit-seed.py) is the one source of the pin, its preflight prints the command, and the person runs it. The installer never runs the seeder.
     $seeder = Join-Path (Join-Path $Dest 'scripts') 'speckit-seed.py'
     Write-Host ''
-    Write-Host 'Prerequisites for Spec Kit (a warning never stops the install). This report runs python3 -I -c (the Python version test) and nothing else: it only looks for uv and specify on your PATH. It prints no Spec Kit version or install command: the preflight below does.'
+    Write-Host 'Prerequisites for Spec Kit (a warning never stops the install). This report runs a Python with -I -c (the Python version test) and, on Windows, git --exec-path and Git for Windows'' timeout.exe and bash.exe (the python3-in-Git-Bash test), and nothing else: it only looks for uv and specify on your PATH. It prints no Spec Kit version or install command: the preflight below does.'
     if (Get-Command uv -ErrorAction SilentlyContinue) { Write-Host '  uv: found' }
     else { Write-Host '  WARNING uv: not found - Spec Kit installs through it (https://docs.astral.sh/uv/)' }
+    # The Python test and the Git Bash check run from a NEW empty folder inside this run's temporary folder, never from the folder being installed into: cmd.exe (which a
+    # .bat or .cmd shim such as pyenv-win's runs through) looks in its current folder first, and NoDefaultCurrentDirectoryInExePath=1 turns that off for every child too.
+    # Both are put back in the `finally` (Pop-Location only when Push-Location happened), with the variables the Git Bash check removes; anything that throws here is
+    # "not checked", never a failed install. pyenv-win takes the version from a `.python-version` file in the current folder or the nearest parent that has one: the
+    # check runs outside the project, so such a file in the project or a parent of it is only noted by its existence (never read), and so is one above the empty folder
+    # the check ran in (it may have chosen the version printed).
+    function Find-PyVersionDir {
+        param([string]$From)
+        $d = $From
+        while ($d) {
+            if (Test-Path -LiteralPath (Join-Path $d '.python-version')) { return $d }
+            $up = Split-Path -Parent $d
+            if (-not $up -or $up -eq $d) { break }
+            $d = $up
+        }
+        return ''
+    }
+    $envKept = @{}
+    $noCwdKept = $env:NoDefaultCurrentDirectoryInExePath
+    $pushed = $false
+    $pyVersionAt = ''
+    $pyVersionAbove = ''
+    try {
+    if ($cwdReal) { try { $pyVersionAt = Find-PyVersionDir $cwdReal } catch { $pyVersionAt = '' } }
+    $neutral = Join-Path $Tmp ('cwd-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $neutral | Out-Null
+    try { $pyVersionAbove = Find-PyVersionDir $neutral } catch { $pyVersionAbove = '' }
+    $env:NoDefaultCurrentDirectoryInExePath = '1'
+    Push-Location -LiteralPath $neutral
+    $pushed = $true
     $pyOk = $false
     $pyWord = 'python3'   # the command the next step prints: the interpreter that was DETECTED, else python3
     foreach ($cand in @(@('py', '-3'), @('python3'), @('python'))) {
@@ -503,8 +541,98 @@ try {
             try { & $cand[0] @pyArgs *> $null; if ($LASTEXITCODE -eq 0) { $pyOk = $true; $pyWord = ($cand -join ' '); break } } catch { }
         }
     }
-    if ($pyOk) { Write-Host '  python3: 3.11 or later' }
+    if ($pyOk -and $pyWord -eq 'python3') { Write-Host '  python3: 3.11 or later' }
+    elseif ($pyOk) { Write-Host ("  Python 3.11 or later: found as '" + $pyWord + "'") }
     else { Write-Host "  WARNING python3: not found or older than 3.11 - Spec Kit and this skill's scripts need 3.11 or later" }
+    # Windows only: Claude Code runs commands in Git Bash there, and every command the skill gives says python3. Git for Windows' own bash.exe is found by absolute
+    # path (the third parent of `git --exec-path`, the rule of scripts/sdrlib.py's gate shell, which also refuses a root under the Windows folder or WindowsApps),
+    # never `bash` from PATH (that can be WSL's launcher), and it runs under Git's own timeout.exe (bash is killed after 30 s; the probe writes into a file of the empty
+    # folder, so a python3 left running past that bound holds no pipe of the install, which goes on after the bound even with one that ignores SIGTERM; that python3
+    # itself may outlive the install). Only a warning, never an exit:
+    # anything that throws inside it is "not checked".
+    # git, timeout.exe and bash get an environment without GIT_EXEC_PATH (it would choose the root), bash's startup variables and exported functions (they run code
+    # before the probe); the exec path must be absolute (a drive letter), and a root that is a drive root, or inside the current folder or the installed copy, is refused.
+    # The drop list, the probe and the only assignment of $gitBash and $gitTimeout are exact lines that scripts/invariants/installer_text.py and check-installers.py pin.
+    $onWindows = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
+    if ($onWindows) {
+        try {
+        $envDropped = 'GIT_EXEC_PATH', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS', 'CDPATH'
+        foreach ($ev in @(Get-ChildItem Env: | Where-Object { $_.Name -like 'BASH_FUNC_*' -or $envDropped -contains $_.Name })) {
+            $envKept[$ev.Name] = $ev.Value
+            Remove-Item -LiteralPath ('Env:' + $ev.Name) -ErrorAction SilentlyContinue
+        }
+        $gitBash = $null
+        $gitTimeout = $null
+        $gitWhy = 'git was not found on PATH'
+        if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+            $gitWhy = 'git --exec-path gave no answer, or not an absolute path'
+            # stdin is empty and closed; there is no timeout on this one call (installer_text's surface allows no Start-Process or job: said in the report of #17)
+            try {
+                $execPath = [string](@($null | git --exec-path 2> $null) | Select-Object -First 1)
+                if ($execPath.Trim() -match '^[A-Za-z]:[\\/]') {
+                    $gitRoot = (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent ([IO.Path]::GetFullPath($execPath.Trim()))))).TrimEnd('\', '/')
+                    $rootReal = Get-Real $gitRoot
+                    $destFull = $Dest.TrimEnd('\', '/')
+                    $notGit = @($env:SystemRoot)
+                    if ($env:LOCALAPPDATA) { $notGit += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps') }
+                    $refusedRoot = $false
+                    foreach ($nb in $notGit) {
+                        if (-not $nb) { continue }
+                        $nbFull = [IO.Path]::GetFullPath($nb).TrimEnd('\', '/')
+                        if ($gitRoot -eq $nbFull -or $gitRoot.StartsWith($nbFull + '\', [StringComparison]::OrdinalIgnoreCase)) { $refusedRoot = $true }
+                    }
+                    $bashExe = Join-Path $gitRoot 'bin\bash.exe'
+                    $timeoutExe = Join-Path $gitRoot 'usr\bin\timeout.exe'
+                    if ($refusedRoot) { $gitWhy = 'the git found is under the Windows folder or WindowsApps, which is not Git for Windows' }
+                    elseif ($gitRoot -match '^[A-Za-z]:$' -or -not $rootReal) { $gitWhy = 'the folder of the git found is a drive root, or cannot be resolved' }
+                    elseif (($cwdReal -and ($rootReal -eq $cwdReal -or $rootReal.StartsWith($cwdReal + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))) -or $rootReal -eq $destFull -or $rootReal.StartsWith($destFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+                        $gitWhy = 'the folder of the git found is inside the current folder or the installed copy'
+                    }
+                    elseif ((Test-Path -LiteralPath $bashExe -PathType Leaf) -and (Test-Path -LiteralPath $timeoutExe -PathType Leaf)) { $gitBash = $bashExe; $gitTimeout = $timeoutExe }
+                    else { $gitWhy = "Git for Windows' bin\bash.exe or usr\bin\timeout.exe is not under the folder of the git found" }
+                }
+            } catch { $gitWhy = 'git --exec-path could not be read' }
+        }
+        $bashFix = "Claude Code on Windows runs commands in Git Bash and the skill's commands say python3, so python3 must start Python 3.11 or later there. Fix: make python3 start Python 3.11+ in Git for Windows' sh, for instance with pyenv-win (pyenv global <version>) or a python3.exe copy or alias on the Windows PATH ahead of WindowsApps; or write your gate with py -3. If python3 only opens the Microsoft Store, turn off its python3 App execution alias in Windows Settings."
+        if (-not $gitBash) { Write-Host ("  WARNING python3 in Git Bash: not checked - " + $gitWhy + " (Claude Code on Windows needs Git for Windows)") }
+        else {
+            # bash exits 93: no python3; 94: python3 is in WindowsApps (never run); 95: python3 was found but could not be started (the inner timeout's 125-127); 124:
+            # python3 gave no answer within 20 s. timeout.exe exits 124 (or 137 after its kill) when bash itself does not finish within 30 s, and 125-127 when it cannot
+            # start bash. The WindowsApps test is on the path TEXT that `command -v` prints: a PATH entry written in 8.3 form or reached through a link may not match it.
+            # The version is read from the first output line that matches it (a notice line may come first), at most four digits per part, and printed from its digits
+            # only. No double quote in the probe: Windows PowerShell 5.1 does not escape one inside an argument it passes to a program. Stderr is dropped with the error
+            # preference relaxed (5.1 turns a native program's stderr into errors). timeout is called by its absolute path inside Git's sh. The probe's output goes to
+            # v.txt in the empty folder (exec at its start), never through a pipe of this process, and is read from there after the call.
+            $probe = 'exec </dev/null >v.txt 2>/dev/null; p=$(command -v python3 2>/dev/null) || exit 93; shopt -s nocasematch; case $p in */microsoft/windowsapps/*) exit 94;; esac; /usr/bin/timeout 20 python3 -I -c ''import sys; print(sys.version)'' 2>/dev/null; r=$?; case $r in 125|126|127) exit 95;; esac; exit $r'
+            $bashOut = @()
+            $bashRc = -1
+            $eapKept = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try { & $gitTimeout @('-k', '5', '30', $gitBash, '--noprofile', '--norc', '-c', $probe) *> $null; $bashRc = $LASTEXITCODE } catch { $bashRc = -1 }
+            $ErrorActionPreference = $eapKept
+            try { $bashOut = @(Get-Content -LiteralPath (Join-Path $neutral 'v.txt') -TotalCount 20 -ErrorAction Stop) } catch { $bashOut = @() }
+            $verLine = [string](@($bashOut | Where-Object { [string]$_ -match '^\d{1,4}\.\d{1,4}\.\d+' }) | Select-Object -First 1)
+            if ($bashRc -eq 0 -and $verLine -match '^(\d{1,4})\.(\d{1,4})\.(\d+)' -and [int]$Matches[1] -eq 3 -and [int]$Matches[2] -ge 11) {
+                Write-Host ("  python3 in Git Bash (checked outside this folder): " + $Matches[1] + "." + $Matches[2] + "." + $Matches[3])
+            }
+            elseif ($bashRc -eq 93) { Write-Host ("  WARNING python3 in Git Bash: not found. " + $bashFix) }
+            elseif ($bashRc -eq 94) { Write-Host ("  WARNING python3 in Git Bash: python3 there is in WindowsApps (the Microsoft Store's shortcut, or the alias of a Python installed from the Store): it was not run, so it was not checked. " + $bashFix) }
+            elseif ($bashRc -eq 95) { Write-Host ("  WARNING python3 in Git Bash: python3 was found but could not be started. " + $bashFix) }
+            elseif ($bashRc -eq 124 -or $bashRc -eq 137) { Write-Host ("  WARNING python3 in Git Bash: the check did not finish in time (20 s for python3, 30 s for bash). " + $bashFix) }
+            elseif ($bashRc -lt 0 -or ($bashRc -ge 125 -and $bashRc -le 127)) { Write-Host "  WARNING python3 in Git Bash: not checked - Git's timeout.exe or bash.exe could not run the check" }
+            else { Write-Host ("  WARNING python3 in Git Bash: it does not start Python 3.11 or later. " + $bashFix) }
+        }
+        if ($pyVersionAt) { Write-Host ("  WARNING python3 in Git Bash: a .python-version file is in this folder or a parent (" + (Get-Shown $pyVersionAt) + "): pyenv-win runs the Python it names here, which the check above (run outside this folder) did not see. Python 3.11 or later is required.") }
+        if ($pyVersionAbove) { Write-Host ("  WARNING python3 in Git Bash: a .python-version file above the folder the check ran in (" + (Get-Shown $pyVersionAbove) + ") may have chosen the version printed above.") }
+        } catch { Write-Host '  WARNING python3 in Git Bash: not checked - the check failed' }
+    }
+    }
+    catch { Write-Host '  WARNING python3 in Git Bash: not checked - the check failed' }
+    finally {
+        foreach ($k in $envKept.Keys) { Set-Item -LiteralPath ('Env:' + $k) -Value $envKept[$k] }
+        $env:NoDefaultCurrentDirectoryInExePath = $noCwdKept
+        if ($pushed) { Pop-Location }
+    }
     if (Get-Command specify -ErrorAction SilentlyContinue) { Write-Host '  specify: found' }
     else { Write-Host '  specify: not found (the preflight below says how to install it)' }
     $global:LASTEXITCODE = 0
@@ -517,6 +645,7 @@ Next steps:
      (The skill's helper scripts are supported on Linux and WSL 2 (tested), are expected to
      run on macOS (not tested), and are not yet supported on native Windows; the command
      below only reads files and git.)
+     On native Windows, python3 must start Python 3.11 or later in Git Bash: the report above says.
 '@
     Write-Host ("       " + $pyWord + " " + (Get-Lit $seeder) + " preflight --root " + (Get-Lit (Get-Location).Path))
     Write-Host @'
