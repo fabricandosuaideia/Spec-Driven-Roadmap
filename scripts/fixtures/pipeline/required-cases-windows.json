@@ -1251,7 +1251,9 @@
    "the_stage_records_load_workers_and_peak",
    "the_usage_and_json_refusals",
    "two_gate_runs_at_once_run_the_gate_once",
-   "workers_env_is_exported_and_declined_withholds_it"
+   "workers_env_is_exported_and_declined_withholds_it",
+   "a_project_fresh_from_init_with_a_confirmed_gate_runs_it",
+   "K-502-L15 a null hardware key is refused again (every gate-run of a project fresh from --init is exit 2): killed by `a_project_fresh_from_init_with_a_confirmed_gate_runs_it`"
   ],
   "posixOnlyCases": {
    "K-F10-G03 a signal to gate-run is read like a machine kill (killedAs red turns it into a red): killed by `a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red`": "SIGTERM from another process",
