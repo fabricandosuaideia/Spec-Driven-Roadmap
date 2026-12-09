@@ -1251,7 +1251,9 @@
    "the_stage_records_load_workers_and_peak",
    "the_usage_and_json_refusals",
    "two_gate_runs_at_once_run_the_gate_once",
-   "workers_env_is_exported_and_declined_withholds_it"
+   "workers_env_is_exported_and_declined_withholds_it",
+   "a_project_fresh_from_init_with_a_confirmed_gate_runs_it",
+   "K-502-L15 a null hardware key is refused again (every gate-run of a project fresh from --init is exit 2): killed by `a_project_fresh_from_init_with_a_confirmed_gate_runs_it`"
   ],
   "posixOnlyCases": {
    "K-F10-G03 a signal to gate-run is read like a machine kill (killedAs red turns it into a red): killed by `a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red`": "SIGTERM from another process",
@@ -2065,7 +2067,7 @@
    "scenario_tasks_c1_table_id_second_cell",
    "scenario_tasks_c1_underscored_id",
    "scenario_tasks_checked_forms",
-   "scenario_tasks_checked_input_is_done",
+   "scenario_tasks_checked_input_is_open",
    "scenario_tasks_empty",
    "scenario_tasks_fenced_example",
    "scenario_tasks_form_backtick_id",
@@ -2203,8 +2205,8 @@
    "planted G-PD-150": "symlink privilege",
    "planted G-T-8c": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2820,
+  "ceilingRow": "native Windows walls 2026-12-07: py 3.13 1848.9 s, py 3.12 1695.0 s"
  },
  "windows-speckit-seed": {
   "command": [
@@ -2449,8 +2451,8 @@
    "preflight_pointer_shared_and_foreign": "symlink privilege",
    "preflight_specify_is_a_link": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2400,
+  "ceilingRow": "native Windows walls 2026-12-07/08: py 3.13 1566.5 s, py 3.12 1530.9 s"
  },
  "windows-hardware-probe": {
   "command": [
@@ -2550,6 +2552,7 @@
    "plant held: H-PD-9",
    "plant held: H-REV-5b",
    "plant held: H-REV-7",
+   "plant held: H-W-scratch",
    "propose --json: one object, every line marked, the summary line on stderr",
    "propose: a cgroup with no limit leaves the thread count and the total (`max` is not a number)",
    "propose: a cpu quota of 2 counts the candidates on 2 effective cpus, not on the 8 threads, and says so",
@@ -2619,6 +2622,7 @@
    "schema: workers above 1 with isolation none is a PROBLEM",
    "selftest scratch: git run in a fresh scratch directory finds no repository above it",
    "selftest scratch: the base ignores a TMPDIR that is inside a git repository and is itself in no repository",
+   "selftest scratch: with every candidate made to qualify, native Windows still takes the platform's temporary folder and never <drive>:\\tmp, \\var\\tmp or \\dev\\shm; POSIX takes /tmp",
    "source-grep: a docstring or comment that names the Windows side is not code",
    "wslconfig under --json: the object parses and carries the owner-stated values",
    "wslconfig: --wslconfig-values is tagged owner-stated and an empty value is not set",
@@ -2728,6 +2732,7 @@
    "one_run: a load of exactly the CPU count is quiet",
    "one_run: a load of nan is noisy",
    "one_run: a load of quiet is quiet",
+   "one_run: a load of unmeasured (None) is quiet",
    "pass order: pass i rotates the list by i; N counts the warm-up",
    "plan: --budget-min '1_0' is exit 2 and plans nothing",
    "plan: --budget-min '5 ' is exit 2 and plans nothing",
@@ -3306,7 +3311,7 @@
    "source: a path through a linked directory is refused (and its accepting case lands)": "symlink privilege",
    "source: a symlinked source file is refused (and its accepting case lands)": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 1320,
+  "ceilingRow": "native Windows walls 2026-12-07/08: py 3.13 757.9 s, py 3.12 850.6 s"
  }
 }

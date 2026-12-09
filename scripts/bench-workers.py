@@ -1247,7 +1247,8 @@ def _selftest(t, fx, tmp):
     t.plant("H-F7-bw-cpucount", c_seven == 7)
     saved_run = sdrlib.run_capped
     try:
-        for label, ld, want in (("nan", [float("nan"), 0.1], True), ("exactly the CPU count", [cpu_count(), cpu_count()], False), ("quiet", [0.1, 0.1], False)):
+        for label, ld, want in (("nan", [float("nan"), 0.1], True), ("exactly the CPU count", [cpu_count(), cpu_count()], False), ("quiet", [0.1, 0.1], False),
+                               ("unmeasured (None)", None, False)):  # WINDOWS-PORT-ADDENDUM Revision 14: sdrlib.run_capped's load on native Windows
             sdrlib.run_capped = lambda cmd, cwd, env, cap, timeout_s, log, _ld=ld: {"reading": sdrlib.Reading(sdrlib.EXIT_OK, ""), "rc": 0, "durationS": 1.0, "timedOut": False,
                                                                                    "peakRssKiB": 1, "load": _ld}
             row = one_run(bgm, "true", tmp, "default", "1G", 5, tmp, 0)

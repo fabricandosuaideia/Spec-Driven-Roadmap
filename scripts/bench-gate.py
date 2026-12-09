@@ -138,10 +138,11 @@ def usable_cpus():
 def noisy_run(row, cpus):
     """True when a run's load, read before or after it, was above `cpus` or is not a finite number (a `nan` in /proc/loadavg parses as a float
     and `nan > cpus` is false): the other work on the machine may have slowed it. Exactly `cpus` is NOT noisy. A load that could not be read (None: native
-    Windows has no load average) is NOT noisy either: it is unmeasured, and the run's row says `load unmeasured` (WINDOWS-PORT-ADDENDUM Revision 13). The
+    Windows has no load average) is NOT noisy either: it is unmeasured, and the run's row says `load unmeasured` (WINDOWS-PORT-ADDENDUM Revision 13); that holds
+    for both shapes of it, `[None, None]` and a `load` that is None as a whole (what sdrlib.run_capped returns on native Windows: Revision 14). The
     count is the AFFINITY (`usable_cpus`), not the cgroup's cpu quota: a container limited to fewer CPUs than its affinity shows can be loaded without this
     noticing (hardware-probe's `effective_cpus` knows the quota)."""
-    return any(x is not None and (not math.isfinite(x) or x > cpus) for x in row["load"])
+    return any(x is not None and (not math.isfinite(x) or x > cpus) for x in (row["load"] or ()))
 
 
 def load_shown(pair):
@@ -949,7 +950,7 @@ def _selftest_noise(expect, t, tmp, slow, cpus):
     expect("noisy_run: a run whose load is unmeasured (None) is not noisy, the verdict stays `order-first`, and its row says `load unmeasured`",
            not noisy_run(row(1.0, [None, None]), 4) and noisy_count(unread, 4) == 0 and verdict(unread, 0.5, 4)[0] == "order-first"
            and json_report("g", unread, 4, 0.5)["noisyRuns"] == 0 and "load unmeasured" in out.getvalue() and "exceeded its CPU count" not in out.getvalue()
-           and noisy_run(row(1.0, [None, 99.0]), 4), out.getvalue())
+           and noisy_run(row(1.0, [None, 99.0]), 4) and not noisy_run({"load": None}, 4), out.getvalue())
     one = [row(0.4, [0.1, 0.1]), row(0.4, [50.0, 50.0])]
     with contextlib.redirect_stdout(io.StringIO()) as out:
         rc = report(["only"], one, 4)
@@ -1408,7 +1409,7 @@ def _selftest_body(t):
 def _selftest_refusal(expect, t, tmp, slow, fx):
     """H-F8: a gate is never measured with no memory cap and no timeout, and a confirmed hardware key gives the cap."""
     ran = os.path.join(tmp, "refusal-ran.log")
-    marker = '"%s" -c "open(%r, \'a\').write(\'x\')"' % (sys.executable.replace("\\", "/"), ran)
+    marker = '"%s" -c "open(%r, \'a\').write(\'x\')"' % (sys.executable.replace("\\", "/"), ran.replace("\\", "/"))  # memo R4.5: Git's sh strips backslashes
 
     def attempt(extra, **kw):
         if os.path.exists(ran):

@@ -287,6 +287,9 @@ PLANTS = [
      [PY, "-B", "scripts/fixtures/pipeline/require_cases.py", "--selftest"], "SIGTERM to this script while it runs a suite kills the suite's process group and exits 143"),
     ("P-RC-3", "scripts/fixtures/pipeline/require_cases.py", sub("        if sig is not None and signal.getsignal(sig) != signal.SIG_IGN:", "        if sig is not None:"),
      [PY, "-B", "scripts/fixtures/pipeline/require_cases.py", "--selftest"], "a SIGHUP ignored when the script started (nohup) stays ignored"),
+    ("H-502-1", "scripts/hardware-probe.py", sub('    if "memCap" in hw:\n        caps = hw["memCap"]\n', '    caps = hw.get("memCap")\n    if caps is not None:\n'),
+     [PY, "-B", "scripts/hardware-probe.py", "--selftest"],
+     "schema: a memCap of null, [], 0, an empty text or false is a problem; a missing memCap is not (5.0.2: the runners refuse every memCap that is not an object)"),
 ]
 
 # rows whose named check is a whole suite (check-installers.py, or the node suite behind require_cases.py check-pipeline: eight to ten minutes under load,

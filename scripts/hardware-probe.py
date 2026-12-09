@@ -529,10 +529,12 @@ def hardware_key_problems(hw, peak_kib=None, fp=None):
     ka = hw.get("killedAs", "infrastructure")
     if ka not in ("infrastructure", "red"):
         out.append("hardware.killedAs: must be infrastructure or red, not %r" % (ka,))
-    caps = hw.get("memCap")
-    if caps is not None:
+    # Only a MISSING memCap is "not set": null, like [], 0 and "", is a problem (5.0.2). sdrlib.hardware, which every runner reads the key through,
+    # refuses any memCap that is not an object, so a null one passed here would pass the launch and then refuse every gate-run.
+    if "memCap" in hw:
+        caps = hw["memCap"]
         if not isinstance(caps, dict):
-            out.append("hardware.memCap: must be an object with %s" % " ".join(CAP_ROLES))
+            out.append("hardware.memCap: must be an object with %s, or left out for no cap, not %s" % (" ".join(CAP_ROLES), json.dumps(caps)))
         else:
             for k in sorted(caps):
                 if k not in CAP_ROLES:
@@ -559,7 +561,7 @@ def hardware_key_warnings(hw):
     if isinstance(hw, dict):
         if hw.get("killedAs") == "red":
             out.append("hardware: killedAs is red, so a run killed by a memory cap now counts as a refusal, not as infrastructure")
-        if hw.get("status") == "confirmed" and hw.get("memCap") is None:
+        if hw.get("status") == "confirmed" and "memCap" not in hw:
             out.append("hardware: memCap is not set, so runs are UNCAPPED on this machine")
     return out
 
@@ -1036,8 +1038,10 @@ def inside_repository(path):
 def scratch_base():
     """The directory the selftest makes its scratch directories in: the first of /tmp, /var/tmp and /dev/shm that is writable and in no git repository,
     NEVER the caller's TMPDIR (a TMPDIR inside the project's own repository made `record` write a fingerprint into that repository's git directory).
-    When none qualifies (Windows): the platform's default, with git kept out of the parents by GIT_CEILING_DIRECTORIES in `selftest_sandbox`."""
-    for d in SCRATCH_CANDIDATES:
+    When none qualifies, and always on native Windows (where each candidate resolves to a folder at the root of the current drive; WINDOWS-PORT-ADDENDUM
+    Revision 14): the platform's default, `tempfile.gettempdir()` with TMPDIR removed, with git kept out of the parents by GIT_CEILING_DIRECTORIES in
+    `selftest_sandbox`."""
+    for d in (() if sdrlib.WINDOWS else SCRATCH_CANDIDATES):
         real = os.path.realpath(d)
         if os.path.isdir(real) and os.access(real, os.W_OK | os.X_OK) and not inside_repository(real):
             return real
@@ -1120,6 +1124,49 @@ def selftest():
     return t.finish()
 
 
+SCRATCH_WINDOWS_CASE = ("selftest scratch: with every candidate made to qualify, native Windows still takes the platform's temporary folder and never "
+                        "<drive>:\\tmp, \\var\\tmp or \\dev\\shm; POSIX takes /tmp")
+
+
+def scratch_legs():
+    """WINDOWS-PORT-ADDENDUM Revision 14, every OS: `scratch_base()` with every candidate made to qualify (`os.path.isdir` and `os.access` say True,
+    `inside_repository` says False), once with `sdrlib.WINDOWS` forced True and once forced False. -> (the Windows leg's base, the platform's temporary
+    folder it must equal, the POSIX leg's base). The platform's temporary folder is pointed (TEMP and TMP) at a fresh directory of its own for the Windows
+    leg, so it differs from /tmp on every OS (on Linux the default IS /tmp, and the old loop would pass unseen). Everything swapped is restored."""
+    leg = tempfile.mkdtemp(prefix="hp-scratch-leg-")
+    saved = (os.path.isdir, os.access, globals()["inside_repository"], os.environ.get("TMPDIR"), tempfile.tempdir, sdrlib.WINDOWS,
+             os.environ.get("TEMP"), os.environ.get("TMP"))
+
+    def put_env(key, value):
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+    try:
+        os.environ["TEMP"] = os.environ["TMP"] = leg
+        os.environ.pop("TMPDIR", None)
+        tempfile.tempdir = None
+        want = os.path.realpath(tempfile.gettempdir())
+        put_env("TMPDIR", saved[3])
+        tempfile.tempdir = saved[4]
+        os.path.isdir = lambda _p: True
+        os.access = lambda _p, _m, **_kw: True
+        globals()["inside_repository"] = lambda _p: False
+        sdrlib.WINDOWS = True
+        win = scratch_base()
+        sdrlib.WINDOWS = False
+        posix = scratch_base()
+    finally:
+        os.path.isdir, os.access, globals()["inside_repository"] = saved[0], saved[1], saved[2]
+        put_env("TMPDIR", saved[3])
+        tempfile.tempdir = saved[4]
+        sdrlib.WINDOWS = saved[5]
+        put_env("TEMP", saved[6])
+        put_env("TMP", saved[7])
+        shutil.rmtree(leg, ignore_errors=True)
+    return win, want, posix
+
+
 def _selftest_environment(t, base):
     """The seams the other cases stand on: where scratch goes, and where the CPU count comes from."""
     hostile = os.path.join(base, "hp-env-probe-repo")  # a caller whose TMPDIR is inside a repository: the base is chosen without reading it
@@ -1135,6 +1182,10 @@ def _selftest_environment(t, base):
            chosen == base and not inside_repository(chosen) and os.path.realpath(tempfile.gettempdir()) == base and os.environ.get("GIT_CEILING_DIRECTORIES") == base,
            "%s %s" % (chosen, base))
     t.plant("H-F8-scratch", chosen == base and not inside_repository(chosen))
+    win_got, win_want, posix_got = scratch_legs()
+    t.case(SCRATCH_WINDOWS_CASE, win_got == win_want and win_got != os.path.realpath("/tmp") and posix_got == os.path.realpath("/tmp"),
+           "%s %s %s" % (win_got, win_want, posix_got))
+    t.plant("H-W-scratch", win_got == win_want and win_got != os.path.realpath("/tmp"))
     plain = tempfile.mkdtemp(prefix="hp-ceiling-")
     try:
         git_says = sdrlib.git(plain, "rev-parse", "--git-dir").rc
@@ -1635,6 +1686,10 @@ def _selftest_records(t, p, tmp):
     t.case("schema: a memCap missing a role, with an unknown role, or not an object is a problem",
            probs(dict(full, memCap={"gate": "4G"})) != [] and probs(dict(full, memCap=dict(full["memCap"], extra="1G"))) != []
            and probs(dict(full, memCap=[1])) != [])
+    no_cap = {k: v for k, v in full.items() if k != "memCap"}
+    t.case("schema: a memCap of null, [], 0, an empty text or false is a problem; a missing memCap is not (5.0.2: the runners refuse every memCap that is not an object)",
+           all(any(x.startswith("hardware.memCap: must be an object") for x in probs(dict(full, memCap=v))) for v in (None, [], 0, "", False))
+           and probs(no_cap) == [], str([probs(dict(full, memCap=v)) for v in (None, [], 0, "", False)] + [probs(no_cap)]))
     t.case("schema: an unknown key is a problem", any("unknown key" in x for x in probs(dict(full, speed="fast"))))
     t.case("schema: a key that is not an object (list, bool, string, None-as-type) is a problem, not a crash",
            all(len(probs(v)) == 1 for v in ([], True, "confirmed", 7)))
