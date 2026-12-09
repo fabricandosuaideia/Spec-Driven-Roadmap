@@ -33,6 +33,7 @@ import os
 import random
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,7 @@ TABLE_KEY = "windows-kernel"
 CHILD_S = 180          # the ceiling of one child interpreter a case starts
 PY = sys.executable
 
-# The case names, exactly as the latest revision of the design states each (KW-1 .. KW-28).
+# The case names, exactly as the latest revision of the design states each (KW-1 .. KW-32).
 KW = (
     "run_capped: a command and the grandchild it starts are both gone after a normal exit (job terminated, ActiveProcesses 0)",
     "run_capped: a timeout kills the whole job and reads `timeout after Ns`",
@@ -88,6 +89,18 @@ KW = (
     "commit_paths commits a double quote, a tab, a colon and a trailing dot through the index alone, every git call it makes carries -c "
     "core.protectNTFS=false, the working tree is untouched, and git diff --name-only -z lists them byte for byte",
     "a lock() that raises after taking the lock leaves it free (msvcrt)",
+    "gate_shell ignores GIT_EXEC_PATH: a relative value, and an absolute one naming a scratch root that holds a fake `bin\\sh.exe`, both give Git "
+    "for Windows' own `<root>\\bin\\sh.exe`; a fake Git answering a relative or drive-relative `--exec-path`, a drive root, or a root inside the "
+    "git repository (its `.git` a folder or a file) that holds the current directory is exit 2 `shell-missing`; a current directory above an "
+    "installed Git, outside any repository, is no refusal",
+    "git_bin never takes a git from the current directory (NoDefaultCurrentDirectoryInExePath removed, a `git.bat` planted there, an empty and "
+    "a `.` entry first on PATH): only drive-absolute PATH entries are searched; junction() runs the real cmd.exe, not one planted there",
+    "after importing sdrlib with NoDefaultCurrentDirectoryInExePath unset, a bare `git` argv never runs a `git.exe` in the process's current "
+    "directory, and the gate, user_environ and a nested importer's gate (started through run) get the user's own value of that variable back "
+    "(absent, or 0)",
+    "after importing sdrlib, a PATH entry that is not absolute (empty, `.`, relative, drive-relative) ahead of Git's never reaches a `git.exe` "
+    "(a bare `git` argv runs the real git), the gate, project_env and user_environ get the user's PATH back unchanged, entries added before or "
+    "after it later (in the process, by a nested importer's caller, by a program in between) are kept, and a UNC entry is kept and searched",
 )
 SYMLINK_HALF = KW[12] + ": the symbolic-link half"   # machine-dependent (symlink privilege): an ok line under this name, or its NOT RUN line
 
@@ -128,6 +141,28 @@ PLANTS = (
     ("the release on raise removed", [("    except BaseException:   # lock(): a raise after the lock was taken releases it (msvcrt)\n        _HELD.pop(key, None)\n"
                                        "        _unflock(fd)\n        os.close(fd)\n        raise\n",
                                        "    except BaseException:   # lock(): a raise after the lock was taken releases it (msvcrt)\n        raise\n")], KW[27]),
+    ("GIT_EXEC_PATH kept for `git --exec-path`", [("stderr=subprocess.PIPE, env=_win_exec_env(),", "stderr=subprocess.PIPE, env=git_env(),")], KW[28]),
+    ("a relative `--exec-path` accepted", [("    if not _WIN_ABSOLUTE.match(execpath):\n", "    if False:\n")], KW[28]),
+    ("a root inside the repository accepted", [('    if r == t or r.startswith(t.rstrip("\\\\/") + os.sep):\n', "    if False:\n")], KW[28]),
+    ("the current directory taken for the project", [("    top = _win_project_top(here)\n", "    top = os.path.realpath(here)\n")], KW[28]),
+    ("a drive-relative `--exec-path` accepted", [('_WIN_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\\\/]")', '_WIN_ABSOLUTE = re.compile(r"^[A-Za-z]:")')], KW[28]),
+    ("git found by plain shutil.which", [('        found = _win_which("git") if WINDOWS else shutil.which("git")\n',
+                                          '        found = shutil.which("git")\n')], KW[29]),
+    ("_win_which without its absolute-entry filter", [("        if _WIN_PATH_ENTRY.match(d):\n", "        if True:\n")], KW[29]),
+    ("a worktree's .git file not seen", [('        if os.path.lexists(os.path.join(d, ".git")):\n', '        if os.path.isdir(os.path.join(d, ".git")):\n')], KW[28]),
+    ("junction() through a bare cmd.exe", [('    cmd = _win_which("cmd.exe")', '    cmd = "cmd.exe"')], KW[29]),
+    ("no NoDefaultCurrentDirectoryInExePath on import", [('    os.environ[CWD_EXE_ENV] = "1"\n', "    pass\n")], KW[30]),
+    ("the gate keeps sdrlib's 1", [("        _win_user_env(out)   # NoDefaultCurrentDirectoryInExePath and PATH as the user had them", "        pass   # kept")], KW[30]),
+    ("a nested importer overwrites its ancestor's record", [("        if os.environ.get(_rec) is None:   # a nested importer keeps the record its first ancestor made\n",
+                                                             "        if True:\n")], KW[30]),
+    ("user_environ keeps sdrlib's 1", [("    return _win_user_env(dict(os.environ))", "    return dict(os.environ)")], KW[30]),
+    ("the PATH strip removed", [('        os.environ["PATH"] = os.pathsep.join(e for e in os.environ["PATH"].split(os.pathsep) if _WIN_PATH_ENTRY.match(e))\n',
+                                 "        pass\n")], KW[31]),
+    ("the filtered PATH read live again", [("    filtered, user = _win_recorded(PATH_FILTERED_ENV), _win_recorded(PATH_CALLER_ENV)\n",
+                                            '    filtered, user = os.environ.get("PATH"), _win_recorded(PATH_CALLER_ENV)\n')], KW[31]),
+    ("the user's PATH not given back", [("    del env[path_key]\n    if given is not None:\n        env[\"PATH\"] = given\n", "    pass\n")], KW[31]),
+    ("UNC PATH entries refused", [('_WIN_PATH_ENTRY = re.compile(r"^(?:[A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/]+[\\\\/][^\\\\/]+)")',
+                                   '_WIN_PATH_ENTRY = re.compile(r"^(?:[A-Za-z]:[\\\\/])")')], KW[31]),
 )
 
 
@@ -188,17 +223,25 @@ CHILD_HEAD = ("import importlib.util, json, os, signal, subprocess, sys, threadi
 def child_env(extra=None):
     """This process's environment without the variables that would hide the encoding under test (W-M3), plus `extra`."""
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
-    env.update(extra or {})
+    for k, v in (extra or {}).items():   # a name is replaced whatever its case; a None value removes it
+        for have in [h for h in env if h.upper() == k.upper()]:
+            del env[have]
+        if v is not None:
+            env[k] = v
     return env
 
 
-def child(L, c, body, extra_env=None, stdout=subprocess.PIPE, wait=True):
-    """A fresh child interpreter that loads the library under test (by path) as L and runs `body`."""
+# Removed from a child that tests a lookup in the current directory: set (as Claude Code's shell sets it), it hides that lookup.
+CWD_LOOKUP_ON = {"NoDefaultCurrentDirectoryInExePath": None, "SDR_CWD_EXE_CALLER": None, "SDR_PATH_CALLER": None, "SDR_PATH_FILTERED": None}
+
+
+def child(L, c, body, extra_env=None, stdout=subprocess.PIPE, wait=True, cwd=None):
+    """A fresh child interpreter that loads the library under test (by path) as L and runs `body` (in `cwd`, default this process's)."""
     path = script(c.dir("child"), "child.py", CHILD_HEAD % os.path.dirname(L.__file__) + body)
     argv = [PY, "-B", path]
     if not wait:
-        return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT, env=child_env(extra_env))
-    return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT, env=child_env(extra_env), timeout=CHILD_S)
+        return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT, env=child_env(extra_env), cwd=cwd)
+    return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.STDOUT, env=child_env(extra_env), timeout=CHILD_S, cwd=cwd)
 
 
 def last_json(text):
@@ -431,11 +474,13 @@ def _fake_git(directory, execpath):
 @case(5)
 def case_kw6_gate_shell(L, c):
     d = c.dir("kw6")
+    here = os.path.join(d, "cwd")   # the children's current directory: beside the fake roots, never above them (R2.2 refuses a root inside it)
+    os.makedirs(here)
     path = os.environ.get("PATH", "")
     apps = os.path.join(d, "Users", "u", "AppData", "Local", "Microsoft", "WindowsApps")
     os.makedirs(apps)
     open(os.path.join(apps, "bash.exe"), "wb").close()
-    real = last_json(child(L, c, KW6_CHILD, {"PATH": apps + os.pathsep + path}).stdout)
+    real = last_json(child(L, c, KW6_CHILD, {"PATH": apps + os.pathsep + path}, cwd=here).stdout)
     tools = real.get("tools", [])
     sh = real.get("shell", "")
     under_root = len(tools) == 4 and all(t.startswith("/") and not t.lower().startswith("/c/") for t in tools)
@@ -443,17 +488,19 @@ def case_kw6_gate_shell(L, c):
               and os.path.basename(sh).lower() == "sh.exe")
     fake = os.path.join(d, "fakegit")
     _fake_git(fake, os.path.join(d, "fakeroot", "mingw64", "libexec", "git-core"))
-    missing = last_json(child(L, c, KW6_CHILD, {"PATH": fake + os.pathsep + path}).stdout)
+    missing = last_json(child(L, c, KW6_CHILD, {"PATH": fake + os.pathsep + path}, cwd=here).stdout)
     local = os.path.join(d, "la")
     storeroot = os.path.join(local, "Microsoft", "WindowsApps", "fg")
     os.makedirs(os.path.join(storeroot, "bin"))
     open(os.path.join(storeroot, "bin", "sh.exe"), "wb").close()
     _fake_git(os.path.join(storeroot, "cmdbin"), os.path.join(storeroot, "mingw64", "libexec", "git-core"))
-    store = last_json(child(L, c, KW6_CHILD, {"PATH": os.path.join(storeroot, "cmdbin") + os.pathsep + path, "LOCALAPPDATA": local}).stdout)
+    store = last_json(child(L, c, KW6_CHILD, {"PATH": os.path.join(storeroot, "cmdbin") + os.pathsep + path, "LOCALAPPDATA": local}, cwd=here).stdout)
     c.note("real %s; fake %s; store %s" % (real, missing, store))
     return {"bin\\sh.exe of the Git root": picked, "bash cat grep sed under the Git root": under_root,
-            "a fake Git with no bin\\sh.exe is shell-missing": "shell-missing" in missing.get("refused", "") and "shell" not in missing,
-            "a root under WindowsApps is shell-missing": "shell-missing" in store.get("refused", "") and "shell" not in store,
+            "a fake Git with no bin\\sh.exe is shell-missing": "shell-missing" in missing.get("refused", "") and "no bin\\sh.exe" in missing.get("refused", "")
+            and "shell" not in missing,
+            "a root under WindowsApps is shell-missing": "shell-missing" in store.get("refused", "") and "WindowsApps" in store.get("refused", "")
+            and "shell" not in store,
             "never cmd.exe": "cmd.exe" not in json.dumps([real, missing, store]).lower()}
 
 
@@ -971,7 +1018,279 @@ def case_kw28_lock_released_on_raise(L, c):
     except L.SdrExit as exc:
         free = False
         c.note(exc.message)
+    _close_leaked(path)
     return {"the exception reaches the caller": reached, "no token is left": no_token, "a second lock(path, 0) takes it at once": free}
+
+
+def _close_leaked(path):
+    """Close every descriptor of this process open on `path` (a planted lock() leaks one; open, the file cannot be removed)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return
+    for fd in range(3, 1024):
+        try:
+            f = os.fstat(fd)
+        except OSError:
+            continue
+        if (f.st_dev, f.st_ino) == (st.st_dev, st.st_ino):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+KW29_CHILD = ("out = {}\n"
+              "try:\n"
+              "    out['shell'] = L.gate_shell()\n"
+              "except L.SdrExit as exc:\n"
+              "    out['refused'] = exc.message\n"
+              "print(json.dumps(out))\n")
+
+
+def _planted_shell(root):
+    """A fake `<root>\\bin\\sh.exe` (an empty file) in a scratch folder: chosen, it could never be Git for Windows' sh."""
+    os.makedirs(os.path.join(root, "bin"))
+    open(os.path.join(root, "bin", "sh.exe"), "wb").close()
+
+
+@case(28)
+def case_kw29_exec_path_not_steered(L, c):
+    """R2.2: the gate shell's root is git's own. Every child runs in `proj` (its current directory, a repository: it holds `.git`) with
+    NoDefaultCurrentDirectoryInExePath removed; every planted root holds a fake bin\\sh.exe, so a planted root that is taken is a FAIL
+    (the shell is not the real one), never a silent pass. The must-accept rows need their current directory outside any repository."""
+    d = c.dir("kw29")
+    proj = os.path.join(d, "proj")
+    os.makedirs(os.path.join(proj, ".git"))
+    clean = {k: v for k, v in os.environ.items() if k.upper() != "GIT_EXEC_PATH"}
+    g = subprocess.run([L.git_bin(), "--exec-path"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, env=clean, timeout=60).stdout
+    real_root = L._git_root_of(g.decode("utf-8", "replace").strip())
+    real = os.path.join(real_root, "bin", "sh.exe")
+    path = os.environ.get("PATH", "")
+    drive = os.path.splitdrive(os.path.abspath(d))[0]
+
+    def run(extra):
+        return last_json(child(L, c, KW29_CHILD, dict(CWD_LOOKUP_ON, **extra), cwd=proj).stdout)
+
+    def fake(tag, answer):
+        _fake_git(os.path.join(d, tag), answer)
+        return run({"PATH": os.path.join(d, tag) + os.pathsep + path})
+    _planted_shell(os.path.join(proj, "x"))
+    rel = run({"GIT_EXEC_PATH": "x/mingw64/libexec/git-core"})
+    _planted_shell(os.path.join(d, "planted"))
+    absolute = run({"GIT_EXEC_PATH": os.path.join(d, "planted", "mingw64", "libexec", "git-core")})
+    _planted_shell(os.path.join(d, "outside"))
+    relgit = fake("fakerel", "../outside/mingw64/libexec/git-core")
+    drivegit = fake("fakedrel", drive + "x\\mingw64\\libexec\\git-core")
+    rootgit = fake("fakeroot", drive + "\\mingw64\\libexec\\git-core")
+    _planted_shell(os.path.join(proj, "y"))
+    ingit = fake("fakein", os.path.join(proj, "y", "mingw64", "libexec", "git-core"))
+    home = os.path.join(d, "home")
+    peruser = os.path.join(home, "AppData", "Local", "Programs", "Git")
+    os.makedirs(peruser)
+    wt = os.path.join(d, "wt")
+    os.makedirs(wt)
+    with open(os.path.join(wt, ".git"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("gitdir: %s\n" % os.path.join(d, "elsewhere").replace("\\", "/"))
+    c.note("real %s; relative %s; absolute %s; fake git: relative %s, drive-relative %s, drive root %s, inside %s; home in a repository: %s"
+           % (real, rel, absolute, relgit, drivegit, rootgit, ingit, L._win_project_top(home)))
+    is_real = lambda got: os.path.normcase(got.get("shell", "?")) == os.path.normcase(real) and os.path.isfile(real)
+
+    def refused(got, why):
+        said = got.get("refused", "")
+        return said.startswith("shell-missing: ") and why in said and "install Git for Windows" not in said and "shell" not in got
+    return {"a relative GIT_EXEC_PATH is ignored: Git for Windows' own sh": is_real(rel),
+            "an absolute GIT_EXEC_PATH naming a scratch root is ignored: Git for Windows' own sh": is_real(absolute),
+            "a fake Git answering a relative --exec-path is shell-missing": refused(relgit, "not an absolute path"),
+            "a fake Git answering a drive-relative --exec-path (X:x\\...) is shell-missing": refused(drivegit, "not an absolute path"),
+            "a fake Git whose root is a drive root is shell-missing": refused(rootgit, "a drive root"),
+            "a fake Git whose root is inside the repository of the current directory is shell-missing": refused(ingit, "inside the git repository"),
+            "an ancestor of the real Git root as the current directory (outside any repository) is no refusal":
+            L._win_project_top(os.path.dirname(real_root)) is None and L._win_unsafe_root(real_root, os.path.dirname(real_root)) is None,
+            "a home-like current directory above a per-user-like root (outside any repository) is no refusal":
+            L._win_project_top(home) is None and L._win_unsafe_root(peruser, home) is None,
+            "the repository's own top is refused, a scratch root beside it is not": L._win_unsafe_root(proj, proj) is not None
+            and L._win_unsafe_root(os.path.join(d, "planted"), proj) is None,
+            "a worktree (its .git a file) is a repository too: a root inside it is refused":
+            "inside the git repository" in (L._win_unsafe_root(os.path.join(wt, "y"), wt) or "")}
+
+
+KW30_CHILD = ("import shutil\n"
+              "os.environ.pop('NoDefaultCurrentDirectoryInExePath', None)   # sdrlib set it on import: the lookup under test is a normal terminal's\n"
+              "os.environ['PATH'] = os.pathsep.join(['', '.', os.environ.get('PATH', '')])   # and filtered PATH: _win_which alone is under test\n"
+              "out = {'plain': shutil.which('git')}\n"
+              "try:\n"
+              "    out['git'] = L.git_bin()\n"
+              "except L.SdrExit as exc:\n"
+              "    out['refused'] = exc.message\n"
+              "try:\n"
+              "    out['junction'] = L.is_link(L.junction(LINK, TARGET))\n"
+              "except L.SdrExit as exc:\n"
+              "    out['junction'] = exc.message\n"
+              "print(json.dumps(out))\n")
+
+
+@case(29)
+def case_kw30_git_not_from_the_current_directory(L, c):
+    """The child runs in a folder holding a `git.bat` and a `cmd.exe` (a copy of Git's false.exe), with an empty and a `.` entry first on
+    PATH and NoDefaultCurrentDirectoryInExePath removed (after sdrlib's import set it): plain shutil.which takes the planted git (so the
+    case can see the hazard); git_bin and junction()'s cmd.exe must not."""
+    d = c.dir("kw30")
+    here = os.path.join(d, "proj")
+    os.makedirs(here)
+    with open(os.path.join(here, "git.bat"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("@echo planted\n")
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.dirname(L.gate_shell())), "usr", "bin", "false.exe"), os.path.join(here, "cmd.exe"))
+    target = os.path.join(d, "t")
+    os.makedirs(target)
+    link = os.path.join(d, "j")
+    body = KW30_CHILD.replace("LINK", repr(link)).replace("TARGET", repr(target))
+    extra = dict(CWD_LOOKUP_ON, PATH=os.pathsep.join(["", ".", os.environ.get("PATH", "")]))
+    got = last_json(child(L, c, body, extra, cwd=here).stdout)
+    if L.is_link(link):
+        os.rmdir(link)
+    c.note("got %s" % got)
+    inside = lambda p: bool(p) and os.path.normcase(os.path.dirname(os.path.abspath(os.path.join(here, p)))) == os.path.normcase(here)
+    found = got.get("git", "")
+    return {"the case can see the hazard: plain shutil.which takes the planted git.bat": inside(got.get("plain")),
+            "git_bin takes a git outside the current directory": bool(found) and not inside(found) and os.path.isfile(found),
+            "junction() makes its junction with the real cmd.exe, not the planted one": got.get("junction") is True}
+
+
+KW31_CHILD = ("out = {'set': os.environ.get('NoDefaultCurrentDirectoryInExePath')}\n"
+              "p = subprocess.run(['git', '--version'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)\n"
+              "out['rc'], out['said'] = p.returncode, p.stdout.decode('utf-8', 'replace').strip()[:200]\n"
+              "log = LOG\n"
+              "L.run_capped('printf \"%s/%s\" \"${NODEFAULTCURRENTDIRECTORYINEXEPATH-absent}\" \"${SDR_CWD_EXE_CALLER-none}\"', HERE, None, None, 60, log)\n"
+              "with open(log, encoding='utf-8', errors='replace') as fh:\n"
+              "    out['gate'] = fh.read().strip()\n"
+              "out['user'] = next((v for k, v in L.user_environ().items() if k.upper() == 'NODEFAULTCURRENTDIRECTORYINEXEPATH'), 'absent')\n"
+              "out['nested'] = L.run(NESTED).last_line\n"
+              "print(json.dumps(out))\n")
+KW31_NESTED = ("import importlib.util, os, sys\n"
+               "sys.dont_write_bytecode = True\n"
+               "spec = importlib.util.spec_from_file_location('sdrlib', os.path.join(SDRDIR, 'sdrlib.py'))\n"
+               "L = importlib.util.module_from_spec(spec)\n"
+               "spec.loader.exec_module(L)\n"
+               "L.run_capped('printf \"%s/%s\" \"${NODEFAULTCURRENTDIRECTORYINEXEPATH-absent}\" \"${SDR_CWD_EXE_CALLER-none}\"', HERE, None, None, 60, LOG)\n"
+               "with open(LOG, encoding='utf-8', errors='replace') as fh:\n"
+               "    print('nested: ' + fh.read().strip())\n")
+
+
+@case(30)
+def case_kw31_bare_name_not_from_the_current_directory(L, c):
+    """A child whose environment has no NoDefaultCurrentDirectoryInExePath (as a normal terminal) runs in a folder holding a `git.exe` (a
+    copy of Git's false.exe): after importing sdrlib the variable is 1, and a bare ["git", "--version"] runs the real git. The gate (run_capped)
+    gets the user's own value back: absent in that child, 0 in a second child whose caller set 0; never sdrlib's record."""
+    d = c.dir("kw31")
+    here = os.path.join(d, "proj")
+    os.makedirs(here)
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.dirname(L.gate_shell())), "usr", "bin", "false.exe"), os.path.join(here, "git.exe"))
+
+    def run(tag, extra):
+        nested = script(d, "nested-%s.py" % tag, KW31_NESTED.replace("SDRDIR", repr(os.path.dirname(L.__file__))).replace("HERE", repr(here))
+                        .replace("LOG", repr(os.path.join(d, "nested-%s.log" % tag))))
+        body = (KW31_CHILD.replace("LOG", repr(os.path.join(d, "gate-%s.log" % tag))).replace("HERE", repr(here))
+                .replace("NESTED", repr(nested)))
+        return last_json(child(L, c, body, extra, cwd=here).stdout)
+    unset = run("unset", CWD_LOOKUP_ON)
+    zero = run("zero", dict(CWD_LOOKUP_ON, NoDefaultCurrentDirectoryInExePath="0"))
+    c.note("unset %s; zero %s" % (unset, zero))
+    return {"after the import the variable is 1": unset.get("set") == "1",
+            "a bare git argv runs the real git, not the git.exe in the current directory": unset.get("rc") == 0
+            and unset.get("said", "").startswith("git version"),
+            "the gate gets the user's value back: absent": unset.get("gate") == "absent/none",
+            "the gate gets the user's value back: 0": zero.get("gate") == "0/none",
+            "user_environ gives the user's value back: absent and 0": unset.get("user") == "absent" and zero.get("user") == "0",
+            "a nested importer started through run keeps the record: its gate gets absent and 0": unset.get("nested") == "nested: absent/none"
+            and zero.get("nested") == "nested: 0/none"}
+
+
+KW32_CHILD = ("out = {'path': os.environ.get('PATH', '').split(os.pathsep)}\n"
+              "p = subprocess.run(['git', '--version'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)\n"
+              "out['rc'], out['said'] = p.returncode, p.stdout.decode('utf-8', 'replace').strip()[:200]\n"
+              "out['project'] = L.project_env().get('PATH')\n"
+              "out['user'] = L.user_environ().get('PATH')\n"
+              "seen, real = [], L._win_start\n"
+              "def spy(argv, popen_kw, limit):\n"
+              "    seen.append(popen_kw['env'].get('PATH'))\n"
+              "    return real(argv, popen_kw, limit)\n"
+              "L._win_start = spy\n"
+              "L.run_capped('exit 0', HERE, dict(os.environ), None, 60, LOG)\n"
+              "L._win_start = real\n"
+              "out['gate'] = seen[0] if seen else None\n"
+              "out['unc'] = L._win_which('sdrfakeunc')\n"
+              "filtered, sep = os.environ['PATH'], os.pathsep\n"
+              "for tag, value in (('prepend', EXTRA + sep + filtered), ('append', filtered + sep + EXTRA), ('around', EXTRA + sep + filtered + sep + EXTRA2)):\n"
+              "    os.environ['PATH'] = value\n"
+              "    out[tag] = L.project_env().get('PATH')\n"
+              "os.environ['PATH'] = filtered\n"
+              "r = L.run(NESTED, env=dict(os.environ, PATH=EXTRA + sep + filtered))\n"
+              "out['nested'] = json.loads(r.last_line[len('nested: '):]) if r.last_line.startswith('nested: ') else r.last_line\n"
+              "m = subprocess.run([sys.executable, '-B', MIDDLE], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)\n"
+              "last = (m.stdout.decode('utf-8', 'replace').strip().splitlines() or [''])[-1]\n"
+              "out['middle'] = json.loads(last[len('nested: '):]) if last.startswith('nested: ') else last\n"
+              "print(json.dumps(out))\n")
+KW32_NESTED = ("import importlib.util, json, os, sys\n"
+               "sys.dont_write_bytecode = True\n"
+               "spec = importlib.util.spec_from_file_location('sdrlib', os.path.join(SDRDIR, 'sdrlib.py'))\n"
+               "L = importlib.util.module_from_spec(spec)\n"
+               "spec.loader.exec_module(L)\n"
+               "print('nested: ' + json.dumps(L.project_env().get('PATH')))\n")
+KW32_MIDDLE = ("import os, subprocess, sys\n"   # a program that is no importer (a hook, a user's script): it adds to PATH, then starts one
+               "env = dict(os.environ, PATH=EXTRA + os.pathsep + os.environ['PATH'])\n"
+               "p = subprocess.run([sys.executable, '-B', NESTED], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)\n"
+               "sys.stdout.write(p.stdout.decode('utf-8', 'replace'))\n")
+KW32_CONTROL = ("import subprocess, sys\n"
+                "sys.exit(subprocess.run(['git', '--version'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode)\n")
+
+
+@case(31)
+def case_kw32_path_entries_not_absolute(L, c):
+    """A `git.exe` (a copy of Git's false.exe) sits in the current directory, in its `relbin` and in its `drel`; each of PATH's empty entry,
+    `.`, `relbin` and `<drive>drel` is put ahead of Git's in its own child, with NoDefaultCurrentDirectoryInExePath and sdrlib's records
+    removed. A control child that never imports sdrlib (the variable set to 1) runs the planted git through that entry, so the case can see
+    the hazard; after importing sdrlib a bare git argv runs the real git, and the gate (its environment read at the process start),
+    project_env and user_environ get the PATH the child started with. A UNC-form entry (\\\\?\\<folder>) last on PATH is kept and searched."""
+    d = c.dir("kw32")
+    here = os.path.join(d, "proj")
+    false_exe = os.path.join(os.path.dirname(os.path.dirname(L.gate_shell())), "usr", "bin", "false.exe")
+    for sub in ("", "relbin", "drel"):
+        os.makedirs(os.path.join(here, sub), exist_ok=True)
+        shutil.copyfile(false_exe, os.path.join(here, sub, "git.exe"))
+    unc_dir = os.path.join(d, "uncbin")
+    os.makedirs(unc_dir)
+    with open(os.path.join(unc_dir, "sdrfakeunc.cmd"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("@echo unc\n")
+    unc = "\\\\?\\" + unc_dir
+    drive = os.path.splitdrive(os.path.abspath(here))[0]
+    path = os.environ.get("PATH", "")
+    control_py = script(d, "control.py", KW32_CONTROL)
+    extra, extra2 = os.path.join(d, "extra"), os.path.join(d, "extra2")
+    nested = script(d, "nested.py", KW32_NESTED.replace("SDRDIR", repr(os.path.dirname(L.__file__))))
+    middle = script(d, "middle.py", KW32_MIDDLE.replace("EXTRA", repr(extra)).replace("NESTED", repr(nested)))
+    out = {}
+    for entry in ("", ".", "relbin", drive + "drel"):
+        given = os.pathsep.join([entry, path, unc])
+        ctl = subprocess.run([PY, "-B", control_py], cwd=here, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=child_env(dict(CWD_LOOKUP_ON, NoDefaultCurrentDirectoryInExePath="1", PATH=given)), timeout=CHILD_S).returncode
+        body = (KW32_CHILD.replace("LOG", repr(os.path.join(d, "gate-%d.log" % len(out)))).replace("HERE", repr(here))
+                .replace("EXTRA2", repr(extra2)).replace("EXTRA", repr(extra)).replace("NESTED", repr(nested)).replace("MIDDLE", repr(middle)))
+        got = last_json(child(L, c, body, dict(CWD_LOOKUP_ON, PATH=given), cwd=here).stdout)
+        c.note("entry %r: control rc %s; %s" % (entry, ctl, {k: v for k, v in got.items() if k != "path"}))
+        out["%r: the control (no sdrlib) runs the planted git through it" % entry] = ctl != 0
+        out["%r: after the import a bare git argv runs the real git" % entry] = got.get("rc") == 0 and got.get("said", "").startswith("git version")
+        out["%r: the entry is gone from this process's PATH, the UNC entry kept" % entry] = entry not in got.get("path", []) and unc in got.get("path", [])
+        out["%r: the gate, project_env and user_environ get the user's PATH back" % entry] = got.get("gate") == given and got.get("project") == given \
+            and got.get("user") == given
+        out["%r: the UNC entry is searched" % entry] = os.path.normcase(os.path.dirname(got.get("unc") or "?")) == os.path.normcase(unc)
+        sep = os.pathsep
+        out["%r: a prepend after the import is kept: <extra>;<the user's PATH>" % entry] = got.get("prepend") == extra + sep + given
+        out["%r: an append is kept: <the user's PATH>;<extra>" % entry] = got.get("append") == given + sep + extra
+        out["%r: entries on both sides are kept" % entry] = got.get("around") == extra + sep + given + sep + extra2
+        out["%r: a nested importer started with a prepended PATH: <extra>;<the user's PATH>" % entry] = got.get("nested") == extra + sep + given
+        out["%r: a program in between that prepends: <extra>;<the user's PATH>" % entry] = got.get("middle") == extra + sep + given
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1023,7 +1342,17 @@ def _remove_tree(root):
                 except OSError:
                     pass
                 dirs.remove(n)
-    shutil.rmtree(root, ignore_errors=True)
+
+    def writable_again(func, path, _exc):
+        try:
+            if not getattr(os.lstat(path), "st_file_attributes", 0) & 0x400:   # never through a link or a junction
+                os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except OSError:
+            pass
+    shutil.rmtree(root, **({"onexc": writable_again} if sys.version_info >= (3, 12) else {"onerror": writable_again}))
+    if os.path.lexists(root):
+        print("%s: the run's folder %s could not be removed entirely" % (NAME, root), flush=True)
 
 
 def replay():
@@ -1036,6 +1365,12 @@ def replay():
         print("%s: cannot import sdrlib: %s" % (NAME, exc))
         return 2
     root = tempfile.mkdtemp(prefix="check-windows-")
+    top = sdrlib._win_project_top(root)
+    if top is not None:
+        _remove_tree(root)
+        print("%s: could not run: the temporary folder %s lies inside the git repository %s; KW-6 and KW-29 need one outside any "
+              "repository (point TMP and TEMP elsewhere)" % (NAME, root, top))
+        return 2
     executed, failures, killed, survivors = 0, [], 0, []
     try:
         with sdrlib.git_isolation(root):

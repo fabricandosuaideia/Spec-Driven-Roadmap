@@ -35,7 +35,11 @@
    "posix_only prints the one-format NOT RUN line, returns True, appends (facility, case) to NOT_RUN, and the case runs none of its body; a second call with the same pair prints nothing and appends nothing; not_run_suffix ends with \", K not run on native Windows\" for K = 0 and K = 2; windows_only returns False, prints nothing and appends nothing",
    "junction makes a junction is_link reports; fake_program is reached through shell_argv, os.system and shutil.which + CreateProcess, and a fake that is not on PATH fails the reachability check loud",
    "commit_paths commits a double quote, a tab, a colon and a trailing dot through the index alone, every git call it makes carries -c core.protectNTFS=false, the working tree is untouched, and git diff --name-only -z lists them byte for byte",
-   "a lock() that raises after taking the lock leaves it free (msvcrt)"
+   "a lock() that raises after taking the lock leaves it free (msvcrt)",
+   "gate_shell ignores GIT_EXEC_PATH: a relative value, and an absolute one naming a scratch root that holds a fake `bin\\sh.exe`, both give Git for Windows' own `<root>\\bin\\sh.exe`; a fake Git answering a relative or drive-relative `--exec-path`, a drive root, or a root inside the git repository (its `.git` a folder or a file) that holds the current directory is exit 2 `shell-missing`; a current directory above an installed Git, outside any repository, is no refusal",
+   "git_bin never takes a git from the current directory (NoDefaultCurrentDirectoryInExePath removed, a `git.bat` planted there, an empty and a `.` entry first on PATH): only drive-absolute PATH entries are searched; junction() runs the real cmd.exe, not one planted there",
+   "after importing sdrlib with NoDefaultCurrentDirectoryInExePath unset, a bare `git` argv never runs a `git.exe` in the process's current directory, and the gate, user_environ and a nested importer's gate (started through run) get the user's own value of that variable back (absent, or 0)",
+   "after importing sdrlib, a PATH entry that is not absolute (empty, `.`, relative, drive-relative) ahead of Git's never reaches a `git.exe` (a bare `git` argv runs the real git), the gate, project_env and user_environ get the user's PATH back unchanged, entries added before or after it later (in the process, by a nested importer's caller, by a program in between) are kept, and a UNC entry is kept and searched"
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {
