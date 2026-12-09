@@ -1550,7 +1550,9 @@ def raw_python_cases(kind, cmd_for, installer, tmp, base):
     os.makedirs(proj)
     for prog in ("python3", "uv"):
         write_stub(os.path.join(proj, prog), 'echo ran >> "%s"\nexit 0\n' % marker)
-    r = run(cmd_for(mutant(tmp, kind + "-nopathfilter" + ext, text, anchor, repl)), proj, base, record=False, extra_env=env)
+    # install.ps1 runs its Python test from a new empty folder, so a `.` kept in PATH there would name that empty folder: the plant starts from noi_base (the test
+    # run from the project folder, as above), or the case could not see the current folder's executable run
+    r = run(cmd_for(mutant(tmp, kind + "-nopathfilter" + ext, noi_base, anchor, repl)), proj, base, record=False, extra_env=env)
     expect("%s: a planted installer that keeps `.` in PATH runs the executable of the current folder (the case sees it)" % label, os.path.exists(marker), (r.stdout + r.stderr)[-300:])
     # the environment of a program the installer runs: no startup file, no module path
     proj = os.path.join(tmp, "%s-envprobe" % kind)
