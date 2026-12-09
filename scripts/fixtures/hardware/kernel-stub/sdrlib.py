@@ -175,6 +175,8 @@ def project_env(env=None):
     out = dict(env if env is not None else os.environ)
     for name in _GIT_ENV_DROP:
         out.pop(name, None)
+    if WINDOWS:
+        _win_user_env(out)   # the real library's Windows branch, copied so the definitions compare equal; never taken here (WINDOWS is False)
     return out
 
 
@@ -350,6 +352,11 @@ WINDOWS = False
 NOT_RUN = []
 REPLACE_RETRY_S = 2
 REPLACE_STEP_S = 0.02
+
+
+def _win_user_env(env):
+    """Named by project_env's Windows branch (a copy of the real library's) and never reached: WINDOWS is False in the stub."""
+    raise RuntimeError("the kernel stub has no native Windows layer")
 
 
 def posix_only(facility, case):
