@@ -72,6 +72,24 @@ if WINDOWS:  # a pipe in cp1252 cannot print a non-ASCII line: every importer pr
             _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
         except (AttributeError, ValueError, OSError):  # no stream (pythonw), or one that cannot be reconfigured: left as it is
             pass
+# On native Windows a bare program name (["git", ...]) is looked up in the PROCESS's current directory first unless
+# NoDefaultCurrentDirectoryInExePath is set, and through every PATH entry that is not absolute (an empty entry, `.`, `sub\bin`, `E:sub`)
+# whatever that variable says: every importer sets the variable and keeps only the absolute PATH entries, after recording the caller's
+# values (see the section `native Windows`).
+CWD_EXE_ENV = "NoDefaultCurrentDirectoryInExePath"
+CWD_EXE_CALLER_ENV = "SDR_CWD_EXE_CALLER"   # the user's value of CWD_EXE_ENV before the first importer set it: "absent", or "=" + the value
+PATH_CALLER_ENV = "SDR_PATH_CALLER"         # the user's PATH before the first importer filtered it: "absent", or "=" + the value
+PATH_FILTERED_ENV = "SDR_PATH_FILTERED"     # that PATH as the first importer filtered it: "absent", or "=" + the value
+_WIN_PATH_ENTRY = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)")   # an absolute PATH entry: drive-absolute, or UNC \\server\share
+if WINDOWS:
+    for _name, _rec in ((CWD_EXE_ENV, CWD_EXE_CALLER_ENV), ("PATH", PATH_CALLER_ENV)):
+        if os.environ.get(_rec) is None:   # a nested importer keeps the record its first ancestor made
+            os.environ[_rec] = "absent" if os.environ.get(_name) is None else "=" + os.environ[_name]
+    os.environ[CWD_EXE_ENV] = "1"
+    if os.environ.get("PATH") is not None:
+        os.environ["PATH"] = os.pathsep.join(e for e in os.environ["PATH"].split(os.pathsep) if _WIN_PATH_ENTRY.match(e))
+    if os.environ.get(PATH_FILTERED_ENV) is None:   # recorded once, like the others: what an importer later adds to PATH is its own
+        os.environ[PATH_FILTERED_ENV] = "absent" if os.environ.get("PATH") is None else "=" + os.environ["PATH"]
 
 # Exit codes: 0 pass; 1 refused, not done, red; 2 could not decide (usage, not a repository, unreadable input,
 # infrastructure). 2 is never read as a pass.
@@ -489,7 +507,17 @@ def project_env(env=None):
     out = dict(env if env is not None else os.environ)
     for name in GIT_SCRUB:
         out.pop(name, None)
+    if WINDOWS:
+        _win_user_env(out)   # NoDefaultCurrentDirectoryInExePath and PATH as the user had them (the section `native Windows`)
     return out
+
+
+def user_environ():
+    """The environment of a project's command started without project_env (triage-probe's set-up and test). POSIX: None (the child
+    inherits, as always). Native Windows: a copy of this process's with NoDefaultCurrentDirectoryInExePath and PATH as the user had them."""
+    if not WINDOWS:
+        return None
+    return _win_user_env(dict(os.environ))
 
 
 def _spawn(argv, cwd, env, timeout, lock, shell, input_text):
@@ -886,9 +914,9 @@ _GIT_PATH = []
 
 
 def git_bin():
-    """git by absolute path, found once."""
+    """git by absolute path, found once. Native Windows: through `_win_which`, never in the current directory."""
     if not _GIT_PATH:
-        found = shutil.which("git")
+        found = _win_which("git") if WINDOWS else shutil.which("git")
         if not found:
             raise SdrExit(EXIT_CANNOT, "git is not installed")
         _GIT_PATH.append(os.path.abspath(found))
@@ -2211,6 +2239,23 @@ def load_sibling(filename, modname):
 # module always had; the Windows side either does what the POSIX path guarantees or stops with exit 2 and says why. The ctypes
 # declarations are built on first use, and only on native Windows (`_win_api`): a POSIX run never loads kernel32. The Windows cases are
 # scripts/check-windows.py's (they run only on native Windows); the POSIX side of each dispatch is check-kernel.py's.
+#
+# The current directory is never a program source. CreateProcess (a bare ["git", ...] argv in any importer) and shutil.which look a bare
+# name up in the process's current directory first unless NoDefaultCurrentDirectoryInExePath is set, and CreateProcess also through every
+# PATH entry that is not absolute (an empty entry, `.`, `sub\bin`, the drive-relative `E:sub`) whatever that variable says, so a `git.exe`
+# in the project would be git. On import every importer records the user's value of that variable in SDR_CWD_EXE_CALLER and the user's
+# PATH in SDR_PATH_CALLER ("absent" or "=" + value; a nested importer keeps its ancestor's records), sets the variable to 1, keeps only
+# the absolute PATH entries (drive-absolute, or UNC \\server\share; a quoted entry is not one and is dropped too), and records that
+# filtered PATH once in SDR_PATH_FILTERED. Which child gets which: a project's own command (run_capped's gate and its first-word check,
+# run_command, triage-probe's set-up and test through `user_environ`) gets the user's values back and no record (`project_env`,
+# `_win_user_env`: the recorded filtered PATH, wherever it stands as a run of whole entries, becomes the user's PATH, and the entries
+# around it, which an importer or a program in between added later, stay); everything else (git through git_env, our own scripts through
+# run, the gate shell's tool probe) inherits the 1, the filtered PATH and the records. Declared limit: a hook that git runs
+# (sdrlib.git(..., hooks=True)) is project code and still gets git's environment, the 1, the filtered PATH and the records: git's
+# environment is its hooks' environment, and giving the user's PATH to git would give it to git's own program lookup too. Because the
+# filtered PATH is a record, an importer such a hook starts (after adding to PATH or not) still gives its gate the user's PATH with the
+# hook's absolute additions kept; a relative entry a program in between adds is dropped by the next importer and not given back.
+# Independently, git itself is found by `_win_which` (absolute PATH entries only).
 # ---------------------------------------------------------------------------
 
 NOT_RUN = []                 # the (facility, case) pairs that posix_only (on Windows) and windows_only (on POSIX) reported, each once
@@ -2228,6 +2273,7 @@ _MSYS_SIGNALLED = frozenset(n << 8 for n in range(1, 65))
 _FIRST_WORD_UNCHECKED = frozenset("=\"'$`(){}<>|&;!")
 _WSL_WORDS = ("bash", "sh", "wsl")
 _PY_WORDS = ("python", "python3", "py")
+_WIN_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")   # drive-absolute: the only `git --exec-path` answer taken (PATH entries: _WIN_PATH_ENTRY)
 _SH_SYSTEM32 = re.compile(r"/c/windows/system32(?:/|$)")
 _SH_STOREAPPS = re.compile(r"/c/users/[^/]+/appdata/local/microsoft/windowsapps(?:/|$)")
 _CREATE_SUSPENDED = 0x00000004
@@ -2504,7 +2550,10 @@ def junction(link, target):
     reports it. Native Windows only: on POSIX it raises Cannot."""
     if not WINDOWS:
         raise Cannot("a junction exists only on native Windows")
-    p = subprocess.run(["cmd.exe", "/c", "mklink", "/J", link, target], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    cmd = _win_which("cmd.exe")   # a bare "cmd.exe" argv is looked up in the current directory first (CreateProcess)
+    if not cmd:
+        raise Cannot("junction: no cmd.exe in a drive-absolute PATH entry")
+    p = subprocess.run([cmd, "/c", "mklink", "/J", link, target], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if p.returncode != 0 or not is_link(link):
         raise Cannot("mklink /J %s %s failed (exit %s): %s" % (link, target, p.returncode, _decode(p.stdout).strip()))
     return link
@@ -2555,10 +2604,14 @@ def commit_paths(repo, files, ref, message):
 
 def gate_shell():
     """The shell a project's command runs under. POSIX: /bin/sh. Native Windows: Git for Windows' own `<root>\\bin\\sh.exe` and nothing
-    else, `<root>` being the third parent of `git --exec-path` (never a literal mingw64 or ucrt64, never usr\\bin\\sh.exe, never cmd.exe);
-    exit 2 `shell-missing` when git is missing, when there is no bin\\sh.exe under that root, or when the root is under %SystemRoot% or
-    %LOCALAPPDATA%\\Microsoft\\WindowsApps; then, once per process, `command -v` of sh, bash, cat, grep and sed inside it must each print a
-    path outside /c/Windows/System32 and the WindowsApps folder (compared case-insensitively), else exit 2 `shell-broken`."""
+    else, `<root>` being the third parent of `git --exec-path` (never a literal mingw64 or ucrt64, never usr\\bin\\sh.exe, never cmd.exe),
+    asked with GIT_EXEC_PATH removed from git's environment (git echoes that variable, so the environment would choose the shell);
+    exit 2 `shell-missing` when git is missing, when its answer is not an absolute path with a drive letter, when there is no bin\\sh.exe
+    under that root, or when the root is under %SystemRoot% or %LOCALAPPDATA%\\Microsoft\\WindowsApps, is a drive root, or lies inside the
+    git repository that holds the process's current directory at the first gate_shell() call (the answer is cached for the process, so
+    it is not the folder a later gate runs in); git itself is found by `_win_which`, never in the current directory; then, once per process, `command -v` of sh, bash, cat, grep and
+    sed inside it must each print a path outside /c/Windows/System32 and the WindowsApps folder (compared case-insensitively), else exit 2
+    `shell-broken`."""
     if not WINDOWS:
         return "/bin/sh"
     if not _GATE_SHELL:
@@ -2589,22 +2642,121 @@ def _win_refused_root(root):
     return False
 
 
+def _win_exec_env():
+    """git_env() without GIT_EXEC_PATH, whatever its case: `git --exec-path` echoes that variable (a relative value resolves against the
+    current directory, a Cygwin-style /usr/libexec/git-core gives a drive root), so the gate shell's root would be the environment's choice.
+    Only the exec-path call drops it: GIT_SCRUB also feeds project_env and scrub_git_environ, which leave it to the project."""
+    return {k: v for k, v in git_env().items() if k.upper() != "GIT_EXEC_PATH"}
+
+
+def _win_which(name):
+    """A program `name` on native Windows, never from the current directory: only the absolute entries of PATH (drive-absolute or UNC)
+    are searched, in order, each joined to `name` and, when `name` has no extension, to each extension of PATHEXT in order (default
+    .COM;.EXE;.BAT;.CMD), the first regular file found winning. shutil.which is not used: it searches the current folder first whenever
+    NoDefaultCurrentDirectoryInExePath is unset, and on Python 3.11 it applies no PATHEXT to a name that has a directory. None when no
+    entry holds it."""
+    exts = [""] if os.path.splitext(name)[1] else [e for e in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if e]
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if _WIN_PATH_ENTRY.match(d):
+            for ext in exts:
+                found = os.path.join(d, name + ext)
+                if os.path.isfile(found):
+                    return found
+    return None
+
+
+def _win_recorded(rec_name):
+    """The value a record (SDR_CWD_EXE_CALLER, SDR_PATH_CALLER, SDR_PATH_FILTERED) holds, or None for absent (a record that is neither
+    "absent" nor "=" + value reads as absent)."""
+    rec = os.environ.get(rec_name) or "absent"
+    return rec[1:] if rec.startswith("=") else None
+
+
+def _win_user_env(env):
+    """`env` (a dict, changed in place and returned) with the user's own NoDefaultCurrentDirectoryInExePath and PATH, as they were before
+    the first importer changed them (this process's records), names in any case, and without the records. PATH is given back only where
+    `env` holds the PATH the first importer filtered (SDR_PATH_FILTERED, recorded once: an entry an importer, a caller or a program in
+    between adds later is kept), whole or as a run of whole entries with the caller's own entries before and after it
+    (`<extra1>;<filtered>;<extra2>` becomes `<extra1>;<the user's PATH>;<extra2>`, either extra possibly empty); a PATH that does not hold
+    it stays the caller's."""
+    path_key = next((k for k in env if k.upper() == "PATH"), None)
+    path_now = env.get(path_key) if path_key is not None else None
+    for k in [k for k in env if k.upper() in (CWD_EXE_ENV.upper(), CWD_EXE_CALLER_ENV.upper(), PATH_CALLER_ENV.upper(), PATH_FILTERED_ENV.upper())]:
+        del env[k]
+    if _win_recorded(CWD_EXE_CALLER_ENV) is not None:
+        env[CWD_EXE_ENV.upper()] = _win_recorded(CWD_EXE_CALLER_ENV)
+    filtered, user = _win_recorded(PATH_FILTERED_ENV), _win_recorded(PATH_CALLER_ENV)
+    if path_now is None or filtered is None or user is None:
+        return env
+    sep = os.pathsep
+    if path_now == filtered:
+        given = user
+    elif filtered and (sep + filtered + sep) in (sep + path_now + sep):
+        at = (sep + path_now + sep).index(sep + filtered + sep)
+        given = (sep + path_now + sep)[:at] + sep + user + sep + (sep + path_now + sep)[at + len(filtered) + 2:]
+        given = given[1:-1]
+    else:
+        return env
+    del env[path_key]
+    if given is not None:
+        env["PATH"] = given
+    return env
+
+
+def _win_project_top(here):
+    """The top level of the git repository that holds `here`: the first folder, from realpath(here) up to its drive root, that holds a
+    `.git` (a file or a folder); None when there is none."""
+    d = os.path.realpath(here)
+    while True:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def _win_unsafe_root(root, here):
+    """Why `root` (the third parent of an absolute `git --exec-path`) cannot hold the gate shell, or None: it is a drive root, or it lies
+    inside the git repository that holds `here` (`_win_project_top`; the caller passes the process's current directory at the first
+    gate_shell() call, not the folder a gate runs in: gate_shell is cached per process). Outside
+    any repository nothing is refused on that ground, so a current directory above an installed Git (a drive root, Program Files, a home
+    folder) is no refusal. A drive root is read from the text first (no file system call on it), then after realpath and normcase."""
+    r = os.path.normcase(os.path.abspath(root))
+    if os.path.splitdrive(r)[1].strip("\\/"):
+        r = os.path.normcase(os.path.realpath(root))
+    if not os.path.splitdrive(r)[1].strip("\\/"):
+        return "a drive root"
+    top = _win_project_top(here)
+    if top is None:
+        return None
+    t = os.path.normcase(top)
+    if r == t or r.startswith(t.rstrip("\\/") + os.sep):
+        return "inside the git repository %s that holds the current directory" % top
+    return None
+
+
 def _win_gate_shell():
     try:
         git_exe = git_bin()
     except SdrExit:
         raise Cannot("%s: git is not on PATH" % SHELL_MISSING)
     try:
-        p = subprocess.run([git_exe, "--exec-path"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_env(),
+        p = subprocess.run([git_exe, "--exec-path"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_win_exec_env(),
                            timeout=FIRST_WORD_PROBE_S)
         execpath = _decode(p.stdout).strip() if p.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):
         execpath = ""
     if not execpath:
         raise Cannot("%s: `git --exec-path` of %s gave no answer" % (SHELL_MISSING, git_exe))
+    if not _WIN_ABSOLUTE.match(execpath):
+        raise Cannot("shell-missing: `git --exec-path` of %s gave %r, which is not an absolute path with a drive letter: refused" % (git_exe, execpath))
     root = _git_root_of(execpath)
     if _win_refused_root(root):
         raise Cannot("%s: the git found (%s) is under %%SystemRoot%% or WindowsApps, which is not Git for Windows" % (SHELL_MISSING, git_exe))
+    unsafe = _win_unsafe_root(root, os.getcwd())
+    if unsafe:
+        raise Cannot("shell-missing: the root %s of the git found (%s) is refused: it is %s" % (root, git_exe, unsafe))
     sh = os.path.join(root, "bin", "sh.exe")
     if not os.path.isfile(sh):
         raise Cannot("%s: there is no bin\\sh.exe under %s (from `git --exec-path`)" % (SHELL_MISSING, root))

@@ -113,7 +113,7 @@ class Trees:
         wt = tempfile.mkdtemp(prefix="triage-probe-")
         self.made.append(wt)
         git(self.root, "worktree", "add", "--detach", wt, commit)
-        if self.setup and subprocess.run(sdrlib.shell_argv(self.setup), cwd=wt, stdout=subprocess.DEVNULL,
+        if self.setup and subprocess.run(sdrlib.shell_argv(self.setup), cwd=wt, env=sdrlib.user_environ(), stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL).returncode != 0:
             raise RuntimeError("the project's setup failed at %s" % commit)
         return wt
@@ -244,7 +244,7 @@ def fails(tree, test, runs, absent=None):
     n = 0
     sdrlib.check_first_word(test, tree, None)  # native Windows (R4.5): the first word, in the gate shell, in this tree; POSIX: None
     for _ in range(runs):
-        r = subprocess.run(sdrlib.shell_argv(test), cwd=tree, capture_output=True, text=True, errors="replace", encoding="utf-8")
+        r = subprocess.run(sdrlib.shell_argv(test), cwd=tree, env=sdrlib.user_environ(), capture_output=True, text=True, errors="replace", encoding="utf-8")
         missing = runner_missing(test, r.returncode, r.stdout + r.stderr)
         if missing is not None:
             raise RuntimeError(MISSING_RUNNER % (r.returncode, missing))
