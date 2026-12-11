@@ -2414,12 +2414,58 @@ def is_link(st_or_path):
 
 def open_no_link(path, flags, mode=0o644):
     """os.open that never goes through a link at the name: POSIX with O_NOFOLLOW (a link is OSError ELOOP). Native Windows, where that flag
-    does not exist: the name must not be a reparse point before the open (a symbolic link or a junction is OSError ELOOP), and after it
-    the descriptor's (st_dev, st_ino) must be the name's (else the descriptor is closed and OSError ELOOP). Declared limit on Windows: a
-    link put at the name between the open and a later rename is a race POSIX does not have."""
+    does not exist: the name must not be a reparse point before the open (a symbolic link or a junction is OSError ELOOP); the open itself
+    never follows one (`_win_open_at_name`: a link put at the name since that check is opened as the link, never its target, and refused
+    with OSError ELOOP; with O_EXCL it is the name already taken, FileExistsError, as POSIX's O_EXCL answers); and after it the descriptor's
+    (st_dev, st_ino) must be the name's (else the descriptor is closed and OSError ELOOP). Declared limit on Windows: a link put at the name
+    between the open and a later rename is a race POSIX does not have."""
     if WINDOWS:
         return _win_open_no_link(path, flags, mode)
     return os.open(path, flags | _NOFOLLOW | getattr(os, "O_CLOEXEC", 0), mode)
+
+
+_WIN_OPEN_FLAGS = (os.O_RDONLY | os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_APPEND | getattr(os, "O_BINARY", 0)
+                   | getattr(os, "O_NOINHERIT", 0))
+
+
+def _win_open_at_name(path, flags, mode):
+    """os.open(path, flags | O_BINARY, mode) on native Windows that opens whatever stands at the name and never what it points to:
+    CreateFileW with FILE_FLAG_OPEN_REPARSE_POINT (and FILE_FLAG_BACKUP_SEMANTICS, so a junction is opened as itself too). The C runtime's
+    own mapping otherwise: the access from O_RDONLY, O_WRONLY or O_RDWR, CREATE_NEW for O_CREAT | O_EXCL, OPEN_ALWAYS for O_CREAT,
+    OPEN_EXISTING else, its sharing (read and write), a new file read-only only when `mode` has no owner write bit, O_APPEND kept on the
+    descriptor (msvcrt.open_osfhandle; binary, not inherited). A reparse point at the name (a link, dangling or not, or a junction) is closed
+    and OSError ELOOP; a directory is closed and OSError EACCES, as os.open answers one. Any other flag (O_TRUNC, O_TEXT) is ValueError:
+    no caller passes one, and none may be dropped in silence."""
+    if flags & ~_WIN_OPEN_FLAGS:
+        raise ValueError("open_no_link on native Windows takes O_RDONLY, O_WRONLY, O_RDWR, O_CREAT, O_EXCL and O_APPEND only, not %#x" % flags)
+    import msvcrt
+    api = _win_api()
+    rw = flags & (os.O_WRONLY | os.O_RDWR)
+    access = {os.O_WRONLY: 0x40000000, os.O_RDWR: 0x80000000 | 0x40000000}.get(rw, 0x80000000) | 0x0080   # GENERIC_*, FILE_READ_ATTRIBUTES
+    if flags & os.O_CREAT:
+        disposition = 1 if flags & os.O_EXCL else 4   # CREATE_NEW, OPEN_ALWAYS
+    else:
+        disposition = 3   # OPEN_EXISTING
+    attrs = 0x80 if (mode & stat.S_IWRITE or not flags & os.O_CREAT) else 0x01   # FILE_ATTRIBUTE_NORMAL, or READONLY as the C runtime makes it
+    handle = api.k32.CreateFileW(path, access, 0x1 | 0x2, None, disposition, attrs | 0x00200000 | 0x02000000, None)
+    if handle is None or handle == api.INVALID:
+        err = api.ctypes.get_last_error()
+        raise OSError(None, api.ctypes.FormatError(err), path, err)   # errno from the Windows code: ERROR_FILE_EXISTS is FileExistsError
+    try:
+        fd = msvcrt.open_osfhandle(handle, flags & os.O_APPEND)
+    except BaseException:
+        api.k32.CloseHandle(handle)
+        raise
+    try:
+        got = getattr(os.fstat(fd), "st_file_attributes", 0)
+        if got & _FILE_ATTRIBUTE_REPARSE_POINT:
+            raise OSError(errno.ELOOP, "a link (a symbolic link or a junction) was put at the name: it is not opened, nor what it points to", path)
+        if got & 0x10:   # FILE_ATTRIBUTE_DIRECTORY
+            raise OSError(errno.EACCES, os.strerror(errno.EACCES), path)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def _win_open_no_link(path, flags, mode):
@@ -2429,7 +2475,7 @@ def _win_open_no_link(path, flags, mode):
         before = None
     if before is not None and is_link(before):
         raise OSError(errno.ELOOP, "a link (a symbolic link or a junction) is at the name: it is not opened", path)
-    fd = os.open(path, flags | _O_BINARY, mode)
+    fd = _win_open_at_name(path, flags, mode)
     try:
         st = os.fstat(fd)
         after = os.lstat(path)
@@ -2896,7 +2942,8 @@ def _win_api():
                             ("CreateIoCompletionPort", H, (H, H, ctypes.c_void_p, D)),
                             ("GetQueuedCompletionStatus", B, (H, ctypes.POINTER(D), ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p), D)),
                             ("QueryFullProcessImageNameW", B, (H, D, wintypes.LPWSTR, ctypes.POINTER(D))),
-                            ("GlobalMemoryStatusEx", B, (ctypes.c_void_p,))):
+                            ("GlobalMemoryStatusEx", B, (ctypes.c_void_p,)),
+                            ("CreateFileW", H, (wintypes.LPCWSTR, D, D, ctypes.c_void_p, D, D, H))):
         fn = getattr(k, name)
         fn.restype, fn.argtypes = res, args
     api = _Api()

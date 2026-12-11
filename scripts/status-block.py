@@ -158,7 +158,8 @@ LOCK_WAIT_S = 3.0
 
 
 class LockTimeout(Exception):
-    """Another run of this script holds the directory; nothing was written. main() answers it with exit 2 (could not act now), never exit 1."""
+    """Another run of this script holds the directory (or, on native Windows, its lock file cannot be opened without going through a link);
+    nothing was written. main() answers it with exit 2 (could not act now), never exit 1."""
 
 
 def link_refusal(path, history):
@@ -190,9 +191,12 @@ def open_no_follow(path, flags, mode):
     what it points to: CREATE_NEW for O_EXCL (any link there, dangling or not, is ERROR_FILE_EXISTS), OPEN_ALWAYS for O_CREAT, the handle
     becomes a descriptor (msvcrt.open_osfhandle), and a descriptor that holds a reparse point (a symbolic link; a junction cannot be opened
     as a file and is refused by the open) is closed and refused with OSError ELOOP. The check is on the open handle, so no link put at the
-    name in between is followed. The same helper is inline in write-agents.py (neither script imports sdrlib at run time)."""
+    name in between is followed. Any other flag (O_RDONLY, O_RDWR, O_TRUNC) is ValueError there, never dropped in silence. The same helper is
+    inline in write-agents.py (neither script imports sdrlib at run time; scripts/invariants/windows_port.py keeps the two the same code)."""
     if os.name != "nt":
         return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), mode)
+    if flags & ~(os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND) or not flags & os.O_WRONLY:
+        raise ValueError("open_no_follow takes O_WRONLY with O_CREAT, O_EXCL or O_APPEND only, not %#x" % flags)
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -266,7 +270,12 @@ class dir_lock(object):
         except ValueError:
             wait = LOCK_WAIT_S
         key = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(self.dir)))).hexdigest()[:16]
-        self.fd = os.open(os.path.join(tempfile.gettempdir(), "sdr-status-block-%s.lock" % key), os.O_RDWR | os.O_CREAT, 0o600)
+        lock = os.path.join(tempfile.gettempdir(), "sdr-status-block-%s.lock" % key)
+        try:  # never through a link at the lock's name (a dangling one would make its target): write-only is enough for msvcrt.locking
+            self.fd = open_no_follow(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+        except OSError as exc:
+            raise LockTimeout("the lock file %s cannot be opened without going through a link (%s): nothing was written; remove it and run again"
+                              % (lock, exc))
         end = time.monotonic() + max(wait, 0)
         while not self._win_try(msvcrt):
             if time.monotonic() >= end:
@@ -725,6 +734,26 @@ def selftest():
                r.returncode == 2 and "holds" in r.stderr and open(rm, encoding="utf-8").read() == snap_rm and waited < LOCK_WAIT_S)
         r = cli(rm, "--last-run", "2026-10-06 - after the release")
         expect("and once the first has finished the same call succeeds", r.returncode == 0 and "after the release" in open(rm, encoding="utf-8").read())
+        # native Windows: the lock file in the temporary folder is opened without following a link (a dangling one would make its target)
+        name = "a dangling link at the Windows lock file's name is refused with exit 2, its target is never created and nothing is written"
+        if not sdrlib.windows_only("an msvcrt lock file in the temporary folder", name) and (linkable or not sdrlib.posix_only("symlink privilege", name)):
+            import hashlib
+            key = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(os.path.dirname(os.path.abspath(rm)))))).hexdigest()[:16]
+            lock = os.path.join(tempfile.gettempdir(), "sdr-status-block-%s.lock" % key)
+            if os.path.lexists(lock) and not is_link(lock):
+                os.remove(lock)   # this selftest's own lock file, released: the link takes its name
+            lock_ghost = os.path.join(sentinel_dir, "lock-never-created")
+            os.symlink(lock_ghost, lock)
+            snap = (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read())
+            try:
+                r = cli(rm, "--last-run", "2026-10-06 - through a linked lock")
+            finally:
+                linked_lock = is_link(lock)
+                if linked_lock:
+                    os.unlink(lock)
+            expect("a dangling link at the Windows lock file's name is refused with exit 2, its target is never created and nothing is written",
+                   r.returncode == 2 and "link" in r.stderr and linked_lock and not os.path.lexists(lock_ghost)
+                   and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
         # two writers at once: every --last-run lands, exactly one Last run line remains, each run's account is in the history
         procs = [subprocess.Popen([sys.executable, me, rm, "--last-run", "2026-10-07 - writer %d run %d" % (w, i), "--note", newbody],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8") for w in range(2) for i in range(4)]

@@ -5,6 +5,8 @@
     plants.py --full         also the rows whose named check is a whole suite (check-installers.py, the node suite): minutes each
     plants.py --selftest     the runner's own plants: a survivor must fail the run, a missing anchor and a broken control too
 
+The WINDOWS_ONLY rows mutate a native-Windows branch, dead on POSIX: they join the table only on native Windows.
+
 Each plant works in its own copy of the repository (the working tree minus .git, .scratch and caches), edits ONE file of that copy,
 runs the named check there, and must see it fail: a non-zero exit, and, when the row names a self-test case, that case no longer
 reported ok. A plant is KILLED only then. A plant whose anchor text is not found exactly once, whose check timed out, or whose check
@@ -291,6 +293,18 @@ PLANTS = [
      [PY, "-B", "scripts/hardware-probe.py", "--selftest"],
      "schema: a memCap of null, [], 0, an empty text or false is a problem; a missing memCap is not (5.0.2: the runners refuse every memCap that is not an object)"),
 ]
+
+# Rows whose mutation lies in a native-Windows branch: dead code on POSIX, where no check can see it, so main() runs them only on native
+# Windows (elsewhere it prints that it did not run them, as it does for the --full rows).
+WINDOWS_ONLY = [
+    ("R4-WA-5", "scripts/write-agents.py", sub('fh = os.fdopen(open_no_follow(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), "w", encoding="utf-8", newline="\\n")',
+                                               'fh = open(path, "x", encoding="utf-8", newline="\\n")'),
+     WA, "a link that appears between the plan and the write is not written through either (O_EXCL)"),
+    ("R4-SB-12", "scripts/status-block.py", sub("            self.fd = open_no_follow(lock, os.O_WRONLY | os.O_CREAT, 0o600)",
+                                                "            self.fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)"),
+     SB, "a dangling link at the Windows lock file's name is refused with exit 2, its target is never created and nothing is written"),
+]
+
 
 # rows whose named check is a whole suite (check-installers.py, or the node suite behind require_cases.py check-pipeline: eight to ten minutes under load,
 # which the 600 s of the exit row does not hold): run with --full only
@@ -639,13 +653,15 @@ def main(argv):
     if STATE == "broken":
         print("plants: cannot judge: the local vocabulary could not be judged: %s" % why)
         return 2
-    table = PLANTS + (SLOW if argv else [])
+    table = PLANTS + (SLOW if argv else []) + (WINDOWS_ONLY if os.name == "nt" else [])
     got = run_guarded(table, ROOT)
     if got is None:
         return 1
     results, controls_ok = got
     if not argv:
         print("not run here (--full): %s" % ", ".join(p[0] for p in SLOW))
+    if os.name != "nt":
+        print("not run here (native Windows only): %s" % ", ".join(p[0] for p in WINDOWS_ONLY))
     return report(results, controls_ok, release=L.release())
 
 

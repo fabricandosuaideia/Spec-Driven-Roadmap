@@ -15,8 +15,9 @@ are started by scripts/windows-lane.sh (WL-2), and their output is judged by
 
 On POSIX the replay prints `check-windows: native Windows only: nothing ran` and exits 2 (a skip is never a pass). The replay's last
 line is `check-windows: cases defined N, executed N, mutants killed M of M, K not run on native Windows` (K from
-sdrlib.not_run_suffix(): KW-13's symbolic-link half, when the machine has no symlink privilege). A case prints one line, `  ok   <KW
-name>` or `  FAIL <KW name>`, after all its verdicts; a sub-verdict prints under another name (KW-13's `<name>: the symbolic-link half`).
+sdrlib.not_run_suffix(): the symbolic-link halves of KW-13 and KW-33, when the machine has no symlink privilege). A case prints one line,
+`  ok   <KW name>` or `  FAIL <KW name>`, after all its verdicts; a sub-verdict prints under another name (KW-13's and KW-33's `<name>: the
+symbolic-link half`).
 Exit codes: 0 every case held and every plant was killed, 1 a case failed or a plant survived, 2 could not run (POSIX included).
 
 Module level imports only the standard library every platform has; sdrlib is loaded by path inside the functions, and ctypes'
@@ -50,7 +51,7 @@ TABLE_KEY = "windows-kernel"
 CHILD_S = 180          # the ceiling of one child interpreter a case starts
 PY = sys.executable
 
-# The case names, exactly as the latest revision of the design states each (KW-1 .. KW-32).
+# The case names, exactly as the latest revision of the design states each (KW-1 .. KW-33).
 KW = (
     "run_capped: a command and the grandchild it starts are both gone after a normal exit (job terminated, ActiveProcesses 0)",
     "run_capped: a timeout kills the whole job and reads `timeout after Ns`",
@@ -103,8 +104,12 @@ KW = (
     "after importing sdrlib, a PATH entry that is not absolute (empty, `.`, relative, drive-relative) ahead of Git's never reaches a `git.exe` "
     "(a bare `git` argv runs the real git), the gate, project_env and user_environ get the user's PATH back unchanged, entries added before or "
     "after it later (in the process, by a nested importer's caller, by a program in between) are kept, and a UNC entry is kept and searched",
+    "open_no_link opens nothing through a link put at the name after its check: a dangling junction there (always) and, when the privilege "
+    "exists (else NOT RUN said loud), a dangling symbolic link are refused for O_RDWR | O_CREAT and O_WRONLY | O_CREAT | O_EXCL, and "
+    "nothing is made where they point",
 )
 SYMLINK_HALF = KW[12] + ": the symbolic-link half"   # machine-dependent (symlink privilege): an ok line under this name, or its NOT RUN line
+RACE_SYMLINK_HALF = KW[32] + ": the symbolic-link half"   # the same, for KW-33
 
 # The planted defects: (title, [(old, new)] edits of a private copy of scripts/sdrlib.py, the KW name of the case that must fail on it).
 PLANTS = (
@@ -124,7 +129,10 @@ PLANTS = (
     ("marker always true", [('            res["started"] = os.path.getsize(mark_path) > 0', '            res["started"] = True')], KW[6]),
     ("limit message ignored", [("            if n.value == _JOB_OBJECT_MSG_JOB_MEMORY_LIMIT:", "            if False:")], KW[7]),
     ("retry removed", [("            if mono() >= deadline:\n                raise Cannot(\"%s could not be replaced", "            if True:\n                raise Cannot(\"%s could not be replaced")], KW[11]),
-    ("reparse check removed", [("    if before is not None and is_link(before):", "    if False:")], KW[12]),
+    # both reparse checks: the open at the name refuses a link by itself, so removing only the check before it is an equivalent mutant
+    ("reparse check removed", [("    if before is not None and is_link(before):", "    if False:"),
+                               ("        if got & _FILE_ATTRIBUTE_REPARSE_POINT:", "        if False:")], KW[12]),
+    ("the reparse check after the open removed", [("        if got & _FILE_ATTRIBUTE_REPARSE_POINT:", "        if False:")], KW[32]),
     ("stdio not reconfigured", [('            _stream.reconfigure(encoding="utf-8", errors="backslashreplace")', "            pass")], KW[14]),
     ("NTSTATUS range dropped", [("    if rc >= 0xC0000000:\n        return True\n", "    if False:\n        return True\n")], KW[15]),
     ("the n<<8 rule dropped", [("    return rc in _MSYS_SIGNALLED\n", "    return False\n")], KW[15]),
@@ -163,6 +171,8 @@ PLANTS = (
     ("the filtered PATH read live again", [("    filtered, user = _win_recorded(PATH_FILTERED_ENV), _win_recorded(PATH_CALLER_ENV)\n",
                                             '    filtered, user = os.environ.get("PATH"), _win_recorded(PATH_CALLER_ENV)\n')], KW[31]),
     ("the user's PATH not given back", [("    del env[path_key]\n    if given is not None:\n        env[\"PATH\"] = given\n", "    pass\n")], KW[31]),
+    ("the open at the name follows a link again", [("    fd = _win_open_at_name(path, flags, mode)\n", "    fd = os.open(path, flags | _O_BINARY, mode)\n")],
+     KW[32]),
     ("UNC PATH entries refused", [('_WIN_PATH_ENTRY = re.compile(r"^(?:[A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/]+[\\\\/][^\\\\/]+)")',
                                    '_WIN_PATH_ENTRY = re.compile(r"^(?:[A-Za-z]:[\\\\/])")')], KW[31]),
 )
@@ -1292,6 +1302,78 @@ def case_kw32_path_entries_not_absolute(L, c):
         out["%r: entries on both sides are kept" % entry] = got.get("around") == extra + sep + given + sep + extra2
         out["%r: a nested importer started with a prepended PATH: <extra>;<the user's PATH>" % entry] = got.get("nested") == extra + sep + given
         out["%r: a program in between that prepends: <extra>;<the user's PATH>" % entry] = got.get("middle") == extra + sep + given
+    return out
+
+
+def _planted_after_check(L, name, plant):
+    """Run `plant()` right after open_no_link's first lstat of `name` (the moment a race would use): the seam is this process's os.lstat,
+    put back before the call returns."""
+    real = os.lstat
+    state = {"done": False}
+
+    def lstat(p, *a, **k):
+        if not state["done"] and isinstance(p, str) and os.path.normcase(p) == os.path.normcase(name):
+            state["done"] = True
+            try:
+                return real(p, *a, **k)
+            finally:
+                plant()
+        return real(p, *a, **k)
+    return lstat, real
+
+
+@case(32)
+def case_kw33_no_create_through_a_raced_link(L, c):
+    """open_no_link checks the name (lstat), then opens it; a link put at the name between the two must not be followed. The seam plants it
+    right after the check. The junction half needs no privilege and always runs: a dangling junction (its target folder never made). The
+    symbolic-link half needs the symlink privilege (or Developer Mode), else it says `NOT RUN on native Windows (symlink privilege): <this
+    name>: the symbolic-link half` through sdrlib.posix_only: a dangling symbolic link to a file name never made. Each refusal must be a
+    link's (ELOOP) or, with O_EXCL, a name already taken (FileExistsError), and the target must not exist after. The plant (the old open,
+    which follows) answers PermissionError on the junction and makes the symbolic link's target."""
+    d = c.dir("kw33")
+    out = {}
+    probe_link = os.path.join(d, "probe")
+    try:
+        os.symlink(os.path.join(d, "probe-target"), probe_link)
+        os.unlink(probe_link)
+        linkable = True
+    except OSError:
+        linkable = False
+    kinds = [("junction", lambda target, name: L.junction(name, target))]
+    if linkable:
+        kinds.append(("symbolic link", lambda target, name: os.symlink(target, name)))
+    else:
+        L.posix_only("symlink privilege", RACE_SYMLINK_HALF)
+    for kind, make in kinds:
+        half = True
+        for label, flags in (("O_RDWR | O_CREAT", os.O_RDWR | os.O_CREAT), ("O_WRONLY | O_CREAT | O_EXCL", os.O_WRONLY | os.O_CREAT | os.O_EXCL)):
+            sub = c.dir("kw33-%s" % kind.replace(" ", ""))
+            name, target = os.path.join(sub, "name.lock"), os.path.join(sub, "never-made")
+            seam, real = _planted_after_check(L, name, lambda: make(target, name))
+            os.lstat = seam
+            try:
+                fd = L.open_no_link(name, flags)
+                os.close(fd)
+                refused, why = False, "opened"
+            except OSError as exc:
+                refused = exc.errno == errno.ELOOP or (flags & os.O_EXCL and isinstance(exc, FileExistsError))
+                why = "%s errno %s" % (type(exc).__name__, exc.errno)
+            finally:
+                os.lstat = real
+            planted = L.is_link(name)
+            made = os.path.lexists(target)
+            ok = planted and refused and not made
+            if not ok:
+                c.note("%s, %s: link planted %s, %s, target made %s" % (kind, label, planted, why, made))
+            out["%s, %s: refused as a link, nothing made where it points" % (kind, label)] = ok
+            half = half and ok
+            if planted and getattr(os.lstat(name), "st_file_attributes", 0) & 0x10:
+                os.rmdir(name)   # the junction itself, by its literal path (never through it)
+            elif planted:
+                os.unlink(name)   # the symbolic link itself
+        if kind == "symbolic link":
+            c.say(RACE_SYMLINK_HALF, half)
+            out["the symbolic-link half"] = half
     return out
 
 

@@ -104,9 +104,12 @@ def open_no_follow(path, flags, mode):
     what it points to: CREATE_NEW for O_EXCL (any link there, dangling or not, is ERROR_FILE_EXISTS), OPEN_ALWAYS for O_CREAT, the handle
     becomes a descriptor (msvcrt.open_osfhandle), and a descriptor that holds a reparse point (a symbolic link; a junction cannot be opened
     as a file and is refused by the open) is closed and refused with OSError ELOOP. The check is on the open handle, so no link put at the
-    name in between is followed. The same helper is inline in status-block.py (neither script imports sdrlib at run time)."""
+    name in between is followed. Any other flag (O_RDONLY, O_RDWR, O_TRUNC) is ValueError there, never dropped in silence. The same helper is
+    inline in status-block.py (neither script imports sdrlib at run time; scripts/invariants/windows_port.py keeps the two the same code)."""
     if os.name != "nt":
         return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), mode)
+    if flags & ~(os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND) or not flags & os.O_WRONLY:
+        raise ValueError("open_no_follow takes O_WRONLY with O_CREAT, O_EXCL or O_APPEND only, not %#x" % flags)
     import ctypes
     import msvcrt
     from ctypes import wintypes

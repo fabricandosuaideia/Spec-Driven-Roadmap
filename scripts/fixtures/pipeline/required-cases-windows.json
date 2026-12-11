@@ -39,10 +39,12 @@
    "gate_shell ignores GIT_EXEC_PATH: a relative value, and an absolute one naming a scratch root that holds a fake `bin\\sh.exe`, both give Git for Windows' own `<root>\\bin\\sh.exe`; a fake Git answering a relative or drive-relative `--exec-path`, a drive root, or a root inside the git repository (its `.git` a folder or a file) that holds the current directory is exit 2 `shell-missing`; a current directory above an installed Git, outside any repository, is no refusal",
    "git_bin never takes a git from the current directory (NoDefaultCurrentDirectoryInExePath removed, a `git.bat` planted there, an empty and a `.` entry first on PATH): only drive-absolute PATH entries are searched; junction() runs the real cmd.exe, not one planted there",
    "after importing sdrlib with NoDefaultCurrentDirectoryInExePath unset, a bare `git` argv never runs a `git.exe` in the process's current directory, and the gate, user_environ and a nested importer's gate (started through run) get the user's own value of that variable back (absent, or 0)",
-   "after importing sdrlib, a PATH entry that is not absolute (empty, `.`, relative, drive-relative) ahead of Git's never reaches a `git.exe` (a bare `git` argv runs the real git), the gate, project_env and user_environ get the user's PATH back unchanged, entries added before or after it later (in the process, by a nested importer's caller, by a program in between) are kept, and a UNC entry is kept and searched"
+   "after importing sdrlib, a PATH entry that is not absolute (empty, `.`, relative, drive-relative) ahead of Git's never reaches a `git.exe` (a bare `git` argv runs the real git), the gate, project_env and user_environ get the user's PATH back unchanged, entries added before or after it later (in the process, by a nested importer's caller, by a program in between) are kept, and a UNC entry is kept and searched",
+   "open_no_link opens nothing through a link put at the name after its check: a dangling junction there (always) and, when the privilege exists (else NOT RUN said loud), a dangling symbolic link are refused for O_RDWR | O_CREAT and O_WRONLY | O_CREAT | O_EXCL, and nothing is made where they point"
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {
+   "open_no_link opens nothing through a link put at the name after its check: a dangling junction there (always) and, when the privilege exists (else NOT RUN said loud), a dangling symbolic link are refused for O_RDWR | O_CREAT and O_WRONLY | O_CREAT | O_EXCL, and nothing is made where they point: the symbolic-link half": "symlink privilege",
    "open_no_link refuses a junction and (when the privilege exists, else NOT RUN said loud) a symbolic link at the name: the symbolic-link half": "symlink privilege"
   },
   "ceilingS": 1260
@@ -398,6 +400,7 @@
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {
+   "a dangling link at the Windows lock file's name is refused with exit 2, its target is never created and nothing is written": "symlink privilege",
    "a dangling link planted at the temporary name after the check is refused, its target is never created and nothing else is written": "symlink privilege",
    "a history link planted after the check is not written through and the status file is not replaced": "symlink privilege",
    "a link planted after the check is refused with a message, no traceback, and neither the victim, the file nor the history changes": "symlink privilege",
