@@ -2958,7 +2958,11 @@ def case_pointer_leaves_alone_a_stale_worktree_entry_whose_path_is_a_dangling_li
         expect(not asked, "the removal of an entry whose path is a dangling link was asked of git: %s" % asked)
         left = worktrees(root)
         expect(len(left) == 2 and any("speckit-seed-main-dangling" in x for x in left), "the entry behind a dangling link is no longer registered: %s" % left)
-        expect(sdrlib.is_link(path) and os.readlink(path) == missing and not os.path.lexists(missing), "the link or its missing target was touched")
+        target = os.readlink(path) if sdrlib.is_link(path) else ""
+        if target.startswith("\\\\?\\"):  # native Windows answers readlink with the \\?\ prefix (a dangling target has no realpath to compare)
+            target = target[4:]
+        expect(sdrlib.is_link(path) and os.path.normcase(target) == os.path.normcase(missing) and not os.path.lexists(missing),
+               "the link or its missing target was touched")
     with_project(go)
 
 

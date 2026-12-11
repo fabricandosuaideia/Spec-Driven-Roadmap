@@ -45,6 +45,7 @@ Exit codes: 0 written, 1 refused (nothing written) or --selftest failed, 2 usage
 
 import argparse
 import datetime
+import errno
 import fnmatch
 import glob
 import os
@@ -182,6 +183,44 @@ def is_link(path):
     return stat.S_ISLNK(st.st_mode)
 
 
+def open_no_follow(path, flags, mode):
+    """os.open(path, flags | O_NOFOLLOW, mode) for a write-only open (O_WRONLY, with O_CREAT, O_EXCL or O_APPEND): a link at the name is never
+    followed. Native Windows has no O_NOFOLLOW (its os.open goes through a link, and an O_EXCL create through a dangling one makes the link's
+    target), so there the name is opened with CreateFileW and FILE_FLAG_OPEN_REPARSE_POINT, which opens whatever stands at the name and never
+    what it points to: CREATE_NEW for O_EXCL (any link there, dangling or not, is ERROR_FILE_EXISTS), OPEN_ALWAYS for O_CREAT, the handle
+    becomes a descriptor (msvcrt.open_osfhandle), and a descriptor that holds a reparse point (a symbolic link; a junction cannot be opened
+    as a file and is refused by the open) is closed and refused with OSError ELOOP. The check is on the open handle, so no link put at the
+    name in between is followed. The same helper is inline in write-agents.py (neither script imports sdrlib at run time)."""
+    if os.name != "nt":
+        return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), mode)
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    append = bool(flags & os.O_APPEND)
+    access = (0x0004 if append else 0x40000000) | 0x0080  # FILE_APPEND_DATA or GENERIC_WRITE, and FILE_READ_ATTRIBUTES for the fstat
+    disposition = 1 if flags & os.O_EXCL else (4 if flags & os.O_CREAT else 3)  # CREATE_NEW, OPEN_ALWAYS, OPEN_EXISTING
+    handle = k32.CreateFileW(path, access, 0x1 | 0x2, None, disposition, 0x80 | 0x00200000, None)  # FILE_SHARE_READ | FILE_SHARE_WRITE (the C runtime's); FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT
+    if handle is None or handle == ctypes.c_void_p(-1).value:
+        err = ctypes.get_last_error()
+        raise OSError(None, ctypes.FormatError(err), path, err)  # errno from the Windows code: ERROR_FILE_EXISTS is FileExistsError
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_WRONLY | (os.O_APPEND if append else 0))
+    except BaseException:
+        k32.CloseHandle(handle)
+        raise
+    try:
+        if getattr(os.fstat(fd), "st_file_attributes", 0) & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT: the open landed on a link, never on its target
+            raise OSError(errno.ELOOP, "a link (a symbolic link or another reparse point) is at the name: it is not written through", path)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 class dir_lock(object):
     """A non-blocking flock on the status file's directory, retried for a short while: two runs of this script (a seed and a loop's --last-run)
     that read the same file and rename over each other lose one of the two edits, so the second one waits and then refuses (LockTimeout). On
@@ -265,9 +304,9 @@ def write_atomic(path, text, archive=None):
     tmp = path + TMP_SUFFIX
     if BEFORE_OPEN:
         BEFORE_OPEN(tmp)
-    # O_EXCL | O_NOFOLLOW: whatever stands at the temporary name now (a link planted since the check) is refused, never written through.
+    # O_EXCL | O_NOFOLLOW: whatever stands at the temporary name now (a link planted since the check, dangling or not) is refused, never written through.
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o666)
+        fd = open_no_follow(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     except OSError as e:
         return "refused: %s appeared or cannot be created (%s): this script does not write through it; nothing was written" % (tmp, e)
     try:
@@ -302,7 +341,7 @@ def append_history(history, title, body):
         return
     new = not os.path.isfile(history)
     # O_NOFOLLOW: a link planted at the history's name since the check is never written through
-    fd = os.open(history, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o666)
+    fd = open_no_follow(history, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)
     with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as fh:
         if new:
             fh.write("# Roadmap history\n\n_Written by status-block.py. Old `## Status` bodies and "
@@ -607,6 +646,21 @@ def selftest():
                    e1 is not None and e2 is not None and "appeared or cannot be created" in e1 and open(sentinel, "rb").read() == sentinel_hash
                    and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
             os.remove(stale)
+        # the same race with a DANGLING link: an exclusive create that followed it (native Windows' CREATE_NEW does) would make its target
+        name = "a dangling link planted at the temporary name after the check is refused, its target is never created and nothing else is written"
+        if linkable or not sdrlib.posix_only("symlink privilege", name):
+            ghost = os.path.join(sentinel_dir, "never-created.txt")
+            snap = (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read())
+            BEFORE_OPEN = lambda t: os.symlink(ghost, t)
+            try:
+                e7 = replace_body(rm, "dangling raced body\n", hist)
+            finally:
+                BEFORE_OPEN = None
+            expect("a dangling link planted at the temporary name after the check is refused, its target is never created and nothing else is written",
+                   e7 is not None and "appeared or cannot be created" in e7 and not os.path.lexists(ghost) and is_link(stale)
+                   and snap == (open(rm, encoding="utf-8").read(), open(hist, encoding="utf-8").read()))
+            if os.path.lexists(stale):  # a create that followed the link renamed it over the status file: no traceback on that failure
+                os.remove(stale)
         # a symbolic link where the status file or the history stands: refused up front, nothing followed, nothing replaced, nothing archived
         real = os.path.join(tmp, "real-roadmap.md")
         shutil.copy(rm, real)

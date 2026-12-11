@@ -325,6 +325,7 @@
    "a symbolic link at the temporary name is refused, never followed, written through or removed, and nothing else is written",
    "a directory at the temporary name is refused and left alone",
    "a link planted after the check is refused with a message, no traceback, and neither the victim, the file nor the history changes",
+   "a dangling link planted at the temporary name after the check is refused, its target is never created and nothing else is written",
    "a rename that fails is a refusal, the file is unchanged and no temporary file is left",
    "the history entry is written before the rename, so a rewrite that lands has its old body archived",
    "a symbolic link as the status file is refused (exit 1) for --body and --last-run: still a link, the target and the history unchanged",

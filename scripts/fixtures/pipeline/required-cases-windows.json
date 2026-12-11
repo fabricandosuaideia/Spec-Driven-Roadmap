@@ -398,6 +398,7 @@
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {
+   "a dangling link planted at the temporary name after the check is refused, its target is never created and nothing else is written": "symlink privilege",
    "a history link planted after the check is not written through and the status file is not replaced": "symlink privilege",
    "a link planted after the check is refused with a message, no traceback, and neither the victim, the file nor the history changes": "symlink privilege",
    "a symbolic link as the history file is refused for both writes: the file, the link and its target are unchanged": "symlink privilege",

@@ -20,7 +20,9 @@ name>` or `  FAIL <KW name>`, after all its verdicts; a sub-verdict prints under
 Exit codes: 0 every case held and every plant was killed, 1 a case failed or a plant survived, 2 could not run (POSIX included).
 
 Module level imports only the standard library every platform has; sdrlib is loaded by path inside the functions, and ctypes'
-Windows parts are reached only inside the replay. Its scratch repositories are made inside `sdrlib.git_isolation`.
+Windows parts are reached only inside the replay and, on native Windows, in main's first step (quiet_loader_dialogs: the error mode
+every child inherits, so a planted MSYS program fails at once instead of raising a loader dialog that waits for a click). Its scratch
+repositories are made inside `sdrlib.git_isolation`.
 """
 
 import argparse
@@ -1471,7 +1473,24 @@ def selftest():
     return 0
 
 
+LOADER_QUIET = 0x8003  # SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX
+
+
+def quiet_loader_dialogs():
+    """Native Windows: add LOADER_QUIET to this process's error mode, which every child inherits. KW-20 and KW-30..KW-32 start copies of Git's
+    MSYS `usr\\bin\\false.exe` planted outside Git's folder; such a copy cannot find msys-2.0.dll, and under error mode 0 (a plain PowerShell or
+    cmd window) the loader shows a modal `System Error` dialog that blocks the child until someone clicks it. With these bits the copy fails
+    at once with STATUS_DLL_NOT_FOUND (0xC0000135), the non-zero exit the cases expect of a planted program. Returns (before, after)."""
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    before = k32.GetErrorMode()
+    k32.SetErrorMode(before | LOADER_QUIET)
+    return before, k32.GetErrorMode()
+
+
 def main(argv=None):
+    if os.name == "nt":  # before anything starts a child: the error mode is inherited
+        quiet_loader_dialogs()
     ap = argparse.ArgumentParser(prog=NAME, description="the kernel's native Windows replay (cases and planted defects of scripts/sdrlib.py)")
     ap.add_argument("--selftest", action="store_true", help="the static check (every system): anchors, case names, the Windows table")
     args = ap.parse_args(sys.argv[1:] if argv is None else argv)
