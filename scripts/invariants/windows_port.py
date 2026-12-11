@@ -17,6 +17,9 @@ nor cover a copy made later.
   path a script prints is spelled with `/` on every system.
 - Links (addendum D.4): no `os.path.islink` or `stat.S_ISLNK` call outside sdrlib's `is_link` and the body of the one inline `def is_link`
   of status-block.py and of write-agents.py (the run-time non-importers): `os.path.islink` does not see a junction.
+- One inline no-follow open: status-block.py and write-agents.py (the run-time non-importers) each carry one module-level
+  `def open_no_follow`, and the two are the same code: their `ast.dump` is equal once the docstring is taken out (a comment is not in the tree),
+  so a fix made in one copy and not the other is red at its own commit.
 - No inline NOT RUN (addendum B.2): no `def posix_only`, `def windows_only` or `def not_run_suffix`, and no string holding `NOT RUN on
   native Windows`, `NOT RUN on POSIX` or `not run on native Windows`, in a shipped `.py` other than sdrlib.py: sdrlib is the one printer.
 - The Windows case table's `posixOnlyScripts` (addendum B.2, R3.4) is absent or empty: no shipped selftest leaves the Windows run whole.
@@ -35,6 +38,7 @@ COPY = ("scripts", "install.sh")
 TABLE = "scripts/fixtures/pipeline/required-cases-windows.json"
 LIBRARY = "sdrlib.py"
 INLINE_IS_LINK = ("status-block.py", "write-agents.py")   # the run-time non-importers that carry the one inline `def is_link`
+INLINE_TWIN = "open_no_follow"   # the inline no-follow open both of them carry: the two copies must be the same code
 PATTERN_CALLS = ("glob.glob", "glob.iglob", "fnmatch.fnmatch", "fnmatch.filter")
 LINK_CALLS = ("os.path.islink", "stat.S_ISLNK")
 TEXT_CALLS = ("open", "io.open", "os.fdopen")
@@ -246,6 +250,18 @@ def link_sites(name, tree):
     return bad
 
 
+def twin_dump(tree):
+    """ast.dump of the one module-level `def open_no_follow` of `tree` without its docstring, or None when there is not exactly one."""
+    defs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == INLINE_TWIN]
+    if len(defs) != 1:
+        return None
+    body = defs[0].body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+        body = body[1:]
+    return ast.dump(ast.FunctionDef(name=defs[0].name, args=defs[0].args, body=body, decorator_list=defs[0].decorator_list,
+                                    returns=defs[0].returns, type_comment=None))
+
+
 def not_run_sites(name, tree):
     if name == LIBRARY:
         return []
@@ -292,6 +308,10 @@ def run(ctx):
               judged and not link, "\n".join(link))
     ctx.check("windows_port: no inline posix_only, windows_only, not_run_suffix or NOT RUN text outside sdrlib.py (addendum B.2)",
               judged and not inline, "\n".join(inline))
+    twins = {name: twin_dump(tree) for name, tree in shipped if name in INLINE_IS_LINK}
+    ctx.check("windows_port: status-block.py and write-agents.py carry one `def %s` each, the same code but for the docstring" % INLINE_TWIN,
+              judged and sorted(twins) == sorted(INLINE_IS_LINK) and None not in twins.values() and len(set(twins.values())) == 1,
+              "the copies differ, or one is missing: %s" % ", ".join("%s %s" % (n, "missing" if d is None else "present") for n, d in sorted(twins.items())))
     raw = ctx.read(*TABLE.split("/"))
     try:
         table = json.loads(raw) if raw is not None else None
@@ -385,6 +405,10 @@ def plants(ctx):
                                                                                          "def selftest():\n    return glob.glob(os.path.join(d, pat))\n"), True,
          "no case-folding name pattern"),
         ("WP-16 one windows-<stem> key removed from the Windows table", _table_key_removed, True, "every shipped .py with a selftest has a windows-<stem> key"),
+        ("WP-18 the inline open_no_follow changed in write-agents.py alone", _replace("scripts/write-agents.py",
+                                                                                     "    if flags & ~(os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND) or not flags & os.O_WRONLY:",
+                                                                                     "    if flags & ~(os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND):"),
+         True, "the same code but for the docstring"),
         ("WP-17 a shipped script offering --selftest through sys.argv with no Windows key", _append("scripts/convert-to-multi.py",
                                                                                                    "if \"--selftest\" in sys.argv:\n    pass\n"), True,
          "every shipped .py with a selftest has a windows-<stem> key"),

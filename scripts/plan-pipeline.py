@@ -238,8 +238,10 @@ def record_barrier(root, main_branch, sha):
     path = barrier_state_path(root)
     if sdrlib.is_link(path):
         raise RuntimeError("%s is a symbolic link: the record is never written through one (it could carry the write anywhere). Move it away and run again" % path)
-    # A temporary file of its own name, made with O_EXCL (which never follows a link planted at that name) and O_NOFOLLOW, in the same directory: a fixed
-    # `<record>.tmp` was written through a link planted there, by a process that may be root. Then fsync and an atomic rename.
+    # A temporary file of its own name, made with O_EXCL (which on POSIX never follows a link planted at that name) and O_NOFOLLOW, in the same directory: a
+    # fixed `<record>.tmp` was written through a link planted there, by a process that may be root. Then fsync and an atomic rename. On native Windows
+    # neither flag protects it (no O_NOFOLLOW, and an O_EXCL create follows a dangling link and makes its target): there only the name, random and made
+    # in this call, keeps a link from being planted at it beforehand.
     tmp = os.path.join(os.path.dirname(path), ".%s.%d-%s.tmp" % (BARRIER_FILE, os.getpid(), os.urandom(4).hex()))
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600)
     try:

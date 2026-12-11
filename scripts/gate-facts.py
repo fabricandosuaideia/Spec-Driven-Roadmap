@@ -1029,8 +1029,11 @@ def restore(dfd, path, data):
 class WinDir(object):
     """The roadmap copy on native Windows (memo 2.8), where a directory cannot be opened and there is no `dir_fd`: held by its path and the device and
     inode the checks saw. Every read, write, replace and removal first checks that the path still names that directory and is not a link (a symbolic
-    link or a junction), and the files in it are opened with sdrlib.open_no_link. Declared limit: a link put at the directory's name between that
-    check and the step that follows is a race the POSIX descriptor does not have; the step then goes through it."""
+    link or a junction), and the files in it are opened with sdrlib.open_no_link. Declared limits, both races the POSIX descriptor does not have: a
+    link put at the directory's name between that check and the step that follows lets the step go through it; and a directory moved away and
+    replaced by a link after a file in it was written keeps that write, because the restore checks the path, finds the link and refuses (it is never
+    written through), so the moved directory is not taken back (the speed command's ROADMAP.md, written before its build-order .txt: on native
+    Windows the selftest requires that file to be either as it was or the whole new text, never a part)."""
 
     def __init__(self, path, ident):
         self.path = path
@@ -1968,8 +1971,24 @@ def _selftest_f4(t, fx, tmp):
                 SEAM.remove(swap)
             t.case("speed: the copy directory swapped for a link at %s is refused as replaced, the victim directory is byte for byte as it was and holds no temporary file" % stage,
                    raised is not None and "replaced" in str(raised) and tree_digest(victim) == hv and sorted(os.listdir(victim)) == sorted(hv), "%r %s" % (raised, sorted(os.listdir(victim))))
-            t.case("speed: ... and the directory that really held the copy is left exactly as it was (the entry is taken back)", tree_digest(moved) == real_before and
-                   not [n for n in os.listdir(moved) if n.startswith(".gate-facts-")], str(sorted(os.listdir(moved))))
+            after = tree_digest(moved)
+            if sdrlib.WINDOWS and stage == "between-writes":
+                # WinDir's declared limit: native Windows holds the copy by its path, so the ROADMAP.md written before the swap stays in the
+                # directory that was moved away (the restore refuses to go through the link now at the path). What still holds there: the
+                # same names, every other file (roadmap.txt) unchanged, no temporary file, and ROADMAP.md either as it was or the complete new
+                # text (the write is a rename): the new text is what the same command writes into a fresh copy with no swap (the control).
+                # The POSIX descriptor restores the entry.
+                control = fresh("f4-dir-control")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    cmd_speed(ns(control))
+                whole = tree_digest(control)["ROADMAP.md"]
+                kept = (sorted(after) == sorted(real_before) and all(after[n] == real_before[n] for n in real_before if n != "ROADMAP.md")
+                        and whole != real_before["ROADMAP.md"] and after["ROADMAP.md"] in (real_before["ROADMAP.md"], whole))
+                limit = " (native Windows, between-writes: ROADMAP.md as it was or the control's whole new text, WinDir's declared limit)"
+            else:
+                kept, limit = after == real_before, ""
+            t.case("speed: ... and the directory that really held the copy is left exactly as it was (the entry is taken back)", kept and
+                   not [n for n in os.listdir(moved) if n.startswith(".gate-facts-")], str(sorted(os.listdir(moved))) + limit)
             t.plant("H-F4-R2F2%s" % ("a" if stage == "before-write" else "b"), tree_digest(victim) == hv)
 
     # ---- the descriptor is opened on the directory the checks looked at: a directory swapped between the lstat and the open is refused

@@ -5,6 +5,8 @@
     plants.py --full         also the rows whose named check is a whole suite (check-installers.py, the node suite): minutes each
     plants.py --selftest     the runner's own plants: a survivor must fail the run, a missing anchor and a broken control too
 
+The WINDOWS_ONLY rows mutate a native-Windows branch, dead on POSIX: they join the table only on native Windows.
+
 Each plant works in its own copy of the repository (the working tree minus .git, .scratch and caches), edits ONE file of that copy,
 runs the named check there, and must see it fail: a non-zero exit, and, when the row names a self-test case, that case no longer
 reported ok. A plant is KILLED only then. A plant whose anchor text is not found exactly once, whose check timed out, or whose check
@@ -225,7 +227,7 @@ PLANTS = [
     ("P19-4", "references/handover-prompt.md", sub("First do the one-time setup of section 2a of", "First do the one-time setup of section 2 of"), CC, None),
     ("P19-5", "scripts/status-block.py", sub("        if is_link(p):\n            return (", "        if False:\n            return ("), SB, "a symbolic link as the status file is refused (exit 1) for --body and --last-run"),
     ("P19-6", "scripts/status-block.py", sub('    for what, p in (("the status file", path), ("the history file", history)):', '    for what, p in (("the status file", path),):'), SB, "a symbolic link as the history file is refused for both writes"),
-    ("P19-7", "scripts/status-block.py", sub("os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, \"O_NOFOLLOW\", 0), 0o666)", "os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)"), SB, "a history link planted after the check is not written through"),
+    ("P19-7", "scripts/status-block.py", sub("fd = open_no_follow(history, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)", "fd = os.open(history, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)"), SB, "a history link planted after the check is not written through"),
     ("P19-8", "scripts/status-block.py", sub("        if seen is not None and file_stamp(path) != seen:", "        if False:"), SB, "a file that changed after it was read is refused and keeps the edit"),
     ("P19-9", "scripts/status-block.py", sub("        try:\n            import fcntl\n        except ImportError:\n            return self", "        return self"), SB, "a second run while another holds the directory waits, then is refused with exit 2 and writes nothing"),
     ("P19-10", "scripts/status-block.py", sub("                    raise LockTimeout(", "                    raise OSError("), SB, None),
@@ -260,7 +262,7 @@ PLANTS = [
     ("R4-RB-4", "scripts/plan-pipeline.py", sub('    if sdrlib.is_link(path):\n        raise RuntimeError("%s is a symbolic link: the barrier record is a plain file', '    if False:\n        raise RuntimeError("%s is a symbolic link: the barrier record is a plain file'), RB, "and a link at the record is not read as one either"),
     ("R4-RB-5", "scripts/plan-pipeline.py", sub('"O_CLOEXEC", 0), 0o600)', '"O_CLOEXEC", 0), 0o644)'), RB, "the record is a regular file readable by its owner only, and no temporary file is left in the git directory"),
     ("R4-WA-1", "scripts/write-agents.py", sub('        if is_link(path):\n            state = "link"\n        elif', '        if False:\n            state = "link"\n        elif'), WA, "a link to a file is never written through whatever the file holds, and is reported as a link, not as `current`"),
-    ("R4-WA-2", "scripts/write-agents.py", sub('with open(path, "x", encoding="utf-8", newline="\\n") as fh:', 'with open(path, "w", encoding="utf-8", newline="\\n") as fh:'), WA, "a link that appears between the plan and the write is not written through either (O_EXCL)"),
+    ("R4-WA-2", "scripts/write-agents.py", sub('fh = open(path, "x", encoding="utf-8", newline="\\n")', 'fh = open(path, "w", encoding="utf-8", newline="\\n")'), WA, "a link that appears between the plan and the write is not written through either (O_EXCL)"),
     ("R4-WA-3", "scripts/write-agents.py", sub('    for rel in (".claude", os.path.join(".claude", "agents")):', '    for rel in ():'), WA, None),
     ("R4-WA-4", "scripts/write-agents.py", sub('    return 1 if differs or links else 0', '    return 1 if differs else 0'), WA, "a dangling link at an agent's name is left alone: nothing is created where it points, it is still a link, the other two are written, exit 1"),
     ("R4-PP-1", "scripts/plan-pipeline.py", sub('    if dirty:\n        raise RuntimeError("the project tree has', '    if False:\n        raise RuntimeError("the project tree has'), PLAN, "an unstaged edit of a tracked file refuses the launch, names the file and prints nothing to plan on"),
@@ -291,6 +293,18 @@ PLANTS = [
      [PY, "-B", "scripts/hardware-probe.py", "--selftest"],
      "schema: a memCap of null, [], 0, an empty text or false is a problem; a missing memCap is not (5.0.2: the runners refuse every memCap that is not an object)"),
 ]
+
+# Rows whose mutation lies in a native-Windows branch: dead code on POSIX, where no check can see it, so main() runs them only on native
+# Windows (elsewhere it prints that it did not run them, as it does for the --full rows).
+WINDOWS_ONLY = [
+    ("R4-WA-5", "scripts/write-agents.py", sub('fh = os.fdopen(open_no_follow(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), "w", encoding="utf-8", newline="\\n")',
+                                               'fh = open(path, "x", encoding="utf-8", newline="\\n")'),
+     WA, "a link that appears between the plan and the write is not written through either (O_EXCL)"),
+    ("R4-SB-12", "scripts/status-block.py", sub("            self.fd = open_no_follow(lock, os.O_WRONLY | os.O_CREAT, 0o600)",
+                                                "            self.fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)"),
+     SB, "a dangling link at the Windows lock file's name is refused with exit 2, its target is never created and nothing is written"),
+]
+
 
 # rows whose named check is a whole suite (check-installers.py, or the node suite behind require_cases.py check-pipeline: eight to ten minutes under load,
 # which the 600 s of the exit row does not hold): run with --full only
@@ -639,13 +653,15 @@ def main(argv):
     if STATE == "broken":
         print("plants: cannot judge: the local vocabulary could not be judged: %s" % why)
         return 2
-    table = PLANTS + (SLOW if argv else [])
+    table = PLANTS + (SLOW if argv else []) + (WINDOWS_ONLY if os.name == "nt" else [])
     got = run_guarded(table, ROOT)
     if got is None:
         return 1
     results, controls_ok = got
     if not argv:
         print("not run here (--full): %s" % ", ".join(p[0] for p in SLOW))
+    if os.name != "nt":
+        print("not run here (native Windows only): %s" % ", ".join(p[0] for p in WINDOWS_ONLY))
     return report(results, controls_ok, release=L.release())
 
 
