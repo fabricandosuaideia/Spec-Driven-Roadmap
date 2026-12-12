@@ -92,7 +92,7 @@ symbolic links; Windows lets a normal user do that only with **Developer Mode** 
 then confirm the dialog. Check it with
 `reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense` (`0x1` = on). Run the
 cases as your normal user, never from an administrator window: an elevated run is not needed once Developer Mode is on, and it was
-measured 1.4 to 3.1 times slower here (the maintainer's administrator run of the symbolic-link suites against the same suites run as the normal user; three suites timed out in it). Some `check-windows.py` cases
+measured 1.45 to 2.61 times slower here: the wall time of each of the 11 suite runs that passed in both the maintainer's administrator run of the symbolic-link suites and the normal-user run of the same tree (five suites under both interpreters, and `lessons.py` under Python 3.13 on its second attempt), taken from the two runs' summaries. The administrator run also ran the symbolic-link cases, which the normal-user run printed as `NOT RUN`, and three suites timed out in it, so the cause is not proved. Some `check-windows.py` cases
 start copies of Git's `false.exe` planted outside Git's folder, which cannot load; it sets its process error mode before it starts
 anything, so a plain PowerShell or cmd window shows no `System Error` dialog waiting for a click.
 
