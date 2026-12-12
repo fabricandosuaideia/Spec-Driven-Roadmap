@@ -64,22 +64,26 @@ irm https://raw.githubusercontent.com/fabricandosuaideia/Spec-Driven-Roadmap/mai
 .\install.ps1 -Global -Force
 ```
 
-The skill itself is markdown plus 21 Python 3 helper scripts (Python 3.11 or later, standard library only). They run on Linux
-and in WSL 2 (tested), and are expected to run on macOS (not tested); on native Windows they are not yet supported, because they use
-POSIX process control (process groups, /bin/sh, Linux memory caps): on Windows, run Claude Code inside WSL 2. Only the installer
-differs by OS (see Platforms below). They convert a single-roadmap project into
+The skill itself is markdown plus 21 Python 3 helper scripts (Python 3.11 or later, standard library only). They run on Linux,
+in WSL 2 and on native Windows (see Platforms below), and are expected to run on macOS (not tested); only the installer
+differs by OS. They convert a single-roadmap project into
 section roadmaps, check a roadmap, measure what agent runs cost, print one feature's slice of the
 roadmap for its builder, keep the roadmap's status block small, write the sub-agent definitions a loop
-dispatches, plan a pipeline run, time your project's full gate, run one failing test before and after a batch of merges, record the commit a green barrier proved, list the edits to existing tests that manager mode requires a declaration for, and refuse to merge a branch that changed your `docs/process/pipeline.json` (`config-guard.py`), list the destructive steps a manager-mode delegation does not name (`destructive-scan.py`), and keep the ledger of lessons from earlier features that a later builder reads (`lessons.py`); they also judge whether a feature is done (`speckit-gate.py`), prepare a project for Spec Kit (`speckit-seed.py`), run your gate once per tree (`gate-run.py`), keep the test counts and the proof of main (`gate-facts.py`), and read your machine to propose worker and memory numbers that you confirm (`hardware-probe.py`, `bench-workers.py`); `sdrlib.py` is the library they share; each needs a working `python3` on PATH. A command of your own that exits with a code from 129 to 192 (or 124, or a negative code) is read as ended from outside, not as a failed test: make your test command use other exit codes to say that tests failed. In Claude Code the skill
+dispatches, plan a pipeline run, time your project's full gate, run one failing test before and after a batch of merges, record the commit a green barrier proved, list the edits to existing tests that manager mode requires a declaration for, and refuse to merge a branch that changed your `docs/process/pipeline.json` (`config-guard.py`), list the destructive steps a manager-mode delegation does not name (`destructive-scan.py`), and keep the ledger of lessons from earlier features that a later builder reads (`lessons.py`); they also judge whether a feature is done (`speckit-gate.py`), prepare a project for Spec Kit (`speckit-seed.py`), run your gate once per tree (`gate-run.py`), keep the test counts and the proof of main (`gate-facts.py`), and read your machine to propose worker and memory numbers that you confirm (`hardware-probe.py`, `bench-workers.py`); `sdrlib.py` is the library they share; each needs a working `python3` on PATH. On native Windows that `python3` must start Python 3.11 or later in Git Bash, where Claude Code runs commands, and the python.org installer creates `python.exe` and `py.exe`, not `python3.exe` (a `python3` in the WindowsApps folder is only the Microsoft Store's shortcut): make `python3` start Python 3.11+ in Git for Windows' sh, for instance with pyenv-win (`pyenv global <version>`) or a `python3.exe` copy or alias on the Windows PATH ahead of WindowsApps, or write your gate with `py -3`, and turn off the `python3` App execution alias in Windows Settings. `install.ps1` checks it and says so. A command of your own that exits with a code from 129 to 192 (or 124, or a negative code) is read as ended from outside, not as a failed test: make your test command use other exit codes to say that tests failed. In Claude Code the skill
 also ships two Workflow scripts: one builds a roadmap with a fresh agent per role — builder, prover,
 verifier, reviewer, merger — and the other runs manager mode over every section; each runs only when you ask for it. Inside WSL 2 use the distribution's python3 (3.11 or later).
 
 #### Platforms
 
-| | Linux | WSL 2 | macOS | Windows (native) |
+| | Linux | WSL 2 | Windows (native) | macOS |
 |---|---|---|---|---|
-| Installer | `install.sh`: tested | `install.sh`: tested | `install.sh`: not tested | `install.ps1`: tested on Windows PowerShell 5.1.26100.9818 (2026-12-02) and on PowerShell 7 (Linux) |
-| Helper scripts | Python 3.11+ (tested on 3.12) | Python 3.11+ (tested on 3.12) | not tested | not yet supported: use WSL 2 |
+| Installer | `install.sh`: tested | `install.sh`: tested | `install.ps1`: tested on Windows PowerShell 5.1.26100.10068 (2026-12-12) and on PowerShell 7 (Linux) | `install.sh`: not tested |
+| Helper scripts | Python 3.11+ (tested on 3.12) | Python 3.11+ (tested on 3.12) | Python 3.12.10 and 3.13.6: tested (2026-12-10 to 2026-12-12); 3.11 not tested; the gate runs under Git for Windows' `sh` (Git for Windows is required); memory caps limit committed memory, not resident memory; needs `python3` in Git Bash (see above) | not tested |
+| A Claude Code session | tested | tested | tested once (2026-12-08, Claude Code 2.1.332) | not tested |
+
+On native Windows: there is no load average, so `bench-gate.py` cannot tell whether the machine was busy while it timed your gate (its row says `load unmeasured`); `status-block.py`'s lock is a file in your user's temporary folder, not the directory itself, so two different Windows users writing one status file are not kept apart; a link swapped in while a script is writing a file is a race that POSIX does not have; and a process that a system service starts runs outside the Job Object that holds a run's commands, so it is not killed with them. `measure-agents.py` names a project's transcript folder by the rule Claude Code uses on Linux, which was not checked against Claude Code on Windows: it says where it looked, and `--transcripts` adds a folder to read. The symbolic-link cases of `speckit-gate.py`'s tests have not finished a run with the symbolic-link privilege on native Windows (that run timed out); the other scripts' passed with it, and directory links were also tested as junctions. `bench-gate.py` and `hardware-probe.py` read the machine's CPU count, not the CPUs the process is allowed to use. The temporary worktree `speckit-seed.py` uses for the feature pointer is only as private as your user's temporary folder: POSIX permission bits are not checked on Windows.
+
+Some of the scripts' own test cases create symbolic links, which Windows allows a normal user only with Developer Mode on (Settings > System > Advanced > For developers); without it, those cases print `NOT RUN`. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the detail for maintainers.
 
 Python 3.9 and 3.10 are not supported (both are past end of life); a run of the scripts' tests on them is recorded in the changelog.
 
@@ -93,7 +97,7 @@ It covers forward dependencies, duplicate names, the eight-task budget, the two-
 each feature's open questions and the roll-up, one ledger row per theme, `uncovered: none`, every
 feature's risk tier at or above its floor, the build-order `.txt` agreeing with the roadmap, size thresholds, and name uniqueness against every other
 roadmap and every `specs/` directory — including a built feature no roadmap names any more —
-and a warning for two names in `docs/` that differ only by case. A failure is a question for you, not a verdict.
+and a warning for two names in `docs/` that differ only by case, and, on native Windows only, a warning for a feature name Windows cannot create as a directory. A failure is a question for you, not a verdict.
 
 Phase 2 runs the same checks whenever it closes a roadmap, so this is for asking later.
 

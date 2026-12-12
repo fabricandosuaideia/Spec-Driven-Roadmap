@@ -65,23 +65,27 @@ irm https://raw.githubusercontent.com/fabricandosuaideia/Spec-Driven-Roadmap/mai
 .\install.ps1 -Global -Force
 ```
 
-La skill en sí es markdown más 21 scripts auxiliares en Python 3 (Python 3.11 o posterior, solo biblioteca estándar). Se ejecutan en Linux y en
-WSL 2 (probado) y deberían ejecutarse en macOS (no probado); en Windows nativo aún no están soportados, porque usan control de procesos POSIX (grupos de procesos,
-/bin/sh, límites de memoria de Linux): en Windows, ejecuta Claude Code dentro de WSL 2. Solo el instalador cambia según el SO (ver
-Plataformas abajo). Convierten un proyecto de
+La skill en sí es markdown más 21 scripts auxiliares en Python 3 (Python 3.11 o posterior, solo biblioteca estándar). Se ejecutan en Linux,
+en WSL 2 y en Windows nativo (ver Plataformas abajo) y deberían ejecutarse en macOS (no probado); solo el instalador cambia
+según el SO. Convierten un proyecto de
 roadmap único en roadmaps por sección, revisan un roadmap, miden cuánto cuestan las ejecuciones de
 agentes, imprimen solo el tramo del roadmap que necesita quien construye una feature, mantienen
 pequeño el bloque de estado del roadmap, escriben las definiciones de sub-agente que dispara un loop, planifican una ejecución de la cadena,
-cronometran el gate completo del proyecto, ejecutan una prueba que falla antes y después de un lote de merges, registran el commit que una barrera en verde probó, listan las ediciones de pruebas existentes que el modo gestor exige declarar y rechazan el merge de una rama que cambió tu `docs/process/pipeline.json` (`config-guard.py`), listan los pasos destructivos que una delegación del modo gestor no nombra (`destructive-scan.py`) y mantienen el registro de lecciones de features anteriores que lee un constructor posterior (`lessons.py`); también juzgan si una feature está terminada (`speckit-gate.py`), preparan el proyecto para Spec Kit (`speckit-seed.py`), ejecutan tu gate una vez por árbol (`gate-run.py`), guardan los conteos de pruebas y la prueba de main (`gate-facts.py`) y leen tu máquina para proponer números de workers y de memoria que tú confirmas (`hardware-probe.py`, `bench-workers.py`); `sdrlib.py` es la biblioteca que todos comparten; cada uno necesita un `python3` funcionando en el PATH. Un comando tuyo que termina con un código de 129 a 192 (o 124, o un código negativo) se lee como terminado desde fuera, no como una prueba que falló: haz que tu comando de pruebas use otros códigos de salida para decir que las pruebas fallaron. En Claude
+cronometran el gate completo del proyecto, ejecutan una prueba que falla antes y después de un lote de merges, registran el commit que una barrera en verde probó, listan las ediciones de pruebas existentes que el modo gestor exige declarar y rechazan el merge de una rama que cambió tu `docs/process/pipeline.json` (`config-guard.py`), listan los pasos destructivos que una delegación del modo gestor no nombra (`destructive-scan.py`) y mantienen el registro de lecciones de features anteriores que lee un constructor posterior (`lessons.py`); también juzgan si una feature está terminada (`speckit-gate.py`), preparan el proyecto para Spec Kit (`speckit-seed.py`), ejecutan tu gate una vez por árbol (`gate-run.py`), guardan los conteos de pruebas y la prueba de main (`gate-facts.py`) y leen tu máquina para proponer números de workers y de memoria que tú confirmas (`hardware-probe.py`, `bench-workers.py`); `sdrlib.py` es la biblioteca que todos comparten; cada uno necesita un `python3` funcionando en el PATH. En Windows nativo, ese `python3` debe iniciar Python 3.11 o posterior en Git Bash, donde Claude Code ejecuta los comandos, y el instalador de python.org crea `python.exe` y `py.exe`, no `python3.exe` (un `python3` en la carpeta WindowsApps es solo el acceso directo de Microsoft Store): haz que `python3` inicie Python 3.11+ en el sh de Git for Windows, por ejemplo con pyenv-win (`pyenv global <version>`) o con una copia o alias `python3.exe` en el PATH de Windows antes de WindowsApps, o escribe tu gate con `py -3`, y desactiva el alias de ejecución de aplicaciones `python3` en la Configuración de Windows. `install.ps1` lo comprueba y lo dice. Un comando tuyo que termina con un código de 129 a 192 (o 124, o un código negativo) se lee como terminado desde fuera, no como una prueba que falló: haz que tu comando de pruebas use otros códigos de salida para decir que las pruebas fallaron. En Claude
 Code la skill también trae dos scripts de Workflow: uno construye un roadmap con un agente nuevo por rol
 — constructor, probador, verificador, revisor, fusionador — y el otro ejecuta el modo gestor sobre todas las secciones; cada uno solo corre cuando lo pides. Dentro de WSL 2, usa el python3 de la distribución (3.11 o posterior).
 
 #### Plataformas
 
-| | Linux | WSL 2 | macOS | Windows (nativo) |
+| | Linux | WSL 2 | Windows (nativo) | macOS |
 |---|---|---|---|---|
-| Instalador | `install.sh`: probado | `install.sh`: probado | `install.sh`: no probado | `install.ps1`: probado en Windows PowerShell 5.1.26100.9818 (2026-12-02) y en PowerShell 7 (Linux) |
-| Scripts auxiliares | Python 3.11+ (probado en 3.12) | Python 3.11+ (probado en 3.12) | no probado | aún no soportado: usa WSL 2 |
+| Instalador | `install.sh`: probado | `install.sh`: probado | `install.ps1`: probado en Windows PowerShell 5.1.26100.10068 (2026-12-12) y en PowerShell 7 (Linux) | `install.sh`: no probado |
+| Scripts auxiliares | Python 3.11+ (probado en 3.12) | Python 3.11+ (probado en 3.12) | Python 3.12.10 y 3.13.6: probado (del 2026-12-10 al 2026-12-12); 3.11 no probado; el gate se ejecuta en el `sh` de Git for Windows (Git for Windows es obligatorio); los límites de memoria limitan la memoria comprometida, no la memoria residente; necesita `python3` en Git Bash (ver arriba) | no probado |
+| Una sesión de Claude Code | probada | probada | probada una vez (2026-12-08, Claude Code 2.1.332) | no probada |
+
+En Windows nativo: no existe load average (la carga media), así que `bench-gate.py` no puede decir si la máquina estaba ocupada mientras cronometraba tu gate (su fila dice `load unmeasured`); el bloqueo de `status-block.py` es un archivo en la carpeta temporal de tu usuario, no el propio directorio, así que dos usuarios distintos de Windows que escriben el mismo archivo de estado no se excluyen entre sí; un enlace cambiado mientras un script escribe un archivo es una condición de carrera que POSIX no tiene; y un proceso que inicia un servicio del sistema corre fuera del Job Object que contiene los comandos de una ejecución, así que no se termina junto con ellos. `measure-agents.py` nombra la carpeta de transcritos de un proyecto por la regla que Claude Code usa en Linux, lo que no se comprobó con Claude Code en Windows: dice dónde buscó, y `--transcripts` añade una carpeta para leer. Los casos de enlace simbólico de las pruebas de `speckit-gate.py` no terminaron una ejecución con el privilegio de enlace simbólico en Windows nativo (esa ejecución agotó su tiempo); los de los demás scripts pasaron con él, y los enlaces de directorio también se probaron como junctions. `bench-gate.py` y `hardware-probe.py` leen el número de CPUs de la máquina, no las CPUs que el proceso tiene permitido usar. El worktree temporal que `speckit-seed.py` usa para el puntero de la feature es solo tan privado como la carpeta temporal de tu usuario: los bits de permiso POSIX no se comprueban en Windows.
+
+Algunos casos de prueba de los propios scripts crean enlaces simbólicos, y Windows solo deja hacerlo a un usuario normal con el Modo de desarrollador activado (Settings > System > Advanced > For developers); sin él, esos casos imprimen `NOT RUN`. [`CONTRIBUTING.md`](CONTRIBUTING.md) tiene los detalles para quien mantiene el proyecto.
 
 Python 3.9 y 3.10 no están soportados (ambos ya pasaron su fin de vida); una ejecución de las pruebas de los scripts en ellos está registrada en el changelog.
 
@@ -96,7 +100,7 @@ ambos sentidos entre las preguntas abiertas de cada feature y el roll-up, una fi
 tema, `uncovered: none`, que el nivel de riesgo de cada feature esté en su piso o por encima, que el `.txt` de orden de build coincida con el roadmap, los umbrales
 de tamaño, y la unicidad de nombre contra todo otro roadmap y todo directorio `specs/` —
 incluida una feature construida que ningún roadmap nombra ya —, y un aviso para dos nombres en `docs/` que solo
-difieren en mayúsculas. Un fallo es una pregunta para ti, no un veredicto.
+difieren en mayúsculas, y, solo en Windows nativo, un aviso para un nombre de feature que Windows no puede crear como directorio. Un fallo es una pregunta para ti, no un veredicto.
 
 La Fase 2 ejecuta las mismas comprobaciones al cerrar un roadmap; esto es para preguntar después.
 
