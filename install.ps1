@@ -642,9 +642,9 @@ Next steps:
   1. Restart Claude Code (or run /skills) to pick it up.
   2. Spec Kit is not installed by this skill. The roadmap hands each feature to it, in each
      project you build in. It needs Python 3.11 or later and uv. Run, from the project:
-     (The skill's helper scripts are supported on Linux and WSL 2 (tested), are expected to
-     run on macOS (not tested), and are not yet supported on native Windows; the command
-     below only reads files and git.)
+     (The skill's helper scripts run on Linux, in WSL 2 and on native Windows (Python
+     3.12.10 and 3.13.6 tested there), and are expected to run on macOS (not tested);
+     the command below only reads files and git.)
      On native Windows, python3 must start Python 3.11 or later in Git Bash: the report above says.
 '@
     Write-Host ("       " + $pyWord + " " + (Get-Lit $seeder) + " preflight --root " + (Get-Lit (Get-Location).Path))

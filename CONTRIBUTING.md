@@ -83,6 +83,19 @@ different bug**: the shipped Python scripts crashed on Windows the moment they p
 marker, because the console encoding has no `✗`. From WSL2 you can drive the host directly —
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <path>` — which is how that was found.
 
+Native Windows, if you intend to run the scripts' Windows cases (`scripts/check-windows.py` and the `windows-*` keys of
+`scripts/fixtures/pipeline/required-cases-windows.json`; from WSL, `scripts/windows-lane.sh` runs them under the Windows
+Python): Python 3.12 and 3.13 from python.org (`py -3.12`, `py -3.13`; the lane runs both), and Git for Windows, whose `sh` runs the gate. Some cases create
+symbolic links; Windows lets a normal user do that only with **Developer Mode** on, and without it those cases print `NOT RUN`
+(the table says which: `machineDependentCases` with `symlink privilege`). To turn it on, in Windows 11:
+**Settings > System > Advanced > For developers > Developer Mode** (on older builds: **Settings > Privacy & security > For developers**),
+then confirm the dialog. Check it with
+`reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense` (`0x1` = on). Run the
+cases as your normal user, never from an administrator window: an elevated run is not needed once Developer Mode is on, and it was
+measured 1.45 to 2.61 times slower here: the wall time of each of the 11 suite runs that passed in both the maintainer's administrator run of the symbolic-link suites and the normal-user run of the same tree (five suites under both interpreters, and `lessons.py` under Python 3.13 on its second attempt), taken from the two runs' summaries. The administrator run also ran the symbolic-link cases, which the normal-user run printed as `NOT RUN`, and three suites timed out in it, so the cause is not proved. Some `check-windows.py` cases
+start copies of Git's `false.exe` planted outside Git's folder, which cannot load; it sets its process error mode before it starts
+anything, so a plain PowerShell or cmd window shows no `System Error` dialog waiting for a click.
+
 ## Layout
 
 | | |
