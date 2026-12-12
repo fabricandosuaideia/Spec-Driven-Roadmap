@@ -83,6 +83,19 @@ different bug**: the shipped Python scripts crashed on Windows the moment they p
 marker, because the console encoding has no `✗`. From WSL2 you can drive the host directly —
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <path>` — which is how that was found.
 
+Native Windows, if you intend to run the scripts' Windows cases (`scripts/check-windows.py` and the `windows-*` keys of
+`scripts/fixtures/pipeline/required-cases-windows.json`; from WSL, `scripts/windows-lane.sh` runs them under the Windows
+Python): Python 3.12 or 3.13 from python.org (`py -3.13`), and Git for Windows, whose `sh` runs the gate. Some cases create
+symbolic links; Windows lets a normal user do that only with **Developer Mode** on, and without it those cases print `NOT RUN`
+(the table says which: `machineDependentCases` with `symlink privilege`). To turn it on, in Windows 11:
+**Settings > System > Advanced > For developers > Developer Mode** (on older builds: **Settings > Privacy & security > For developers**),
+then confirm the dialog. Check it with
+`reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense` (`0x1` = on). Run the
+cases as your normal user, never from an administrator window: an elevated run is not needed once Developer Mode is on, and it was
+measured up to about 2.6 times slower here (an administrator window against a normal one, same keys). Some `check-windows.py` cases
+start copies of Git's `false.exe` planted outside Git's folder, which cannot load; it sets its process error mode before it starts
+anything, so a plain PowerShell or cmd window shows no `System Error` dialog waiting for a click.
+
 ## Layout
 
 | | |
