@@ -64,8 +64,8 @@ import unicodedata
 NAME = "speckit-seed"
 
 # The release this skill is built against (lane S: v1.4.1 is the newest tag that was at least seven days old; its commit). The
-# install command below pins it. The `uvx --from git+...` form is NOT VERIFIED by a run (the spike installed from a clone with
-# `uv run --project`); the flags after `specify init` are the ones the spike ran.
+# install command below pins it. INSTALL_COMMAND, the `uvx --from git+...` form, was run once exactly as printed (2026-11-27, a fresh
+# git project, no model session: `specify init` exit 0, the pinned snapshot's files written; CHANGELOG 5.0.0, #19).
 SPECKIT_PIN = "v1.4.1"
 SPECKIT_PIN_COMMIT = "4b570b6"
 INSTALL_ARGS = "specify init --here --force --non-interactive --integration claude --script sh --ignore-agent-tools"
