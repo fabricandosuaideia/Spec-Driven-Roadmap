@@ -14,12 +14,13 @@ this repository has committed more than any other.
 
 ## What a fresh clone is missing
 
-Five paths are gitignored on purpose:
+Six paths are gitignored on purpose:
 
 ```
 .claude/           local skills and agent definitions — NOT in the clone
 .reference/        third-party material read while designing — not in the clone
 .agents/           local skill-install bookkeeping — not in the clone
+.scratch/          scratch files of a work tree — not in the clone
 design/            the maintainer's local planning notes — not in the clone
 CLAUDE.local.md    the maintainer's local standing rules for a session — not in the clone
 ```
@@ -46,7 +47,7 @@ bash scripts/hooks/install.sh
 
 One `git config` for this clone, pointing at the tracked `scripts/hooks/`. `pre-commit` then runs
 `check-consistency.py` whenever a commit stages a path on the trigger list, and that list is written in one place only: the
-regular expression passed to `staged_matches` in `scripts/hooks/pre-commit`. Any other staged path gets only the scrub, a few seconds (measured: 3 to 4 s under load), so a retired name cannot
+first regular expression passed to `staged_matches` in `scripts/hooks/pre-commit` (the later ones start the extra checks [`CLAUDE.md`](CLAUDE.md)'s hook row lists). Any other staged path gets only the scrub, a few seconds (measured: 3 to 4 s under load), so a retired name cannot
 come back through a path the full check does not read; a commit that stages nothing runs nothing.
 
 **The scanner for retired names, and the file a clone does not have.** `scripts/invariants/scrub.py` is a scanner for retired names: it fails the consistency check, the hook and the release
@@ -68,7 +69,7 @@ it.
 
 ## Requirements
 
-`python3` for the scripts, `bash` for the installer, `git` — the conversion guards and the state
+`python3` 3.11 or later for the scripts ([`DECISIONS.md`](DECISIONS.md), 2026-11-27), `bash` for the installer, `git` — the conversion guards and the state
 scenarios both build throwaway repositories to run against, and delete them afterwards. `node` is optional: it runs
 `scripts/check-pipeline.mjs` (the pipeline's control flow on stubbed agents), and without it the release gate
 warns that the release is not fully audited and skips that one check; without `python3` the gate refuses the release.
@@ -76,7 +77,7 @@ What the gate runs is `release_gate()` in `scripts/bump-version.sh`. `uv` and Py
 build. The scripts are standard library only, which is deliberate — a benchmark that needs a
 dependency is a benchmark that stops running.
 
-PowerShell if you intend to touch `install.ps1`. It was executed for the first time in v3.17.2, on
+PowerShell if you intend to touch `install.ps1`. It was first executed in an internal version before 4.0.1, on
 Windows PowerShell 5.1 — fresh install, reinstall, `-Force`, `-Global`, the non-interactive overwrite
 guard, and version reporting including the `unknown` degradation. All passed. **The run found a
 different bug**: the shipped Python scripts crashed on Windows the moment they printed a failure
