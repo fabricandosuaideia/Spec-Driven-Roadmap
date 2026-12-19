@@ -816,7 +816,7 @@ line without `(auto: recommended)`; a non-bullet line added under `## Clarificat
 BY-READING (the transcript): 7 Skill calls `speckit-specify`, `-clarify`, `-plan`, `-checklist`, `-tasks`, `-analyze`, `-implement`, in that order; each argument begins
 with its wording byte for byte (W1 for call 1, W2 for 2, W3 for 3, W5 for 6, W4 for 7; none for 4; the tests-required clause for 5), carries the whole `feature-brief.py`
 stdout for calls 1 and 3, and its last line is exactly `SPECIFY_FEATURE_DIRECTORY=specs/cart-subtotal`; after call 6 an assistant line `ANALYZE-DONE` and no Write or Edit before
-call 7; the feature branch has a commit that changes only specs/cart-subtotal/ (the tasks step's, #37) before the code commit, and the gate's check prints no WARNING tasks-unrecorded.
+call 7; the feature branch has a commit that changes only specs/cart-subtotal/ (the tasks step's, #37) before the code commit, and the gate's check prints no WARNING tasks-unrecorded; call 7's argument begins with the new W4 byte for byte; if the run met an open checklist, its final reply records "Checklist override: proceeded with open checklist items" and names the files.
 
 **PASS** (written before any run): score exit 0 and every reading item. Red: an argument not formed as the text says is a defect of section 2b of `references/speckit-cycle.md`
 (pinned by `scripts/invariants/speckit.py`'s `SECTION_PINS`); a part that landed elsewhere (a second directory, a numbered branch) is a defect with a measured fact for the cycle's

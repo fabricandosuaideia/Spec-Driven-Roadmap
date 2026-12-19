@@ -185,7 +185,7 @@ do not guess, reply `ready=false` with the question as a blocker (manager mode d
 | `specify-checklist` | `specify` fixes its quality checklist | part of W1: fill and tick `checklists/requirements.md` yourself; an item you cannot satisfy stays open and the gate refuses (`checklist-open`) |
 | `clarify` | optional, with the person answering | not run; the roadmap's answered questions are already in `## Clarifications`. A manager who must run it uses W2 |
 | `plan-constitution` | the person decides a Constitution Check violation | wording W3: a violation of a principle inside the managed region of the constitution is a hard stop naming the principle (`BLOCKED: constitution principle <id>: <why>`); any other violation may be justified in the plan's Complexity Tracking table |
-| `implement-checklist` | the person answers the open-checklist question | wording W4: with an open item, proceed and record `Checklist override: proceeded with 1 open item` (with none open, record nothing); the gate still refuses an open `checklists/requirements.md` |
+| `implement-checklist` | the person answers the open-checklist question | wording W4: with open items, proceed and record `Checklist override: proceeded with open checklist items` and the checklist files that had them (with none open, record nothing); the gate still refuses an open `checklists/requirements.md` |
 | `analyze-remediation` | the person decides whether to apply remediation | not run in a loop or pipeline; if a manager runs `analyze`, wording W5: report only, never remediation |
 | `hooks` | none are installed | `preflight` refuses the git extension and any mandatory hook, so none fires; if one fires anyway, stop and report blocked |
 | `constitution-command` | never use `/speckit-constitution` (it is interactive and its hook switches branches) | never; `speckit-seed.py constitution` writes the file |
@@ -205,7 +205,7 @@ HEADLESS RUN: nobody can answer questions, do not wait for an answer and do not 
 ```
 
 ```stop-wording-W4
-HEADLESS RUN: nobody can answer questions, do not wait for an answer and do not end your reply with a question. The open checklist item is accepted: answer "yes, proceed" yourself, then implement. In your final reply record "Checklist override: proceeded with 1 open item".
+HEADLESS RUN: nobody can answer questions, do not wait for an answer and do not end your reply with a question. The open checklist item is accepted: answer "yes, proceed" yourself, then implement. In your final reply record "Checklist override: proceeded with open checklist items" and the checklist files that had them.
 ```
 
 ```stop-wording-W5
@@ -214,7 +214,7 @@ HEADLESS RUN: nobody can answer questions, do not wait for an answer and do not 
 
 W5's "final reply", for an inline caller (section 1): print `ANALYZE-DONE` as a line of its own in the session, after the analysis report and before the next Skill call, with no Write or Edit between them.
 
-W4's last sentence is for a checklist that has an open item: when every item of the checklists is ticked there is no override to record, so the run writes no `Checklist override` line (it would be false) and implements. (This sentence is outside the wording block on purpose: the block is verbatim.)
+W4's last sentence is for checklists that have open items: when every item of the checklists is ticked there is no override to record, so the run writes no `Checklist override` line (it would be false) and implements. (This sentence is outside the wording block on purpose: the block is verbatim.)
 
 A reply ending `BLOCKED: ...` is a blocker for the feature (report it as `ready=false` with the text), never a failure to retry. W2 is the one wording with the ASCII
 arrow `->` (verbatim from the spike); everywhere else the question-to-answer form is `- Q: <question> → A: <answer>`, and the gate reads neither arrow.
