@@ -1314,7 +1314,9 @@
    "a_detached_head_whose_red_is_an_ancestor_is_probed",
    "G47-21 a red that is an ancestor of HEAD is not its branch red: killed by `a_detached_head_whose_red_is_an_ancestor_is_probed`",
    "a_detached_head_after_the_stop_is_refused",
-   "G47-22 a probe row of a branch red's key does not stop: killed by `a_detached_head_after_the_stop_is_refused`"
+   "G47-22 a probe row of a branch red's key does not stop: killed by `a_detached_head_after_the_stop_is_refused`",
+   "an_undecided_probe_does_not_open_the_receipt_door",
+   "G47-23 an undecided probe opens the receipt door: killed by `an_undecided_probe_does_not_open_the_receipt_door`"
   ],
   "posixOnlyCases": {
    "G7-1 a signal-ended run claims a floor peak: killed by `sigterm_and_sighup_end_the_gate_and_say_so`": "SIGHUP",

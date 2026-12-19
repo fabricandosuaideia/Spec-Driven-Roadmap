@@ -59,11 +59,12 @@ trailing whitespace or blank lines alone (an expected-output fixture), which a p
 (C, --kind gate) A branch red is a red of the gate kind that belongs to this branch (every history row names its `branch`; an older row
 without one counts by its label when this run's `--label` is the same, not `-`; or its commit is an ancestor of HEAD), whose commit still
 exists and is not on the main branch, and whose key is this command's: an amend, a rebase onto a moved main or a force-moved branch keeps
-it (git unable to tell the main-branch ancestry leaves it out: fail open). Its limits: once the red commit is no longer an ancestor of
+it (git unable to list the main branch leaves it out: fail open; a red merged into main is never one, for option B either). Its limits: once the red commit is no longer an ancestor of
 HEAD, a renamed branch, a detached HEAD or another branch name at the same tree does not see the branch red, so it is neither probed nor
 stopped there (the receipt door, on the branch itself, refuses a receipt while the branch's newest red was never run again); a receipt
 made entirely off the branch, with the branch moved onto it afterwards, is not seen; and a reused branch name inherits the reds of an
-earlier feature, unmerged, or merged after its red was rebased away. The first gate-run after the most recent branch red runs the
+earlier feature, unmerged, or merged after its red was rebased away; a red commit pruned from the object store before its probe (a
+reflog expiry and a gc after an amend or a rebase) is no longer a branch red, so it escapes the probe and the receipt door. The first gate-run after the most recent branch red runs the
 gate once more on that commit (the probe: a fresh temporary worktree named `gate-run-probe-*`, main's `setup` first when it has one, under
 `hardware.memCap.setup` when the hardware is confirmed, the gate under HEAD's own cap, workers and environment; no variable tells the gate
 it is a probe, only the directory's name, which the self-test needs). Its result is a history row of kind `probe` (`sha`, `key`, `for`
@@ -75,7 +76,8 @@ script reads it: it is for people. It passes now (`ran` 0): `intermittent-red` (
 of this branch is refused the same way (the probe row names the branch, so taking the commit out of the history does not lift it) until
 the owner, after looking, lists that red commit in `intermittentAccepted` in main's committed pipeline.json (a feature branch that adds
 it changes nothing here, and config-guard refuses it at the merge); the receipt door refuses that branch too, without probing. No verdict
-(it never started, it was killed or capped, the setup failed, `git worktree add` failed): a `ran` 2 row with its reason, exit 2
+(it never started, it was killed or capped, the setup failed, `git worktree add` failed; under `hardware.killedAs: "red"` a killed or
+capped probe is not this case: it reads as red again, as HEAD's own run would, and the red counts as reproduced): a `ran` 2 row with its reason, exit 2
 `probe-undecided`, HEAD's gate does not run and the next call probes again; after KILL_LIMIT of them for one red and one hardware hash it
 stops with exit 2 and runs nothing more (never a fail-open). A signal to gate-run while it runs: the worktree is removed, nothing is
 recorded, exit 128 + the signal. A commit made while it ran is refused `tip-moved`. One red, one probe: a red probed red again is not
@@ -86,7 +88,10 @@ red came from the environment (a service that was down) and passes now, and when
 commit that the fresh worktree does not hold (an editable install, a PYTHONPATH or an absolute path into the main checkout, `npm link`):
 the probe then tests that code, passes, and a real fix is refused; the message names both causes, and the way out is `intermittentAccepted`. `setup` may start resources of its own: the worktree is deleted
 with no teardown. The cost is one more gate run per branch red, paid by the first gate-run after it (even when HEAD then turns out red as
-well): wall time not measured.
+well): wall time not measured. Walking the recorded reds costs two git calls, plus two or three for each unmerged red of the same command
+and kind (the whitespace check); a red merged into main is not walked. Measured with N forged unmerged reds of another branch and a gate of
+`echo ok` (three gate-runs each, WSL 2): 0.64 to 0.70 s at N=0, 2.41 to 3.27 s at N=300, 6.93 to 7.65 s at N=1000; gate-run before #47 took 0.61 to 0.82 s
+at every N, and the first version of this walk 25.26 to 26.04 s at N=1000.
 
 On native Windows `run_capped` runs the gate under Git for Windows' sh, in a Job Object of its own (KILL_ON_JOB_CLOSE), and these
 differences are declared: before anything runs, the gate's first word is looked up in that shell (a word that does not resolve, a
@@ -360,19 +365,47 @@ def history_list(root):
     return list(sdrlib.history_rows(root))
 
 
+def reachable(root, rev):
+    """The full shas of every commit reachable from `rev`, from one `git rev-list`; None when git cannot list them (the caller fails open)."""
+    r = sdrlib.git(root, "rev-list", rev)
+    return set(r.out.decode("ascii", "replace").split()) if r.rc == 0 else None
+
+
+def existing_commits(root, shas):
+    """The members of `shas` that name a commit of this repository, from one `git cat-file --batch-check` (a commit pruned from the object
+    store is not one); an empty set when git cannot answer (the caller then judges no red: fail open)."""
+    asked = sorted(s for s in shas if isinstance(s, str) and re.fullmatch(r"[0-9a-f]{7,64}", s))
+    if not asked:
+        return set()
+    r = sdrlib.git(root, "cat-file", "--batch-check=%(objecttype) %(rest)", input="".join("%s^{commit} %s\n" % (s, s) for s in asked))
+    if r.rc != 0:
+        return set()
+    return {ln.split(" ", 1)[1] for ln in r.out.decode("ascii", "replace").splitlines() if ln.startswith("commit ") and " " in ln}
+
+
 def red_rows(root, rows, kind, own_key):
     """The red trees `kind` has met before: the rows red_in_history counts as a red (a dict with no `kind`, not killed, `ran` a non-zero
-    int that is not a bool) whose `cmd` is `kind` and whose commit still exists, newest first, one per key. HEAD's own key is never one:
-    refuse_red owns it, so these checks never decide what it decides."""
-    seen, out = {own_key}, []
-    for row in reversed(rows):
-        if not (isinstance(row, dict) and "kind" not in row and row.get("killed") is not True and isinstance(row.get("ran"), int)
-                and not isinstance(row.get("ran"), bool) and row["ran"] != 0 and row.get("cmd") == kind):
-            continue
-        key = row.get("key")
-        if not isinstance(key, str) or key in seen or not sdrlib.commit_exists(root, row.get("sha")):
+    int that is not a bool) whose `cmd` is `kind`, whose commit still exists and is NOT on the main branch (a red merged there is old
+    history, never the red tree a branch runs again: this bounds the walk to unmerged reds), newest first, one per key. HEAD's own key is
+    never one: refuse_red owns it, so these checks never decide what it decides. Two git calls whatever the number of rows; git unable to
+    list the main branch leaves every row out (fail open)."""
+    cand = [row for row in reversed(rows)
+            if isinstance(row, dict) and "kind" not in row and row.get("killed") is not True and isinstance(row.get("ran"), int)
+            and not isinstance(row.get("ran"), bool) and row["ran"] != 0 and row.get("cmd") == kind and isinstance(row.get("key"), str)
+            and row.get("key") != own_key and isinstance(row.get("sha"), str)]
+    live = existing_commits(root, {row["sha"] for row in cand})
+    if not live:
+        return []
+    merged = reachable(root, sdrlib.main_ref(root))
+    if merged is None:
+        merged = live
+    seen, out = set(), []
+    for row in cand:
+        if row["sha"] not in live or row["key"] in seen:
             continue  # a row whose commit is gone is skipped
-        seen.add(key)
+        if row["sha"] in merged:
+            continue
+        seen.add(row["key"])
         out.append(row)
     return out
 
@@ -415,7 +448,7 @@ def refuse_whitespace_after_red(root, command, T, kind):
             raise sdrlib.Refusal(WHITESPACE_REFUSAL % row["sha"][:12], "red-verdict")
 
 
-def red_of_this_branch(root, row, here, label):
+def red_of_this_branch(root, row, here, label, in_head):
     """True when the red row `row` belongs to the branch HEAD is on: its `branch` is that branch (so an amend, a rebase onto a moved main or a
     force-moved branch keeps it), or, for an older row with no `branch`, its label is this run's `--label` (never `-`), or its commit is an
     ancestor of HEAD."""
@@ -423,20 +456,24 @@ def red_of_this_branch(root, row, here, label):
         return True
     if "branch" not in row and label not in (None, "-") and row.get("f") == label:
         return True
-    return sdrlib.is_ancestor(root, row["sha"], "HEAD") is True
+    return in_head(row["sha"])
 
 
 def branch_reds(root, command, rows, own_key, label=None):
     """The branch reds of a --kind gate run, newest first: the red rows of the gate kind that belong to this branch (red_of_this_branch: by
-    the branch the row names, even when its commit is no longer an ancestor of HEAD), whose commit is not on the main branch (a red already
-    there is old history) and whose key is this command's. git unable to tell the main-branch ancestry (None) leaves a row out: fail open."""
-    main = sdrlib.main_ref(root)
+    the branch the row names, even when its commit is no longer an ancestor of HEAD), whose commit is not on the main branch (red_rows: a red
+    already there is old history) and whose key is this command's. HEAD's ancestry is read once (one `git rev-list`), only when a row needs
+    it; git unable to list it counts as no ancestor: fail open."""
     here = sdrlib.current_branch(root)
+    head = []
+
+    def in_head(sha):
+        if not head:
+            head.append(reachable(root, "HEAD") or set())
+        return sha in head[0]
     out = []
     for row in red_rows(root, rows, "gate", own_key):
-        if not red_of_this_branch(root, row, here, label):
-            continue
-        if sdrlib.is_ancestor(root, row["sha"], main) is not False:
+        if not red_of_this_branch(root, row, here, label, in_head):
             continue
         if sdrlib.gate_key(sdrlib.binding_T(root, row["sha"]), command, "gate") != row["key"]:
             continue
@@ -2895,6 +2932,23 @@ def case_a_detached_head_after_the_stop_is_refused(w):
                       head_ran_once=len(fx.ran()) == 1)
 
 
+def case_an_undecided_probe_does_not_open_the_receipt_door(w):
+    """MINOR-3 of review 3: a probe with no verdict (`ran` 2) on the branch, then the same tree gated green from a detached HEAD after the
+    red was rebased away: the branch's receipt is still refused, because no probe ever decided that red."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run(GATE_MODE="probe137")
+    _move_main(fx)
+    fx.git("rebase", "-q", "main")
+    fx.comment_commit()
+    rc1, out1, _e1 = fx.run(GATE_MODE="probe137")
+    fx.git("checkout", "-q", "--detach")
+    rc_det, _o, _e = fx.run(GATE_MODE="probe137")
+    fx.git("checkout", "-q", "feat")
+    rc, out, err = fx.run("--receipt", "calc")
+    return verdict_of(first_red=rc0 == 1, undecided=rc1 == 2 and "probe-undecided" in out1 and [r.get("ran") for r in fx.probe_rows()] == [2],
+                      detached_green=rc_det == 0, refused=rc == 1 and "receipt-unprobed" in out, no_receipt=not os.path.exists(receipt_path(fx)))
+
+
 CASES = (
     ("a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing", case_a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing, True),
     ("a_red_gate_is_exit_1_and_one_verdict", case_a_red_gate_is_exit_1_and_one_verdict, True),
@@ -2990,6 +3044,7 @@ CASES = (
     ("a_receipt_after_an_unprobed_branch_red_is_refused", case_a_receipt_after_an_unprobed_branch_red_is_refused, False),
     ("a_detached_head_whose_red_is_an_ancestor_is_probed", case_a_detached_head_whose_red_is_an_ancestor_is_probed, False),
     ("a_detached_head_after_the_stop_is_refused", case_a_detached_head_after_the_stop_is_refused, False),
+    ("an_undecided_probe_does_not_open_the_receipt_door", case_an_undecided_probe_does_not_open_the_receipt_door, False),
 )
 
 PLANTS = (
@@ -3119,7 +3174,7 @@ PLANTS = (
      "a_green_after_a_red_that_passes_again_is_refused_as_intermittent"),
     ("G47-8 a probe with no verdict reads as a red again", [('    if got.code == sdrlib.EXIT_CANNOT:\n        raise ProbeUndecided(got.reason or "exit %s" % res["rc"])\n', "")],
      "a_probe_that_gives_no_verdict_is_exit_2_and_records_nothing"),
-    ("G47-9 a red on main is a branch red", [('        if sdrlib.is_ancestor(root, row["sha"], main) is not False:\n            continue\n', "")], "a_red_already_on_main_is_not_probed"),
+    ("G47-9 a red on main is a branch red", [('        if row["sha"] in merged:\n            continue\n', "")], "a_red_already_on_main_is_not_probed"),
     ("G47-10 intermittentAccepted is ignored", [('        if p.get("sha") in accepted():\n            continue\n', ""), ('    if red["sha"] in accepted() or any(', "    if any(")],
      "an_intermittent_red_the_owner_accepted_on_main_is_no_longer_refused"),
     ("G47-11 the probe row's branch is not read", [('        if here is not None and p.get("branch") == here:', "        if False:")], "a_rebuilt_branch_keeps_its_intermittent_refusal"),
@@ -3136,9 +3191,12 @@ PLANTS = (
      "a_red_merged_into_main_lifts_the_branch_stop"),
     ("G47-20 the receipt door ignores an unprobed branch red", [('        if red["sha"] not in accepted() and not probed:', "        if False:")],
      "a_receipt_after_an_unprobed_branch_red_is_refused"),
-    ("G47-21 a red that is an ancestor of HEAD is not its branch red", [('    return sdrlib.is_ancestor(root, row["sha"], "HEAD") is True\n', "    return False\n")],
+    ("G47-21 a red that is an ancestor of HEAD is not its branch red", [('    return in_head(row["sha"])\n', "    return False\n")],
      "a_detached_head_whose_red_is_an_ancestor_is_probed"),
     ("G47-22 a probe row of a branch red's key does not stop", [('        if p.get("key") in keys:\n            return p\n', "")], "a_detached_head_after_the_stop_is_refused"),
+    ("G47-23 an undecided probe opens the receipt door", [('p.get("key") == red["key"] and p.get("ran") in (0, 1) for p in probe_rows(rows)',
+                                                         'p.get("key") == red["key"] and p.get("ran") in (0, 1, 2) for p in probe_rows(rows)')],
+     "an_undecided_probe_does_not_open_the_receipt_door"),
     ("G47-14 the receipt door ignores an intermittent branch", [("    refuse_intermittent_receipt(root, command, T, args.label)\n", "")], "an_intermittent_branch_gets_no_receipt"),
 )
 
