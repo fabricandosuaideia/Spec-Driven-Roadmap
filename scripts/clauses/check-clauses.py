@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Layer: maintainer
-"""Verify the clause files of scripts/clauses/ against the files they will be applied to. A transient maintainer tool: deleted when
-the lane that owns those files has applied every clause.
+"""Verify the clause files of scripts/clauses/ against the files they were applied to. A maintainer tool kept after every clause was
+applied: scripts/invariants/approved_text.py reads the R27 and R36 clause texts, so the files stay.
 
     check-clauses.py --verify [--ref REF] [--root R] [--dir D]
     check-clauses.py --compare [--ref REF] [--root R] [--dir D] [--propose]
