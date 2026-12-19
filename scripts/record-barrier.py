@@ -13,9 +13,10 @@ cannot be told from one obeying the relay.
 
 The record lives inside the git directory (no commit, no HEAD moved, shared by every worktree). It
 refuses a commit the main branch (`mainBranch` in docs/process/pipeline.json, default main) does not
-contain. Exit codes: 0 recorded, 1 refused or --selftest failed, 2 usage, a record that could not be written or a pipeline.json
-that could not be read (one line, nothing recorded), or, on native Windows, a pipeline.json spelled in another case on disk
-(`windows-case`).
+contain. Exit codes: 0 recorded, 1 refused or --selftest failed, 2 usage, a record that could not be written or synced or a
+pipeline.json that could not be read (one line; the barrier stays owed unless the record was already in place), or, on native
+Windows, a pipeline.json spelled in another case on disk (`windows-case`). A limit: a pipeline.json that is valid JSON but not an
+object is not handled here.
 """
 
 import argparse
@@ -61,7 +62,7 @@ def record(root, sha):
         try:
             with open(cfg_path, encoding="utf-8") as fh:
                 cfg = json.load(fh)
-        except (OSError, ValueError) as exc:  # item 26: could not read is exit 2, never a traceback with the refusal's exit 1
+        except (OSError, ValueError, RecursionError) as exc:  # could not read is exit 2, never a traceback with the refusal's exit 1
             raise CouldNotRead("record-barrier: could not read %s: %s" % (plan.CONFIG_GIT, exc))
     return plan.record_barrier(root, cfg.get("mainBranch") or "main", sha)
 
@@ -175,29 +176,51 @@ def selftest(sdrlib):
                 except Exception:
                     rc = None
                 return rc, err.getvalue().splitlines()
-            # item 26: an OSError while writing the record was a traceback with exit 1, the code of a refusal
+            # an OSError while writing the record was a traceback with exit 1, the code of a refusal
             name = "a record that cannot be written (its path is a directory) is exit 2 with one line, no traceback, and no temporary file is left"
             os.unlink(record)
             os.mkdir(record)
             rc, lines = run_captured()
-            ok = (rc == 2 and len(lines) == 1 and lines[0].startswith("record-barrier: could not write the record: ") and os.path.isdir(record)
+            ok = (rc == 2 and len(lines) == 1 and lines[0].startswith("record-barrier: could not write or sync the record: ") and os.path.isdir(record)
                   and not [n for n in os.listdir(gitdir) if n.startswith("." + os.path.basename(record)) and n.endswith(".tmp")])
             os.rmdir(record)
             rc_after = main(["--root", repo, "--sha", h1])
             expect(name, ok and rc_after == 0)
-            # item 26: a pipeline.json that does not parse was a traceback with exit 1 too
+            # a pipeline.json that does not parse (or nests deeper than the parser's recursion limit) was a traceback with exit 1 too
             name = "a pipeline.json that cannot be read is exit 2 with one line naming it, and nothing is recorded"
             os.unlink(record)
             docs = os.path.join(repo, "docs")
             os.makedirs(os.path.join(docs, "process"))
-            with open(os.path.join(docs, "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as fh:
-                fh.write("{bad")
-            rc, lines = run_captured()
-            ok = (rc == 2 and len(lines) == 1 and lines[0].startswith("record-barrier: could not read docs/process/pipeline.json: ")
-                  and not os.path.lexists(record))
+            ok = True
+            for body in ("{bad", "[" * 200000):
+                with open(os.path.join(docs, "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(body)
+                rc, lines = run_captured()
+                ok = ok and (rc == 2 and len(lines) == 1 and lines[0].startswith("record-barrier: could not read docs/process/pipeline.json: ")
+                             and not os.path.lexists(record))
             shutil.rmtree(docs)
             rc_after = main(["--root", repo, "--sha", h1])
             expect(name, ok and rc_after == 0)
+            # the directory sync after the rename fails: the record is already in place, and the exit is 2 with one line all the same
+            name = "a record whose directory cannot be synced after the rename is exit 2 with one line, and the record is in place"
+            real_plan = _plan
+
+            def plan_no_dir_sync():
+                mod = real_plan()
+
+                def refuse(_path):
+                    raise OSError(5, "directory sync refused by the selftest")
+                mod.sdrlib.fsync_dir = refuse  # this load's own library instance: nothing outside this call sees it
+                return mod
+            os.unlink(record)
+            globals()["_plan"] = plan_no_dir_sync  # record() looks _plan up at call time
+            try:
+                rc, lines = run_captured()
+            finally:
+                globals()["_plan"] = real_plan
+            ok = (rc == 2 and len(lines) == 1 and lines[0].startswith("record-barrier: could not write or sync the record: ")
+                  and os.path.isfile(record) and json.load(open(record, encoding="utf-8"))["sha"] == h1)
+            expect(name, ok and main(["--root", repo, "--sha", h1]) == 0)
             name = "pipeline.json under a folder spelled in another case is exit 2 windows-case naming the folder, and nothing is recorded"  # #41
             if not sdrlib.windows_only("case-sensitive file system", name):
                 os.unlink(record)
@@ -238,11 +261,12 @@ def main(argv=None):
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 1
-    except CouldNotRead as e:  # item 26: nothing recorded, the barrier stays owed
+    except CouldNotRead as e:  # nothing recorded, the barrier stays owed
         print(str(e), file=sys.stderr)
         return 2
-    except OSError as e:  # item 26: the record could not be written (record_barrier removed its temporary file); exit 2, one line
-        print("record-barrier: could not write the record: %s" % e, file=sys.stderr)
+    except OSError as e:  # the write failed (its temporary file removed: the barrier stays owed), or git could not start, or the
+        # directory sync after the rename failed (the record is then in place); exit 2, one line, never the refusal's exit 1
+        print("record-barrier: could not write or sync the record: %s" % e, file=sys.stderr)
         return 2
     return 0
 
