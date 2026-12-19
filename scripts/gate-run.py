@@ -865,7 +865,7 @@ def run_claimed(root, args, command, T, key, hw, claim=None):
         if red:
             for ln in view["lines"]:
                 out.write("  | %s\n" % ln)
-            out.write("  this is the one verdict: change the tree or the gate command, nothing re-runs it\n")
+            out.write("  this is the one verdict: change the tree or the gate command, nothing re-runs it to a pass\n")
             if stage.get("flaky"):
                 out.write("  the log names the failing test %s (load %s)\n" % (stage["flaky"]["test"], stage["flaky"]["load"]))
         else:
