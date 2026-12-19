@@ -938,6 +938,12 @@ def config_problems(cfg):
         out.append("lessons takes true or false; not: %r" % (cfg["lessons"],))
     # #8, the browser walk: the owner's alone, off unless set; its shape only (walk_problems)
     out += walk_problems(cfg)
+    # #47, the red commits the owner accepted after gate-run refused their branch `intermittent-red`: the owner's alone, a list of full shas
+    # (gate-run.py reads it from the main branch and refuses any other shape too, but only when a branch has a red: here it is refused at once)
+    if cfg.get("intermittentAccepted") is not None and not (isinstance(cfg["intermittentAccepted"], list)
+                                              and all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", v) for v in cfg["intermittentAccepted"])):
+        out.append("intermittentAccepted takes a list of full commit shas (40 hexadecimal characters, or 64 in a SHA-256 repository); not: %r"
+                   % (cfg["intermittentAccepted"],))
     mgr = cfg.get("manager")
     if mgr is not None and not isinstance(mgr, dict):
         out.append("manager takes an object; not: %r" % (mgr,))
@@ -2262,6 +2268,23 @@ x
         expect("an invalid walk is printed `walk: invalid (see PROBLEM)` by --check-config, never `on` and never `off`, beside its PROBLEM line and exit 1",
                all(c == 1 and "walk: invalid (see PROBLEM)" in o.splitlines() and any(ln.startswith("PROBLEM") and "walk " in ln for ln in o.splitlines())
                    for c, o in ((cw_bad, wout_bad), (cw_badf, wout_badf))))
+
+        # #47: the owner's list of accepted intermittent reds: a list of full shas, refused otherwise by name, printed by --check-config
+        sha40 = "a" * 40
+        ia_ok = [p for v in (None, [], [sha40], [sha40, "b" * 64]) for p in config_problems(dict(cfgm, intermittentAccepted=v)) if p.startswith("intermittentAccepted")] \
+            + [p for p in config_problems(cfgm) if p.startswith("intermittentAccepted")]
+        ia_bad = {repr(v): [p for p in config_problems(dict(cfgm, intermittentAccepted=v)) if "intermittentAccepted" in p]
+                  for v in (sha40, [sha40[:12]], ["A" * 40], [1], {"sha": sha40}, [sha40 + "\n"], True)}
+        ci_off, iout_off = check_with({})
+        ci_on, iout_on = check_with({"intermittentAccepted": [sha40]})
+        ci_bad, iout_bad = check_with({"intermittentAccepted": [sha40[:12]]})
+        check_with({})
+        expect("intermittentAccepted is accepted as a list of full shas, refused otherwise by name, and printed by --check-config",
+               not ia_ok and "intermittentAccepted" in CONFIG_KEYS
+               and all(len(ps) == 1 and ps[0].startswith("intermittentAccepted takes a list of full commit shas") for ps in ia_bad.values())
+               and "intermittentAccepted: none (the default)" in iout_off.splitlines() and ci_on == ci_off
+               and "intermittentAccepted: 1 red commit(s) accepted (yours alone)" in iout_on.splitlines()
+               and ci_bad == 1 and "intermittentAccepted: invalid (see PROBLEM)" in iout_bad.splitlines())
         with open(cfgp, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(dict(written, walk=dict(walk_good, features=["n-next", "no-such-feature"])), fh)
         buf = io.StringIO()
@@ -2426,6 +2449,9 @@ def check_config(root, cfg_path, roadmap_rel=None):
     print("lessons: %s" % ("on (yours alone): the recorder writes docs/process/lessons.json" if lessons_policy(cfg) else "off (the default)"))
     print("walk: %s" % ("invalid (see PROBLEM)" if walk_problems(cfg) else "on (yours alone): the verifier walks %s in the browser" % ", ".join(walk_policy(cfg))
                         if walk_policy(cfg) else "on, no feature listed" if isinstance(cfg.get("walk"), dict) else "off (the default)"))
+    acc = cfg.get("intermittentAccepted")
+    print("intermittentAccepted: %s" % ("invalid (see PROBLEM)" if any(p.startswith("intermittentAccepted") for p in config_problems(cfg))
+                                        else "%d red commit(s) accepted (yours alone)" % len(acc) if acc else "none (the default)"))
     print("noVerdict: %s" % (no_verdict_policy(cfg) or "not set (the pipeline's defaults: %(perFeature)d per feature, %(consecutive)d in a row)" % NO_VERDICT_DEFAULT))
     print("confirmed: %s%s" % (bool(cfg.get("confirmed")), "" if cfg.get("confirmed") else "  (nothing runs until the person confirms the gate)"))
     print("gateOrder: %s | mergeGate: %s | verifier.rounds: %s | verifier.sensor: %s | verifier.survivor: %s" % (
