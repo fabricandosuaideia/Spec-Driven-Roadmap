@@ -18,7 +18,8 @@
 
     What this installer RUNS besides those cmdlets: a Python (`py -3`, `python3` or `python`) with `-I -c` to test that it is 3.11 or later (-I is isolated mode: the current
     folder and PYTHON* variables are ignored), never a candidate that Get-Command finds in WindowsApps (the Microsoft Store's alias, or a Store Python's), which it tells by
-    the path text (a PATH entry written in 8.3 form or reached through a link can escape that test); on Windows only, `git --exec-path`, then Git for Windows' own `<git root>\usr\bin\timeout.exe` running its
+    the path text (a PATH entry written in 8.3 form or reached through a link can escape that test, and so can an alias or function named python3 in the session, which
+    the call runs before any program while the test judges the first program found); on Windows only, `git --exec-path`, then Git for Windows' own `<git root>\usr\bin\timeout.exe` running its
     `<git root>\bin\bash.exe` (both by absolute path, `<git root>` being the third parent of `git --exec-path`, never a `bash` from PATH; a git root under the
     Windows folder or WindowsApps, a drive root, or one inside the current folder or the installed copy is not used; the exec path must be absolute) to see whether
     `python3` starts Python 3.11 or later in Git Bash, the shell Claude Code runs commands in there. git, timeout.exe and bash run with GIT_EXEC_PATH, BASH_ENV, ENV,
@@ -576,7 +577,8 @@ try {
     $pyWord = 'python3'   # the command the next step prints: the interpreter that was DETECTED, else python3
     foreach ($cand in @(@('py', '-3'), @('python3'), @('python'))) {
         if (Get-Command $cand[0] -ErrorAction SilentlyContinue) {
-            # WindowsApps holds the Microsoft Store's alias (it may open the Store, or wait), or a Store Python's: never run, told by the path text as the Git Bash check does
+            # WindowsApps holds the Microsoft Store's alias (it may open the Store, or wait), or a Store Python's: never run, told by the path text as the Git Bash check does.
+            # The test judges the first PROGRAM found; an alias or function of that name in the session escapes it (`&` runs it first), as an 8.3 or linked PATH entry does.
             $pyApp = Get-Command $cand[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($pyApp -and ([string]$pyApp.Source -match '[\\/]WindowsApps[\\/]')) { $pySkipped = $true; continue }
             $pyArgs = @($cand | Select-Object -Skip 1) + @('-I', '-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)')
