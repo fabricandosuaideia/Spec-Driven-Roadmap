@@ -787,7 +787,8 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 # would have dropped it without a word.
 CONFIG_KEYS = ("confirmed", "gate", "barrierGate", "barrierEvery", "gateOrder", "mergeGate", "verifier", "selfMutate", "model", "models",
                "testHint", "setup", "postMerge", "push", "mainBranch", "lanes", "checklist", "effort", "maxAttempts",
-               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate", "spinStop", "lessons", "walk")
+               "manager", "featureStatus", "waitChunk", "hardware", "noVerdict", "gateExpect", "mainGate", "spinStop", "lessons", "walk",
+               "intermittentAccepted")
 VERIFIER_KEYS = ("sensor", "survivor", "rounds")
 # Keys of `manager` that mean something. A key outside this list was silently ignored before 3.41.0, which
 # is how a setting that does nothing gets trusted: "passes" was a local patch of one project, and is

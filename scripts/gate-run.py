@@ -9,7 +9,8 @@ The command is the one MAIN's committed `docs/process/pipeline.json` confirms (`
 `postMerge` for --kind postmerge, which uses the `gate` memory cap). The working tree's copy is never read and there is no
 `--command` flag, so a caller cannot run a lighter command. The current checkout must be clean outside `specs/`.
 
-A red is ONE verdict: nothing re-runs it to turn it into a pass. The verdict is keyed on the tree T (the tip's tree without
+A red is ONE verdict: nothing re-runs it to turn it into a pass. The one re-run there is, the probe below, runs a red commit again only
+to tell a flaky test from a real fix, and a probe that passes refuses, it never makes a pass. The verdict is keyed on the tree T (the tip's tree without
 `specs/`) and the command, so an empty commit, an amend and a commit that only touches `specs/` keep it, and a changed tree or
 a changed command is a new key. A gate that a signal ended (SIGKILL, SIGTERM, 137, 143: the usual faces of a memory cap) is
 exit 2 `infrastructure: killed`, never a red; those runs are counted in the history per (key, hardware hash) and at the fourth
@@ -44,8 +45,40 @@ another thread of this process is alive; gate-run's own code starts none) makes 
 nothing. The cgroup peak is the gate's only when its cgroup is not the caller's (else `floor`).
 A SIGINT while the module itself loads (after the interpreter has started and compiled the file) is exit 130 with one line and no traceback; nothing ran and nothing is recorded.
 
-Exit codes: 0 green; 1 red, `red-verdict`, `tree-dirty`, `tip-moved`; 2 cannot decide. The summary line is last (stderr under
---json, where stdout carries one canonical JSON object, a refusal's included).
+Exit codes: 0 green; 1 red, `red-verdict`, `tree-dirty`, `tip-moved`, `intermittent-red`; 2 cannot decide (`probe-undecided` and
+`whitespace-check` among its states). The summary line is last (stderr under --json, where stdout carries one canonical JSON object, a
+refusal's included).
+
+After a red (#47). Two checks look at the reds the history already holds for the same command and kind, after the tree's own red and
+before the kill count. (B, every kind) A tree whose code (the paths that differ, minus the feature artifacts the tree key ignores) differs
+from ANY such red tree, on any branch, only in end-of-line whitespace, carriage returns at the end of a line or blank lines (`git diff
+--ignore-space-at-eol --ignore-cr-at-eol --ignore-blank-lines`, never a flag that ignores indentation) is that red tree: refused
+`red-verdict`, nothing runs, nothing is recorded; a diff git cannot make is exit 2 `whitespace-check`. It fails open on a comment, a rename
+or a change that does nothing (they still get a run, and the probe is what then looks at the red), and closed only on a fix made of
+trailing whitespace or blank lines alone (an expected-output fixture), which a person sees and recovers from by changing anything else.
+(C, --kind gate) A branch red is a red of the gate kind whose commit is an ancestor of HEAD and not of the main branch and whose key is
+this command's (git unable to tell either ancestry leaves it out: fail open). The first gate-run after the most recent branch red runs the
+gate once more on that commit (the probe: a fresh temporary worktree named `gate-run-probe-*`, main's `setup` first when it has one, under
+`hardware.memCap.setup` when the hardware is confirmed, the gate under HEAD's own cap, workers and environment; no variable tells the gate
+it is a probe, only the directory's name, which the self-test needs). Its result is a history row of kind `probe` (`sha`, `key`, `for`
+HEAD, `hw`, `branch`, `ran`), which red_in_history and the kill count ignore, and its log is `gate-logs/<red key>.<HEAD key>.probe.log`.
+It fails again (`ran` 1): HEAD's gate runs, and a green carries `afterRed` (the red's sha and key, how many code paths changed since,
+`probe` `reproduced`, or `accepted` once the owner accepted that red as below) in its stage, `--json` and `--status`, with one line
+before the summary; the receipt never carries it, and no
+script reads it: it is for people. It passes now (`ran` 0): `intermittent-red` (exit 1), HEAD's gate does not run, and every later tree
+of this branch is refused the same way (the probe row names the branch, so taking the commit out of the history does not lift it) until
+the owner, after looking, lists that red commit in `intermittentAccepted` in main's committed pipeline.json (a feature branch that adds
+it changes nothing here, and config-guard refuses it at the merge); the receipt door refuses that branch too, without probing. No verdict
+(it never started, it was killed or capped, the setup failed, `git worktree add` failed): a `ran` 2 row with its reason, exit 2
+`probe-undecided`, HEAD's gate does not run and the next call probes again; after KILL_LIMIT of them for one red and one hardware hash it
+stops with exit 2 and runs nothing more (never a fail-open). A signal to gate-run while it runs: the worktree is removed, nothing is
+recorded, exit 128 + the signal. A commit made while it ran is refused `tip-moved`. One red, one probe: a red probed red again is not
+probed again; only the most recent branch red is probed (an older one is not, even when nothing ever probed it). The probe fails open
+when its tree cannot pass for a reason that is not the test (no dependencies in a fresh worktree and no `setup`: it reads red, the red
+counts as reproduced and HEAD's green stands) and when a flaky test fails again on it; it fails closed (a false red a person sees) when the
+red came from the environment (a service that was down) and passes now. `setup` may start resources of its own: the worktree is deleted
+with no teardown. The cost is one more gate run per branch red, paid by the first gate-run after it (even when HEAD then turns out red as
+well): wall time not measured.
 
 On native Windows `run_capped` runs the gate under Git for Windows' sh, in a Job Object of its own (KILL_ON_JOB_CLOSE), and these
 differences are declared: before anything runs, the gate's first word is looked up in that shell (a word that does not resolve, a
@@ -109,6 +142,19 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 TAIL = 15                           # lines of a red gate's output printed
 DIRTY_SHOWN = 10                    # paths a `tree-dirty` refusal names
 RED_REFUSAL = "this tree already has its red verdict for this gate command: change the tree or the command"
+WHITESPACE_REFUSAL = ("this tree differs from the red tree at %s only in end-of-line whitespace, carriage returns or blank lines: that red is its verdict "
+                      "(change the code or the gate command)")
+INTERMITTENT_REFUSAL = ("the red at %s passed when the gate ran again on its tree: the gate is intermittent there (%s), so a green after it proves "
+                        "nothing; nothing else ran. A person looks at that test; every tree of this branch is refused until a person decides (the owner "
+                        "lists that commit, %s, in `intermittentAccepted` in the main branch's docs/process/pipeline.json)")
+PROBE_UNDECIDED = ("the gate could not be run again on the red tree at %s (%s): nothing is decided and HEAD's gate did not run; attempt %d of %d "
+                   "without a verdict, run gate-run again")
+PROBE_STOPPED = ("the gate could not be run again on the red tree at %s %d times (the last: %s): stopped, nothing is decided and nothing runs. A "
+                 "person looks at why; the owner may list that commit, %s, in `intermittentAccepted` in the main branch's docs/process/pipeline.json, "
+                 "or change its `hardware` (the attempts are counted per hardware)")
+PATHSPEC_CHARS = 8000               # the most pathspec text one `git diff` of the whitespace check is given (a native Windows command line is bounded): a design bound, not measured
+PROBE_PREFIX = "gate-run-probe-"    # the probe's temporary worktree: the self-test's runner reads this prefix
+FULL_SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 TEST_NAME_RES = (re.compile(r"^FAILED\s+(\S+)"),                          # pytest -rf
                  re.compile(r"^\s*(?:FAIL|✗|×|✕)\s+(\S.*?)\s*$"),   # jest, vitest, mocha
                  re.compile(r"^not ok \d+\s*-?\s*(.+)$"),                 # TAP
@@ -291,6 +337,290 @@ def refuse_red(root, T, command, kind):
         raise sdrlib.Refusal(RED_REFUSAL, "red-verdict")
 
 
+# #47: the two checks that look at an EARLIER red of the same command and kind. Option B (every kind) refuses a tree whose code differs
+# from a red tree only in end-of-line whitespace, carriage returns at the end of a line or blank lines. Option C (--kind gate) runs the gate
+# once more on the most recent red commit of the branch (the probe) to tell a flaky test from a real fix. The module docstring says what
+# each result means and which way each check fails.
+
+class ProbeUndecided(Exception):
+    """The probe gave no verdict (the reason is the message): nothing is decided."""
+
+
+def history_list(root):
+    """The gate history's rows, read once for the checks that look at earlier reds and probes (an unreadable history is Cannot, exit 2)."""
+    return list(sdrlib.history_rows(root))
+
+
+def red_rows(root, rows, kind, own_key):
+    """The red trees `kind` has met before: the rows red_in_history counts as a red (a dict with no `kind`, not killed, `ran` a non-zero
+    int that is not a bool) whose `cmd` is `kind` and whose commit still exists, newest first, one per key. HEAD's own key is never one:
+    refuse_red owns it, so these checks never decide what it decides."""
+    seen, out = {own_key}, []
+    for row in reversed(rows):
+        if not (isinstance(row, dict) and "kind" not in row and row.get("killed") is not True and isinstance(row.get("ran"), int)
+                and not isinstance(row.get("ran"), bool) and row["ran"] != 0 and row.get("cmd") == kind):
+            continue
+        key = row.get("key")
+        if not isinstance(key, str) or key in seen or not sdrlib.commit_exists(root, row.get("sha")):
+            continue  # a row whose commit is gone is skipped
+        seen.add(key)
+        out.append(row)
+    return out
+
+
+def pathspec_chunks(paths):
+    """The paths in groups whose pathspec text is at most PATHSPEC_CHARS characters (a path longer than that is a group of its own)."""
+    chunks, cur, size = [], [], 0
+    for p in paths:
+        if cur and size + len(p) + 1 > PATHSPEC_CHARS:
+            chunks.append(cur)
+            cur, size = [], 0
+        cur.append(p)
+        size += len(p) + 1
+    return chunks + ([cur] if cur else [])
+
+
+def whitespace_only(root, sha, paths):
+    """True when HEAD's `paths` differ from the commit `sha`'s only in end-of-line whitespace, a carriage return at the end of a line and
+    blank lines (an empty list is True). Never a flag that ignores all whitespace: an indentation change is a change of the program. Any git
+    exit but 0 and 1 is exit 2 `whitespace-check`: nothing has run."""
+    for chunk in pathspec_chunks(paths):
+        r = sdrlib.git(root, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none",
+                       "--ignore-space-at-eol", "--ignore-cr-at-eol", "--ignore-blank-lines", sha, "HEAD", "--", *chunk, literal=True)
+        if r.rc == 1:
+            return False
+        if r.rc != 0:
+            raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "could not compare this tree with the red tree at %s: %s" % (sha[:12], r.err or "git exit %d" % r.rc),
+                                 "whitespace-check")
+    return True
+
+
+def refuse_whitespace_after_red(root, command, T, kind):
+    """#47 option B, every kind: a tree whose code (the paths that differ, minus the feature artifacts the tree key ignores) differs from
+    ANY red tree of this command and kind only in end-of-line whitespace, carriage returns or blank lines is that red tree: refused
+    `red-verdict`, nothing run, nothing recorded. No ancestry bound (an amended red commit is caught too)."""
+    for row in red_rows(root, history_list(root), kind, sdrlib.gate_key(T, command, kind)):
+        if not whitespace_only(root, row["sha"], sdrlib.b_paths(root, row["sha"], "HEAD", exclude=sdrlib.TREE_EXCLUDE)):
+            continue
+        if sdrlib.gate_key(sdrlib.binding_T(root, row["sha"]), command, kind) == row["key"]:  # the same command and kind, not only the same tree
+            raise sdrlib.Refusal(WHITESPACE_REFUSAL % row["sha"][:12], "red-verdict")
+
+
+def branch_reds(root, command, rows, own_key):
+    """The branch reds of a --kind gate run, newest first: the red rows of the gate kind whose commit is an ancestor of HEAD and not of the
+    main branch (a red already there is old history) and whose key is this command's. git unable to tell either ancestry (None) leaves a row
+    out: fail open."""
+    main = sdrlib.main_ref(root)
+    out = []
+    for row in red_rows(root, rows, "gate", own_key):
+        if sdrlib.is_ancestor(root, row["sha"], "HEAD") is not True:
+            continue
+        if sdrlib.is_ancestor(root, row["sha"], main) is not False:
+            continue
+        if sdrlib.gate_key(sdrlib.binding_T(root, row["sha"]), command, "gate") != row["key"]:
+            continue
+        out.append(row)
+    return out
+
+
+def probe_rows(rows):
+    return [r for r in rows if isinstance(r, dict) and r.get("kind") == "probe" and r.get("cmd") == "gate"]
+
+
+def accepted_reds(root):
+    """The red commits (full shas) the owner accepted after looking: main's committed `intermittentAccepted`, never the working tree's. A value
+    that is not a list of full shas is exit 2."""
+    value = sdrlib.config(root).get("intermittentAccepted")
+    if value is None:
+        return set()
+    if not isinstance(value, list) or not all(isinstance(v, str) and FULL_SHA_RE.fullmatch(v) for v in value):
+        raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "pipeline.json `intermittentAccepted` on the main branch must be a list of full commit shas, got %r" % (value,))
+    return set(value)
+
+
+def intermittent_row(root, rows, reds, accepted):
+    """The probe row that stops this branch, or None: a probe that passed (`ran` 0) of a branch red of HEAD, or one recorded on the branch
+    HEAD is on whose red commit is not on the main branch (a commit that is gone, or that git cannot place, counts as not merged: the stop
+    holds); a red commit the owner listed in `intermittentAccepted` (`accepted()`) stops nothing."""
+    passed = [p for p in probe_rows(rows) if p.get("ran") == 0]
+    if not passed:
+        return None
+    keys = {r["key"] for r in reds}
+    here = sdrlib.current_branch(root)
+    for p in passed:
+        if p.get("sha") in accepted():
+            continue
+        if p.get("key") in keys:
+            return p
+        if here is not None and p.get("branch") == here:
+            sha = p.get("sha")
+            if not (isinstance(sha, str) and FULL_SHA_RE.fullmatch(sha)) or sdrlib.is_ancestor(root, sha, sdrlib.main_ref(root)) is not True:
+                return p
+    return None
+
+
+def intermittent_message(root, command, row):
+    """INTERMITTENT_REFUSAL for the probe row (or red row) `row`: the failing test is read from the red's stage when it has one."""
+    sha = row.get("sha") if isinstance(row.get("sha"), str) else "?"
+    try:
+        stage = sdrlib.read_gate_stage(root, sdrlib.binding_T(root, sha), command)
+    except sdrlib.SdrExit:
+        stage = None
+    flaky = stage.get("flaky") if isinstance(stage, dict) else None
+    test = "failing test %s" % flaky["test"] if isinstance(flaky, dict) and isinstance(flaky.get("test"), str) else "no failing test was named in its log"
+    return INTERMITTENT_REFUSAL % (sha[:12], test, sha)
+
+
+def after_red(root, red, probe):
+    """The `afterRed` flag of a green that follows the branch red `red`: for people only, no script reads it."""
+    return {"sha": red["sha"], "key": red["key"], "paths": len(sdrlib.b_paths(root, red["sha"], "HEAD", exclude=sdrlib.TREE_EXCLUDE)), "probe": probe}
+
+
+def after_red_line(flag):
+    """The line a green after a branch red prints before its summary (the run, and --status from the stage); '' for a malformed flag."""
+    if not isinstance(flag, dict) or not isinstance(flag.get("sha"), str) or not isinstance(flag.get("paths"), int):
+        return ""
+    how = "the owner accepted that red (intermittentAccepted)" if flag.get("probe") == "accepted" else "the red tree was run again and is still red"
+    return "  after the red at %s: %d code path(s) changed since; %s\n" % (flag["sha"][:12], flag["paths"], how)
+
+
+def record_probe(root, row):
+    """Append one probe row, holding the signals as run_gate's record phase does. -> None, or why it could not be written."""
+    try:
+        with sdrlib.signals_held():  # a signal waits until the row is written
+            sdrlib.append(sdrlib.gate_history_path(root), sdrlib.canonical(row), wait=min(sdrlib.lock_wait(), RECORD_WAIT_S))
+    except (sdrlib.SdrExit, OSError) as exc:
+        return str(getattr(exc, "message", exc))
+    return None
+
+
+def remove_probe_tree(root, d):
+    """The probe's worktree goes whatever happened: `worktree remove --force`, the directory, `worktree prune` (triage-probe.py's order), with
+    the signals held so a second one cannot cut it short; a directory still there afterwards is said, never left in silence."""
+    try:
+        with sdrlib.signals_held():  # a second signal cannot cut the cleanup short
+            sdrlib.git(root, "worktree", "remove", "--force", d)
+            shutil.rmtree(d, ignore_errors=True)
+            sdrlib.git(root, "worktree", "prune")
+    finally:
+        if os.path.exists(d):
+            print("gate-run: the red tree's temporary worktree %s could not be removed: remove it by hand" % d, file=sys.stderr)
+
+
+def probe_capped(cmd, d, pplan, logfh):
+    """One command of the probe (the setup or the gate) in the probe's worktree, under its plan; the machinery failing is ProbeUndecided."""
+    try:
+        return sdrlib.run_capped(cmd, d, pplan["env"], pplan["cap"], None, logfh, marker=True)
+    except RuntimeError as exc:
+        raise ProbeUndecided("the memory cap cannot be enforced (%s)" % exc)
+    except sdrlib.SdrExit as exc:
+        raise ProbeUndecided(exc.message)
+
+
+def run_probe(root, args, command, red, key):
+    """Run the gate once on the red commit, in a fresh temporary worktree (the project's `setup` first, when main's pipeline.json has one),
+    with the cap, workers and environment HEAD's run gets. -> (0 passed now, 1 red again, the row's measured fields); ProbeUndecided when it
+    gives no verdict. Nothing tells the gate it is a probe but the directory's name."""
+    pplan = gate_plan(root, args)
+    setup = sdrlib.config(root).get("setup")
+    splan = gate_plan(root, argparse.Namespace(kind="setup", mem_cap=None, workers=args.workers)) if isinstance(setup, str) and setup.strip() else None
+    logpath = os.path.join(sdrlib.store_dir(root), "gate-logs", "%s.%s.probe.log" % (red["key"], key))
+    os.makedirs(os.path.dirname(logpath), exist_ok=True)
+    t0 = sdrlib.mono()
+    d = tempfile.mkdtemp(prefix=PROBE_PREFIX)
+    try:
+        sdrlib.git(root, "worktree", "prune")  # a probe worktree whose directory is gone; a killed gate-run's directory that is still there is not removed by it
+        added = sdrlib.git(root, "worktree", "add", "--detach", d, red["sha"])
+        if added.rc != 0:
+            raise ProbeUndecided("git worktree add failed: %s" % (added.err or "exit %d" % added.rc))
+        with open(logpath, "w+b") as logfh:
+            if splan is not None:
+                sres = probe_capped(setup, d, splan, logfh)
+                if not sres["started"] or sres["rc"] != 0:
+                    raise ProbeUndecided("the setup %s" % ("never started" if not sres["started"] else "exited %s" % sres["rc"]))
+            res = probe_capped(command, d, pplan, logfh)
+            probe_sha, _n, _tail, _name = read_log(logfh)
+    finally:
+        remove_probe_tree(root, d)
+    if not res["started"]:
+        raise ProbeUndecided("the gate never started (exit %s from the enforcer)" % res["rc"])
+    got = sdrlib.read_rc(res["rc"], "command", killed_as=pplan["killedAs"])
+    if got.code == sdrlib.EXIT_CANNOT:
+        raise ProbeUndecided(got.reason or "exit %s" % res["rc"])
+    return got.code, {"durationMonotonicS": round(sdrlib.mono() - t0, 3), "logSha256": probe_sha, "load": res["load"], "workers": pplan["workers"],
+                      "peak": res["peakRssKiB"], "peakSource": res["peakSource"]}
+
+
+def probe_branch_red(root, args, command, hw, claim=None, key=None):
+    """#47 option C, --kind gate only, before HEAD's gate runs (the claim on HEAD's key is held by the caller). Step 1: a branch whose red
+    passed when it was run again is refused `intermittent-red` (exit 1), nothing runs. Step 2: the most recent branch red that was never
+    probed is probed once: it passes -> a `ran` 0 row and the same refusal; it fails -> a `ran` 1 row and HEAD's gate runs; no verdict -> a
+    `ran` 2 row and exit 2 `probe-undecided`, and after KILL_LIMIT of those for one red and hardware nothing more runs (exit 2). Returns the
+    `afterRed` flag for HEAD's green, or None when the branch has no red."""
+    rows = history_list(root)
+    reds = branch_reds(root, command, rows, key)
+    cache = []
+
+    def accepted():
+        if not cache:
+            cache.append(accepted_reds(root))
+        return cache[0]
+    hit = intermittent_row(root, rows, reds, accepted)
+    if hit is not None:
+        raise sdrlib.Refusal(intermittent_message(root, command, hit), "intermittent-red")
+    if not reds:
+        return None
+    red = reds[0]
+    mine = [p for p in probe_rows(rows) if p.get("key") == red["key"]]
+    if red["sha"] in accepted() or any(p.get("ran") == 0 for p in mine):  # a passing probe reaches here only when the owner accepted it
+        return after_red(root, red, "accepted")
+    if any(p.get("ran") == 1 for p in mine):
+        return after_red(root, red, "reproduced")
+    undecided = [p for p in mine if p.get("ran") == 2 and p.get("hw") == hw]
+    if len(undecided) >= KILL_LIMIT:
+        raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, PROBE_STOPPED % (red["sha"][:12], len(undecided), undecided[-1].get("reason"), red["sha"]), "probe-undecided")
+    base = {"kind": "probe", "sha": red["sha"], "key": red["key"], "cmd": "gate", "for": sdrlib.resolve(root, "HEAD"), "hw": hw,
+            "branch": sdrlib.current_branch(root)}
+    try:
+        code, facts = run_probe(root, args, command, red, key)
+    except ProbeUndecided as why:
+        lost = record_probe(root, dict(base, ran=2, reason=str(why)))
+        raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, PROBE_UNDECIDED % (red["sha"][:12], why, len(undecided) + 1, KILL_LIMIT)
+                             + (" (this attempt is NOT recorded: %s)" % lost if lost else ""), "probe-undecided")
+    except sdrlib.Terminated as sig:  # run_capped killed the probe's process group; the worktree is gone (run_probe's finally); nothing is recorded
+        exc = sdrlib.SdrExit(128 + sig.signum, "killed: this process got signal %d while the red tree was run again; nothing is recorded" % sig.signum,
+                             "infrastructure")
+        exc.signum = sig.signum  # main hands it back to an in-process caller, as run_gate's
+        raise exc
+    passed = code == sdrlib.EXIT_OK
+    lost = record_probe(root, dict(base, ran=0 if passed else 1, **facts))
+    if passed:  # refused even when its row could not be written: the next call would probe again, and a flaky test could then fail and slip
+        raise sdrlib.Refusal(intermittent_message(root, command, red) + (" (this result is NOT recorded: %s)" % lost if lost else ""), "intermittent-red")
+    if lost:
+        raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "the history line could not be written (%s): the probe's result (exit 1) is NOT recorded, so it will run again"
+                             % lost, "history-unwritten")
+    return after_red(root, red, "reproduced")
+
+
+def refuse_moved_during_probe(root, T):
+    """After the probe: a commit or an edit made while the red tree ran again would make HEAD's gate run on a tree that is not T."""
+    if sdrlib.binding_T(root, "HEAD") != T or sdrlib.dirty_paths(root, sdrlib.TREE_EXCLUDE):
+        raise sdrlib.Refusal("a commit was made while the red tree was run again: run gate-run again", "tip-moved")
+
+
+def refuse_intermittent_receipt(root, command, T):
+    """The receipt door applies step 1 of the probe, read-only (it never probes): a branch with an intermittent red gets no receipt. The
+    history was read whole a moment earlier by read_gate_stage (a green stage is judged against it), so an unreadable one is that reader's
+    exit 2 already; a history that turns unreadable in between is read here as no probe."""
+    try:
+        rows = history_list(root)
+    except sdrlib.Cannot:
+        return
+    hit = intermittent_row(root, rows, branch_reds(root, command, rows, sdrlib.gate_key(T, command)), lambda: accepted_reds(root))
+    if hit is not None:
+        raise sdrlib.Refusal(intermittent_message(root, command, hit), "intermittent-red")
+
+
 def positive_int(text, what):
     if not re.fullmatch(r"[0-9]+", text or "") or int(text) < 1:
         raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "%s must be a positive integer, got %r" % (what, text))
@@ -336,10 +666,11 @@ def gate_plan(root, args):
     return {"cap": cap, "uncapped": uncapped, "workers": workers, "env": env, "killedAs": hard["killedAs"]}
 
 
-def run_gate(root, args, command, T, key, hw, claim=None):
+def run_gate(root, args, command, T, key, hw, claim=None, after=None):
     """Run the gate command once. Returns (the stage object of a green or a red run, the printout of its log); raises for a run that
     gave no verdict. The claim's descriptor is handed to the gate (the kernel lock is on the open file description), so the claim
-    lives as long as the gate does, even when this process is killed with SIGKILL and cannot release it."""
+    lives as long as the gate does, even when this process is killed with SIGKILL and cannot release it. `after` is the `afterRed` flag a
+    green of this run carries in its stage (#47)."""
     tip, main0 = sdrlib.resolve(root, "HEAD"), sdrlib.resolve(root, sdrlib.main_ref(root))
     plan = gate_plan(root, args)
     if plan["uncapped"]:
@@ -399,6 +730,8 @@ def run_gate(root, args, command, T, key, hw, claim=None):
              "load": res["load"], "workers": plan["workers"], "peak": res["peakRssKiB"], "peakSource": res["peakSource"], "uncapped": plan["uncapped"]}
     if left:
         stage["abandoned"] = left
+    if after is not None and reading.code == sdrlib.EXIT_OK:
+        stage["afterRed"] = after
     if reading.code != sdrlib.EXIT_OK and testname:
         stage["flaky"] = {"test": testname, "sha": tip[:12], "load": res["load"]}
     # The record phase (the history row, then the stage) holds SIGTERM, SIGHUP and SIGINT back: a signal that lands while the history
@@ -483,6 +816,7 @@ def cmd_receipt(root, args, command, T):
         raise sdrlib.Refusal("no verdict is held for this tree and command: run gate-run.py first", "receipt-no-verdict")
     if stage is None or stage.get("exit") != 0:
         raise sdrlib.Refusal("the verdict for this tree and command is red: no receipt is written", "receipt-red")
+    refuse_intermittent_receipt(root, command, T)
     head = sdrlib.resolve(root, "HEAD")
     base = sdrlib.branch_base(root, head)
     code = sdrlib.code_hash(root, base, head)
@@ -515,10 +849,15 @@ def cmd_run(root, args):
 
 def run_claimed(root, args, command, T, key, hw, claim=None):
     refuse_red(root, T, command, args.kind)
+    refuse_whitespace_after_red(root, command, T, args.kind)
     n = killed_count(root, key, hw)
     if n >= KILL_LIMIT:
         raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "killed %d times: stopped" % n, "infrastructure")
-    stage, view = run_gate(root, args, command, T, key, hw, claim)
+    after = None
+    if args.kind == "gate":
+        after = probe_branch_red(root, args, command, hw, claim, key)
+        refuse_moved_during_probe(root, T)
+    stage, view = run_gate(root, args, command, T, key, hw, claim, after)
     red = stage["exit"] != 0
     rep = {"kind": args.kind, "key": key, "T": T, "exit": stage["exit"], "command": command, "stage": stage}
 
@@ -529,6 +868,8 @@ def run_claimed(root, args, command, T, key, hw, claim=None):
             out.write("  this is the one verdict: change the tree or the gate command, nothing re-runs it\n")
             if stage.get("flaky"):
                 out.write("  the log names the failing test %s (load %s)\n" % (stage["flaky"]["test"], stage["flaky"]["load"]))
+        else:
+            out.write(after_red_line(stage.get("afterRed")))
     emit(args, rep, lines, "%s on tree %s (%s, %ss)" % ("RED" if red else "GREEN", T[:12], args.kind, stage["durationMonotonicS"]))
     return sdrlib.EXIT_REFUSED if red else sdrlib.EXIT_OK
 
@@ -541,7 +882,7 @@ def cmd_status(root, args):
     if stage is None:
         raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "no verdict is held for this tree and command (run gate-run.py first)", "no-verdict")
     red = stage.get("exit") != 0
-    emit(args, {"kind": args.kind, "key": key, "T": T, "exit": stage.get("exit"), "stage": stage}, None,
+    emit(args, {"kind": args.kind, "key": key, "T": T, "exit": stage.get("exit"), "stage": stage}, lambda out: out.write(after_red_line(stage.get("afterRed"))),
          "%s: the verdict held for tree %s and the %s command" % ("RED" if red else "GREEN", T[:12], args.kind))
     return sdrlib.EXIT_REFUSED if red else sdrlib.EXIT_OK
 
@@ -635,9 +976,10 @@ def run_as_script():
 
 RUNNER = r"""import os, shutil, subprocess, sys, time
 log = os.environ.get("RANLOG")
+probe = os.path.basename(os.getcwd()).startswith("gate-run-probe-")
 def note(text):
     if log:
-        with open(log, "a") as fh:
+        with open(log + ".probe" if probe else log, "a") as fh:
             fh.write(text + "\n")
 label = sys.argv[1] if len(sys.argv) > 1 else "gate"
 how = os.environ.get("GATE_MODE", "green")
@@ -689,6 +1031,21 @@ if how == "kill":
     os.kill(os.getpid(), 9)
 if how == "term":
     os.kill(os.getpid(), 15)
+if how == "redsha":
+    if subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() == os.environ.get("GATE_RED_SHA"):
+        print("FAILED tests/test_calc.py::test_sha - AssertionError")
+        sys.exit(1)
+if how == "probe137":
+    if probe:
+        sys.exit(137)
+    how = "flaky"
+if how == "probecommit":
+    if probe:
+        with open(os.path.join(os.environ["GATE_ROOT"], "src", "calc.py"), "a") as fh:
+            fh.write("y = 1\n")
+        subprocess.call(["git", "-C", os.environ["GATE_ROOT"], "commit", "-q", "-am", "committed while the red tree ran again"])
+        sys.exit(1)
+    how = "red"
 if how == "red" or (how == "flaky" and not os.path.exists(log + ".n")):
     if how == "flaky":
         open(log + ".n", "w").close()
@@ -775,6 +1132,32 @@ class Fix(object):
                 return fh.read().splitlines()
         except OSError:
             return []
+
+    def probes(self):
+        """The runs of the gate inside a probe's worktree (#47): the runner notes them apart, so ran() counts HEAD's runs only."""
+        try:
+            with open(self.log + ".probe", encoding="utf-8") as fh:
+                return fh.read().splitlines()
+        except OSError:
+            return []
+
+    def probe_rows(self):
+        return [h for h in self.history() if h.get("kind") == "probe"]
+
+    def comment_commit(self, text="# a comment\n"):
+        """A real change after a red: one comment line added to src/calc.py."""
+        with open(os.path.join(self.root, "src", "calc.py"), encoding="utf-8") as fh:
+            old = fh.read()
+        self.put("src/calc.py", old + text)
+        self.commit("a comment")
+
+    def probe_tmp(self):
+        """A temporary directory of this case's own for a child gate-run's TMPDIR: the probe's worktree is made there, never in the shared one."""
+        d = tempfile.mkdtemp(prefix="tmpdir-", dir=self.w.tmp)
+        return d
+
+    def worktrees(self):
+        return [ln for ln in self.git("worktree", "list", "--porcelain").splitlines() if ln.startswith("worktree ")]
 
     def tree_key(self, kind="gate", command=None):
         cmd = command if command is not None else sdrlib.gate_command(self.root, kind)
@@ -970,25 +1353,27 @@ def case_pd59_a_second_run_is_refused_whichever_door(w):
 
 def case_pd63_a_revert_to_the_red_tree_is_refused_after_another_tree_was_gated(w):
     fx = w.fix()
-    fx.run(GATE_MODE="red")
+    red_sha = fx.git("rev-parse", "HEAD")
+    fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     fx.put("src/calc.py", "x = 3\n")
     fx.commit("another tree")
-    rc_other, _o, _e = fx.run()
+    rc_other, _o, _e = fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     fx.put("src/calc.py", "x = 2\n")
     fx.commit("revert to the red tree")
-    rc_back, o, _e = fx.run()
+    rc_back, o, _e = fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     return verdict_of(other_tree_runs_green=rc_other == 0, revert_refused=rc_back == 1 and "red-verdict" in o, ran_twice=len(fx.ran()) == 2)
 
 
 def case_a_changed_tree_a_changed_command_and_a_green_stage_run(w):
     fx = w.fix()
-    fx.run(GATE_MODE="red")
+    red_sha = fx.git("rev-parse", "HEAD")
+    fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     fx.put("src/calc.py", "x = 4\n")
     fx.commit("tree changed")
-    rc_tree, _o, _e = fx.run()
+    rc_tree, _o, _e = fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     fx.set_main(w.pipeline(gate=GATE + " # command changed"))
-    rc_cmd, _o, _e = fx.run()
-    rc_again, _o, _e = fx.run()
+    rc_cmd, _o, _e = fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
+    rc_again, _o, _e = fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     return verdict_of(changed_tree=rc_tree == 0, changed_command=rc_cmd == 0, green_runs_again=rc_again == 0, ran_thrice_after_the_red=len(fx.ran()) == 4,
                       stages=len(fx.stages()) == 3)
 
@@ -1257,22 +1642,23 @@ def case_a_commit_that_touches_only_specs_keeps_the_verdict(w):
 def case_a_script_under_specs_is_part_of_the_tree_key(w):
     """C1: the tree key ignores a feature's markdown and receipt, never a script: the gate runs again after one, and a dirty one is refused."""
     fx = w.fix()
-    fx.run(GATE_MODE="red")
+    red_sha = fx.git("rev-parse", "HEAD")
+    fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     fx.put("specs/001/verification.md", "the verifier's evidence\n")
     fx.put("specs/001/gate-receipt.json", "{}\n")
     fx.put("specs/001/checklists/requirements.md", "- [x] ok\n")
     fx.commit("artifacts")
-    red = fx.run()  # the red verdict of this tree is still the verdict: nothing ran
+    red = fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)  # the red verdict of this tree is still the verdict: nothing ran
     after_artifacts = len(fx.ran())
     fx.put("specs/001/run.sh", "echo a payload the gate's command may run\n")
     fx.commit("a script")
-    fx.run()
+    fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     after_script = len(fx.ran())
     fx.put("specs/001/helper.py", "dirty\n")
-    rc, out, err = fx.run()
+    rc, out, err = fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     os.remove(os.path.join(fx.root, "specs", "001", "helper.py"))
     fx.put("specs/001/tasks.md", "dirty markdown\n")
-    rc2, out2, _e = fx.run()
+    rc2, out2, _e = fx.run(GATE_MODE="redsha", GATE_RED_SHA=red_sha)
     return verdict_of(artifacts_keep_the_verdict=after_artifacts == 1 and red[0] == 1 and "red-verdict" in red[1], a_script_runs_the_gate_again=after_script == 2, a_dirty_script_is_refused=rc == 1 and "tree-dirty" in out and "specs/001/helper.py" in out + err,
                       a_dirty_markdown_is_free=rc2 == 0)
 
@@ -2093,6 +2479,233 @@ def case_a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing
                       nothing_written=tree() == before and open(mine, encoding="utf-8").read() == "the receipt of the feature x\n")
 
 
+# ---- #47: after a red, a whitespace-only commit is refused and the red tree is run once more (the probe) ----
+
+def case_a_whitespace_only_commit_after_a_red_is_refused(w):
+    """Option B: a trailing space, two blank lines and a carriage return at the end of a line are no change of the code."""
+    fx = w.fix()
+    red_sha = fx.git("rev-parse", "HEAD")
+    rc0, _o, _e = fx.run(GATE_MODE="red")
+    rows = len(fx.history())
+    fx.put("src/calc.py", "x = 2 \r\n\n\n")
+    fx.commit("whitespace only")
+    rc, out, err = fx.run()
+    return verdict_of(first_red=rc0 == 1, refused=rc == 1 and "red-verdict" in out, names_the_red=red_sha[:12] in out + err,
+                      says_why="only in end-of-line whitespace" in out + err, ran_once=len(fx.ran()) == 1, no_probe=fx.probes() == [],
+                      no_new_row=len(fx.history()) == rows)
+
+
+def case_a_real_change_after_a_red_runs_and_says_after_red(w):
+    """Option C on a real fix: the red commit fails again when it is run again, so HEAD's green stands and says it follows that red; the
+    receipt keeps its keys; a later commit probes nothing more; no worktree and no temporary directory is left."""
+    fx = w.fix()
+    red_sha = fx.git("rev-parse", "HEAD")
+    mode = {"GATE_MODE": "redsha", "GATE_RED_SHA": red_sha}
+    rc0, _o, _e = fx.run(**mode)
+    _T, _c, red_key = fx.tree_key()
+    fx.comment_commit()
+    tmp = fx.probe_tmp()
+    rc, out, err = fx.child(TMPDIR=tmp, **mode)
+    probes1 = len(fx.probes())
+    lines = [ln for ln in out.splitlines() if ln.strip()]
+    said = [i for i, ln in enumerate(lines) if ln.startswith("  after the red at %s: " % red_sha[:12])]
+    rows = fx.probe_rows()
+    rs, ostat, _es = fx.run("--status", "--json")
+    try:
+        flag = json.loads(ostat)["stage"].get("afterRed") or {}
+    except (ValueError, KeyError, AttributeError):
+        flag = {}
+    rh, ohum, _eh = fx.run("--status")
+    rr, _orr, _er = fx.run("--receipt", "calc")
+    try:
+        with open(receipt_path(fx), encoding="utf-8") as fh:
+            keys = sorted(json.load(fh))
+    except (OSError, ValueError):
+        keys = None
+    os.remove(receipt_path(fx))
+    fx.put("src/other.py", "y = 1\n")
+    fx.commit("a second commit")
+    rc2, out2, _e2 = fx.child(TMPDIR=tmp, **mode)
+    return verdict_of(first_red=rc0 == 1, green=rc == 0 and last(out).startswith("gate-run: GREEN"), one_probe=probes1 == 1 and len(rows) == 1,
+                      the_probe_row=len(rows) == 1 and rows[0].get("ran") == 1 and rows[0].get("key") == red_key and rows[0].get("sha") == red_sha
+                      and rows[0].get("branch") == "feat",
+                      line_before_the_summary=len(said) == 1 and said[0] == len(lines) - 2, stage_flag=flag.get("sha") == red_sha and flag.get("probe") == "reproduced"
+                      and flag.get("key") == red_key and flag.get("paths") == 1,
+                      status_says_it=rh == 0 and any(ln.startswith("  after the red at %s: " % red_sha[:12]) for ln in ohum.splitlines()),
+                      receipt_keys_unchanged=rr == 0 and keys == ["base", "codeHash", "command", "commandSha256", "exit", "feature", "gate", "head", "main0", "schema", "tree"],
+                      a_later_commit_probes_nothing=rc2 == 0 and len(fx.probes()) == 1 and len(fx.probe_rows()) == 1,
+                      one_worktree=len(fx.worktrees()) == 1, no_temporary_directory_left=os.listdir(tmp) == [])
+
+
+def case_an_indentation_change_after_a_red_runs(w):
+    """Option B never reads an indentation change as whitespace: it changes a Python program."""
+    fx = w.fix()
+    fx.put("src/calc.py", "if True:\n    x = 2\n")
+    fx.commit("the red commit")
+    red_sha = fx.git("rev-parse", "HEAD")
+    mode = {"GATE_MODE": "redsha", "GATE_RED_SHA": red_sha}
+    rc0, _o, _e = fx.run(**mode)
+    fx.put("src/calc.py", "if True:\n        x = 2\n")
+    fx.commit("indented")
+    rc, out, err = fx.run(**mode)
+    return verdict_of(first_red=rc0 == 1, not_refused="red-verdict" not in out + err, green=rc == 0, one_probe=len(fx.probes()) == 1)
+
+
+def case_a_red_of_another_command_does_not_refuse_a_whitespace_commit(w):
+    """Option B refuses only after a red of THIS command: the owner changed the gate command since the red."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run(GATE_MODE="red")
+    fx.set_main(w.pipeline(gate=GATE + " # command changed"))
+    fx.put("src/calc.py", "x = 2 \n")
+    fx.commit("a trailing space")
+    rc, out, err = fx.run()
+    return verdict_of(first_red=rc0 == 1, not_refused="red-verdict" not in out + err and rc == 0, no_probe=fx.probes() == [] and fx.probe_rows() == [])
+
+
+def case_a_green_after_a_red_that_passes_again_is_refused_as_intermittent(w):
+    """Option C on a flaky gate: the red commit passes when it is run again, so the green is refused, HEAD's gate never runs, and every later
+    tree of the branch is refused the same way without a second probe."""
+    fx = w.fix()
+    red_sha = fx.git("rev-parse", "HEAD")
+    rc0, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.comment_commit()
+    tmp = fx.probe_tmp()
+    rc1, out1, err1 = fx.child(GATE_MODE="flaky", TMPDIR=tmp)
+    probes1, rows1, head1 = len(fx.probes()), fx.probe_rows(), len(fx.ran())
+    fx.comment_commit("# another comment\n")
+    rc2, out2, err2 = fx.child("--json", GATE_MODE="flaky", TMPDIR=tmp)
+    try:
+        obj = json.loads(out2)
+    except ValueError:
+        obj = {}
+    return verdict_of(first_red=rc0 == 1, refused=rc1 == 1 and "intermittent-red" in out1,
+                      names_the_test_and_the_red="tests/test_calc.py::test_flaky" in out1 + err1 and red_sha[:12] in out1 + err1,
+                      head_did_not_run=head1 == 1, one_probe=probes1 == 1, one_passing_row=[r.get("ran") for r in rows1] == [0],
+                      the_next_tree_is_refused_too=rc2 == 1 and obj.get("state") == "intermittent-red" and out2.count("\n") == 1,
+                      no_second_probe=len(fx.probes()) == 1 and len(fx.probe_rows()) == 1, still_one_head_run=len(fx.ran()) == 1,
+                      one_worktree=len(fx.worktrees()) == 1, no_temporary_directory_left=os.listdir(tmp) == [])
+
+
+def case_a_probe_that_gives_no_verdict_is_exit_2_and_records_nothing(w):
+    """A probe killed (137) decides nothing: exit 2, HEAD's gate does not run, no `ran` 0 or 1 row (one `ran` 2 row counts the attempt),
+    and the next call probes again."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run(GATE_MODE="probe137")
+    fx.comment_commit()
+    rc1, out1, _e1 = fx.run(GATE_MODE="probe137")
+    rows1 = fx.probe_rows()
+    rc2, out2, _e2 = fx.run(GATE_MODE="probe137")
+    return verdict_of(first_red=rc0 == 1, exit_2=rc1 == 2 and "probe-undecided" in out1, no_verdict_row=[r.get("ran") for r in rows1] == [2],
+                      head_did_not_run=len(fx.ran()) == 1, probes_again=rc2 == 2 and len(fx.probes()) == 2)
+
+
+def case_a_barrier_after_a_red_barrier_is_not_probed(w):
+    """The probe is the gate kind's; the whitespace check covers every kind."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run("--kind", "barrier", GATE_MODE="red")
+    fx.comment_commit()
+    rc1, _o1, _e1 = fx.run("--kind", "barrier")
+    fy = w.fix()
+    rcy0, _o, _e = fy.run("--kind", "barrier", GATE_MODE="red")
+    fy.put("src/calc.py", "x = 2 \n")
+    fy.commit("a trailing space")
+    rcy, outy, _ey = fy.run("--kind", "barrier")
+    return verdict_of(first_red=rc0 == 1, barrier_runs_unprobed=rc1 == 0 and fx.probes() == [] and fx.probe_rows() == [],
+                      second_red=rcy0 == 1, whitespace_refused=rcy == 1 and "red-verdict" in outy and len(fy.ran()) == 1 and fy.probes() == [])
+
+
+def case_a_red_already_on_main_is_not_probed(w):
+    """A red whose commit is on the main branch is old history, not a branch red."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run(GATE_MODE="red")
+    fx.git("branch", "-f", "main", "HEAD")
+    fx.comment_commit()
+    rc, out, err = fx.run()
+    st = [s for s in fx.stages() if s.get("exit") == 0]
+    return verdict_of(first_red=rc0 == 1, green=rc == 0, no_probe=fx.probes() == [] and fx.probe_rows() == [], no_after_red="after the red at" not in out + err,
+                      no_flag=len(st) == 1 and "afterRed" not in st[0])
+
+
+def case_undecided_probes_stop_at_the_kill_limit(w):
+    """Four probes with no verdict for one red: the fifth call runs nothing (no probe, no gate) and exits 2; the owner's acceptance on main lets
+    the branch's gate run."""
+    fx = w.fix()
+    red_sha = fx.git("rev-parse", "HEAD")
+    rc0, _o, _e = fx.run(GATE_MODE="probe137")
+    fx.comment_commit()
+    four = [fx.run(GATE_MODE="probe137") for _ in range(KILL_LIMIT)]
+    probes4 = len(fx.probes())
+    rc5, out5, _e5 = fx.run(GATE_MODE="probe137")
+    probes5, head5 = len(fx.probes()), len(fx.ran())
+    fx.set_main(w.pipeline(intermittentAccepted=[red_sha]))
+    rc6, out6, _e6 = fx.run(GATE_MODE="probe137")
+    return verdict_of(first_red=rc0 == 1, four_undecided=all(r[0] == 2 and "probe-undecided" in r[1] for r in four) and probes4 == KILL_LIMIT,
+                      fifth_stops=rc5 == 2 and "stopped" in out5 and "probe-undecided" in out5 and probes5 == KILL_LIMIT and head5 == 1,
+                      accepted_runs=rc6 == 0 and len(fx.ran()) == 2 and len(fx.probes()) == KILL_LIMIT)
+
+
+def case_a_commit_made_while_the_red_tree_runs_again_is_refused(w):
+    """The probe takes a whole gate run: a commit made meanwhile would make HEAD's gate run on a tree the verdict is not keyed on."""
+    fx = w.fix()
+    mode = {"GATE_MODE": "probecommit", "GATE_ROOT": fx.root}
+    rc0, _o, _e = fx.run(**mode)
+    fx.comment_commit()
+    stages = len(fx.stages())
+    rc, out, err = fx.run(**mode)
+    return verdict_of(first_red=rc0 == 1, refused=rc == 1 and "tip-moved" in out and "while the red tree was run again" in out + err, probed=len(fx.probes()) == 1,
+                      no_new_stage=len(fx.stages()) == stages == 1, head_did_not_run=len(fx.ran()) == 1)
+
+
+def case_an_intermittent_branch_gets_no_receipt(w):
+    """The receipt door reads the probe's verdict too: a tree gated green before the flaky red gets no receipt while the branch is refused."""
+    fx = w.fix()
+    rc_green, _o, _e = fx.run()
+    fx.put("src/calc.py", "x = 3\n")
+    fx.commit("the red commit")
+    rc_red, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.comment_commit()
+    rc_int, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.put("src/calc.py", "x = 2\n")
+    fx.commit("back to the tree gated green")
+    rc_run, out_run, _e = fx.run(GATE_MODE="flaky")
+    rc_rec, out_rec, _e = fx.run("--receipt", "calc")
+    return verdict_of(green_first=rc_green == 0, then_red=rc_red == 1, then_intermittent=rc_int == 1, run_refused=rc_run == 1 and "intermittent-red" in out_run,
+                      receipt_refused=rc_rec == 1 and "intermittent-red" in out_rec and not os.path.exists(receipt_path(fx)))
+
+
+def case_a_rebuilt_branch_keeps_its_intermittent_refusal(w):
+    """The probe row names the branch: rebuilding the branch without the red commit (as a rebase or an amend does) does not lift the stop."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.comment_commit()
+    rc1, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.git("reset", "-q", "--hard", "main")
+    fx.put("src/calc.py", "x = 5\n")
+    fx.commit("the feature again, without the red commit")
+    rc2, out2, _e2 = fx.run(GATE_MODE="flaky")
+    return verdict_of(first_red=rc0 == 1, intermittent=rc1 == 1, still_refused=rc2 == 1 and "intermittent-red" in out2, head_ran_once=len(fx.ran()) == 1)
+
+
+def case_an_intermittent_red_the_owner_accepted_on_main_is_no_longer_refused(w):
+    """The way out is the owner's: `intermittentAccepted` in main's committed pipeline.json. The branch writing it into its own copy changes
+    nothing, and config-guard refuses that edit; the owner's commit on main lets the branch's gate run."""
+    fx = w.fix()
+    red_sha = fx.git("rev-parse", "HEAD")
+    rc0, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.comment_commit()
+    rc1, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.put("docs/process/pipeline.json", json.dumps(w.pipeline(intermittentAccepted=[red_sha])))
+    fx.commit("the branch accepts its own red")
+    rc2, out2, _e2 = fx.run(GATE_MODE="flaky")
+    guard = subprocess.run([sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(w.mod.__file__)), "config-guard.py"), "check", "--root", fx.root,
+                            "--base", "main", "--head", "HEAD"], capture_output=True, text=True, encoding="utf-8")
+    fx.set_main(w.pipeline(intermittentAccepted=[red_sha]))
+    rc3, out3, _e3 = fx.run(GATE_MODE="flaky")
+    return verdict_of(first_red=rc0 == 1, intermittent=rc1 == 1, the_branch_cannot_accept_it=rc2 == 1 and "intermittent-red" in out2,
+                      config_guard_refuses_the_edit=guard.returncode == 1 and "config-edited: intermittentAccepted" in guard.stdout + guard.stderr,
+                      accepted_on_main_runs=rc3 == 0 and "GREEN" in last(out3) and "the owner accepted that red" in out3 and len(fx.ran()) == 2)
+
+
 CASES = (
     ("a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing", case_a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing, True),
     ("a_red_gate_is_exit_1_and_one_verdict", case_a_red_gate_is_exit_1_and_one_verdict, True),
@@ -2165,6 +2778,19 @@ CASES = (
     ("a_sigint_while_the_module_loads_is_exit_130_with_one_line", case_a_sigint_while_the_module_loads_is_exit_130_with_one_line, False),
     ("a_green_stage_over_an_unreadable_history_is_exit_2_for_the_receipt_too", case_a_green_stage_over_an_unreadable_history_is_exit_2_for_the_receipt_too, False),
     ("a_green_stage_needs_its_log_hash_and_old_claims_are_pruned", case_a_green_stage_needs_its_log_hash_and_old_claims_are_pruned, False),
+    ("a_whitespace_only_commit_after_a_red_is_refused", case_a_whitespace_only_commit_after_a_red_is_refused, False),
+    ("a_real_change_after_a_red_runs_and_says_after_red", case_a_real_change_after_a_red_runs_and_says_after_red, False),
+    ("an_indentation_change_after_a_red_runs", case_an_indentation_change_after_a_red_runs, False),
+    ("a_red_of_another_command_does_not_refuse_a_whitespace_commit", case_a_red_of_another_command_does_not_refuse_a_whitespace_commit, False),
+    ("a_green_after_a_red_that_passes_again_is_refused_as_intermittent", case_a_green_after_a_red_that_passes_again_is_refused_as_intermittent, False),
+    ("a_probe_that_gives_no_verdict_is_exit_2_and_records_nothing", case_a_probe_that_gives_no_verdict_is_exit_2_and_records_nothing, False),
+    ("a_barrier_after_a_red_barrier_is_not_probed", case_a_barrier_after_a_red_barrier_is_not_probed, False),
+    ("a_red_already_on_main_is_not_probed", case_a_red_already_on_main_is_not_probed, False),
+    ("undecided_probes_stop_at_the_kill_limit", case_undecided_probes_stop_at_the_kill_limit, False),
+    ("a_commit_made_while_the_red_tree_runs_again_is_refused", case_a_commit_made_while_the_red_tree_runs_again_is_refused, False),
+    ("an_intermittent_branch_gets_no_receipt", case_an_intermittent_branch_gets_no_receipt, False),
+    ("a_rebuilt_branch_keeps_its_intermittent_refusal", case_a_rebuilt_branch_keeps_its_intermittent_refusal, False),
+    ("an_intermittent_red_the_owner_accepted_on_main_is_no_longer_refused", case_an_intermittent_red_the_owner_accepted_on_main_is_no_longer_refused, False),
 )
 
 PLANTS = (
@@ -2173,7 +2799,7 @@ PLANTS = (
     ("W43-G1 a receipt is written for a name Windows cannot create", [("        problem = sdrlib.win_name_problem(args.receipt) if args.receipt is not None else None   # #43",
                                                                        "        problem = None   # #43")],
      "a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing"),
-    ("K-PD-G1 a red gate is run again", [("    refuse_red(root, T, command, args.kind)\n    n = killed_count", "    n = killed_count")], "pd55_a_gate_that_fails_once_and_passes_alone_is_refused_after_one_run"),
+    ("K-PD-G1 a red gate is run again", [("    refuse_red(root, T, command, args.kind)\n    refuse_whitespace_after_red(", "    refuse_whitespace_after_red(")], "pd55_a_gate_that_fails_once_and_passes_alone_is_refused_after_one_run"),
     ("K-PD-G2 a red verdict is never refused", [('    """A (tree, command) whose stage is red has had its one verdict: refused, whatever the tip."""\n', '    return\n')], "pd57_the_same_tip_is_refused_a_second_run"),
     ("K-PD-G3 a red verdict is keyed on the tip", [('    T = sdrlib.binding_T(root, "HEAD")\n    return command, T,', '    T = sdrlib.resolve(root, "HEAD")\n    return command, T,')],
      "pd58_an_empty_or_amended_commit_with_the_same_tree_is_refused"),
@@ -2222,7 +2848,8 @@ PLANTS = (
     ("K-PD-C1b a dirty script under specs is free", [("    dirty = sdrlib.dirty_paths(root, sdrlib.TREE_EXCLUDE)\n", '    dirty = sdrlib.dirty_paths(root, (r"specs/.*",))\n')], "a_script_under_specs_is_part_of_the_tree_key"),
     ("K-PD-G30 the receipt's codeHash is computed over another range", [("    code = sdrlib.code_hash(root, base, head)\n", '    code = sdrlib.code_hash(root, sdrlib.resolve(root, "HEAD~1"), head)\n')], "receipt_fields_and_hash_equal_code_hash"),
     ("K-PD-G31 the history reader's bad-line handling swallows a line", [("    for row in sdrlib.history_rows(root):  # an unreadable history is Cannot (exit 2), the one reader\n", "    for row in []:\n"),
-                                                                       ("    if sdrlib.red_in_history(root, sdrlib.gate_key(T, command, kind)):  # even", "    try:\n        hist = sdrlib.red_in_history(root, sdrlib.gate_key(T, command))\n    except sdrlib.Cannot:\n        hist = False\n    if hist:  # even")],
+                                                                       ("    if sdrlib.red_in_history(root, sdrlib.gate_key(T, command, kind)):  # even", "    try:\n        hist = sdrlib.red_in_history(root, sdrlib.gate_key(T, command))\n    except sdrlib.Cannot:\n        hist = False\n    if hist:  # even"),
+                                                                       ("    return list(sdrlib.history_rows(root))\n", "    try:\n        return list(sdrlib.history_rows(root))\n    except sdrlib.Cannot:\n        return []\n")],
      "a_corrupt_gate_history_is_cannot_never_green"),
     ("K-PD-G32 caps and workers are applied while the status is not confirmed", [('    confirmed = hard["status"] == "confirmed"\n', '    confirmed = hard["status"] != "declined"\n')], "hardware_workers_apply_only_when_confirmed"),
     ("K-PD-G33 tree-dirty names no path and no remedy", [('% (", ".join(dirty[:DIRTY_SHOWN]), " and %d more" % (len(dirty) - DIRTY_SHOWN) if len(dirty) > DIRTY_SHOWN else ""), "tree-dirty")', '% ("", ""), "tree-dirty")'),
@@ -2280,6 +2907,26 @@ PLANTS = (
      "a_green_stage_needs_its_log_hash_and_old_claims_are_pruned"),
     ("K-F5-G62 a failed history write loses a red that touched the tree", [('            if reading.code != sdrlib.EXIT_REFUSED:  # a RED', '            if reading.code != sdrlib.EXIT_REFUSED or changed:  # a RED')],
      "a_history_lock_that_times_out_after_the_run_keeps_the_red"),
+    ("G47-1 the whitespace check is gone", [("    refuse_whitespace_after_red(root, command, T, args.kind)\n", "")], "a_whitespace_only_commit_after_a_red_is_refused"),
+    ("G47-2 the whitespace check ignores all whitespace", [('"--ignore-space-at-eol",', '"--ignore-all-space",')], "an_indentation_change_after_a_red_runs"),
+    ("G47-3 the whitespace check ignores the command", [('        if sdrlib.gate_key(sdrlib.binding_T(root, row["sha"]), command, kind) == row["key"]:', "        if True:")],
+     "a_red_of_another_command_does_not_refuse_a_whitespace_commit"),
+    ("G47-4 afterRed is not recorded", [('        stage["afterRed"] = after\n', "        pass\n")], "a_real_change_after_a_red_runs_and_says_after_red"),
+    ("G47-5 afterRed is written into the receipt", [('"schema": 1, "tree": "sha256:" + T}', '"schema": 1, "tree": "sha256:" + T, "afterRed": stage.get("afterRed")}')],
+     "a_real_change_after_a_red_runs_and_says_after_red"),
+    ("G47-6 the red tree is not run again", [("        after = probe_branch_red(root, args, command, hw, claim, key)\n", "        after = None\n")],
+     "a_green_after_a_red_that_passes_again_is_refused_as_intermittent"),
+    ("G47-7 an intermittent red is not remembered", [('    if hit is not None:\n        raise sdrlib.Refusal(intermittent_message(root, command, hit), "intermittent-red")\n    if not reds:', "    if not reds:")],
+     "a_green_after_a_red_that_passes_again_is_refused_as_intermittent"),
+    ("G47-8 a probe with no verdict reads as a red again", [('    if got.code == sdrlib.EXIT_CANNOT:\n        raise ProbeUndecided(got.reason or "exit %s" % res["rc"])\n', "")],
+     "a_probe_that_gives_no_verdict_is_exit_2_and_records_nothing"),
+    ("G47-9 a red on main is a branch red", [('        if sdrlib.is_ancestor(root, row["sha"], main) is not False:\n            continue\n', "")], "a_red_already_on_main_is_not_probed"),
+    ("G47-10 intermittentAccepted is ignored", [('        if p.get("sha") in accepted():\n            continue\n', ""), ('    if red["sha"] in accepted() or any(', "    if any(")],
+     "an_intermittent_red_the_owner_accepted_on_main_is_no_longer_refused"),
+    ("G47-11 the probe row's branch is not read", [('        if here is not None and p.get("branch") == here:', "        if False:")], "a_rebuilt_branch_keeps_its_intermittent_refusal"),
+    ("G47-12 probes with no verdict have no bound", [("    if len(undecided) >= KILL_LIMIT:", "    if False:")], "undecided_probes_stop_at_the_kill_limit"),
+    ("G47-13 a commit made during the probe goes unseen", [("        refuse_moved_during_probe(root, T)\n", "")], "a_commit_made_while_the_red_tree_runs_again_is_refused"),
+    ("G47-14 the receipt door ignores an intermittent branch", [("    refuse_intermittent_receipt(root, command, T)\n", "")], "an_intermittent_branch_gets_no_receipt"),
 )
 
 # WINDOWS-PORT-ADDENDUM Revision 13: plants no killer can kill on native Windows, each with its facility (addendum C's closed list). There each
@@ -2422,6 +3069,8 @@ def _selftest(only=None, quick=False):
         plantdir = os.path.join(tmp, "plants")
         os.makedirs(plantdir)
         shutil.copy(os.path.join(os.path.dirname(here), "sdrlib.py"), os.path.join(plantdir, "sdrlib.py"))
+        if os.path.isfile(os.path.join(os.path.dirname(here), "config-guard.py")):  # a case runs it beside the script (#47: the owner's key is not the branch's)
+            shutil.copy(os.path.join(os.path.dirname(here), "config-guard.py"), os.path.join(plantdir, "config-guard.py"))
         for label, edits, named in ([] if quick else PLANTS):
             if only and only not in named and only not in label:
                 continue
