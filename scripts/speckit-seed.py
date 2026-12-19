@@ -1149,7 +1149,7 @@ def build_parser():
     ap = Parser(prog=NAME, description="Prepares a project for Spec Kit: preflight, the constitution's managed region, the feature pointer.")
     ap.add_argument("--selftest", action="store_true", help="run the self-test: every case and every planted defect")
     ap.add_argument("--only", default=None, help="with --selftest: only the cases whose name contains TEXT")
-    ap.add_argument("--quick", action="store_true", help="with --selftest: skip the planted defects")
+    ap.add_argument("--quick", action="store_true", help="with --selftest: skip running the planted defects (the plant table is still checked)")
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("preflight", help="judge the install; print the pinned install command when it is missing (never runs it)")
     p.add_argument("--root", default=".")
@@ -1188,6 +1188,21 @@ def entry(argv=None):
     except sdrlib.Terminated as sig:
         sdrlib.summary(NAME, "terminated by signal %d" % sig.signum)
         return 128 + sig.signum
+
+
+def plant_table_problems(plants, case_names):
+    """The problems of a planted-defect table, in plant order: a killer that is no case, no killer at all, an id used twice."""
+    problems, seen = [], set()
+    for pid, _what, _old, _new, killers in plants:
+        if not killers:
+            problems.append("planted %s: names no killer" % pid)
+        for k in killers:
+            if k not in case_names:
+                problems.append("planted %s: killer %s is no case" % (pid, k))
+        if pid in seen:
+            problems.append("planted %s: the id is used by more than one plant" % pid)
+        seen.add(pid)
+    return problems
 
 
 #@@SELFTEST@@
@@ -3793,6 +3808,33 @@ def case_a_corrupted_sdrlib_is_exit_2():
         expect(proc.returncode == 2 and "cannot import sdrlib" in proc.stderr and "Traceback" not in proc.stderr, "a corrupted kernel gave %d %r" % (proc.returncode, proc.stderr))
 
 
+def case_a_plant_whose_killer_is_no_case_fails_the_selftest():
+    """Item 51: a planted defect whose killer names no case (a typo, a renamed case) vanished from the plant loop with no line and exit 0.
+    The table is now checked against the FULL case table in every mode, and each problem is a FAIL line."""
+    names = {"c"}
+    got = plant_table_problems([("X-1", "w", "a", "b", ("no_such_case",))], names)
+    expect(got == ["planted X-1: killer no_such_case is no case"], "a killer that is no case gave %r" % got)
+    got = plant_table_problems([("X-2", "w", "a", "b", ())], names)
+    expect(got == ["planted X-2: names no killer"], "an empty killer tuple gave %r" % got)
+    got = plant_table_problems([("X-3", "w", "a", "b", ("c",)), ("X-3", "w", "a2", "b2", ("c",))], names)
+    expect(got == ["planted X-3: the id is used by more than one plant"], "an id used twice gave %r" % got)
+    got = plant_table_problems([("X-4", "w", "a", "b", ("c",)), ("X-5", "w", "a2", "b2", ("c",))], names)
+    expect(got == [], "a clean table gave %r" % got)
+    real = plant_table_problems(PLANTS, {n for n, _f in selftest_cases()})
+    expect(real == [], "the real plant table has problems: %r" % real)
+
+    def wired(plants):
+        out = io.StringIO()
+        with patched("PLANTS", plants), patched("selftest_cases", lambda: [("stub_case", lambda: None)]):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = selftest(argparse.Namespace(only=None, quick=True))
+        return code, out.getvalue()
+    code, text = wired([("X-1", "w", "a", "b", ("no_such_case",))])
+    expect(code == 1 and "  FAIL plant-table -- planted X-1: killer no_such_case is no case" in text, "selftest() did not fail on a dead killer: %d %r" % (code, text[-300:]))
+    code, text = wired([("X-1", "w", "a", "b", ("stub_case",))])
+    expect(code == 0 and "FAIL" not in text, "selftest() failed on a clean table: %d %r" % (code, text[-300:]))
+
+
 # ---------------------------------------------------------------------------
 # The planted defects: (id, what is broken, text above the marker, its replacement, the cases that must FAIL). Each text occurs
 # exactly once above the marker. G-PD-n are lanes/G.md's; S-PD-n are this pass's own.
@@ -3947,6 +3989,7 @@ PLANTS = [
     ('I4-PD-10', 'a git error on the comparison of the index counts as equal (rc 128)', '"--no-ext-diff", "--cached", tip, "--", dir_rel, literal=True).rc != 0:', '"--no-ext-diff", "--cached", tip, "--", dir_rel, literal=True).rc == 1:', ('pointer_refuses_when_the_diff_of_the_feature_directory_errors',)),
     ('I4-PD-11', "a git error on the comparison of this branch's commits counts as equal (rc 128)", '"--no-ext-diff", tip, "HEAD", "--", dir_rel, literal=True).rc != 0:', '"--no-ext-diff", tip, "HEAD", "--", dir_rel, literal=True).rc == 1:', ('pointer_refuses_when_the_diff_of_the_feature_directory_errors',)),
     ('LH-PD-1', 'a feature whose directory is missing from this tree is absent whatever git has (the pointer moves off it)', '        return "refused" if sdrlib.load_sibling("speckit-gate.py", "speckit_gate").spec_in_git(root, feature) else "absent"\n', '        return "absent"\n', ('pointer_is_kept_for_a_feature_missing_from_this_tree_that_git_has',)),
+    ("I51-S1", "a plant whose killer is no case is not reported", "            if k not in case_names:\n", "            if False:\n", ("a_plant_whose_killer_is_no_case_fails_the_selftest",)),
 ]
 
 
@@ -4008,6 +4051,11 @@ def selftest(args):
         say("  %s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else " -- " + clean(why, 400)))
         if not ok:
             failed.append(name)
+    table_problems = plant_table_problems(PLANTS, {n for n, _f in selftest_cases()})   # the FULL case table, in every mode
+    for problem in table_problems:
+        say("  FAIL plant-table -- %s" % problem)
+    if table_problems:
+        failed.append("plant-table")
     names = set(n for n, _f in chosen)
     ran = killed = 0
     survivors = []
