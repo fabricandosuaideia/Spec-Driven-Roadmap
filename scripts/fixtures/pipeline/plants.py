@@ -265,6 +265,8 @@ PLANTS = [
     ("R4-WA-2", "scripts/write-agents.py", sub('fh = open(path, "x", encoding="utf-8", newline="\\n")', 'fh = open(path, "w", encoding="utf-8", newline="\\n")'), WA, "a link that appears between the plan and the write is not written through either (O_EXCL)"),
     ("R4-WA-3", "scripts/write-agents.py", sub('    for rel in (".claude", os.path.join(".claude", "agents")):', '    for rel in ():'), WA, None),
     ("R4-WA-4", "scripts/write-agents.py", sub('    return 1 if differs or links else 0', '    return 1 if differs else 0'), WA, "a dangling link at an agent's name is left alone: nothing is created where it points, it is still a link, the other two are written, exit 1"),
+    ("W41-WA-1", "scripts/write-agents.py", sub('        folder, comps = root, rel.split("/")\n', "        folder, comps = os.path.dirname(path), [os.path.basename(path)]\n"), WA,
+     "the walk names a folder spelled in another case below the root, the exact path passes, and with no root only the file is judged (a listing that ignores case, as on Windows)"),
     ("R4-PP-1", "scripts/plan-pipeline.py", sub('    if dirty:\n        raise RuntimeError("the project tree has', '    if False:\n        raise RuntimeError("the project tree has'), PLAN, "an unstaged edit of a tracked file refuses the launch, names the file and prints nothing to plan on"),
     ("R4-PP-2", "scripts/plan-pipeline.py", sub('for d in dirty[:5])', 'for d in dirty[:50])'), PLAN, "more than five dirty files name the first five and count the rest"),
     ("R4-PP-3", "scripts/plan-pipeline.py", sub('"status", "--porcelain", "-z", "--untracked-files=no"]', '"status", "--porcelain", "-z"]'), PLAN, "an untracked file is not a change to a tracked one: the pipeline's own files may be untracked"),

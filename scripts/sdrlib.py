@@ -2332,16 +2332,47 @@ def _win_name_problem(rel):
     return None
 
 
-def exact_name(path):
-    """True when the name of `path` is in its directory exactly as written (False when the directory cannot be listed). Called only as
-    `os.path.lexists(p) and not exact_name(p)`: on native Windows `Spec.md` asked as `spec.md` exists (the file system ignores case) and is
-    not the file asked for. POSIX: True without listing."""
+def exact_name(path, root=None):
+    """True when `path` is on disk exactly as written: with `root`, every component of `relpath(path, root)` is in the listing of its
+    exactly-spelled parent; with `root=None` (a path the person typed, whose folders are theirs), or a `path` outside `root`, only its last
+    component is judged. False when a listing fails. Called only as `os.path.lexists(p) and not exact_name(p, root)`: on native Windows
+    `specs/Feature/Spec.md` asked as `specs/feature/spec.md` exists (the file system ignores case) and is not the file asked for.
+    POSIX: True without listing."""
     if not WINDOWS:
         return True   # exact_name: a POSIX name is exact
-    try:
-        return os.path.basename(path) in os.listdir(os.path.dirname(path) or ".")
-    except OSError:
-        return False
+    return _name_mismatch(path, root) is None
+
+
+def case_mismatch(path, root):
+    """The first component of `path` (below `root`, by exact_name's rule) that is not spelled on disk as asked: (folder, asked, on_disk),
+    `folder` the exactly-spelled directory that holds it, `on_disk` its spelling there (`asked` itself when no name there differs from it
+    only by case, or the folder cannot be listed). None when exact_name(path, root) is True, so None on POSIX. For the windows-case message,
+    which names the wrong folder, not only the file."""
+    if not WINDOWS:
+        return None   # case_mismatch: a POSIX name is exact
+    return _name_mismatch(path, root)
+
+
+def _name_mismatch(path, root):
+    rel = None
+    if root is not None:
+        try:
+            rel = rel_shown(path, root)
+        except ValueError:
+            rel = None   # _name_mismatch: another drive is outside root
+    if rel is None or rel == "." or rel == ".." or rel.startswith("../"):
+        folder, comps = os.path.dirname(path), [os.path.basename(path)]   # _name_mismatch: the leaf only (no root, or outside it)
+    else:
+        folder, comps = root, rel.split("/")
+    for comp in comps:
+        try:
+            names = os.listdir(folder or ".")
+        except OSError:
+            return folder, comp, comp
+        if comp not in names:
+            return folder, comp, next((n for n in names if n.lower() == comp.lower()), comp)
+        folder = os.path.join(folder, comp)
+    return None
 
 
 def rel_shown(path, root):

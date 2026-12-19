@@ -811,11 +811,7 @@ def windows_case(path, root):
     """The exit-2 line for a file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)): native Windows
     opens `Roadmap.txt` when `roadmap.txt` is asked for, and git holds the other spelling. Reached only where sdrlib.exact_name said no,
     which it never says on POSIX."""
-    folder, want = os.path.split(path)
-    try:
-        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
-    except OSError:
-        on_disk = want
+    folder, want, on_disk = sdrlib.case_mismatch(path, root) or (os.path.dirname(path), os.path.basename(path), os.path.basename(path))
     return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
         sdrlib.rel_shown(os.path.join(folder, on_disk), root), want)
 
@@ -1003,6 +999,16 @@ def selftest():
         rc, out, err = cli(b"### auth\n- **objective** \xff\xfe\x80 bytes\n")
         expect("a non-UTF-8 roadmap is 'could not run' (exit 2), a plain line, no traceback",
                rc == 2 and "Traceback" not in err and "cannot read docs/ROADMAP.md" in err and out == "")
+        name = "a roadmap side file under a folder spelled in another case is exit 2 windows-case naming the folder"  # #41
+        if not sdrlib.windows_only("case-sensitive file system", name):
+            d = os.path.join(tmp, "folder-case")
+            os.makedirs(os.path.join(d, "Docs"))
+            for f, body in (("ROADMAP.md", "### app-one\n- Objective: one thing\n"), ("roadmap.txt", "app-one\n")):
+                with open(os.path.join(d, "Docs", f), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(body)
+            p = subprocess.run([sys.executable, "-B", me, "--root", d], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=120)
+            expect(name, p.returncode == 2 and "windows-case: Docs is not spelled docs; " in p.stderr.decode("utf-8", "replace"))
 
         def lint(files):
             d = os.path.join(tmp, "t%d" % len(os.listdir(tmp)))
@@ -1161,7 +1167,7 @@ def main():
                           "roadmap.txt" if base == "ROADMAP.md"
                           else "roadmap-%s.txt" % base[len("ROADMAP-"):-3])
         for p in (tp, os.path.join(os.path.dirname(path), "ROADMAP-INDEX.md")):  # addendum C.2 (b): read by txt_names and check_ledger
-            if os.path.lexists(p) and not sdrlib.exact_name(p):
+            if os.path.lexists(p) and not sdrlib.exact_name(p, root):
                 print(windows_case(p, root), file=sys.stderr)
                 return 2
         txt = txt_names(tp)

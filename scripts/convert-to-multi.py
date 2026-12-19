@@ -282,11 +282,7 @@ def windows_case(path, root):
     """The exit-2 line for a file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)): native Windows
     opens `Roadmap.md` when `ROADMAP.md` is asked for, and git holds the other spelling. Reached only where sdrlib.exact_name said no,
     which it never says on POSIX."""
-    folder, want = os.path.split(path)
-    try:
-        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
-    except OSError:
-        on_disk = want
+    folder, want, on_disk = sdrlib.case_mismatch(path, root) or (os.path.dirname(path), os.path.basename(path), os.path.basename(path))
     return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
         sdrlib.rel_shown(os.path.join(folder, on_disk), root), want)
 
@@ -438,7 +434,7 @@ def preconditions(root, chosen_slug=None):
              "follow it and the rollback would replace it with a regular file. "
              "Resolve the link first.")
     for p in (roadmap, txt):  # addendum C.2 (b): both are read and then moved; on native Windows a name spelled in another case is not them
-        if os.path.lexists(p) and not sdrlib.exact_name(p):
+        if os.path.lexists(p) and not sdrlib.exact_name(p, root):
             fail(windows_case(p, root), code=2)
 
     body = read_text(roadmap)

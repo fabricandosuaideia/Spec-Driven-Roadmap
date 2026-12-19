@@ -280,25 +280,23 @@ def read_text(path):
     return text
 
 
-def windows_case(path):
+def windows_case(path, root):
     """The exit-2 message for a judged file whose name on disk is spelled in another case (addendum C.2 (b)): native Windows opens `Spec.md`
-    when `spec.md` is asked for, and git holds the other spelling. Only reached where sdrlib.exact_name said no, which it never says on POSIX."""
-    folder, want = os.path.split(path)
-    try:
-        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
-    except OSError:
-        on_disk = want
+    when `spec.md` is asked for, and git holds the other spelling. It names the first wrong component below `root`, a folder included
+    (`specs/Sample` asked as `specs/sample`). Only reached where sdrlib.exact_name said no, which it never says on POSIX."""
+    folder, want, on_disk = sdrlib.case_mismatch(path, root) or (os.path.dirname(path), os.path.basename(path), os.path.basename(path))
     return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
         clean(os.path.join(folder, on_disk)), clean(want))
 
 
-def read_if(path):
+def read_if(path, root):
     """read_text, or None when the path does not exist at all. A symbolic link is Unreadable: the gate reads regular files only. A name
-    spelled in another case on disk is exit 2 windows-case, never read (native Windows only: sdrlib.exact_name is True on POSIX)."""
+    spelled in another case on disk, in any component below the project `root`, is exit 2 windows-case, never read (native Windows only:
+    sdrlib.exact_name is True on POSIX)."""
     if sdrlib.is_link(path):
         raise Unreadable(sdrlib.EXIT_CANNOT, "cannot gate: %s is a symbolic link (the gate reads regular files inside the repository only)" % clean(path))
-    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b)
-        raise gate_cannot(windows_case(path))
+    if os.path.lexists(path) and not sdrlib.exact_name(path, root):  # addendum C.2 (b)
+        raise gate_cannot(windows_case(path, root))
     return read_text(path) if os.path.lexists(path) else None
 
 
@@ -802,13 +800,13 @@ class Files(object):
         self.reviews = {}
 
 
-def load_files(fdir):
+def load_files(fdir, root):
     f = Files(fdir)
-    f.spec = read_if(os.path.join(fdir, "spec.md"))
-    f.plan = read_if(os.path.join(fdir, "plan.md"))
-    f.tasks = read_if(os.path.join(fdir, "tasks.md"))
-    f.report = read_if(os.path.join(fdir, "verification.md"))
-    f.requirements = read_if(os.path.join(fdir, "checklists", "requirements.md"))
+    f.spec = read_if(os.path.join(fdir, "spec.md"), root)
+    f.plan = read_if(os.path.join(fdir, "plan.md"), root)
+    f.tasks = read_if(os.path.join(fdir, "tasks.md"), root)
+    f.report = read_if(os.path.join(fdir, "verification.md"), root)
+    f.requirements = read_if(os.path.join(fdir, "checklists", "requirements.md"), root)
     cdir = os.path.join(fdir, "checklists")
     if os.path.isdir(cdir):
         for n in sorted(os.listdir(cdir)):
@@ -1103,7 +1101,7 @@ def same_commit(recorded, full):
     return isinstance(full, str) and isinstance(recorded, str) and len(recorded) >= 7 and full.startswith(recorded)
 
 
-def receipt_findings(fdir, feature, rep, raw):
+def receipt_findings(fdir, feature, rep, raw, root):
     """gate-receipt.json is OPTIONAL extra evidence and never makes a report pass: when it exists it must still read (a file that is
     not JSON is exit 2) and agree with the report: exactly the keys of the kernel's receipt, no key twice, schema 1, exit 0, gate
     `pass`, this feature, the report's command, Code hash, Base and Head. Anything else is `receipt-disagrees`. Returns "absent",
@@ -1111,8 +1109,8 @@ def receipt_findings(fdir, feature, rep, raw):
     path = os.path.join(fdir, "gate-receipt.json")
     if not os.path.lexists(path):
         return "absent"
-    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b): exit 2 windows-case, never read
-        raise gate_cannot(windows_case(path))
+    if os.path.lexists(path) and not sdrlib.exact_name(path, root):  # addendum C.2 (b): exit 2 windows-case, never read
+        raise gate_cannot(windows_case(path, root))
     text = read_text(path)
     if text.startswith(sdrlib.BOM):
         text = text[1:]
@@ -1432,7 +1430,7 @@ def roadmap_on_disk(root):
     if not os.path.isdir(docs):
         return []
     names = roadmap_order(n for n in os.listdir(docs) if is_roadmap_name(n))
-    return [("docs/" + n, read_if(os.path.join(docs, n))) for n in names]
+    return [("docs/" + n, read_if(os.path.join(docs, n), os.path.abspath(root))) for n in names]
 
 
 def roadmap_at_main(root):
@@ -1551,7 +1549,7 @@ def walk_features(root, res):
         if res.mode == "branch":
             cfg = sdrlib.config(root)
         else:
-            text = read_if(os.path.join(root, *sdrlib.CONFIG_PATH.split("/")))
+            text = read_if(os.path.join(root, *sdrlib.CONFIG_PATH.split("/")), os.path.abspath(root))
             if text is None:
                 return []
             cfg = json.loads(text)
@@ -1614,7 +1612,7 @@ def check_feature(root, feature, opts=None):
             raise gate_cannot("no .specify/ directory under %s: Spec Kit is not installed here" % root)
         else:
             res.note = ""
-    f = load_files(fdir)
+    f = load_files(fdir, os.path.abspath(root))
     raw = []
     reqs = artifact_findings(f, raw, res)
     rep = None
@@ -1636,7 +1634,7 @@ def check_feature(root, feature, opts=None):
         criteria_findings(rep, reqs, raw, res)
         fault_findings(rep, opts, raw, res)
         finding_findings(rep, raw, res)
-        res.receipt = receipt_findings(fdir, feature, rep, raw)
+        res.receipt = receipt_findings(fdir, feature, rep, raw, os.path.abspath(root))
     if use_git:
         git_findings(root, rep, opts, raw, res)
     if rep is not None:
@@ -1825,10 +1823,10 @@ def spec_in_git(root, feature):
     return found
 
 
-def tolerant(path):
+def tolerant(path, root):
     """(text or None, True when the file exists but cannot be read)."""
     try:
-        return read_if(path), False
+        return read_if(path, root), False
     except Unreadable:
         return None, True
 
@@ -1851,7 +1849,7 @@ def status_of(root, feature, opts=None):
     have = {n: os.path.lexists(os.path.join(fdir, n)) for n in ("spec.md", "plan.md", "tasks.md", "verification.md")}
     texts, bad = {}, set()
     for n in ("spec.md", "plan.md", "tasks.md", "verification.md"):
-        texts[n], broken = tolerant(os.path.join(fdir, n))
+        texts[n], broken = tolerant(os.path.join(fdir, n), os.path.abspath(root))
         if broken:
             bad.add(n)
     out["markers"] = sum(len(find_markers(texts[n])) for n in ("spec.md", "plan.md") if texts[n] is not None)
@@ -2856,6 +2854,22 @@ def named_windows_case():
     said = out + err
     expect(code == 2 and "windows-case: " in said and "Spec.md is not spelled spec.md" in said and "not UTF-8" not in said,
            "a mis-cased spec.md gave exit %s: %r" % (code, said[-400:]))
+
+
+WINDOWS_FOLDER_CASE = "a feature folder spelled in another case is exit 2 windows-case naming the folder"
+
+
+@named(WINDOWS_FOLDER_CASE)
+def named_windows_folder_case():
+    """Native Windows (#41): `specs/Sample` on disk opens for `specs/sample`, and git holds the other spelling; every component below
+    the root is judged, so the message names the folder, never `spec.md`."""
+    if sdrlib.windows_only("case-sensitive file system", WINDOWS_FOLDER_CASE):
+        return
+    with Tmp() as tmp:
+        root = parse_project(tmp, feature="Sample")
+        code, out, err = run_main(["check", "sample", "--root", root, "--parse-only"])
+    said = out + err
+    expect(code == 2 and "windows-case: " in said and "Sample is not spelled sample; " in said, "a mis-cased feature folder gave exit %s: %r" % (code, said[-400:]))
 
 
 @named("a judged file that is missing keeps its existing answer (no windows-case)")

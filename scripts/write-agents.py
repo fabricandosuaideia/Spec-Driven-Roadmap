@@ -138,25 +138,44 @@ def open_no_follow(path, flags, mode):
     return fd
 
 
-def exact_name(path):
-    """sdrlib.exact_name, inline (this script imports no sdrlib at run time): on native Windows, True only when the name is in its
-    directory exactly as written (False when the directory cannot be listed); on POSIX True without listing."""
+def exact_name(path, root=None):
+    """sdrlib.exact_name, inline (this script imports no sdrlib at run time): on native Windows, True only when every component of
+    `relpath(path, root)` is in the listing of its exactly-spelled parent (the last component only with no root, or for a path outside
+    it; False when a listing fails); on POSIX True without listing."""
     if os.name != "nt":
         return True
-    try:
-        return os.path.basename(path) in os.listdir(os.path.dirname(path) or ".")
-    except OSError:
-        return False
+    return name_mismatch(path, root) is None
+
+
+def name_mismatch(path, root):
+    """sdrlib's walk behind exact_name and case_mismatch, inline and on every system (exact_name keeps it to native Windows): None when
+    each component below `root` is listed in its parent as written, else (folder, asked, on_disk) for the first that is not."""
+    rel = None
+    if root is not None:
+        try:
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+        except ValueError:
+            rel = None
+    if rel is None or rel == "." or rel == ".." or rel.startswith("../"):
+        folder, comps = os.path.dirname(path), [os.path.basename(path)]
+    else:
+        folder, comps = root, rel.split("/")
+    for comp in comps:
+        try:
+            names = os.listdir(folder or ".")
+        except OSError:
+            return folder, comp, comp
+        if comp not in names:
+            return folder, comp, next((n for n in names if n.lower() == comp.lower()), comp)
+        folder = os.path.join(folder, comp)
+    return None
 
 
 def windows_case(path, root):
     """The exit-2 line for an agent file whose name on disk is spelled in another case (addendum C.2 (b)): native Windows opens
-    `Roadmap-Builder.md` when `roadmap-builder.md` is asked for, and git holds the other spelling."""
-    folder, want = os.path.split(path)
-    try:
-        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
-    except OSError:
-        on_disk = want
+    `Roadmap-Builder.md` when `roadmap-builder.md` is asked for, and git holds the other spelling. It names the first wrong component
+    below `root`, a folder included (`.Claude` asked as `.claude`)."""
+    folder, want, on_disk = name_mismatch(path, root) or (os.path.dirname(path), os.path.basename(path), os.path.basename(path))
     return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
         os.path.relpath(os.path.join(folder, on_disk), root).replace(os.sep, "/"), want)
 
@@ -194,7 +213,7 @@ def write(root, check_only=False):
         return 1
     for name in AGENTS:  # addendum C.2 (b): a file judged current or differing is the one git holds, never another spelling
         path = os.path.join(root, ".claude", "agents", name + ".md")
-        if os.path.lexists(path) and not exact_name(path):
+        if os.path.lexists(path) and not exact_name(path, root):
             print(windows_case(path, root), file=sys.stderr)
             return 2
     rows, final = plan(root), []
@@ -363,6 +382,46 @@ def selftest():
         if dangling or not sdrlib.posix_only("symlink privilege", "--check with a link in the way writes nothing and exits 1"):
             rc = quiet(root2, check_only=True)
             expect("--check with a link in the way writes nothing and exits 1", rc == 1 and not os.path.exists(victim))
+        # #41: the walk behind exact_name judges every folder below the root, not the file alone. Every OS: a listing that ignores case,
+        # as native Windows answers, stands in for the file system.
+        root7 = os.path.realpath(os.path.join(tmp, "walk"))
+        os.makedirs(os.path.join(root7, ".claude", "Agents"))
+        with open(os.path.join(root7, ".claude", "Agents", "roadmap-builder.md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(render("roadmap-builder"))
+        real_listdir = os.listdir
+
+        def folded(path):
+            """os.listdir of a path below root7 with each component below root7 looked up regardless of case."""
+            rel, here = os.path.relpath(path, root7).replace(os.sep, "/"), root7
+            for comp in ([] if rel == "." else rel.split("/")):
+                names = real_listdir(here)
+                hit = comp if comp in names else next((n for n in names if n.lower() == comp.lower()), None)
+                if hit is None:
+                    raise FileNotFoundError(path)
+                here = os.path.join(here, hit)
+            return real_listdir(here)
+        asked = os.path.join(root7, ".claude", "agents", "roadmap-builder.md")
+        os.listdir = folded
+        try:
+            walked = (name_mismatch(asked, root7), name_mismatch(os.path.join(root7, ".claude", "Agents", "roadmap-builder.md"), root7),
+                      name_mismatch(asked, None), windows_case(asked, root7))
+        finally:
+            os.listdir = real_listdir
+        expect("the walk names a folder spelled in another case below the root, the exact path passes, and with no root only the file is judged "
+               "(a listing that ignores case, as on Windows)",
+               walked[0] == (os.path.join(root7, ".claude"), "agents", "Agents") and walked[1] is None and walked[2] is None
+               and walked[3].startswith("windows-case: .claude/Agents is not spelled agents; "))
+        name = "an agent file under a folder spelled in another case is exit 2 windows-case naming the folder, and nothing is written"
+        if not sdrlib.windows_only("case-sensitive file system", name):
+            root8 = os.path.join(tmp, "folder-case")
+            os.makedirs(os.path.join(root8, ".claude", "Agents"))
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                with open(os.path.join(root8, ".claude", "Agents", "roadmap-builder.md"), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write("mine\n")
+                rc = write(root8)
+            expect(name, rc == 2 and "windows-case: .claude/Agents is not spelled agents; " in err.getvalue()
+                   and sorted(os.listdir(os.path.join(root8, ".claude", "Agents"))) == ["roadmap-builder.md"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5

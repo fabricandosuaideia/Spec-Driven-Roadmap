@@ -350,7 +350,8 @@
    "every references/<file> an agent names is a file of this skill, and the verifier names exactly verifier.md",
    "a dangling link at an agent's name is left alone: nothing is created where it points, it is still a link, the other two are written, exit 1",
    "a link to a file is never written through whatever the file holds, and is reported as a link, not as `current`",
-   "a link that appears between the plan and the write is not written through either (O_EXCL)"
+   "a link that appears between the plan and the write is not written through either (O_EXCL)",
+   "the walk names a folder spelled in another case below the root, the exact path passes, and with no root only the file is judged (a listing that ignores case, as on Windows)"
   ]
  },
  "release-entry": {
