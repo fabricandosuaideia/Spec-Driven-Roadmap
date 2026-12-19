@@ -710,7 +710,13 @@
    "with the root detached at an ancestor of main the plan names main's tip, not the root's HEAD",
    "without a confirmed pipeline.json nothing is printed",
    "without the owner's word a refused report makes the section doubtful",
-   "xhigh and max are not warned about"
+   "xhigh and max are not warned about",
+   "a script under docs/ merged after the last green barrier is owed a barrier",
+   "a hook under .claude/ merged after the last green barrier is owed a barrier",
+   "a script under .specify/scripts/ merged after the last green barrier is owed a barrier",
+   "a script inside a feature's specs/ folder merged after the last green barrier is owed a barrier",
+   "a skill file under .claude/skills/ merged after the last green barrier is owed a barrier (an upgraded installed skill)",
+   "a git failure while listing the code since the barrier is refused, never read as nothing owed"
   ],
   "posixOnlyCases": {
    "a pipeline.json that is a directory or a named pipe is refused without being opened": "fifo"

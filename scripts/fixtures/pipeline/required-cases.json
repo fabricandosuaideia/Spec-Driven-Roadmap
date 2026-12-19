@@ -304,7 +304,13 @@
    "walk set with features [] is printed `walk: on, no feature listed` by --check-config, never `off`",
    "walk is printed by --check-config, off when it is not set",
    "an invalid walk is printed `walk: invalid (see PROBLEM)` by --check-config, never `on` and never `off`, beside its PROBLEM line and exit 1",
-   "--check-config --roadmap warns about a walk feature the roadmap does not have, and the exit code ignores it"
+   "--check-config --roadmap warns about a walk feature the roadmap does not have, and the exit code ignores it",
+   "a script under docs/ merged after the last green barrier is owed a barrier",
+   "a hook under .claude/ merged after the last green barrier is owed a barrier",
+   "a script under .specify/scripts/ merged after the last green barrier is owed a barrier",
+   "a script inside a feature's specs/ folder merged after the last green barrier is owed a barrier",
+   "a skill file under .claude/skills/ merged after the last green barrier is owed a barrier (an upgraded installed skill)",
+   "a git failure while listing the code since the barrier is refused, never read as nothing owed"
   ]
  },
  "status-block": {
