@@ -1295,7 +1295,19 @@
    "a_rebuilt_branch_keeps_its_intermittent_refusal",
    "G47-11 the probe row's branch is not read: killed by `a_rebuilt_branch_keeps_its_intermittent_refusal`",
    "an_intermittent_red_the_owner_accepted_on_main_is_no_longer_refused",
-   "G47-10 intermittentAccepted is ignored: killed by `an_intermittent_red_the_owner_accepted_on_main_is_no_longer_refused`"
+   "G47-10 intermittentAccepted is ignored: killed by `an_intermittent_red_the_owner_accepted_on_main_is_no_longer_refused`",
+   "an_amend_before_the_probe_keeps_the_red",
+   "G47-15 the red row's branch is not read: killed by `an_amend_before_the_probe_keeps_the_red`",
+   "a_rebase_onto_a_moved_main_keeps_the_red",
+   "a_rebase_and_a_whitespace_only_commit_keep_the_red",
+   "a_red_row_without_a_branch_is_matched_by_its_label",
+   "G47-16 an older red row's label is not read: killed by `a_red_row_without_a_branch_is_matched_by_its_label`",
+   "a_git_error_in_the_whitespace_diff_is_exit_2",
+   "G47-17 a git error in the whitespace diff reads as a change: killed by `a_git_error_in_the_whitespace_diff_is_exit_2`",
+   "a_failed_worktree_add_is_a_probe_with_no_verdict",
+   "G47-18 a failed worktree add is not a probe with no verdict: killed by `a_failed_worktree_add_is_a_probe_with_no_verdict`",
+   "a_red_merged_into_main_lifts_the_branch_stop",
+   "G47-19 a red merged into main keeps the branch stop: killed by `a_red_merged_into_main_lifts_the_branch_stop`"
   ],
   "posixOnlyCases": {
    "G7-1 a signal-ended run claims a floor peak: killed by `sigterm_and_sighup_end_the_gate_and_say_so`": "SIGHUP",
