@@ -332,6 +332,7 @@ _GET_REAL_EVERY_PART = r"""function Get-Real {
         foreach ($part in @($full.Substring($root.Length) -split $sep)) {
             if ($part -eq '' -or $part -eq '.') { continue }
             if ($part -eq '..') { $k = $cur.LastIndexOf([IO.Path]::DirectorySeparatorChar); if ($k -ge 0) { $cur = $cur.Substring(0, $k) }; continue }
+            if (-not $win -and $part.Contains('\')) { return $null }
             if ($win) {
                 if ($part -match '[*?<>\x22]') { return $null }
                 $hit = @([IO.Directory]::EnumerateFileSystemEntries($cur + '\', $part))

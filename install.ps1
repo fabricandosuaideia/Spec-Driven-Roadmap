@@ -177,11 +177,13 @@ $DestShown = Get-Shown $Dest
 # symbolic link) is followed to its final target, whose own path is resolved part by part in turn, before the next part. On PowerShell 7 a link is followed by
 # ResolveLinkTarget, and the TEXT it reached (a relative target joined to the link's folder, `..` left in: ToString, never FullName, which collapses `..` as text) is
 # resolved part by part; Windows PowerShell 5.1 (.NET Framework) has no such method, so there its Target is followed, a relative one against the link's folder. ONE bound for
-# the whole path, every part and every target included: at most 16 links. On Windows a part is looked up by listing its folder (Windows PowerShell 5.1's listing also
+# the whole path, every part and every target included: at most 16 link steps (on PowerShell 7 one ResolveLinkTarget call is one step). On Windows a part is looked up by listing its folder (Windows PowerShell 5.1's listing also
 # matches an 8.3 short name, PROGRA~1, and gives the long one; whether PowerShell 7's does is not measured, and a part the listing does not match exactly once is $null), and
 # `.` and `..` are taken out of the text first, as Win32 does; on POSIX a `..` goes to the parent of the folder resolved so far, never a textual collapse (cd -P's answer, and
-# the path a program found there is started by). A path given on a PowerShell drive (proj:\sub) or with its provider (Microsoft.PowerShell.Core\FileSystem::\\server\share,
-# what Set-Location to a share gives) is turned into its file system path first. A path that cannot be resolved is $null, and the guard FAILS CLOSED on it: a PATH entry
+# the path a program found there is started by); on POSIX a part holding `\` is $null (PowerShell would read it as a separator). The current folder is given as its
+# ProviderPath, the file system path of any PowerShell drive (P:\sub, proj:\sub) or provider-qualified location (Microsoft.PowerShell.Core\FileSystem::\\server\share, what
+# Set-Location to a share gives); for any other caller a drive name of two letters or more, or a `::`, is turned into its file system path here (a one-letter name is a
+# Windows drive letter to .NET). A path that cannot be resolved is $null, and the guard FAILS CLOSED on it: a PATH entry
 # that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer.
 function Get-Real {
     param([string]$p, $left)
@@ -200,6 +202,7 @@ function Get-Real {
         foreach ($part in @($full.Substring($root.Length) -split $sep)) {
             if ($part -eq '' -or $part -eq '.') { continue }
             if ($part -eq '..') { $k = $cur.LastIndexOf([IO.Path]::DirectorySeparatorChar); if ($k -ge 0) { $cur = $cur.Substring(0, $k) }; continue }
+            if (-not $win -and $part.Contains('\')) { return $null }
             if ($win) {
                 if ($part -match '[*?<>\x22]') { return $null }
                 $hit = @([IO.Directory]::EnumerateFileSystemEntries($cur + '\', $part))
@@ -228,7 +231,7 @@ function Get-Real {
 # A current location that is not a folder (Env:, HKCU:, Cert: ...) cannot be a PATH entry: $cwdReal stays $null and the comparison below is skipped.
 $cwdReal = $null
 if ((Get-Location).Provider.Name -eq 'FileSystem') {
-    $cwdReal = Get-Real (Get-Location).Path
+    $cwdReal = Get-Real (Get-Location).ProviderPath
     if (-not $cwdReal) { Write-Fail 'The current folder could not be resolved (a link this PowerShell cannot follow?), so nothing from it can be kept off PATH - aborting.'; exit 1 }
 }
 $env:PATH = (@($env:PATH -split [IO.Path]::PathSeparator | Where-Object {

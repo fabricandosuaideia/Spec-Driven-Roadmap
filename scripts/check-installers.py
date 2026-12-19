@@ -1379,12 +1379,12 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
 # Conditionals of each installer (a line that starts with if/elif/elseif/case/switch/while/for/foreach/try/catch, and every line with && or ||
 # / -and / -or that is not a comment or printed text): a change of the count means a branch was added or removed, and the table above
 # (and the scenarios behind it) has to be looked at again. Not a proof that every branch is in the table: the tripwire for the day one is not.
-CONDITIONALS = {"install.sh": 120, "install.ps1": 172}
+CONDITIONALS = {"install.sh": 120, "install.ps1": 173}
 UNREACHABLE = (  # branches no run can reach, with the reason (the coverage check names them, so they are never mistaken for covered ones)
     ("install.ps1: the unreadable-folder branches (could not be read completely, could not be verified, the previous copy could not be removed)", "the snap-packaged PowerShell of this host cannot start as another user, so the case is skipped and said so; install.sh's three are reached"),
     ("install.ps1: could not move the old copy aside / could not put the new one in place; install.sh the same", "needs a failing rename on a writable parent: no portable way to make one in this suite (not run)"),
     ("install.ps1: an archive that holds a link: refused", "Expand-Archive writes a zip member that is marked as a link out as a plain file (the case hostile_archives checks that no link comes out); the refusal is a belt for a host that would create one"),
-    ("install.ps1: Get-Real's walk of Target (a link followed through Target, relative to its folder, at most 16 links for the whole path) and the current folder that cannot be resolved: refused", "unreachable on PowerShell 7: the walk is the Windows PowerShell 5.1 branch (no ResolveLinkTarget there); a whole run from a filesystem folder that ResolveLinkTarget cannot resolve is not made here (not run), and a location that is not a folder (Env:, HKCU:) skips the refusal by design; get_real_cases runs the walk, the refusal and the Env: skip extracted from install.ps1 on this host"),
+    ("install.ps1: Get-Real's walk of Target (a link followed through Target, relative to its folder, at most 16 link steps for the whole path, one ResolveLinkTarget call being one step on PowerShell 7) and the current folder that cannot be resolved: refused", "unreachable on PowerShell 7: the walk is the Windows PowerShell 5.1 branch (no ResolveLinkTarget there); a whole run from a filesystem folder that ResolveLinkTarget cannot resolve is not made here (not run), and a location that is not a folder (Env:, HKCU:) skips the refusal by design; get_real_cases runs the walk, the refusal and the Env: skip extracted from install.ps1 on this host"),
     ("install.ps1: Get-Real's Windows lookup of each part (its folder listed with the part as the pattern; not exactly one entry, or a wildcard character in the part: nothing; Windows PowerShell 5.1's listing expands an 8.3 short name, whether PowerShell 7's does is not measured)", "Windows only: on PowerShell on Linux a part is looked up by Join-Path and Get-Item; reached by a native Windows run (a junction above a PATH entry, an 8.3 parent under both PowerShells), by hand, not by this suite"),
     ("install.ps1: the python3-in-Git-Bash check (the version; not found; in WindowsApps, not run; no answer in time; too old; could not run; not checked; a .python-version in the project or a parent, which the python-version scenario creates; one above the folder the check ran in, which no scenario creates)",
      "Windows only: on PowerShell 7 on Linux $onWindows is false, so the check is skipped and git, Git's timeout.exe and bash.exe are never called (git keeps its sentinel stub); reached by a native Windows run of install.ps1, not by this suite"),
@@ -2650,6 +2650,10 @@ OLD_GET_REAL = r"""function Get-Real {
 # The one line that turns a path on a PowerShell drive (proj:/sub) into its file system path.
 GET_REAL_DRIVE = "        if ($p -match '^[^\\\\/]{2,}:|::') { $p = Convert-Path -LiteralPath $p }\n"
 # PowerShell 7's step of Get-Real: the text ResolveLinkTarget reached, `..` left in for the walk (ToString). A planted Get-Real that takes FullName collapses `..` as text.
+# The current-folder line: Get-Real is given the file system path of the location (ProviderPath), whatever PowerShell drive it is on.
+CWD_PROVIDER_LINE = "    $cwdReal = Get-Real (Get-Location).ProviderPath\n"
+# On POSIX a part holding a backslash is refused (Join-Path would read it as a separator); a planted Get-Real without the line resolves p\q as p/q.
+GET_REAL_BACKSLASH = "            if (-not $win -and $part.Contains('\\')) { return $null }\n"
 GET_REAL_PS7_TEXT = "$t = $i.ResolveLinkTarget($true); if (-not $t) { return $null }; $t = $t.ToString() }"
 
 
@@ -2684,12 +2688,12 @@ def get_real_results(pw, text, root, walk, paths=None, location=None, prelude=""
     return dict(ln.split("=", 1) for ln in r.stdout.splitlines() if "=" in ln)
 
 
-def path_block_run(pw, text, cwd, path, location=None):
+def path_block_run(pw, text, cwd, path, location=None, prelude=""):
     """The current-folder lines and the PATH filter of `text`, run with a Get-Real that cannot resolve any path holding `unresolvable`; returns (exit code, output).
-    With `location` (a PowerShell location such as `Env:`) the block runs there after Set-Location, with install.ps1's own Get-Real."""
+    With `location` (a PowerShell location such as `Env:`) the block runs there after Set-Location, with install.ps1's own Get-Real (after `prelude`, lines of PowerShell)."""
     block = PATH_BLOCK.search(text).group(0)
     if location:
-        getreal = re.search(r"function Get-Real \{.*?\n\}\n", text, re.S).group(0) + "Set-Location %s\n" % location
+        getreal = re.search(r"function Get-Real \{.*?\n\}\n", text, re.S).group(0) + prelude + "Set-Location %s\n" % location
     else:
         getreal = "function Get-Real { param([string]$p) if ($p -like '*unresolvable*') { return $null }; return $p.TrimEnd('/') }\n"
     script = ("function Write-Fail { param($m) Write-Host \"ERROR $m\" }\n" + getreal +
@@ -2812,6 +2816,17 @@ def get_real_cases(tmp):
     got_full = get_real_results(pw, fullname, root, walk=False, paths=("x2",)) if fullname != text else {}
     expect("install.ps1: a planted Get-Real that takes ResolveLinkTarget's FullName (`..` collapsed as text) resolves x2 to root/z (the case sees it)",
            fullname != text and got_full.get("x2") == os.path.join(os.path.realpath(root), "z"), "got %r" % got_full.get("x2"))
+    # a current folder on a ONE-letter PowerShell drive (P:/lnk/sub): the current-folder lines give Get-Real its ProviderPath, so it resolves and the installer goes on
+    one = "New-PSDrive -Name P -PSProvider FileSystem -Root %s | Out-Null\n" % ps_lit(root)
+    in_cwd = os.pathsep.join([os.path.join(root, "real", "sub"), os.path.join(root, "real")])
+    rc1, out1 = path_block_run(pw, text, cwd, in_cwd, location="P:/lnk/sub", prelude=one)
+    kept1 = re.search(r"^PATH=(.*)$", out1, re.M)
+    expect("install.ps1: a current folder on a one-letter PowerShell drive (P:/lnk/sub) does not stop the installer: the current-folder lines give Get-Real its file system path (ProviderPath), and a PATH entry that is that folder is dropped",
+           rc1 == 0 and "could not be resolved" not in out1 and kept1 is not None and kept1.group(1) == os.path.join(root, "real"), "rc %s: %s" % (rc1, out1[-300:]))
+    plain = text.replace(CWD_PROVIDER_LINE, CWD_PROVIDER_LINE.replace(".ProviderPath", ".Path"), 1)
+    rc2, out2 = path_block_run(pw, plain, cwd, in_cwd, location="P:/lnk/sub", prelude=one) if plain != text else (None, "")
+    expect("install.ps1: a planted installer that gives Get-Real the current folder's PowerShell path stops on a one-letter drive (the case sees it)",
+           plain != text and rc2 == 1 and "The current folder could not be resolved" in out2, "rc %s: %s" % (rc2, out2[-300:]))
 
 
 # The one line of install.ps1 that skips a Python candidate found in WindowsApps (#45); a planted installer without it runs the candidate.
@@ -2904,7 +2919,12 @@ def path_link_above_cases(cmd_for, installer, tmp, base):
         os.makedirs(os.path.join(proj, "sub"))
         marker = os.path.join(tmp, "ps1-above-%s-marker" % tag)
         env, _s = scenario_env("above" + tag, specify=False, uv=False, py="none", shell="ps1")
-        if tag.startswith("sub"):
+        if tag.startswith("bs"):
+            elsewhere = os.path.join(tmp, "ps1-above-%s-elsewhere" % tag)
+            os.makedirs(os.path.join(elsewhere, "p", "q"))                                  # p/q: the folder Join-Path would turn p\q into
+            os.symlink(proj, os.path.join(elsewhere, "p\\q"))                             # p\q: one name, a link to the current folder
+            entry, holder = os.path.join(elsewhere, "p\\q"), proj
+        elif tag.startswith("sub"):
             link = os.path.join(tmp, "ps1-above-%s-link" % tag)
             os.symlink(proj, link)
             entry, holder = os.path.join(link, "sub"), os.path.join(proj, "sub")
@@ -2932,6 +2952,15 @@ def path_link_above_cases(cmd_for, installer, tmp, base):
            not ran and r.returncode == 0 and "WARNING python3: not found" in r.stdout, (r.stdout + r.stderr)[-300:])
     r, ran = scene("dotdotplant", plant=(old, OLD_GET_REAL))
     expect("install.ps1: a planted installer whose Get-Real collapses .. as text runs the python3 of <link>/.. (the case sees it)", ran, (r.stdout + r.stderr)[-300:])
+    r, ran = scene("bs")
+    expect("install.ps1: a PATH entry whose name holds a backslash (<elsewhere>/p\\q, a link to the current folder beside a folder p/q) is dropped: its python3 never runs",
+           not ran and r.returncode == 0 and "WARNING python3: not found" in r.stdout, (r.stdout + r.stderr)[-300:])
+    name = "install.ps1: a planted installer whose Get-Real lets a backslash through (Join-Path reads p\\q as p/q) runs the python3 of <elsewhere>/p\\q (the case sees it)"
+    if text.count(GET_REAL_BACKSLASH) != 1:
+        expect(name, False, "the backslash line is in install.ps1 %d times (the plant needs it once)" % text.count(GET_REAL_BACKSLASH))
+        return
+    r, ran = scene("bsplant", plant=(GET_REAL_BACKSLASH, ""))
+    expect(name, ran, (r.stdout + r.stderr)[-300:])
 
 
 
