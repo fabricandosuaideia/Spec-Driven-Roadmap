@@ -24,9 +24,10 @@
 # and is class H. The raw logs never leave the run folder, which is removed at the end.
 #
 # Exit: 0 every step green, 1 a step red, 2 could not start (usage, a script under scripts/ that differs from HEAD, no PowerShell, no
-# temporary folder, no replay key for WL-2), 3 class H (a case-sensitive run folder, a Windows user name or profile leaf that could not
-# be read for the redaction, a missing or inconsistent .rc file, a redaction that left a form behind).
-# Every line printed names the run folder `<win-temp>/<run name>` and files relative to it or to the repository.
+# temporary folder or one `wslpath` cannot translate, no replay key for WL-2), 3 class H (a case-sensitive run folder, a Windows user
+# name or profile leaf that could not be read for the redaction, a missing or inconsistent .rc file, a redaction that left a form behind).
+# Every line printed names the run folder `<win-temp>/<run name>` and files relative to it or to the repository, and from the line
+# after `w_err` is defined every stderr line, the script's and its children's, reaches the terminal only through that one filter.
 set -uo pipefail
 
 if [ "$#" -ne 3 ]; then
@@ -64,8 +65,12 @@ if [ -z "$WT" ]; then
     printf 'windows-lane: the Windows temporary folder could not be read, so nothing ran\n' >&2
     exit 2
 fi
-WTU="$(wslpath -u "$WT")"
+WTU="$(wslpath -u "$WT" 2>/dev/null)"
 WTU="${WTU%/}"
+if [ -z "$WTU" ]; then
+    printf 'windows-lane: wslpath could not translate the Windows temporary folder, so nothing ran\n' >&2
+    exit 2
+fi
 RUN="sdr-win-lane-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 W="$WTU/$RUN"
 SHOWN="<win-temp>/$RUN"
@@ -74,14 +79,20 @@ if ! [[ "$RUN" =~ ^sdr-win-[a-z0-9-]+-[0-9TZ]+-[0-9]+$ ]] || [ -e "$W" ]; then
     exit 2
 fi
 LOGS="$OUT/$RUN"
-# The stderr of a command run on the run folder, shown with the run folder as `<win-temp>/<run name>` (never its raw path).
+# The stderr of a command run on the run folder, shown with the run folder as `<win-temp>/<run name>` (never its raw path); a last
+# line without a newline is printed too. It writes to fd 3, the real stderr saved by the exec below.
 w_err() {
     local l
-    while IFS= read -r l; do
+    while IFS= read -r l || [ -n "$l" ]; do
         l="${l//"$W"/$SHOWN}"
-        printf '%s\n' "${l//"$WTU"/<win-temp>}" >&2
+        printf '%s\n' "${l//"$WTU"/<win-temp>}" >&3
     done
 }
+# From here on every stderr line, the script's and its children's, goes through w_err; the EXIT trap closes it and waits for the
+# filter, so the last lines are neither lost nor printed after the script has returned. After a signal (TERM, HUP) bash cannot `wait`
+# for the filter, so the trap polls it instead, for at most 5 s (50 x 0.1 s), and the script still ends with the signal's code.
+exec 3>&2 2> >(w_err)
+W_ERR_PID=$!
 CMD="$(command -v cmd.exe || true)"
 
 cleanup() {
@@ -98,7 +109,12 @@ cleanup() {
         printf 'windows-lane: %s could not be removed entirely; remove it by its exact path\n' "$SHOWN" >&2
     fi
 }
-trap cleanup EXIT
+on_exit() {   # the exit code is kept: this trap never calls exit
+    cleanup
+    exec 2>&3
+    wait "$W_ERR_PID" 2>/dev/null || { t=0; while kill -0 "$W_ERR_PID" 2>/dev/null && [ "$t" -lt 50 ]; do sleep 0.1; t=$((t + 1)); done; }
+}
+trap on_exit EXIT
 
 mkdir "$W" "$W/tmp" "$W/home" "$W/src" "$W/out" 2>&1 >/dev/null | w_err || exit 2
 : > "$W/home/gitconfig"
@@ -371,7 +387,7 @@ wx() {   # name, py version (3.13|3.12), ceiling seconds, script and args (a nam
     ( cd "$W/out" && WSLENV=TMP/p:TEMP/p:USERPROFILE/p:HOME/p:CLAUDE_CONFIG_DIR/p:GIT_CONFIG_GLOBAL/p \
       TMP="$W/tmp" TEMP="$W/tmp" USERPROFILE="$W/home" HOME="$W/home" CLAUDE_CONFIG_DIR="$W/home/.claude" GIT_CONFIG_GLOBAL="$W/home/gitconfig" \
       timeout --kill-after=60 $((c + 120)) "$WINPY" "-$v" -B -I "$(wslpath -w "$W/wrun.py")" "$(wslpath -w "$W/out/$n.rc")" "$c" \
-      "$(wslpath -w "$W/src")" "$@" < /dev/null ) > "$W/out/$n.raw" 2>&1
+      "$(wslpath -w "$W/src")" "$@" < /dev/null ) > "$W/out/$n.raw" 2>&1 3>&-
     echo $? > "$W/out/$n.wslrc"
     tr -d '\r' < "$W/out/$n.raw" > "$W/out/$n.log"
 }
