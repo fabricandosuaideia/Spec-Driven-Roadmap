@@ -89,7 +89,8 @@ w_err() {
     done
 }
 # From here on every stderr line, the script's and its children's, goes through w_err; the EXIT trap closes it and waits for the
-# filter, so the last lines are neither lost nor printed after the script has returned.
+# filter, so the last lines are neither lost nor printed after the script has returned. After a signal (TERM, HUP) bash cannot `wait`
+# for the filter, so the trap polls it instead, for at most 5 s (50 x 0.1 s), and the script still ends with the signal's code.
 exec 3>&2 2> >(w_err)
 W_ERR_PID=$!
 CMD="$(command -v cmd.exe || true)"
@@ -111,7 +112,7 @@ cleanup() {
 on_exit() {   # the exit code is kept: this trap never calls exit
     cleanup
     exec 2>&3
-    wait "$W_ERR_PID"
+    wait "$W_ERR_PID" 2>/dev/null || { t=0; while kill -0 "$W_ERR_PID" 2>/dev/null && [ "$t" -lt 50 ]; do sleep 0.1; t=$((t + 1)); done; }
 }
 trap on_exit EXIT
 
@@ -386,7 +387,7 @@ wx() {   # name, py version (3.13|3.12), ceiling seconds, script and args (a nam
     ( cd "$W/out" && WSLENV=TMP/p:TEMP/p:USERPROFILE/p:HOME/p:CLAUDE_CONFIG_DIR/p:GIT_CONFIG_GLOBAL/p \
       TMP="$W/tmp" TEMP="$W/tmp" USERPROFILE="$W/home" HOME="$W/home" CLAUDE_CONFIG_DIR="$W/home/.claude" GIT_CONFIG_GLOBAL="$W/home/gitconfig" \
       timeout --kill-after=60 $((c + 120)) "$WINPY" "-$v" -B -I "$(wslpath -w "$W/wrun.py")" "$(wslpath -w "$W/out/$n.rc")" "$c" \
-      "$(wslpath -w "$W/src")" "$@" < /dev/null ) > "$W/out/$n.raw" 2>&1
+      "$(wslpath -w "$W/src")" "$@" < /dev/null ) > "$W/out/$n.raw" 2>&1 3>&-
     echo $? > "$W/out/$n.wslrc"
     tr -d '\r' < "$W/out/$n.raw" > "$W/out/$n.log"
 }
