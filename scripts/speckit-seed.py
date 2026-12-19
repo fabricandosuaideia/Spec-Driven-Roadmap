@@ -31,7 +31,7 @@ git worktree in the temporary folder: it is removed before the command ends, unl
 feature, so that a merged feature is not read as work in flight; a feature that failed, or that this tree changed, stays `refused`.
 
 `constitution` writes only the managed region of `.specify/memory/constitution.md`: the settled, deferred and undecided rows of the
-roadmap's Cross-Cutting Decisions ledger, the principles pack of `references/constitution-principles.md` (required: a missing or
+roadmap's Cross-Cutting Decisions ledger (a settled row that manager mode decided says so in its bullet, never "by the owner"), the principles pack of `references/constitution-principles.md` (required: a missing or
 broken pack is a refusal, never an empty section), the test command, and a version line. Text outside the two marker lines is
 never touched, byte for byte; a file that holds anything but a clean pair of markers (two regions, a missing end marker, a link,
 a directory, a FIFO) is refused and left alone. A pristine Spec Kit template is replaced by a skeleton with no placeholder token.
@@ -970,8 +970,12 @@ def restore_mode(path, mode):
 
 def region_body(rows, rel, pack, cfg):
     """The lines of the region without its begin and end markers and without the version line (the version's hash is over these)."""
+    manager_tail = "Decided by the manager under the owner's delegation, not by the owner: do not re-decide; the owner reviews it."
+
     def bullets(state, tail):
-        found = ["- **%s** — %s. Recorded in %s. %s" % (th, d.rstrip(". ") or d, rel, tail) for s, th, d in rows if s == state]
+        # a decided row whose decision carries manager mode's mark is never attributed to the owner (#25); the theme is not read
+        found = ["- **%s** — %s. Recorded in %s. %s" % (th, d.rstrip(". ") or d, rel, manager_tail if state == "decided" and "Decided by the manager" in d else tail)
+                 for s, th, d in rows if s == state]
         return found or ["- none."]
     gate = cfg.get("gate")
     hint = cfg.get("testHint")
@@ -3593,6 +3597,27 @@ def case_constitution_not_decided_never_settled():
     with_project(empty_decision)
 
 
+def case_constitution_a_manager_decided_row_is_never_settled_by_the_owner():
+    """#25: a ledger row the manager decided under the owner's delegation became a bullet saying both "Decided by the manager" and "Settled by
+    the owner". It keeps "do not re-decide" and drops only the false attribution; an owner row keeps the owner tail."""
+    def go(root, tmp):
+        put(root, "docs/ROADMAP.md", roadmap_text([("Money", "integer cents - the owner answered on 2026-09-20"),
+                                                   ("Time zones", "**Decided by the manager (owner's delegation of 2026-09-29)**: store UTC, render local - cheapest to reverse")]))
+        commit(root, "docs")
+        code, out, _e = constitution(root)
+        expect(code == 0, "constitution gave %d %s" % (code, out))
+        settled = sections_of(read(root, CONSTITUTION))["Settled decisions"]
+        money = [b for b in settled if "**Money**" in b]
+        zones = [b for b in settled if "**Time zones**" in b]
+        expect(len(money) == 1 and money[0].endswith("Settled by the owner: do not re-decide."), "the owner's row lost its tail: %s" % money)
+        expect(len(zones) == 1 and zones[0].endswith("Decided by the manager under the owner's delegation, not by the owner: do not re-decide; the owner reviews it."),
+               "the manager's row does not end with its own tail: %s" % zones)
+        expect("do not re-decide" in zones[0] and "Settled by the owner" not in zones[0], "the manager's row says it was settled by the owner, or lost do not re-decide: %s" % zones[0])
+        code, out, _e = constitution(root, "--check")
+        expect(code == 0 and "unchanged" in out.splitlines(), "--check after the write gave %d %s" % (code, out))
+    with_project(go)
+
+
 def case_constitution_check_is_read_only_and_sees_staleness():
     def go(root, tmp):
         before = read(root, CONSTITUTION)
@@ -3990,6 +4015,7 @@ PLANTS = [
     ('I4-PD-11', "a git error on the comparison of this branch's commits counts as equal (rc 128)", '"--no-ext-diff", tip, "HEAD", "--", dir_rel, literal=True).rc != 0:', '"--no-ext-diff", tip, "HEAD", "--", dir_rel, literal=True).rc == 1:', ('pointer_refuses_when_the_diff_of_the_feature_directory_errors',)),
     ('LH-PD-1', 'a feature whose directory is missing from this tree is absent whatever git has (the pointer moves off it)', '        return "refused" if sdrlib.load_sibling("speckit-gate.py", "speckit_gate").spec_in_git(root, feature) else "absent"\n', '        return "absent"\n', ('pointer_is_kept_for_a_feature_missing_from_this_tree_that_git_has',)),
     ("I51-S1", "a plant whose killer is no case is not reported", "            if k not in case_names:\n", "            if False:\n", ("a_plant_whose_killer_is_no_case_fails_the_selftest",)),
+    ("I25-S1", "a manager-decided row is settled by the owner", '"Decided by the manager" in d', "False", ("constitution_a_manager_decided_row_is_never_settled_by_the_owner",)),
 ]
 
 
