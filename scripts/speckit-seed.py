@@ -31,7 +31,7 @@ git worktree in the temporary folder: it is removed before the command ends, unl
 feature, so that a merged feature is not read as work in flight; a feature that failed, or that this tree changed, stays `refused`.
 
 `constitution` writes only the managed region of `.specify/memory/constitution.md`: the settled, deferred and undecided rows of the
-roadmap's Cross-Cutting Decisions ledger, the principles pack of `references/constitution-principles.md` (required: a missing or
+roadmap's Cross-Cutting Decisions ledger (a settled row that manager mode decided says so in its bullet, never "Settled by the owner"), the principles pack of `references/constitution-principles.md` (required: a missing or
 broken pack is a refusal, never an empty section), the test command, and a version line. Text outside the two marker lines is
 never touched, byte for byte; a file that holds anything but a clean pair of markers (two regions, a missing end marker, a link,
 a directory, a FIFO) is refused and left alone. A pristine Spec Kit template is replaced by a skeleton with no placeholder token.
@@ -970,8 +970,12 @@ def restore_mode(path, mode):
 
 def region_body(rows, rel, pack, cfg):
     """The lines of the region without its begin and end markers and without the version line (the version's hash is over these)."""
+    manager_tail = "Decided by the manager under the owner's delegation, not by the owner: do not re-decide; the owner reviews it."
+
     def bullets(state, tail):
-        found = ["- **%s** — %s. Recorded in %s. %s" % (th, d.rstrip(". ") or d, rel, tail) for s, th, d in rows if s == state]
+        # a decided row whose decision carries manager mode's mark is never attributed to the owner (#25); the theme is not read
+        found = ["- **%s** — %s. Recorded in %s. %s" % (th, d.rstrip(". ") or d, rel, manager_tail if state == "decided" and "Decided by the manager" in d else tail)
+                 for s, th, d in rows if s == state]
         return found or ["- none."]
     gate = cfg.get("gate")
     hint = cfg.get("testHint")
@@ -1149,7 +1153,7 @@ def build_parser():
     ap = Parser(prog=NAME, description="Prepares a project for Spec Kit: preflight, the constitution's managed region, the feature pointer.")
     ap.add_argument("--selftest", action="store_true", help="run the self-test: every case and every planted defect")
     ap.add_argument("--only", default=None, help="with --selftest: only the cases whose name contains TEXT")
-    ap.add_argument("--quick", action="store_true", help="with --selftest: skip the planted defects")
+    ap.add_argument("--quick", action="store_true", help="with --selftest: skip running the planted defects (the plant table is still checked)")
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("preflight", help="judge the install; print the pinned install command when it is missing (never runs it)")
     p.add_argument("--root", default=".")
@@ -1188,6 +1192,21 @@ def entry(argv=None):
     except sdrlib.Terminated as sig:
         sdrlib.summary(NAME, "terminated by signal %d" % sig.signum)
         return 128 + sig.signum
+
+
+def plant_table_problems(plants, case_names):
+    """The problems of a planted-defect table, in plant order (within one plant: an id used twice, no killer at all, a killer that is no case)."""
+    problems, seen = [], set()
+    for pid, _what, _old, _new, killers in plants:
+        if pid in seen:
+            problems.append("planted %s: the id is used by more than one plant" % pid)
+        seen.add(pid)
+        if not killers:
+            problems.append("planted %s: names no killer" % pid)
+        for k in killers:
+            if k not in case_names:
+                problems.append("planted %s: killer %s is no case" % (pid, k))
+    return problems
 
 
 #@@SELFTEST@@
@@ -3578,6 +3597,27 @@ def case_constitution_not_decided_never_settled():
     with_project(empty_decision)
 
 
+def case_constitution_a_manager_decided_row_is_never_settled_by_the_owner():
+    """#25: a ledger row the manager decided under the owner's delegation became a bullet saying both "Decided by the manager" and "Settled by
+    the owner". It keeps "do not re-decide" and drops only the false attribution; an owner row keeps the owner tail."""
+    def go(root, tmp):
+        put(root, "docs/ROADMAP.md", roadmap_text([("Money", "integer cents - the owner answered on 2026-09-20"),
+                                                   ("Time zones", "**Decided by the manager (owner's delegation of 2026-09-29)**: store UTC, render local - cheapest to reverse")]))
+        commit(root, "docs")
+        code, out, _e = constitution(root)
+        expect(code == 0, "constitution gave %d %s" % (code, out))
+        settled = sections_of(read(root, CONSTITUTION))["Settled decisions"]
+        money = [b for b in settled if "**Money**" in b]
+        zones = [b for b in settled if "**Time zones**" in b]
+        expect(len(money) == 1 and money[0].endswith("Settled by the owner: do not re-decide."), "the owner's row lost its tail: %s" % money)
+        expect(len(zones) == 1 and zones[0].endswith("Decided by the manager under the owner's delegation, not by the owner: do not re-decide; the owner reviews it."),
+               "the manager's row does not end with its own tail: %s" % zones)
+        expect("do not re-decide" in zones[0] and "Settled by the owner" not in zones[0], "the manager's row says it was settled by the owner, or lost do not re-decide: %s" % zones[0])
+        code, out, _e = constitution(root, "--check")
+        expect(code == 0 and "unchanged" in out.splitlines(), "--check after the write gave %d %s" % (code, out))
+    with_project(go)
+
+
 def case_constitution_check_is_read_only_and_sees_staleness():
     def go(root, tmp):
         before = read(root, CONSTITUTION)
@@ -3793,6 +3833,43 @@ def case_a_corrupted_sdrlib_is_exit_2():
         expect(proc.returncode == 2 and "cannot import sdrlib" in proc.stderr and "Traceback" not in proc.stderr, "a corrupted kernel gave %d %r" % (proc.returncode, proc.stderr))
 
 
+def case_a_plant_whose_killer_is_no_case_fails_the_selftest():
+    """Item 51: a planted defect whose killer names no case (a typo, a renamed case) vanished from the plant loop with no line and exit 0.
+    The table is now checked against the FULL case table in every mode, and each problem is a FAIL line."""
+    names = {"c"}
+    got = plant_table_problems([("X-1", "w", "a", "b", ("no_such_case",))], names)
+    expect(got == ["planted X-1: killer no_such_case is no case"], "a killer that is no case gave %r" % got)
+    got = plant_table_problems([("X-2", "w", "a", "b", ())], names)
+    expect(got == ["planted X-2: names no killer"], "an empty killer tuple gave %r" % got)
+    got = plant_table_problems([("X-3", "w", "a", "b", ("c",)), ("X-3", "w", "a2", "b2", ("c",))], names)
+    expect(got == ["planted X-3: the id is used by more than one plant"], "an id used twice gave %r" % got)
+    got = plant_table_problems([("X-4", "w", "a", "b", ("c",)), ("X-5", "w", "a2", "b2", ("c",))], names)
+    expect(got == [], "a clean table gave %r" % got)
+    real = plant_table_problems(PLANTS, {n for n, _f in selftest_cases()})
+    expect(real == [], "the real plant table has problems: %r" % real)
+
+    got = plant_table_problems([("X-6", "w", "a", "b", ("c",)), ("X-6", "w", "a2", "b2", ("no_such_case",))], names)
+    expect(got == ["planted X-6: the id is used by more than one plant", "planted X-6: killer no_such_case is no case"], "two problems of one plant are not in order: %r" % got)
+
+    def wired(plants, stubs=(("stub_case", lambda: None),), only=None):
+        out = io.StringIO()
+        with patched("PLANTS", plants), patched("selftest_cases", lambda: list(stubs)):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = selftest(argparse.Namespace(only=only, quick=True))
+        return code, out.getvalue()
+    code, text = wired([("X-1", "w", "a", "b", ("no_such_case",))])
+    expect(code == 1 and "  FAIL plant-table -- planted X-1: killer no_such_case is no case" in text, "selftest() did not fail on a dead killer: %d %r" % (code, text[-300:]))
+    expect("selftest FAILED: 1 case(s) failed (plant-table)" in text, "the summary does not name plant-table: %r" % text[-300:])
+    code, text = wired([("X-1", "w", "a", "b", ("stub_case",))])
+    expect(code == 0 and "FAIL" not in text, "selftest() failed on a clean table: %d %r" % (code, text[-300:]))
+    # --only chooses stub_a; a plant whose killer is the unchosen stub_b is legitimate (the FULL case table is read), one naming no case is not
+    two = (("stub_a", lambda: None), ("stub_b", lambda: None))
+    code, text = wired([("X-1", "w", "a", "b", ("stub_b",))], two, "stub_a")
+    expect(code == 0 and "FAIL" not in text and "  ok   stub_a" in text and "stub_b" not in text, "a killer that exists but was not chosen failed the table: %d %r" % (code, text[-300:]))
+    code, text = wired([("X-1", "w", "a", "b", ("stub_c",))], two, "stub_a")
+    expect(code == 1 and "  FAIL plant-table -- planted X-1: killer stub_c is no case" in text, "under --only a killer that is no case passed: %d %r" % (code, text[-300:]))
+
+
 # ---------------------------------------------------------------------------
 # The planted defects: (id, what is broken, text above the marker, its replacement, the cases that must FAIL). Each text occurs
 # exactly once above the marker. G-PD-n are lanes/G.md's; S-PD-n are this pass's own.
@@ -3947,6 +4024,8 @@ PLANTS = [
     ('I4-PD-10', 'a git error on the comparison of the index counts as equal (rc 128)', '"--no-ext-diff", "--cached", tip, "--", dir_rel, literal=True).rc != 0:', '"--no-ext-diff", "--cached", tip, "--", dir_rel, literal=True).rc == 1:', ('pointer_refuses_when_the_diff_of_the_feature_directory_errors',)),
     ('I4-PD-11', "a git error on the comparison of this branch's commits counts as equal (rc 128)", '"--no-ext-diff", tip, "HEAD", "--", dir_rel, literal=True).rc != 0:', '"--no-ext-diff", tip, "HEAD", "--", dir_rel, literal=True).rc == 1:', ('pointer_refuses_when_the_diff_of_the_feature_directory_errors',)),
     ('LH-PD-1', 'a feature whose directory is missing from this tree is absent whatever git has (the pointer moves off it)', '        return "refused" if sdrlib.load_sibling("speckit-gate.py", "speckit_gate").spec_in_git(root, feature) else "absent"\n', '        return "absent"\n', ('pointer_is_kept_for_a_feature_missing_from_this_tree_that_git_has',)),
+    ("I51-S1", "a plant whose killer is no case is not reported", "            if k not in case_names:\n", "            if False:\n", ("a_plant_whose_killer_is_no_case_fails_the_selftest",)),
+    ("I25-S1", "a manager-decided row is settled by the owner", '"Decided by the manager" in d', "False", ("constitution_a_manager_decided_row_is_never_settled_by_the_owner",)),
 ]
 
 
@@ -4008,6 +4087,11 @@ def selftest(args):
         say("  %s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else " -- " + clean(why, 400)))
         if not ok:
             failed.append(name)
+    table_problems = plant_table_problems(PLANTS, {n for n, _f in selftest_cases()})   # the FULL case table, in every mode
+    for problem in table_problems:
+        say("  FAIL plant-table -- %s" % clean(problem, 400))
+    if table_problems:
+        failed.append("plant-table")
     names = set(n for n, _f in chosen)
     ran = killed = 0
     survivors = []
