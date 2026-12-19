@@ -17,7 +17,9 @@
     TRIPWIRE against someone adding a command by accident, not a proof against an editor who means harm.
 
     What this installer RUNS besides those cmdlets: a Python (`py -3`, `python3` or `python`) with `-I -c` to test that it is 3.11 or later (-I is isolated mode: the current
-    folder and PYTHON* variables are ignored); on Windows only, `git --exec-path`, then Git for Windows' own `<git root>\usr\bin\timeout.exe` running its
+    folder and PYTHON* variables are ignored), never a candidate that Get-Command finds in WindowsApps (the Microsoft Store's alias, or a Store Python's), which it tells by
+    the path text (a PATH entry written in 8.3 form or reached through a link can escape that test, and so can an alias or function named python3 in the session, which
+    the call runs before any program while the test judges the first program found); on Windows only, `git --exec-path`, then Git for Windows' own `<git root>\usr\bin\timeout.exe` running its
     `<git root>\bin\bash.exe` (both by absolute path, `<git root>` being the third parent of `git --exec-path`, never a `bash` from PATH; a git root under the
     Windows folder or WindowsApps, a drive root, or one inside the current folder or the installed copy is not used; the exec path must be absolute) to see whether
     `python3` starts Python 3.11 or later in Git Bash, the shell Claude Code runs commands in there. git, timeout.exe and bash run with GIT_EXEC_PATH, BASH_ENV, ENV,
@@ -79,7 +81,7 @@ $SkillName = 'spec-driven-roadmap'
 # Where the release archives live. Only tests change it (a file:// folder), so nothing here needs the network.
 $ArchiveBase = if ($env:SDR_ARCHIVE_BASE) { $env:SDR_ARCHIVE_BASE } else { "https://github.com/$Repo/archive/refs" }
 if ($Branch -cnotmatch '^[0-9A-Za-z._/-]{1,100}\z') { Write-Host 'SDR_BRANCH holds a character this installer does not accept (letters, digits and . _ / - only).'; exit 1 }
-if ($ArchiveBase -cnotmatch '^(https|file)://[0-9A-Za-z._/-]{1,300}\z') { Write-Host 'SDR_ARCHIVE_BASE is not an https:// or file:// address of plain characters (letters, digits and . _ / - only).'; exit 1 }
+if ($ArchiveBase -cnotmatch '^(?:(?:https|file)://[0-9A-Za-z._/-]{1,300}|file:///[A-Za-z]:/[0-9A-Za-z._/-]{0,300})\z') { Write-Host 'SDR_ARCHIVE_BASE is not an https:// or file:// address of plain characters (letters, digits and . _ / - only).'; exit 1 }
 
 # The skill is these files and nothing else. Used to validate the download
 # before anything on disk is touched.
@@ -172,28 +174,65 @@ if ($Global) {
 
 $DestShown = Get-Shown $Dest
 # The PATH keeps an entry only when it is rooted, is not the current folder (compared by RESOLVED identity: `.`, a doubled separator, `sub\..` and a link to it are the
-# same folder) and is not inside the installed copy. A link (a junction or a symbolic link) is followed to its final target: on PowerShell 7 by ResolveLinkTarget; Windows
-# PowerShell 5.1 (.NET Framework) has no such method, so there its Target is followed, a relative one against the link's folder, at most 16 links deep. A path that cannot be
-# resolved is $null, and the guard FAILS CLOSED on it: a PATH entry that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer.
+# same folder) and is not inside the installed copy. EVERY part of a path is resolved, from its root, as install.sh's `cd -P` does: a part that is a link (a junction or a
+# symbolic link) is followed to its final target, whose own path is resolved part by part in turn, before the next part. On PowerShell 7 a link is followed by
+# ResolveLinkTarget, and the TEXT it reached (a relative target joined to the link's folder, `..` left in: ToString, never FullName, which collapses `..` as text) is
+# resolved part by part; Windows PowerShell 5.1 (.NET Framework) has no such method, so there its Target is followed, a relative one against the link's folder. ONE bound for
+# the whole path, every part and every target included: at most 16 link steps (on PowerShell 7 one ResolveLinkTarget call is one step). On Windows a part is looked up by listing its folder (Windows PowerShell 5.1's listing also
+# matches an 8.3 short name, PROGRA~1, and gives the long one; whether PowerShell 7's does is not measured, and a part the listing does not match exactly once is $null), and
+# `.` and `..` are taken out of the text first, as Win32 does; on POSIX a `..` goes to the parent of the folder resolved so far, never a textual collapse (cd -P's answer, and
+# the path a program found there is started by); on POSIX a part holding `\` is $null (PowerShell would read it as a separator). The current folder is given as its
+# ProviderPath, the file system path of any PowerShell drive (P:\sub, proj:\sub) or provider-qualified location (Microsoft.PowerShell.Core\FileSystem::\\server\share, what
+# Set-Location to a share gives); for any other caller a drive name of two letters or more, or a `::`, is turned into its file system path here (a one-letter name is a
+# Windows drive letter to .NET). A path that cannot be resolved is $null, and the guard FAILS CLOSED on it: a PATH entry
+# that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer.
 function Get-Real {
-    param([string]$p)
+    param([string]$p, $left)
+    if ($null -eq $left) { $left = [ref]16 }
     try {
-        $i = Get-Item -LiteralPath $p -Force -ErrorAction Stop
-        if (-not $i.LinkType) { return $i.FullName.TrimEnd('\', '/') }
-        if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if ($t) { return $t.FullName.TrimEnd('\', '/') }; return $null }
-        for ($n = 0; $n -lt 16; $n++) {
-            $t = [string](@($i.Target)[0]) -replace '^\\(?:\?\?|\\\?)\\(?=[A-Za-z]:)', ''
-            if (-not $t) { return $null }
-            $i = Get-Item -LiteralPath ([IO.Path]::GetFullPath([IO.Path]::Combine([IO.Path]::GetDirectoryName($i.FullName.TrimEnd('\', '/')), $t))) -Force -ErrorAction Stop
-            if (-not $i.LinkType) { return $i.FullName.TrimEnd('\', '/') }
+        if ($p -match '^[^\\/]{2,}:|::') { $p = Convert-Path -LiteralPath $p }
+        $win = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
+        if ($win) { $full = [IO.Path]::GetFullPath($p) }
+        elseif ($p.StartsWith('/')) { $full = $p }
+        else { return $null }
+        $root = [IO.Path]::GetPathRoot($full)
+        $cur = $root.TrimEnd('\', '/')
+        $over = $false
+        $sep = '/'
+        if ($win) { $sep = '[\\/]' }
+        foreach ($part in @($full.Substring($root.Length) -split $sep)) {
+            if ($part -eq '' -or $part -eq '.') { continue }
+            if ($part -eq '..') { $k = $cur.LastIndexOf([IO.Path]::DirectorySeparatorChar); if ($k -ge 0) { $cur = $cur.Substring(0, $k) }; continue }
+            if (-not $win -and $part.Contains('\')) { return $null }
+            if ($win) {
+                if ($part -match '[*?<>\x22]') { return $null }
+                $hit = @([IO.Directory]::EnumerateFileSystemEntries($cur + '\', $part))
+                if ($hit.Count -ne 1) { return $null }
+                $i = Get-Item -LiteralPath $hit[0] -Force -ErrorAction Stop
+            } else {
+                $i = Get-Item -LiteralPath (Join-Path ($cur + '/') $part) -Force -ErrorAction Stop
+            }
+            if (-not $i.LinkType) { $cur = $i.FullName.TrimEnd('\', '/'); continue }
+            if ($i.LinkType -ne 'SymbolicLink' -and $i.LinkType -ne 'Junction') { return $null }
+            if ($left.Value -le 0) { $over = $true; break }
+            $left.Value -= 1
+            if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if (-not $t) { return $null }; $t = $t.ToString() }
+            else {
+                $t = [string](@($i.Target)[0]) -replace '^\\(?:\?\?|\\\?)\\(?=[A-Za-z]:)', ''
+                if (-not $t) { return $null }
+                $t = [IO.Path]::Combine($cur + [IO.Path]::DirectorySeparatorChar, $t)
+            }
+            $cur = Get-Real $t $left
+            if ($null -eq $cur) { return $null }
         }
+        if (-not $over) { return $cur }
         return $null
     } catch { return $null }
 }
 # A current location that is not a folder (Env:, HKCU:, Cert: ...) cannot be a PATH entry: $cwdReal stays $null and the comparison below is skipped.
 $cwdReal = $null
 if ((Get-Location).Provider.Name -eq 'FileSystem') {
-    $cwdReal = Get-Real (Get-Location).Path
+    $cwdReal = Get-Real (Get-Location).ProviderPath
     if (-not $cwdReal) { Write-Fail 'The current folder could not be resolved (a link this PowerShell cannot follow?), so nothing from it can be kept off PATH - aborting.'; exit 1 }
 }
 $env:PATH = (@($env:PATH -split [IO.Path]::PathSeparator | Where-Object {
@@ -534,9 +573,14 @@ try {
     Push-Location -LiteralPath $neutral
     $pushed = $true
     $pyOk = $false
+    $pySkipped = $false   # a candidate found in WindowsApps was not run
     $pyWord = 'python3'   # the command the next step prints: the interpreter that was DETECTED, else python3
     foreach ($cand in @(@('py', '-3'), @('python3'), @('python'))) {
         if (Get-Command $cand[0] -ErrorAction SilentlyContinue) {
+            # WindowsApps holds the Microsoft Store's alias (it may open the Store, or wait), or a Store Python's: never run, told by the path text as the Git Bash check does.
+            # The test judges the first PROGRAM found; an alias or function of that name in the session escapes it (`&` runs it first), as an 8.3 or linked PATH entry does.
+            $pyApp = Get-Command $cand[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($pyApp -and ([string]$pyApp.Source -match '[\\/]WindowsApps[\\/]')) { $pySkipped = $true; continue }
             $pyArgs = @($cand | Select-Object -Skip 1) + @('-I', '-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)')
             try { & $cand[0] @pyArgs *> $null; if ($LASTEXITCODE -eq 0) { $pyOk = $true; $pyWord = ($cand -join ' '); break } } catch { }
         }
@@ -544,6 +588,7 @@ try {
     if ($pyOk -and $pyWord -eq 'python3') { Write-Host '  python3: 3.11 or later' }
     elseif ($pyOk) { Write-Host ("  Python 3.11 or later: found as '" + $pyWord + "'") }
     else { Write-Host "  WARNING python3: not found or older than 3.11 - Spec Kit and this skill's scripts need 3.11 or later" }
+    if ($pySkipped -and -not $pyOk) { Write-Host "  A Python in WindowsApps (the Microsoft Store's alias) was found and not run: turn off its App execution alias in Windows Settings, or install Python from python.org." }
     # Windows only: Claude Code runs commands in Git Bash there, and every command the skill gives says python3. Git for Windows' own bash.exe is found by absolute
     # path (the third parent of `git --exec-path`, the rule of scripts/sdrlib.py's gate shell, which also refuses a root under the Windows folder or WindowsApps),
     # never `bash` from PATH (that can be WSL's launcher), and it runs under Git's own timeout.exe (bash is killed after 30 s; the probe writes into a file of the empty

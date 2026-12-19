@@ -318,6 +318,69 @@ WINDOWS_ONLY = [
 ]
 
 
+# #42: install.ps1's Get-Real as this release has it (every part of a path resolved) and as 5.1.0 shipped it (a link followed only when it was the last part)
+_GET_REAL_EVERY_PART = r"""function Get-Real {
+    param([string]$p, $left)
+    if ($null -eq $left) { $left = [ref]16 }
+    try {
+        if ($p -match '^[^\\/]{2,}:|::') { $p = Convert-Path -LiteralPath $p }
+        $win = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
+        if ($win) { $full = [IO.Path]::GetFullPath($p) }
+        elseif ($p.StartsWith('/')) { $full = $p }
+        else { return $null }
+        $root = [IO.Path]::GetPathRoot($full)
+        $cur = $root.TrimEnd('\', '/')
+        $over = $false
+        $sep = '/'
+        if ($win) { $sep = '[\\/]' }
+        foreach ($part in @($full.Substring($root.Length) -split $sep)) {
+            if ($part -eq '' -or $part -eq '.') { continue }
+            if ($part -eq '..') { $k = $cur.LastIndexOf([IO.Path]::DirectorySeparatorChar); if ($k -ge 0) { $cur = $cur.Substring(0, $k) }; continue }
+            if (-not $win -and $part.Contains('\')) { return $null }
+            if ($win) {
+                if ($part -match '[*?<>\x22]') { return $null }
+                $hit = @([IO.Directory]::EnumerateFileSystemEntries($cur + '\', $part))
+                if ($hit.Count -ne 1) { return $null }
+                $i = Get-Item -LiteralPath $hit[0] -Force -ErrorAction Stop
+            } else {
+                $i = Get-Item -LiteralPath (Join-Path ($cur + '/') $part) -Force -ErrorAction Stop
+            }
+            if (-not $i.LinkType) { $cur = $i.FullName.TrimEnd('\', '/'); continue }
+            if ($i.LinkType -ne 'SymbolicLink' -and $i.LinkType -ne 'Junction') { return $null }
+            if ($left.Value -le 0) { $over = $true; break }
+            $left.Value -= 1
+            if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if (-not $t) { return $null }; $t = $t.ToString() }
+            else {
+                $t = [string](@($i.Target)[0]) -replace '^\\(?:\?\?|\\\?)\\(?=[A-Za-z]:)', ''
+                if (-not $t) { return $null }
+                $t = [IO.Path]::Combine($cur + [IO.Path]::DirectorySeparatorChar, $t)
+            }
+            $cur = Get-Real $t $left
+            if ($null -eq $cur) { return $null }
+        }
+        if (-not $over) { return $cur }
+        return $null
+    } catch { return $null }
+}
+"""
+_GET_REAL_LAST_PART = r"""function Get-Real {
+    param([string]$p)
+    try {
+        $i = Get-Item -LiteralPath $p -Force -ErrorAction Stop
+        if (-not $i.LinkType) { return $i.FullName.TrimEnd('\', '/') }
+        if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if ($t) { return $t.FullName.TrimEnd('\', '/') }; return $null }
+        for ($n = 0; $n -lt 16; $n++) {
+            $t = [string](@($i.Target)[0]) -replace '^\\(?:\?\?|\\\?)\\(?=[A-Za-z]:)', ''
+            if (-not $t) { return $null }
+            $i = Get-Item -LiteralPath ([IO.Path]::GetFullPath([IO.Path]::Combine([IO.Path]::GetDirectoryName($i.FullName.TrimEnd('\', '/')), $t))) -Force -ErrorAction Stop
+            if (-not $i.LinkType) { return $i.FullName.TrimEnd('\', '/') }
+        }
+        return $null
+    } catch { return $null }
+}
+"""
+
+
 # rows whose named check is a whole suite (check-installers.py, or the node suite behind require_cases.py check-pipeline: eight to ten minutes under load,
 # which the 600 s of the exit row does not hold): run with --full only
 SLOW = [
@@ -325,6 +388,9 @@ SLOW = [
     ("R4-HO-1", "references/handover-prompt.md", sub("merger brings the main branch into the branch by a merge only", "merger brings the main branch into the branch (a rebase for a linear one, a merge for one that has merges of its own"), [PY, "-B", "scripts/fixtures/pipeline/require_cases.py", "check-pipeline"], None),
     ("P-PD-43i", "install.ps1", sdrlib_dropped, [PY, "-B", "scripts/check-installers.py"], None),
     ("P-PD-44i", "install.sh", PLANTS[[p[0] for p in PLANTS].index("P-PD-44")][2], [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-42i", "install.ps1", sub(_GET_REAL_EVERY_PART, _GET_REAL_LAST_PART), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-45i", "install.ps1", sub("            if ($pyApp -and ([string]$pyApp.Source -match '[\\\\/]WindowsApps[\\\\/]')) { $pySkipped = $true; continue }\n", ""), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-4i", "install.ps1", sub(r"'^(?:(?:https|file)://[0-9A-Za-z._/-]{1,300}|file:///[A-Za-z]:/[0-9A-Za-z._/-]{0,300})\z'", r"'^(https|file)://[0-9A-Za-z._/-]{1,300}\z'"), [PY, "-B", "scripts/check-installers.py"], None),
 ]
 
 
