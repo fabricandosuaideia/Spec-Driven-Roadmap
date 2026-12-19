@@ -29,7 +29,7 @@
    "append outside a git repository on Windows locks `<path>.lock`, writes the line, and a second process waits for it then appends",
    "a gate whose first word does not resolve in the gate shell is exit 2 gate-command-missing and records nothing; a `python3` shim that exits 1 is exit 2 gate-interpreter-broken",
    "win_name_problem names each Windows-forbidden form (colon, double quote, tab, trailing dot, trailing space, nul.md, nul.tar.gz, COM1, CONIN$, a lone surrogate) and accepts docs/sub/x.md, a.b/c.md, null.md and U+2028 in a name; every sdrlib site B5w-1's scan guards (§C.1) answers as its ledger row says for such a name",
-   "exact_name is False for Spec.md asked as spec.md, True for the exact name, False for a missing file (which its callers never ask: lexists first)",
+   "exact_name is False for Spec.md asked as spec.md, True for the exact name, False for a missing file (which its callers never ask: lexists first); with a root, specs/Feature/spec.md asked as specs/feature/spec.md is False and case_mismatch names the folder, the exact path is True, a missing middle folder is False",
    "rel_shown writes docs/ROADMAP.md with a slash",
    "names_matching does not take roadmap-history.md for ROADMAP-*.md, and keeps glob's hidden-name rule",
    "posix_only prints the one-format NOT RUN line, returns True, appends (facility, case) to NOT_RUN, and the case runs none of its body; a second call with the same pair prints nothing and appends nothing; not_run_suffix ends with \", K not run on native Windows\" for K = 0 and K = 2; windows_only returns False, prints nothing and appends nothing",
@@ -68,6 +68,7 @@
    "a non-UTF-8 roadmap is 'could not run' (exit 2), a plain line, no traceback",
    "a normal tree passes",
    "a roadmap carrying only the short discharge literal passes",
+   "a roadmap side file under a folder spelled in another case is exit 2 windows-case naming the folder",
    "a section roadmap beside docs/roadmap-history.md: only the roadmap is linted",
    "a section slugged history before any log exists warns",
    "a section slugged index next to the index warns (the names git holds; the disk keeps what it can)",
@@ -88,7 +89,6 @@
   "posixOnlyCases": {
    "a section slugged index next to the index warns": "case-insensitive file system",
    "any two names that differ only by case warn": "case-insensitive file system",
-   "on POSIX the Windows-name check prints nothing and the output is unchanged": "POSIX output",
    "the log and a section slugged history, both present, WARN and never fail (a failure blocks manager mode)": "case-insensitive file system",
    "with a feature built under that slug it still only warns, and says the slug is frozen": "case-insensitive file system"
   },
@@ -424,6 +424,7 @@
    "a junction at .claude is never written through",
    "a junction at .claude/agents is never written through, exit 1",
    "all three are written",
+   "an agent file under a folder spelled in another case is exit 2 windows-case naming the folder, and nothing is written",
    "an edited agent is never overwritten",
    "every references/<file> an agent names is a file of this skill, and the verifier names exactly verifier.md",
    "frontmatter opens the file",
@@ -431,6 +432,8 @@
    "the model is inherited, never downgraded here",
    "the verifier body names verifier.md",
    "the verifier changes no code",
+   "the walk names a folder spelled in another case below the root, the exact path passes, and with no root only the file is judged (a listing that ignores case, as on Windows)",
+   "the walk names a folder whose listing is refused, never passes it (a listing that ignores case, as on Windows)",
    "tier A builds at xhigh"
   ],
   "posixOnlyCases": {},
@@ -667,6 +670,7 @@
    "noVerdict that is a number is refused, naming noVerdict",
    "noVerdict's defaults are the TARGET 2 per feature and 3 in a row, and a declared one fills only what it leaves out",
    "once the barrier is green and recorded, nothing to build is a refusal again",
+   "pipeline.json under a folder spelled in another case is exit 2 windows-case naming the folder",
    "put back, the same tree launches again",
    "receipt with a barrier that runs once at the end is refused, naming barrierEvery",
    "receipt with a barrierGate that is only spaces is refused, naming barrierGate",
@@ -809,6 +813,7 @@
    "a commit the main branch does not contain is refused, and the old record stands",
    "a name that is no commit is refused",
    "nothing is recorded to begin with",
+   "pipeline.json under a folder spelled in another case is exit 2 windows-case naming the folder, and nothing is recorded",
    "the record is a regular file and no temporary file is left in the git directory",
    "the record is no tracked file",
    "the temporary file is made with O_EXCL and O_NOFOLLOW",
@@ -1261,7 +1266,9 @@
    "two_gate_runs_at_once_run_the_gate_once",
    "workers_env_is_exported_and_declined_withholds_it",
    "a_project_fresh_from_init_with_a_confirmed_gate_runs_it",
-   "K-502-L15 a null hardware key is refused again (every gate-run of a project fresh from --init is exit 2): killed by `a_project_fresh_from_init_with_a_confirmed_gate_runs_it`"
+   "K-502-L15 a null hardware key is refused again (every gate-run of a project fresh from --init is exit 2): killed by `a_project_fresh_from_init_with_a_confirmed_gate_runs_it`",
+   "a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing",
+   "W43-G1 a receipt is written for a name Windows cannot create: killed by `a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing`"
   ],
   "posixOnlyCases": {
    "K-F10-G03 a signal to gate-run is read like a machine kill (killedAs red turns it into a red): killed by `a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red`": "SIGTERM from another process",
@@ -1331,6 +1338,9 @@
   "final": "^speckit-gate: selftest \\d+ cases ok, \\d+ planted defects killed, (?P<notrun>\\d+) not run on native Windows$",
   "prefix": "  ok   ",
   "cases": [
+   "a feature folder spelled in another case is exit 2 windows-case naming the folder",
+   "a feature name Windows cannot create is exit 2 windows-name for check, status and hash, and x.y, null, console are still names",
+   "a feature name with a trailing space is not a feature name, on every system",
    "a judged file spelled in another case is exit 2 windows-case, never read",
    "a judged file that is missing keeps its existing answer (no windows-case)",
    "a junction among what check reads is refused like a link",
@@ -1693,6 +1703,10 @@
    "planted W-7",
    "planted W-8",
    "planted W-9",
+   "planted W41-1",
+   "planted W43-1",
+   "planted W43-2",
+   "planted W43-3",
    "scenario_backtick_info_with_a_backtick_is_no_fence",
    "scenario_cell_escaped_pipe",
    "scenario_checklist_box_dash",
@@ -2272,6 +2286,7 @@
    "a_fifo_or_a_device_is_exit_2_not_a_hang": "fifo",
    "a_separator_in_a_file_name_forges_no_line": "Win32 file name: colon",
    "matrix_46b_odd_spellings_windows_cannot_create_are_stale": "Win32 file name: trailing dot or space",
+   "on POSIX a Windows device name is still a feature name": "POSIX output",
    "output_is_clean": "Win32 file name: bytes that are not UTF-16",
    "planted G-PD-98": "fifo"
   },
@@ -2299,6 +2314,9 @@
   "cases": [
    "a .specify that is a junction is refused like a link",
    "a fake that is not on PATH fails the case, never passes it",
+   "a feature name Windows cannot create is exit 2 windows-name for pointer and --state, nothing is written, and x.y, null, console are still names",
+   "a feature name with a trailing space is not a feature name, on every system",
+   "a file read under a .specify spelled in another case is exit 2 windows-case naming the folder",
    "a_corrupted_sdrlib_is_exit_2",
    "constitution_bullets_are_one_line_and_cannot_break_the_region",
    "constitution_check_is_read_only_and_sees_staleness",
@@ -2437,6 +2455,7 @@
    "planted S-PD-5",
    "planted S-PD-6",
    "planted S-PD-9",
+   "planted W43-S1",
    "pointer_allowed_after_done_or_when_the_other_is_absent",
    "pointer_asks_main_only_from_a_feature_branch_and_fails_closed",
    "pointer_busy_refusal",
@@ -2484,6 +2503,7 @@
   "posixOnlyCases": {
    "a_rewritten_file_keeps_its_permission_bits": "POSIX permission bits",
    "constitution_refuses_unsafe_files": "fifo",
+   "on POSIX a Windows device name is still a feature name": "POSIX output",
    "planted F4-PD-20": "/proc",
    "planted F4-PD-21": "/proc",
    "planted F4-PD-22": "/proc",
@@ -3382,6 +3402,7 @@
    "text-url: a text with a link is refused (and its accepting case lands)",
    "the first lesson is L-001, a candidate, with its day labels",
    "the same text with another signal is a NEW lesson",
+   "the store under a folder spelled in another case is exit 2 windows-case naming the folder",
    "two distinct harmed features quarantine it, and a quarantined lesson is never printed"
   ],
   "posixOnlyCases": {},

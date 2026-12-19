@@ -81,7 +81,9 @@ KW = (
     "win_name_problem names each Windows-forbidden form (colon, double quote, tab, trailing dot, trailing space, nul.md, nul.tar.gz, COM1, CONIN$, a "
     "lone surrogate) and accepts docs/sub/x.md, a.b/c.md, null.md and U+2028 in a name; every sdrlib site B5w-1's scan guards (§C.1) answers as its "
     "ledger row says for such a name",
-    "exact_name is False for Spec.md asked as spec.md, True for the exact name, False for a missing file (which its callers never ask: lexists first)",
+    "exact_name is False for Spec.md asked as spec.md, True for the exact name, False for a missing file (which its callers never ask: lexists first); "
+    "with a root, specs/Feature/spec.md asked as specs/feature/spec.md is False and case_mismatch names the folder, the exact path is True, a missing "
+    "middle folder is False",
     "rel_shown writes docs/ROADMAP.md with a slash",
     "names_matching does not take roadmap-history.md for ROADMAP-*.md, and keeps glob's hidden-name rule",
     "posix_only prints the one-format NOT RUN line, returns True, appends (facility, case) to NOT_RUN, and the case runs none of its body; a second "
@@ -141,7 +143,9 @@ PLANTS = (
     ("System32 matched case-sensitively", [("    low = where.lower()\n", "    low = where\n")], KW[19]),
     ("the colon rule dropped", [("_WIN_FORBIDDEN = '<>:\"|?*\\\\'", "_WIN_FORBIDDEN = '<>\"|?*\\\\'")], KW[20]),
     ("the trailing-dot rule dropped", [('        if comp[-1:] in (".", " "):', '        if comp[-1:] in (" ",):')], KW[20]),
-    ("exact_name always True", [('        return os.path.basename(path) in os.listdir(os.path.dirname(path) or ".")', "        return True")], KW[21]),
+    ("exact_name always True", [("    return _name_mismatch(path, root) is None\n", "    return True\n")], KW[21]),
+    ("the walk judges the last component only", [("        folder, comps = root, rel.split(\"/\")\n",
+                                                  "        folder, comps = os.path.dirname(path), [os.path.basename(path)]\n")], KW[21]),
     ("rel_shown without the replace", [('    return os.path.relpath(path, root).replace(os.sep, "/")', "    return os.path.relpath(path, root)")], KW[22]),
     ("names_matching through fnmatch.fnmatch", [("fnmatch.fnmatchcase(n, pattern)", "fnmatch.fnmatch(n, pattern)")], KW[23]),
     ("posix_only printing an ok line", [('    print("NOT RUN on native Windows (%s): %s" % (facility, case), flush=True)', '    print("  ok   %s" % case, flush=True)')], KW[24]),
@@ -907,8 +911,16 @@ def case_kw22_exact_name(L, c):
     with open(os.path.join(d, "Spec.md"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("x\n")
     asked = os.path.join(d, "spec.md")
+    os.makedirs(os.path.join(d, "specs", "Feature"))
+    with open(os.path.join(d, "specs", "Feature", "spec.md"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("x\n")
+    folder = os.path.join(d, "specs", "feature", "spec.md")
     return {"Spec.md asked as spec.md": os.path.lexists(asked) and L.exact_name(asked) is False,
-            "the exact name": L.exact_name(os.path.join(d, "Spec.md")) is True, "a missing file": L.exact_name(os.path.join(d, "none.md")) is False}
+            "the exact name": L.exact_name(os.path.join(d, "Spec.md")) is True, "a missing file": L.exact_name(os.path.join(d, "none.md")) is False,
+            "a folder in another case, with a root": os.path.lexists(folder) and L.exact_name(folder, d) is False
+            and L.case_mismatch(folder, d) == (os.path.join(d, "specs"), "feature", "Feature"),
+            "the exact path, with a root": L.exact_name(os.path.join(d, "specs", "Feature", "spec.md"), d) is True,
+            "a missing middle folder, with a root": L.exact_name(os.path.join(d, "specs", "none", "spec.md"), d) is False}
 
 
 @case(22)

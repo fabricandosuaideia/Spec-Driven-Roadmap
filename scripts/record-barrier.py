@@ -47,7 +47,7 @@ class WindowsCase(Exception):
 def record(root, sha):
     plan = _plan()
     cfg_path = os.path.join(root, plan.CONFIG)
-    if os.path.lexists(cfg_path) and not plan.sdrlib.exact_name(cfg_path):  # addendum C.2 (b): its mainBranch decides the barrier's branch
+    if os.path.lexists(cfg_path) and not plan.sdrlib.exact_name(cfg_path, root):  # addendum C.2 (b): its mainBranch decides the barrier's branch
         raise WindowsCase(plan.windows_case(cfg_path, root))
     cfg = json.load(open(cfg_path, encoding="utf-8")) if os.path.isfile(cfg_path) else {}
     return plan.record_barrier(root, cfg.get("mainBranch") or "main", sha)
@@ -152,6 +152,18 @@ def selftest(sdrlib):
             finally:
                 os.open = real_open
             expect("the temporary file is made with O_EXCL and O_NOFOLLOW", exists and all(e and (f or not hasattr(os, "O_NOFOLLOW")) for e, f in exists))
+            name = "pipeline.json under a folder spelled in another case is exit 2 windows-case naming the folder, and nothing is recorded"  # #41
+            if not sdrlib.windows_only("case-sensitive file system", name):
+                import contextlib
+                import io
+                os.unlink(record)
+                os.makedirs(os.path.join(repo, "Docs", "process"))
+                with open(os.path.join(repo, "Docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write('{"mainBranch": "main"}\n')
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = main(["--root", repo, "--sha", h1])
+                expect(name, rc == 2 and "windows-case: Docs is not spelled docs; " in err.getvalue() and not os.path.lexists(record))
         finally:
             shutil.rmtree(sentinel_dir, ignore_errors=True)
     finally:

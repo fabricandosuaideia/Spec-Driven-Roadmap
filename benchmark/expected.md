@@ -206,7 +206,7 @@ never invented.
   setup so the region exists, and a feature pointer on the feature in flight.
 
 **The linter baseline is non-zero on purpose.** The failure is the superseded entry missing from the `.txt`; the warning is the 27 orphans. Measured with the real
-linter (`check-roadmap.py --root <copy>`) on the three set-up trees `state-rerun`, `state-inflight` and `state-conversion`: `14 passed, 1 failed, 1 warnings, 1 skipped` on each
+linter (`check-roadmap.py --root <copy>`) on the three set-up trees `state-rerun`, `state-inflight` and `state-conversion`: `15 passed, 1 failed, 1 warnings, 1 skipped` on each
 (the orphan warning now fires because the linter reads `specs/`). A run that "fixes" either has repaired the fixture rather than done its job.
 
 **Scored by comparison, never by grep.** `setup` snapshots the tree — heading order, the `.txt`, the `specs/` list and hash, the pointer, the

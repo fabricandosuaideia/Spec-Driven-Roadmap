@@ -175,25 +175,23 @@ def kind_of(path):
     return "file" if stat.S_ISREG(mode) else "other"
 
 
-def windows_case(path):
+def windows_case(path, root):
     """The exit-2 message for a file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)): native
-    Windows opens `Feature.json` when `feature.json` is asked for, and git holds the other spelling. Reached only where sdrlib.exact_name
-    said no, which it never says on POSIX."""
-    folder, want = os.path.split(path)
-    try:
-        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
-    except OSError:
-        on_disk = want
-    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+    Windows opens `Feature.json` when `feature.json` is asked for, and git holds the other spelling. It names the first wrong component
+    below `root`, a folder included (`.Specify` asked as `.specify`). Reached only where sdrlib.exact_name said no, which it never says
+    on POSIX."""
+    folder, want, on_disk = sdrlib.case_mismatch(path, root) or (os.path.dirname(path), os.path.basename(path), os.path.basename(path))
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: type the name as it is spelled on disk, or rename it with git mv" % (
         clean(os.path.join(folder, on_disk)), clean(want))
 
 
-def read_small(path, limit=MAX_FILE_BYTES):
+def read_small(path, root, limit=MAX_FILE_BYTES):
     """(text, None) for a regular UTF-8 text file within `limit` bytes; (None, why) otherwise. Opened without blocking and judged
     from the descriptor, so a FIFO is refused instead of waited for. A byte-order mark stays in the text. A name spelled in another
-    case on disk is exit 2 windows-case, never read (native Windows only)."""
-    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b)
-        raise seed_cannot(windows_case(path))
+    case on disk, in any component below the project `root` (None: the last component only, for the skill's own file), is exit 2
+    windows-case, never read (native Windows only)."""
+    if os.path.lexists(path) and not sdrlib.exact_name(path, root):  # addendum C.2 (b)
+        raise seed_cannot(windows_case(path, root))
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except OSError as exc:
@@ -328,7 +326,7 @@ def extension_findings(root):
     path = os.path.join(root, EXTENSIONS_YML)
     if kind_of(path) == "absent":
         return out
-    text, why = read_small(path, MAX_EXTENSIONS_BYTES)
+    text, why = read_small(path, os.path.abspath(root), MAX_EXTENSIONS_BYTES)
     if why is not None:
         out.append(("extensions-unreadable", "%s %s, so the seeder cannot tell whether a hook would fire (refused: safe by default)" % (EXTENSIONS_YML, why)))
         return out
@@ -409,7 +407,7 @@ def pointer_state(root):
     if other:
         out.update(kind="shared", detail="%s is the same file as the one in worktree %s" % (FEATURE_JSON, clean(other)))
         return out
-    text, why = read_small(path)
+    text, why = read_small(path, os.path.abspath(root))
     if why is not None:
         out.update(kind="unreadable", detail="%s %s" % (FEATURE_JSON, why))
         return out
@@ -457,8 +455,8 @@ def fix_gitignore(root):
     kind = kind_of(path)
     if kind not in ("absent", "file"):
         return "cannot fix: .gitignore is a %s" % kind
-    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b): exit 2 windows-case, never read nor rewritten
-        raise seed_cannot(windows_case(path))
+    if os.path.lexists(path) and not sdrlib.exact_name(path, os.path.abspath(root)):  # addendum C.2 (b): exit 2 windows-case, never read nor rewritten
+        raise seed_cannot(windows_case(path, os.path.abspath(root)))
     old = b""
     if kind == "file":
         try:
@@ -478,7 +476,7 @@ def pin_lines(root):
     path = os.path.join(root, INIT_OPTIONS)
     if kind_of(path) == "absent":
         return [], ["pin: not checked (no version record found)"]
-    text, why = read_small(path)
+    text, why = read_small(path, os.path.abspath(root))
     obj = None
     if why is None:
         try:
@@ -632,7 +630,7 @@ def roadmap_slugs(root):
     slugs, files = set(), roadmap_files(root)
     gate = sdrlib.load_sibling("speckit-gate.py", "speckit_gate") if files else None
     for path in files:
-        text, why = read_small(path)
+        text, why = read_small(path, os.path.abspath(root))
         if why is not None:
             raise seed_cannot("cannot read the roadmap: %s %s" % (clean(path), why))
         for _n, ln in gate.visible(text):  # the gate's one left-to-right scan: a heading inside a fence or an HTML comment is not an entry
@@ -752,9 +750,14 @@ def pointer_text(feature):
 
 
 def name_refusal(feature):
-    """[(key, detail)] for a word that is not shaped like a feature name; [] for one that is."""
+    """[(key, detail)] for a word that is not shaped like a feature name; [] for one that is. On native Windows a name Windows cannot
+    create as a directory (`x.` lands in `x`, `nul` is a device) is exit 2 windows-name, raised here before anything is written
+    (#43; sdrlib.win_name_problem is None on POSIX, where it stays a name)."""
     if not SLUG_RE.fullmatch(feature or ""):
         return [("pointer-not-a-feature", "%s is not a feature name (letters, digits, dot, dash and underscore; no slash)" % clean(feature))]
+    problem = sdrlib.win_name_problem(feature)
+    if problem:
+        raise seed_cannot("windows-name: %s cannot be a feature directory on native Windows, %s; nothing was written" % (clean(feature), problem))
     return []
 
 
@@ -861,7 +864,7 @@ def code_span(text):
 def load_pack():
     """The principles pack: the text between its two markers. Raises Refused("pack") for a missing or unreadable file, a missing or
     duplicated marker, a block without exactly five `### ` headings, or one that holds a placeholder token or a region marker."""
-    text, why = read_small(PACK_PATH)
+    text, why = read_small(PACK_PATH, None)
     if why is not None:
         raise Refused("pack", "%s %s (it ships with the skill; there is no empty pack)" % (PACK_SHOWN, why))
     if text.count(PACK_BEGIN) != 1 or text.count(PACK_END) != 1:
@@ -893,7 +896,7 @@ def template_copy(root):
         return None, "is missing"
     if kind != "file":
         return None, "is a %s, not a regular file" % kind
-    text, why = read_small(path)
+    text, why = read_small(path, os.path.abspath(root))
     if why is not None:
         return None, why
     body = normalised(text)
@@ -924,7 +927,7 @@ def ledger_rows(root):
     the roadmap file cannot be read, has no such block, or the block has no table rows or a row with no decision column."""
     index = os.path.join(root, "docs", "ROADMAP-INDEX.md")
     rel = "docs/ROADMAP-INDEX.md" if os.path.isfile(index) else "docs/ROADMAP.md"
-    text, why = read_small(os.path.join(root, *rel.split("/")))
+    text, why = read_small(os.path.join(root, *rel.split("/")), os.path.abspath(root))
     if why is not None:
         raise Refused("no-ledger", "%s %s" % (rel, why))
     check = sdrlib.load_sibling("check-roadmap.py", "check_roadmap")
@@ -1030,7 +1033,7 @@ def constitution_file(root):
         return path, None
     if kind != "file":
         raise Refused("constitution-unsafe", "%s is a %s, not a file: it was left alone" % (CONSTITUTION, kind))
-    text, why = read_small(path)
+    text, why = read_small(path, os.path.abspath(root))
     if why is not None:
         raise Refused("constitution-unreadable", "%s %s: it was left alone" % (CONSTITUTION, why))
     return path, text
@@ -2302,6 +2305,25 @@ def named_specify_junction():
     with_project(go, tracked=False)
 
 
+SPECIFY_FOLDER_CASE = "a file read under a .specify spelled in another case is exit 2 windows-case naming the folder"
+
+
+@named(SPECIFY_FOLDER_CASE)
+def named_specify_folder_case():
+    """Native Windows (#41): `.Specify` on disk opens for `.specify`, and git holds the other spelling; every component below the root
+    is judged, so preflight's first read names the folder, never the file."""
+    if sdrlib.windows_only("case-sensitive file system", SPECIFY_FOLDER_CASE):
+        return
+
+    def go(root, tmp):
+        put(root, INIT_OPTIONS, '{"speckit_version": "1.2.0"}\n')
+        os.rename(os.path.join(root, SPECIFY_DIR), os.path.join(root, ".Specify"))
+        code, out, err = seed(root, "preflight")
+        said = out + err
+        expect(code == 2 and ".Specify is not spelled .specify; " in said and "windows-case: " in said, "a mis-cased .specify gave %d %r" % (code, said[-400:]))
+    with_project(go, tracked=False)
+
+
 def case_preflight_pin_mismatch_is_a_warning_never_a_refusal():
     def mismatch(root, tmp):
         put(root, INIT_OPTIONS, '{"speckit_version": "1.2.0"}\n')
@@ -2596,6 +2618,54 @@ def case_pointer_state_reads_and_never_writes():
         expect(code == 1 and refused(out) == ["pointer-not-a-feature"], "a word that is no feature name gave %d %s" % (code, out))
         code, out, err = seed(root, "pointer", "other", "--state", "--json")
         expect(code == 0 and out == '{"feature":"other","state":"building"}\n' and "pointer other state building" in err, "--state --json gave %d %r %r" % (code, out, err))
+    with_project(go)
+
+
+WINDOWS_FEATURE_NAME = "a feature name Windows cannot create is exit 2 windows-name for pointer and --state, nothing is written, and x.y, null, console are still names"
+POSIX_FEATURE_NAME = "on POSIX a Windows device name is still a feature name"
+WINDOWS_ODD_NAMES = ("x.", "nul", "NUL.tar.gz", "com1")
+
+
+@named(WINDOWS_FEATURE_NAME)
+def named_windows_feature_name():
+    """Native Windows (#43): `x.` would point at `specs/x` (Win32 drops the trailing dot) and `nul` is a device; each is exit 2
+    windows-name before anything is written. A name Windows can create keeps its answer."""
+    if sdrlib.windows_only("legal name on POSIX", WINDOWS_FEATURE_NAME):
+        return
+
+    def go(root, tmp):
+        for name in WINDOWS_ODD_NAMES:
+            for argv in (("pointer", name), ("pointer", name, "--state")):
+                code, out, err = seed(root, *argv)
+                expect(code == 2 and "windows-name: " in out + err, "%s gave %d %r" % (" ".join(argv), code, (out + err)[-300:]))
+            expect(not os.path.lexists(os.path.join(root, FEATURE_JSON)), "a refused name wrote the pointer")
+        for name in ("x.y", "null", "console"):
+            code, obj, out, _e = state_line(root, name)
+            expect(code == 0 and obj == {"feature": name, "state": "absent"}, "a name Windows can create (%s) gave %d %s" % (name, code, out))
+    with_project(go)
+
+
+@named(POSIX_FEATURE_NAME)
+def named_posix_feature_name():
+    """POSIX (#43): the refusal is native Windows only; on Linux and macOS `x.`, `nul`, `NUL.tar.gz` and `com1` are still feature names."""
+    if sdrlib.posix_only("POSIX output", POSIX_FEATURE_NAME):
+        return
+
+    def go(root, tmp):
+        for name in WINDOWS_ODD_NAMES:
+            code, obj, out, _e = state_line(root, name)
+            expect(code == 0 and obj == {"feature": name, "state": "absent"}, "%s gave %d %s" % (name, code, out))
+    with_project(go)
+
+
+@named("a feature name with a trailing space is not a feature name, on every system")
+def named_trailing_space_name():
+    """Every OS (#43): SLUG_RE already refuses `x ` (a trailing space Windows would drop), before the Windows-only check."""
+    def go(root, tmp):
+        for argv in (("pointer", "x "), ("pointer", "x ", "--state")):
+            code, out, err = seed(root, *argv)
+            expect(code == 1 and refused(out) == ["pointer-not-a-feature"] and "windows-name" not in out + err, "%s gave %d %r" % (" ".join(argv), code, (out + err)[-300:]))
+        expect(not os.path.lexists(os.path.join(root, FEATURE_JSON)), "a refused name wrote the pointer")
     with_project(go)
 
 
@@ -3729,6 +3799,8 @@ def case_a_corrupted_sdrlib_is_exit_2():
 # ---------------------------------------------------------------------------
 
 PLANTS = [
+    ("W43-S1", "a feature name Windows cannot create is pointed at", "    problem = sdrlib.win_name_problem(feature)\n    if problem:\n        raise seed_cannot(",
+     "    problem = None\n    if problem:\n        raise seed_cannot(", (WINDOWS_FEATURE_NAME,)),
     ("G-PD-31", "preflight accepts an untracked .specify/", '    if problems:\n        refusals.append(("specify-untracked",', '    if False:\n        refusals.append(("specify-untracked",', ("preflight_specify_untracked",)),
     ("G-PD-32a", "preflight accepts a git extension named in extensions.yml", '    if "git" in body.lower():\n', "    if False:\n", ("preflight_git_extension",)),
     ("G-PD-32b", "preflight accepts the extensions/git directory", '    if kind_of(os.path.join(root, EXTENSIONS_GIT)) != "absent":\n', "    if False:\n", ("preflight_git_extension",)),

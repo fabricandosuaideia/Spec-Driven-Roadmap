@@ -55,7 +55,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = "check-kernel"
-CASES_DEFINED = 121         # the skip guard's constant: compared with the ast count of the case_* functions below
+CASES_DEFINED = 122         # the skip guard's constant: compared with the ast count of the case_* functions below
 PY = sys.executable
 # A case that asks "did the call return BEFORE the thing it must not wait for ended?" (a killed group's sleeper, a held lock) compares the wall it took with the length
 # of that thing, never with a few seconds of its own: the machine is the owner's daily one and is never quiet (the maintainer's rule for time limits: they come from measured walls, never from a quiet machine; one such case took 5.5 s against
@@ -6254,13 +6254,18 @@ def case_windows_port_default_signal_names_skip_the_absent_sigbreak():
     run_checks(((KW2_CHECK, _default_signal_names),), KW2_PLANTS)
 
 
-KW3_CHECK = ("on POSIX the name helpers are the POSIX behaviour: win_name_problem is None for every Windows-forbidden row, exact_name is True "
-             "without listing the directory, rel_shown equals os.path.relpath, names_matching equals glob.glob for names that differ only by case "
+KW3_CHECK = ("on POSIX the name helpers are the POSIX behaviour: win_name_problem is None for every Windows-forbidden row (win_name_problem_any names "
+             "each, and none of the accepted names), exact_name is True "
+             "without listing the directory (given a root or not), case_mismatch is None, rel_shown equals os.path.relpath, names_matching equals glob.glob for names that differ only by case "
              "and for hidden names, posix_only returns False, prints nothing and leaves NOT_RUN empty, windows_only prints its NOT RUN on POSIX "
              "line once, appends its pair once and returns True on both calls, and not_run_suffix is the empty string whatever NOT_RUN holds (K-W3)")
 KW3_PLANTS = (
     ("names_matching folds case on POSIX", [("fnmatch.fnmatchcase(n, pattern)", "fnmatch.fnmatchcase(n.lower(), pattern.lower())")], KW3_CHECK),
     ("win_name_problem active on POSIX", [("        return None   # win_name_problem: a POSIX name is never judged\n", "        pass\n")], KW3_CHECK),
+    ("win_name_problem_any silent on POSIX", [("    return _win_name_problem(rel)   # win_name_problem_any: judged on every system\n",
+                                               "    return win_name_problem(rel)   # win_name_problem_any: judged on every system\n")], KW3_CHECK),
+    ("exact_name walks on POSIX", [("        return True   # exact_name: a POSIX name is exact\n", "        pass\n")], KW3_CHECK),
+    ("case_mismatch walks on POSIX", [("        return None   # case_mismatch: a POSIX name is exact\n", "        pass\n")], KW3_CHECK),
     ("posix_only True on POSIX", [("        return False   # posix_only: on POSIX the case runs", "        return True   # posix_only: on POSIX the case runs")], KW3_CHECK),
     ("not_run_suffix printed on POSIX", [('        return ""   # not_run_suffix: the POSIX last line is unchanged',
                                           '        return ", %d not run on native Windows" % len(NOT_RUN)')], KW3_CHECK),
@@ -6274,7 +6279,11 @@ def _name_helpers_are_posix(L):
         with open(os.path.join(d, n), "w", encoding="utf-8") as fh:
             fh.write("x\n")
     got = {"win_name_problem": all(L.win_name_problem(r) is None for r in WINDOWS_FORBIDDEN_ROWS),
-           "exact_name": L.exact_name(os.path.join(d, "no-such-directory", "Spec.md")) is True and L.exact_name(os.path.join(d, "SPEC.md")) is True,
+           "win_name_problem_any": all(L.win_name_problem_any(r) for r in WINDOWS_FORBIDDEN_ROWS)
+           and all(L.win_name_problem_any(r) is None for r in ("docs/sub/x.md", "a.b/c.md", "null.md", "x.y", "console")),
+           "exact_name": L.exact_name(os.path.join(d, "no-such-directory", "Spec.md")) is True and L.exact_name(os.path.join(d, "SPEC.md")) is True
+           and L.exact_name(os.path.join(d, "No-Such-Directory", "SPEC.md"), d) is True,
+           "case_mismatch": L.case_mismatch(os.path.join(d, "No-Such-Directory", "SPEC.md"), d) is None,
            "rel_shown": L.rel_shown(os.path.join(d, "docs", "ROADMAP.md"), d) == os.path.relpath(os.path.join(d, "docs", "ROADMAP.md"), d),
            "names_matching": all(sorted(L.names_matching(d, pat)) == sorted(glob.glob(os.path.join(d, pat)))
                                  for pat in ("ROADMAP-*.md", "roadmap-*.md", "*.md", ".ROADMAP-*", "spec.md", "SPEC.md"))
@@ -6299,6 +6308,72 @@ def _name_helpers_are_posix(L):
 @case(quick=True)
 def case_windows_port_name_helpers_are_the_posix_behaviour():
     run_checks(((KW3_CHECK, _name_helpers_are_posix),), KW3_PLANTS)
+
+
+KW3W_CHECK = ("exact_name and case_mismatch with WINDOWS forced and a listing that ignores case, as NTFS answers (the walk on every system): with a "
+              "root, specs/Feature/spec.md asked as specs/feature/spec.md or Specs/Feature/spec.md is False and case_mismatch names the folder and "
+              "its spelling on disk, the exact path is True, a mis-cased file is False, a missing middle folder is False, a folder that cannot be "
+              "listed is False and case_mismatch names it; with no root, or for a "
+              "path outside the root, only the last component is judged (K-W3, #41)")
+KW3W_PLANTS = (
+    ("the walk judges the last component only", [("        folder, comps = root, rel.split(\"/\")\n",
+                                                  "        folder, comps = os.path.dirname(path), [os.path.basename(path)]\n")], KW3W_CHECK),
+    ("the spelling on disk is not looked up", [("            return folder, comp, next((n for n in names if n.lower() == comp.lower()), comp)\n",
+                                                "            return folder, comp, comp\n")], KW3W_CHECK),
+    ("a path outside the root is walked from the root", [("rel == \"..\" or rel.startswith(\"../\"):\n", "False:\n")], KW3W_CHECK),
+    ("a folder that cannot be listed passes", [("        except OSError:\n            return folder, comp, comp\n",
+                                                "        except OSError:\n            return None\n")], KW3W_CHECK),
+)
+
+
+def _name_walk_simulated(L):
+    d = os.path.realpath(Tmp.new("kw3w"))
+    os.makedirs(os.path.join(d, "specs", "Feature"))
+    os.makedirs(os.path.join(d, "other"))
+    with open(os.path.join(d, "specs", "Feature", "spec.md"), "w", encoding="utf-8") as fh:
+        fh.write("x\n")
+    real_listdir = os.listdir
+    locked = set()   # folders whose listing is refused (a permission error), as a folder the user cannot read answers
+
+    def folded(path):
+        """os.listdir of a path below `d` with each component below `d` looked up regardless of case, as a case-insensitive file system answers."""
+        if os.path.abspath(path) in locked:
+            raise PermissionError(path)
+        rel, here = os.path.relpath(path, d), d
+        for comp in ([] if rel == os.curdir else rel.split(os.sep)):
+            names = real_listdir(here)
+            hit = comp if comp in names else next((n for n in names if n.lower() == comp.lower()), None)
+            if hit is None:
+                raise FileNotFoundError(path)
+            here = os.path.join(here, hit)
+        return real_listdir(here)
+    at = lambda *parts: os.path.join(d, *parts)
+    saved = L.WINDOWS
+    L.WINDOWS, os.listdir = True, folded
+    try:
+        got = {"exact path": L.exact_name(at("specs", "Feature", "spec.md"), d) is True and L.case_mismatch(at("specs", "Feature", "spec.md"), d) is None,
+               "a folder in another case": L.exact_name(at("specs", "feature", "spec.md"), d) is False
+               and L.case_mismatch(at("specs", "feature", "spec.md"), d) == (at("specs"), "feature", "Feature"),
+               "a top folder in another case": L.exact_name(at("Specs", "Feature", "spec.md"), d) is False
+               and L.case_mismatch(at("Specs", "Feature", "spec.md"), d) == (d, "Specs", "specs"),
+               "a file in another case": L.exact_name(at("specs", "Feature", "Spec.md"), d) is False
+               and L.case_mismatch(at("specs", "Feature", "Spec.md"), d) == (at("specs", "Feature"), "Spec.md", "spec.md"),
+               "a missing middle folder": L.exact_name(at("specs", "none", "spec.md"), d) is False,
+               "no root: the last component only": L.exact_name(at("specs", "feature", "spec.md")) is True
+               and L.exact_name(at("specs", "feature", "Spec.md")) is False,
+               "outside the root: the last component only": L.exact_name(at("specs", "feature", "spec.md"), at("other")) is True}
+        locked.add(at("specs", "Feature"))
+        got["a folder that cannot be listed"] = (L.exact_name(at("specs", "Feature", "spec.md"), d) is False
+                                                 and L.case_mismatch(at("specs", "Feature", "spec.md"), d) == (at("specs", "Feature"), "spec.md", "spec.md"))
+    finally:
+        L.WINDOWS, os.listdir = saved, real_listdir
+    DETAIL[KW3W_CHECK] = "failed: %s" % ", ".join(k for k, v in got.items() if not v)
+    return all(got.values())
+
+
+@case(quick=True)
+def case_windows_port_exact_name_walks_every_component_on_a_simulated_windows():
+    run_checks(((KW3W_CHECK, _name_walk_simulated),), KW3W_PLANTS)
 
 
 KW4_CHECK = ("a lock() that raises after taking the lock leaves it free (flock): the exception reaches the caller, a second lock(path, 0) in the same "

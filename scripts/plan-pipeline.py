@@ -203,18 +203,14 @@ class WindowsCase(Exception):
 def windows_case(path, root):
     """The exit-2 line for a file read by its fixed name whose name on disk is spelled in another case: native Windows opens
     `Roadmap.txt` when `roadmap.txt` is asked for, and git holds the other spelling."""
-    folder, want = os.path.split(path)
-    try:
-        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
-    except OSError:
-        on_disk = want
-    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+    folder, want, on_disk = sdrlib.case_mismatch(path, root) or (os.path.dirname(path), os.path.basename(path), os.path.basename(path))
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: type the name as it is spelled on disk, or rename it with git mv" % (
         sdrlib.rel_shown(os.path.join(folder, on_disk), root), want)
 
 
 def exact_or_refuse(root, path):
     """WindowsCase when `path` exists under another spelling than its own (addendum C.2 (b)); nothing on POSIX, nothing for a missing file."""
-    if os.path.lexists(path) and not sdrlib.exact_name(path):
+    if os.path.lexists(path) and not sdrlib.exact_name(path, root):
         raise WindowsCase(windows_case(path, root))
 
 
@@ -1482,6 +1478,14 @@ def _contract_cases(tmp, expect, real):
             sdrlib.junction(os.path.join(dd, "docs"), victim_dir)
             rc, out, err = run(dd, "--init")
             expect(name, rc == 1 and "symbolic link" in err and os.listdir(victim_dir) == [])
+        name = "pipeline.json under a folder spelled in another case is exit 2 windows-case naming the folder"  # #41
+        if not sdrlib.windows_only("case-sensitive file system", name):
+            dd = os.path.join(tmp, "contract-foldercase")
+            os.makedirs(os.path.join(dd, "Docs", "process"))
+            with open(os.path.join(dd, "Docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(json.dumps(LAUNCH_CONFIG))
+            rc, out, err = run(dd, "--check-config")
+            expect(name, rc == 2 and out == "" and "windows-case: Docs is not spelled docs; " in err)
         dd = project("master-hint", {k: v for k, v in LAUNCH_CONFIG.items() if k != "mainBranch"})
         rc, out, err = run(dd)
         expect("a repository whose branch is master and whose pipeline.json names no mainBranch is refused, saying what to set",
@@ -2453,7 +2457,7 @@ def main(argv=None):
         return 2
     root = os.path.abspath(a.root)
     cfg_path = os.path.join(root, CONFIG)
-    if os.path.lexists(cfg_path) and not sdrlib.exact_name(cfg_path):  # addendum C.2 (b): the config is read by every mode below
+    if os.path.lexists(cfg_path) and not sdrlib.exact_name(cfg_path, root):  # addendum C.2 (b): the config is read by every mode below
         print(windows_case(cfg_path, root), file=sys.stderr)
         return 2
     if a.check_config:

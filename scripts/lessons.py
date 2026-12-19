@@ -361,12 +361,8 @@ def windows_case(path, root):
     """The exit-2 message for a file read by its fixed name whose name on disk is spelled in another case (addendum C.2 (b)): native
     Windows opens `Lessons.json` when `lessons.json` is asked for, and git holds the other spelling. Reached only where sdrlib.exact_name
     said no, which it never says on POSIX."""
-    folder, want = os.path.split(path)
-    try:
-        on_disk = next((n for n in os.listdir(folder) if n.lower() == want.lower()), want)
-    except OSError:
-        on_disk = want
-    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+    folder, want, on_disk = sdrlib.case_mismatch(path, root) or (os.path.dirname(path), os.path.basename(path), os.path.basename(path))
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: type the name as it is spelled on disk, or rename it with git mv" % (
         sdrlib.rel_shown(os.path.join(folder, on_disk), root), want)
 
 
@@ -381,7 +377,7 @@ def view_path(root):
 def read_tree(root):
     """The working tree's store, or None when it has none. Unreadable is exit 2."""
     path = store_path(root)
-    if os.path.lexists(path) and not sdrlib.exact_name(path):  # addendum C.2 (b): exit 2 windows-case, never read
+    if os.path.lexists(path) and not sdrlib.exact_name(path, root):  # addendum C.2 (b): exit 2 windows-case, never read
         raise sdrlib.Cannot(windows_case(path, root))
     try:
         st = os.lstat(path)
@@ -656,7 +652,7 @@ def cmd_check(root, a):
             print("problem: %s exists and %s does not" % (VIEW, STORE))
             raise sdrlib.Refusal("check: 1 problem")
         return "check: no store (no lesson recorded yet)"
-    if os.path.lexists(view_path(root)) and not sdrlib.exact_name(view_path(root)):  # addendum C.2 (b): exit 2 windows-case, never read
+    if os.path.lexists(view_path(root)) and not sdrlib.exact_name(view_path(root), root):  # addendum C.2 (b): exit 2 windows-case, never read
         raise sdrlib.Cannot(windows_case(view_path(root), root))
     try:
         with open(view_path(root), "rb") as fh:
@@ -1289,6 +1285,14 @@ def _checks(base):
         before = tree_hashes(r)
         rc, o, e = add(r, "calc-name", TEXT, source="src./calc.py:1")
         got.append((name, rc == 2 and "windows-name: src./calc.py " in e and "nothing was read" in e and tree_hashes(r) == before))
+    name = "the store under a folder spelled in another case is exit 2 windows-case naming the folder"  # #41
+    if not sdrlib.windows_only("case-sensitive file system", name):
+        r = proj()
+        os.makedirs(os.path.join(r, "docs", "Process"))
+        with open(os.path.join(r, "docs", "Process", "lessons.json"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("{}\n")
+        rc, _o, e = call(["check", "--root", r])
+        got.append((name, rc == 2 and "windows-case: docs/Process is not spelled process; " in e))
     return got
 
 

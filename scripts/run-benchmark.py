@@ -5943,7 +5943,7 @@ def tasks_rule(root, feature):
         for name in ("spec.md", "tasks.md"):
             path = os.path.join(root, "specs", feature, name)
             try:
-                text = gate.read_if(path)
+                text = gate.read_if(path, os.path.abspath(root))
             except gate.Unreadable as exc:
                 raise TasksRuleCannot(str(exc))
             if text is None:
