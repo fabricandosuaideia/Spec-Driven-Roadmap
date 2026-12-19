@@ -348,7 +348,7 @@ item of a reviewer-owned checklist; `fault-survived` a survivor that `--survivor
 commits (for example the base moved after a rebase); `hidden-open-row` a closed HTML comment hides an open box or a Findings row; `faults-waived` a Faults table whose only row says nothing could be mutated (V5, item 9);
 `tier-unknown` a roadmap file exists but names no `### <feature>` entry for this feature, so no risk tier was read and the tier rules of section 5 did not apply (a renamed or
 deleted entry, or a feature built outside the roadmap); rename the entry or the feature directory when that is wrong.
-`tasks-unrecorded` no commit of the judged range holds `specs/<feature>/tasks.md` alone (a commit that changes nothing outside `specs/<feature>/`) and the base holds none, so a task deleted before the code commit cannot be seen: the list is committed after the tasks step (`references/speckit-cycle.md` section 2b, step 5); a builder who squashes that commit into the code commit leaves only this warning.
+`tasks-unrecorded` no commit of the judged range holds `specs/<feature>/tasks.md` alone (a commit that changes nothing outside `specs/<feature>/`) before the first commit of the range that changes a path outside it, and the base holds none, so a task deleted before the code commit cannot be seen: the list is committed after the tasks step (`references/speckit-cycle.md` section 2b, step 5); a builder who squashes that commit into the code commit leaves only this warning.
 A pass also prints
 `Auto-decided: N`, the count of assumptions the builder decided alone, a list for the owner and never a refusal.
 

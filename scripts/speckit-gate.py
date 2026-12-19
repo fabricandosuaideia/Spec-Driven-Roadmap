@@ -47,7 +47,8 @@ A task deleted from tasks.md is refused (task-removed) only when a commit of the
 reached git before the code commit is warned (tasks-unrecorded), and a builder that squashes the tasks commit into the code commit leaves
 only that warning. A renumbered list reads as a removal. A builder that rewrites the tasks commit itself (amend, rebase -i) leaves nothing to
 compare. Frozen mode reads the history from the report's recorded Base: a Base set after the tasks commit hides it there (branch mode reads the
-merge-base, whatever the report says, and catches it).
+merge-base, whatever the report says, and catches it). The comparison is by task id only: a task whose text is replaced under the same id
+passes (the cycle forbids rewording a task).
 """
 
 # --- sdrlib bootstrap: byte-identical in every script that imports it, compared by check-consistency.py ---
@@ -216,7 +217,8 @@ TASK_TAG_RE = re.compile(r"\[[^\]]*\]")
 RUN_VERBS = frozenset(("run", "rerun", "re-run", "execute", "verify", "check", "confirm", "ensure", "validate", "review", "inspect", "read", "list", "open"))
 SEVERITIES = ("blocker", "major", "minor")
 # #37: a line of tasks.md that declares one task taken off a list that was already committed: `- Removed: T003 \u2014 <reason>` (an em dash, an en dash, `--` or `-`
-# between spaces, and a reason that is not empty). It begins with a word, so task_item never reads it as a task line.
+# between spaces, and a reason that is not empty). It begins with a word, so task_item does not read it as a task line unless it carries a blank box
+# or an <input> checkbox (then it is an open task, as any list item with one is).
 REMOVED_RE = re.compile(r"^\s*[-*+]\s+Removed:\s+(T[0-9]{3,})\s+(?:\u2014|\u2013|--?)\s+(\S.*)$")
 CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")  # C0, DEL, C1 (CSI U+009B, OSC U+009D), the line and paragraph separators (a reader that splits on them sees a forged line) and the bidi overrides and isolates: display only
 
@@ -1403,7 +1405,7 @@ def task_history_findings(root, dir_rel, base, head, tasks_text, raw, res):
         raw.append(("task-removed", "%d task(s) that a committed tasks.md held are gone from tasks.md with no \"- Removed: T<n> \u2014 <reason>\" line: %s%s (last held at %s)" % (
             len(missing), ", ".join(missing[:8]), " ..." if len(missing) > 8 else "", held[missing[0]][:12])))
     if at_base is None and not recorded:
-        warn(res, "tasks-unrecorded", "no commit of %s..%s holds %s alone (the tasks step's commit, speckit-cycle.md section 2b step 5)" % (base[:12], head[:12], rel))
+        warn(res, "tasks-unrecorded", "no commit of %s..%s holds %s alone before its first commit outside %s (the tasks step's commit, speckit-cycle.md section 2b step 5)" % (base[:12], head[:12], rel, prefix))
 
 
 def git_findings(root, rep, opts, raw, res, tasks_text=None):
@@ -5066,6 +5068,65 @@ def case_matrix_task_history_a_git_failure_is_exit_2_never_a_pass():
     with_world(go)
 
 
+def case_matrix_task_history_a_code_commit_dated_later_still_ends_the_walk():
+    """The walk is in topological order, never by date: a code commit with a committer date in the future, a tasks-only child, and a merge of the two.
+    By date the tasks-only commit comes first; by ancestry the code commit does, so the list was not recorded before the code."""
+    def go(w):
+        w.g("reset", "-q", "--hard", w.base)
+        put(w.root, "src/notes.py", "".join("line %d\n" % i for i in range(1, 76)))
+        put(w.root, "src/extra.py", "x = 1\n")
+        before = os.environ.get("GIT_COMMITTER_DATE")
+        os.environ["GIT_COMMITTER_DATE"] = "2030-01-01T00:00:00"
+        try:
+            code = w.commit("feat: the code first, with a committer date in the future")
+        finally:
+            if before is None:
+                os.environ.pop("GIT_COMMITTER_DATE", None)
+            else:
+                os.environ["GIT_COMMITTER_DATE"] = before
+        for n, text in (("spec.md", T_SPEC), ("plan.md", T_PLAN), ("tasks.md", T_TASKS)):
+            put(w.root, "specs/sample/" + n, text)
+        tasks = w.commit("tasks: sample, specs alone, after the code")
+        merged = w.g("commit-tree", tasks + "^{tree}", "-p", tasks, "-p", code, "-m", "merge the tasks commit with its own parent")
+        w.g("reset", "-q", "--hard", merged)
+        w.head = merged
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        w.report()
+        by_date = w.g("rev-list", "--reverse", "%s..%s" % (w.base, merged)).split()
+        expect(by_date.index(tasks) < by_date.index(code), "the fixture's dates do not put the tasks commit first: %r" % by_date)
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tasks-unrecorded" in res.warning_words,
+               "a tasks-only commit after a code commit dated later lifted tasks-unrecorded: exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+    with_world(go, reported=False)
+
+
+def case_matrix_task_history_a_specs_only_commit_that_deletes_tasks_md_is_not_the_recording():
+    """tasks.md first appears in a merge (which records nothing), a specs-only commit then deletes it, and the code commit writes it again: no list was recorded."""
+    def go(w):
+        w.g("reset", "-q", "--hard", w.base)
+        w.g("checkout", "-q", "-b", "spec-side")
+        put(w.root, "specs/sample/spec.md", T_SPEC)
+        w.commit("spec.md alone")
+        w.g("checkout", "-q", "feat/sample")
+        put(w.root, "specs/sample/plan.md", T_PLAN)
+        w.commit("plan.md alone")
+        w.g("merge", "-q", "--no-ff", "--no-commit", "spec-side")
+        put(w.root, "specs/sample/tasks.md", T_TASKS)
+        w.commit("merge spec-side; tasks.md is written in the merge")
+        w.g("rm", "-q", "specs/sample/tasks.md")
+        w.g("commit", "-q", "-m", "tasks.md deleted, specs alone")
+        put(w.root, "specs/sample/tasks.md", T_TASKS)
+        put(w.root, "src/notes.py", "".join("line %d\n" % i for i in range(1, 76)))
+        put(w.root, "src/extra.py", "x = 1\n")
+        w.head = w.commit("feat: the code, and tasks.md again")
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        w.report()
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tasks-unrecorded" in res.warning_words,
+               "a specs-only commit that deletes tasks.md was taken for the recording: exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+    with_world(go, reported=False)
+
+
 # ----- item 51: the plant table itself ------------------------------------------------------------------------------
 
 def case_a_plant_whose_killer_is_no_case_fails_the_selftest():
@@ -5505,6 +5566,10 @@ PLANTS = [
      ("matrix_task_history_a_removed_line_in_a_fence_or_comment_declares_nothing",)),
     ("I37-10", "a range git cannot list is read as no history", '    if r.rc != 0:\n        raise gate_cannot("git could not list the commits of %s..%s that change',
      '    if False:\n        raise gate_cannot("git could not list the commits of %s..%s that change', ("matrix_task_history_a_git_failure_is_exit_2_never_a_pass",)),
+    ("I37-11", "the walk for the recording is in date order, not topological", '"rev-list", "--reverse", "--topo-order", "%s..%s" % (base, head), literal=True)',
+     '"rev-list", "--reverse", "%s..%s" % (base, head), literal=True)', ("matrix_task_history_a_code_commit_dated_later_still_ends_the_walk",)),
+    ("I37-12", "a specs-only commit that deletes tasks.md counts as the recording", "            if rel in paths and held_at(commit) is not None:\n", "            if rel in paths:\n",
+     ("matrix_task_history_a_specs_only_commit_that_deletes_tasks_md_is_not_the_recording",)),
 ]
 
 
