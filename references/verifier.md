@@ -39,6 +39,7 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
 1. **V1 Read.** `spec.md`, `plan.md`, `tasks.md`, the diff, the tests the diff added or touched. Name, for each requirement, the task of `tasks.md` that writes its
    tests: the gate's `WARNING tasks-no-tests` is a **heuristic** (it accepts a task line such as "Install pytest as a test dependency", which writes no test), so you read
    the test-writing tasks yourself; a requirement with no such task is a finding.
+   A line `- Removed: T<n> — <reason>` in `tasks.md` declares a task taken off a list that was already committed (the gate refuses an undeclared one, `task-removed`): judge the reason; a removal that drops work a requirement or the roadmap entry needs is a finding.
 2. **V2 Run the tests and the gate once.** Run the feature's tests, with `PYTHONDONTWRITEBYTECODE=1` so the real tree stays clean (`dirty-tree`). For the project's gate, check
    the receipt BY HAND first: three fields of `specs/<feature>/gate-receipt.json` against the world. `codeHash` must equal the Code hash line printed by
    `python3 <skill>/scripts/speckit-gate.py hash <feature> --root <R>` (**its exit code is the contract, and you read the output only after it**: exit 0 prints two lines on stdout, line 1 `sha256:<64 hex>`, the value you use, and
@@ -233,7 +234,7 @@ since), and uncommitted or untracked paths other than a feature's markdown, chec
 
 In BOTH modes the gate judges what a merge would bring, which is the COMMITTED state: every file it judges (`spec.md`, `plan.md`, `tasks.md`, `verification.md` and every file of `checklists/`) must be the
 file HEAD has, byte for byte as git would commit it (an edit not committed, a staged one, a file that is untracked or ignored, or a file deleted from the working tree is `artifact-uncommitted`, exit 1). The
-receipt is not judged, so `gate-run.py --receipt` may leave it uncommitted until the builder's last PROVE step commits it. So the order is: the code, the specs and the tasks in one commit, then `gate-run.py`, then
+receipt is not judged, so `gate-run.py --receipt` may leave it uncommitted until the builder's last PROVE step commits it. So the order is: the task list alone (the cycle's step 5, `tasks: <feature>`), then the code, the specs and the ticked tasks in one commit, then `gate-run.py`, then
 `gate-run.py --receipt`, then the receipt alone, then your report alone (V7), and only then `check`. Frozen mode judges the checked-out commit's files in the same way and re-reads `spec.md` and `tasks.md`
 at the report's Head besides.
 
@@ -287,6 +288,7 @@ head-not-in-branch
 head-before-code-change
 symlink-refused
 walk-missing
+task-removed
 ```
 
 | key | what it means and what to do |
@@ -322,6 +324,7 @@ walk-missing
 | `symlink-refused` | `specs/`, the feature directory, `checklists/` or one of the files the gate reads is a symbolic link: nothing is read through it. Replace it with a regular file |
 | `frozen-unverifiable` | frozen mode: the report's Head is not in main's history, or the verified commits are gone, or the extra requirements above fail; for those the text says: merge with a fast-forward or `--no-ff`, or re-verify on main. A squash or a rebase-merge reads as not done, on purpose. Or the checkout is detached at an older commit of main and `specs/<feature>` there is not the tree main's tip has: the text then says to check out the main branch and ask the gate there (nothing is wrong with the feature; the gate was asked from a commit that no longer shows what main has) |
 | `walk-missing` | main's `docs/process/pipeline.json` lists this feature in `walk.features` and the report has no `**Walked**` line, or the line is not `**Walked**: <url> <n> scenarios, <m> screenshots` with `<n>` a number of 1 or more and `<m>` equal to `<n>`. Walk it (V2) and write the line. The gate checks the line, never the screenshots: like `**Gate**`, the line is your claim, and the screenshots are the owner's evidence. A feature with no screen is taken out of `walk.features` by the owner, never by an agent |
+| `task-removed` | either mode: a task id that a committed `tasks.md` of the judged range held (branch mode: merge-base..HEAD; frozen mode: Base..Head), or that the base held, is gone from the `tasks.md` the gate judged, and no line `- Removed: T<n> — <reason>` declares it. A task is ticked when it is done, never deleted; a renumbered list (T003 written as T004) reads as a removal. Put the line back and finish the task, or declare the removal with its reason, which the verifier judges (V1) |
 
 Warnings never refuse and print as `WARNING <word>: <detail>`; the words, one per line:
 
@@ -336,6 +339,7 @@ binding
 hidden-open-row
 faults-waived
 tier-unknown
+tasks-unrecorded
 ```
 
 `self-verified` is the disclosed path of section 1; `tasks-no-tests` says no task line writes a test (a task that only runs the existing suite does not
@@ -343,7 +347,9 @@ count); `criteria-extra` is a row for an id `spec.md` does not have; `finding-op
 item of a reviewer-owned checklist; `fault-survived` a survivor that `--survivors minor` made a note; `binding` the kernel's note about the verified
 commits (for example the base moved after a rebase); `hidden-open-row` a closed HTML comment hides an open box or a Findings row; `faults-waived` a Faults table whose only row says nothing could be mutated (V5, item 9);
 `tier-unknown` a roadmap file exists but names no `### <feature>` entry for this feature, so no risk tier was read and the tier rules of section 5 did not apply (a renamed or
-deleted entry, or a feature built outside the roadmap); rename the entry or the feature directory when that is wrong. A pass also prints
+deleted entry, or a feature built outside the roadmap); rename the entry or the feature directory when that is wrong.
+`tasks-unrecorded` no commit of the judged range holds `specs/<feature>/tasks.md` alone (a commit that changes nothing outside `specs/<feature>/`) and the base holds none, so a task deleted before the code commit cannot be seen: the list is committed after the tasks step (`references/speckit-cycle.md` section 2b, step 5); a builder who squashes that commit into the code commit leaves only this warning.
+A pass also prints
 `Auto-decided: N`, the count of assumptions the builder decided alone, a list for the owner and never a refusal.
 
 ## 6. The honest limit
