@@ -64,7 +64,8 @@ import sys
 import tempfile
 
 # sdrlib, loaded by path: this script is older than the library and is not one of its importers (the kernel's rules for importers
-# do not apply to it); it takes the library's git isolation and nothing else.
+# do not apply to it, except the one that no exclusion list is copied outside sdrlib.py, which judges path-loaders too since #38);
+# it takes the library's git isolation, the code-hash path list (b_paths) and a few helpers.
 import importlib.util as _ilu
 sys.dont_write_bytecode = True  # the library is loaded for its helper; no .pyc beside it
 _sdrlib_spec = _ilu.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
@@ -92,8 +93,6 @@ GATE_SCRIPT = os.path.join(HERE, "speckit-gate.py")
 SEED_SCRIPT = os.path.join(HERE, "speckit-seed.py")
 PROBE_SCRIPT = os.path.join(HERE, "hardware-probe.py")
 FACTS_SCRIPT = os.path.join(HERE, "gate-facts.py")
-# The pathspec form of INTERFACES 5.2's CODE_EXCLUDE (sdrlib.CODE_EXCLUDE): what is not code. The same list.
-CODE_EXCLUDE = (":!docs", ":!specs", ":!.specify", ":!.claude")
 SCRIPT_TIMEOUT_S = 300
 # TARGET placeholders, not measurements (the guide's "three in a row" is its own): the owner confirms them in `noVerdict`.
 NO_VERDICT_DEFAULT = {"perFeature": 2, "consecutive": 3}
@@ -278,17 +277,31 @@ def barrier_pending(root, cfg):
                            "gate (an unreadable record is not the same as no record)" % (path, main_branch))
     if not isinstance(state, dict):
         raise RuntimeError("%s is not a record: delete it, as above" % path)
-    if state.get("main") != main_branch or not state.get("sha"):
+    if not state.get("sha"):
         return None
-    head = git(root, "rev-parse", "refs/heads/" + main_branch)
-    if head is None or head == state["sha"]:
+    head = git(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + main_branch)
+    if head is None:  # #38: a main branch git cannot read is a failure, never "nothing owed" (lesson 6)
+        raise RuntimeError("cannot read the head of %s to compare it with the last green barrier %s: check mainBranch in %s"
+                           % (main_branch, state["sha"][:9], CONFIG_GIT))
+    if head == state["sha"]:
         return None
+    other = state.get("main") != main_branch  # #38: a record made for another branch cannot prove this one: owed, not None
     if subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", state["sha"], head],
                       capture_output=True).returncode != 0:
+        if other:
+            raise RuntimeError("the last green barrier was recorded for %r, not for %s, and %s is not on %s: "
+                               "delete %s once you know the current %s passes the barrier gate"
+                               % (state.get("main"), main_branch, state["sha"][:9], main_branch, barrier_state_path(root), main_branch))
         raise RuntimeError("the last green barrier, %s, is not an ancestor of %s: the main branch was rewritten. "
                            "Delete %s once you know the current %s passes the barrier gate"
                            % (state["sha"][:9], main_branch, barrier_state_path(root), main_branch))
-    code = git(root, "diff", "--name-only", state["sha"], head, "--", ".", *CODE_EXCLUDE)
+    if other:
+        return {"base": state["sha"], "head": head}
+    try:
+        code = sdrlib.b_paths(root, state["sha"], head)
+    except sdrlib.SdrExit as exc:  # #38: a diff git could not give is a failure, never "nothing owed" (lesson 6)
+        raise RuntimeError("cannot tell whether code reached %s after the last green barrier %s: %s"
+                           % (main_branch, state["sha"][:9], exc.message))
     return {"base": state["sha"], "head": head} if code else None
 
 
@@ -1997,7 +2010,45 @@ x
         land("specs/x/plan.md")
         land(".specify/memory/constitution.md")
         expect("commits that only touch docs, specs and .specify owe nothing", barrier_pending(root, gated) is None)
+        # #38: owed is what the code hash counts, so a script, hook or skill file under docs/, specs/, .specify/ or .claude/ is code.
+        for name, path in (("a script under docs/ merged after the last green barrier is owed a barrier", "docs/process/post-merge.sh"),
+                           ("a hook under .claude/ merged after the last green barrier is owed a barrier", ".claude/hooks/pre-tool.sh"),
+                           ("a script under .specify/scripts/ merged after the last green barrier is owed a barrier",
+                            ".specify/scripts/bash/check.sh"),
+                           ("a script inside a feature's specs/ folder merged after the last green barrier is owed a barrier", "specs/x/run.sh"),
+                           ("a skill file under .claude/skills/ merged after the last green barrier is owed a barrier (an upgraded installed skill)",
+                            ".claude/skills/x/SKILL.md")):
+            before = git(root, "rev-parse", "master")
+            record_barrier(root, "master", before)
+            landed = land(path)
+            expect(name, barrier_pending(root, gated) == {"base": before, "head": landed})
+        before = git(root, "rev-parse", "master")
+        landed = land("docs/after.md")  # an artifact only: with a record for master nothing would be owed
+        json.dump({"main": "trunk", "sha": before}, open(barrier_state_path(root), "w", encoding="utf-8", newline="\n"))
+        expect("a barrier record made for another branch than mainBranch cannot prove the main branch, so a barrier is owed",
+               barrier_pending(root, gated) == {"base": before, "head": landed})
+        record_barrier(root, "master", h1)
         h3 = land("src/b.py")
+        real_b_paths = sdrlib.b_paths
+
+        def failing_b_paths(*_a, **_k):
+            raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "git diff failed")
+        sdrlib.b_paths = failing_b_paths
+        try:
+            barrier_pending(root, gated)
+            failed = ""
+        except RuntimeError as e:
+            failed = str(e)
+        finally:
+            sdrlib.b_paths = real_b_paths
+        expect("a git failure while listing the code since the barrier is refused, never read as nothing owed",
+               "cannot tell whether code reached" in failed)
+        try:
+            unread = barrier_pending(root, dict(gated, mainBranch="no-such-branch"))
+            unread = "returned %r" % (unread,)
+        except RuntimeError as e:
+            unread = str(e)
+        expect("a main branch git cannot read is refused, never read as nothing owed", "cannot read the head of no-such-branch" in unread)
         orphan = subprocess.run(["git", "-C", root, "commit-tree", "-m", "orphan", git(root, "rev-parse", "master^{tree}")],
                                 capture_output=True, text=True, env=env, check=True, encoding="utf-8").stdout.strip()
         try:

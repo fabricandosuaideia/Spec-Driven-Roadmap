@@ -2,7 +2,11 @@
 """The two exclusion lists are literal in sdrlib.py only, and the kill limit is defined once.
 
 `CODE_EXCLUDE` and `TREE_EXCLUDE` decide what the code hash and the gate's tree key ignore; a literal copy of either elsewhere
-in a script that imports sdrlib is a second definition that drifts (an older script is not judged). Each entry is a regular
+in a script that uses sdrlib is a second definition that drifts. Judged: every script that imports sdrlib, and (#38) every shipped
+script that loads sdrlib by path (`spec_from_file_location` with "sdrlib.py" under one of its arguments), as plan-pipeline.py does:
+its whole-directory copy of the code list let code under docs/ owe no barrier since 4.0.1. A path-loader whose first 40 lines
+carry the `Layer: maintainer` header line (the repository's own header test, LAYER_RE) is not judged: it never reaches a user's
+barrier, and its diffs are a scorer's own choice (run-benchmark.py). Each entry is a regular
 expression; the exact strings are read from sdrlib.py by `ast` (so this check cannot drift from the lists), and a tuple, list or set
 copy holds each regex as a string constant, so it is found through its members (a single regex, and a string that joins two of them; a
 source text that merely quotes one regex inside a longer string, such as a mutant, is not a copy). The
@@ -19,6 +23,7 @@ import re
 COPY = ("scripts",)
 
 CODE_NAMES = ("specs/", "docs/", ".specify/", ".claude/")
+LAYER_RE = re.compile(r"^\s*(?:#|//)?\s*Layer: maintainer\s*$", re.M)  # check-consistency.py's header test: a line, not a mention
 PATHSPEC_RE = re.compile(r"(?::!|:\(exclude\))\.?(?:specs|docs|specify|claude)\b")
 
 
@@ -65,6 +70,36 @@ def assigned(tree, name):
     return lines
 
 
+def loads_sdrlib_by_path(tree):
+    """True when the syntax tree calls `spec_from_file_location` (a name or an attribute) with the string "sdrlib.py" in any node
+    under one of its arguments (every path-loader nests it inside `os.path.join(...)`)."""
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.Call):
+            continue
+        fn = n.func
+        name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else None
+        if name != "spec_from_file_location":
+            continue
+        for arg in list(n.args) + [k.value for k in n.keywords]:
+            if any(isinstance(m, ast.Constant) and m.value == "sdrlib.py" for m in ast.walk(arg)):
+                return True
+    return False
+
+
+def shipped_path_loaders(ctx, skip=()):
+    """{file name: tree} of every scripts/*.py (sdrlib.py and `skip` excepted) that loads sdrlib by path and does not say
+    the `Layer: maintainer` header line (LAYER_RE) in its first 40 lines; a script that merely mentions the words is judged."""
+    out = {}
+    for f in ctx.script_files():
+        if not f.endswith(".py") or f == "sdrlib.py" or f in skip:
+            continue
+        tree = ctx.parse("scripts/" + f)
+        head = "\n".join((ctx.read("scripts", f) or "").splitlines()[:40])
+        if tree is not None and not LAYER_RE.search(head) and loads_sdrlib_by_path(tree):
+            out[f] = tree
+    return out
+
+
 def _shared():
     spec = importlib.util.spec_from_file_location("sdr_kernel_bootstrap_shared", os.path.join(os.path.dirname(os.path.abspath(__file__)), "kernel_bootstrap.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -73,8 +108,11 @@ def _shared():
 
 
 def run(ctx):
-    found = _shared().importers(ctx)  # the scope is the importers of sdrlib: an older script is not judged
+    found = _shared().importers(ctx)
     trees = {f: tree for f, _t, tree in found}
+    # #38: the scope is the importers of sdrlib plus the shipped scripts that load it by path (plan-pipeline.py); a maintainer
+    # path-loader is not judged, because only shipped scripts reach a user's barrier. Both checks below use this one set.
+    trees.update(shipped_path_loaders(ctx, skip=trees))
     lib = ctx.parse("scripts/sdrlib.py")
     rx = exclusion_regexes(lib)
     bad = ["scripts/%s:%d: %s outside sdrlib.py" % (f, ln, why) for f, t in sorted(trees.items()) for ln, why in literal_copies(t, rx)]
@@ -110,8 +148,17 @@ def plants(ctx):
         ("KILL_LIMIT assigned in two scripts", lambda w: (_add("zzk1.py", "import sdrlib\nKILL_LIMIT = 4\nprint(KILL_LIMIT, sdrlib)\n")(w), _add("zzk2.py", "import sdrlib\nKILL_LIMIT = 5\nprint(KILL_LIMIT, sdrlib)\n")(w)), True, "KILL_LIMIT"),
         ("KILL_LIMIT assigned in one script is fine (must pass), whatever script already holds it (K-B0)",
          lambda w: (_drop_kill_limit(w), _add("zzk3.py", "import sdrlib\nKILL_LIMIT = 4\nprint(KILL_LIMIT, sdrlib)\n")(w)), False, "KILL_LIMIT"),
+        ("a path-loaded sdrlib user with the barrier's old pathspec (#38)", _add("zzpath.py", _PATH_LOADER), True, "defined once"),
+        ("a path-loaded shipped script that only mentions the maintainer words in a docstring is judged (#38)",
+         _add("zzpathd.py", '"""Not a Layer: maintainer script, it only says the words."""\n' + _PATH_LOADER), True, "defined once"),
+        ("a maintainer script that loads sdrlib by path is not judged (must pass)", _add("zzpathm.py", "# Layer: maintainer\n" + _PATH_LOADER), False, "defined once"),
         ("sdrlib.py without CODE_EXCLUDE", lambda w: _sub_line(w, "CODE_EXCLUDE = (", "CODE_EXCLUDE_GONE = ("), True, "defined once"),
     ]
+
+
+_PATH_LOADER = ("import importlib.util\nimport os\n"
+                "spec = importlib.util.spec_from_file_location(\"sdrlib\", os.path.join(os.path.dirname(os.path.abspath(__file__)), \"sdrlib.py\"))\n"
+                "print([\"git\", \"diff\", \"--\", \".\", \":!docs\", \":!specs\"], spec)\n")
 
 
 def _drop_kill_limit(w):
