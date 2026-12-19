@@ -59,7 +59,11 @@ trailing whitespace or blank lines alone (an expected-output fixture), which a p
 (C, --kind gate) A branch red is a red of the gate kind that belongs to this branch (every history row names its `branch`; an older row
 without one counts by its label when this run's `--label` is the same, not `-`; or its commit is an ancestor of HEAD), whose commit still
 exists and is not on the main branch, and whose key is this command's: an amend, a rebase onto a moved main or a force-moved branch keeps
-it (git unable to tell the main-branch ancestry leaves it out: fail open; a branch name reused after an unmerged feature inherits its reds). The first gate-run after the most recent branch red runs the
+it (git unable to tell the main-branch ancestry leaves it out: fail open). Its limits: once the red commit is no longer an ancestor of
+HEAD, a renamed branch, a detached HEAD or another branch name at the same tree does not see the branch red, so it is neither probed nor
+stopped there (the receipt door, on the branch itself, refuses a receipt while the branch's newest red was never run again); a receipt
+made entirely off the branch, with the branch moved onto it afterwards, is not seen; and a reused branch name inherits the reds of an
+earlier feature, unmerged, or merged after its red was rebased away. The first gate-run after the most recent branch red runs the
 gate once more on that commit (the probe: a fresh temporary worktree named `gate-run-probe-*`, main's `setup` first when it has one, under
 `hardware.memCap.setup` when the hardware is confirmed, the gate under HEAD's own cap, workers and environment; no variable tells the gate
 it is a probe, only the directory's name, which the self-test needs). Its result is a history row of kind `probe` (`sha`, `key`, `for`
@@ -628,14 +632,28 @@ def refuse_moved_during_probe(root, T):
 def refuse_intermittent_receipt(root, command, T, label=None):
     """The receipt door applies step 1 of the probe, read-only (it never probes): a branch with an intermittent red gets no receipt. The
     history was read whole a moment earlier by read_gate_stage (a green stage is judged against it), so an unreadable one is that reader's
-    exit 2 already; a history that turns unreadable in between is read here as no probe."""
+    exit 2 already; a history that turns unreadable in between is read here as no probe. A branch red that was never run again (the green
+    came from a detached HEAD or another branch name at the same tree, where no branch red is seen) gets no receipt either: run gate-run on
+    the branch first."""
     try:
         rows = history_list(root)
     except sdrlib.Cannot:
         return
-    hit = intermittent_row(root, rows, branch_reds(root, command, rows, sdrlib.gate_key(T, command), label), lambda: accepted_reds(root))
+    reds = branch_reds(root, command, rows, sdrlib.gate_key(T, command), label)
+    cache = []
+
+    def accepted():
+        if not cache:
+            cache.append(accepted_reds(root))
+        return cache[0]
+    hit = intermittent_row(root, rows, reds, accepted)
     if hit is not None:
         raise sdrlib.Refusal(intermittent_message(root, command, hit), "intermittent-red")
+    if reds:
+        red = reds[0]
+        probed = any(p.get("key") == red["key"] and p.get("ran") in (0, 1) for p in probe_rows(rows))
+        if red["sha"] not in accepted() and not probed:
+            raise sdrlib.Refusal("run gate-run first: the red at %s was not run again, so no green after it is proved" % red["sha"][:12], "receipt-unprobed")
 
 
 def positive_int(text, what):
@@ -1654,7 +1672,7 @@ def case_a_commit_that_touches_only_specs_keeps_the_verdict(w):
     fx.put("specs/001/verification.md", "the verifier's evidence\n")
     fx.commit("evidence")
     rc, out, err = fx.run()
-    return verdict_of(refused=rc == 1 and "red-verdict" in out, ran_once=len(fx.ran()) == 1)
+    return verdict_of(refused=rc == 1 and "red-verdict" in out and RED_REFUSAL in out, ran_once=len(fx.ran()) == 1)
 
 
 def case_a_script_under_specs_is_part_of_the_tree_key(w):
@@ -2838,6 +2856,45 @@ def case_a_red_merged_into_main_lifts_the_branch_stop(w):
     return verdict_of(first_red=rc0 == 1, intermittent=rc1 == 1, runs_after_the_merge=rc2 == 0 and "GREEN" in last(out2) and len(fx.ran()) == 2)
 
 
+def case_a_receipt_after_an_unprobed_branch_red_is_refused(w):
+    """MAJOR-3 of review 2: the red is rebased away, the same tree is gated green from a detached HEAD (no branch red is seen there, so no
+    probe), and the branch then asks for a receipt: refused, because the branch's newest red was never run again."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run(GATE_MODE="flaky")
+    _move_main(fx)
+    fx.git("rebase", "-q", "main")
+    fx.comment_commit()
+    fx.git("checkout", "-q", "--detach")
+    rc_det, out_det, _e = fx.run(GATE_MODE="flaky")
+    fx.git("checkout", "-q", "feat")
+    rc, out, err = fx.run("--receipt", "calc")
+    return verdict_of(first_red=rc0 == 1, detached_green=rc_det == 0 and fx.probes() == [], refused=rc == 1 and "receipt-unprobed" in out,
+                      no_receipt=not os.path.exists(receipt_path(fx)))
+
+
+def case_a_detached_head_whose_red_is_an_ancestor_is_probed(w):
+    """A detached HEAD names no branch: a red whose commit is an ancestor of HEAD is still its branch red, and is probed."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.comment_commit()
+    fx.git("checkout", "-q", "--detach")
+    rc, out, err = fx.run(GATE_MODE="flaky")
+    return verdict_of(first_red=rc0 == 1, refused=rc == 1 and "intermittent-red" in out, probed_once=len(fx.probes()) == 1, head_ran_once=len(fx.ran()) == 1)
+
+
+def case_a_detached_head_after_the_stop_is_refused(w):
+    """After the stop, a detached HEAD whose history holds the red commit is refused by the probe row's key (no branch to match)."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.comment_commit()
+    rc1, _o, _e = fx.run(GATE_MODE="flaky")
+    fx.comment_commit("# another comment\n")
+    fx.git("checkout", "-q", "--detach")
+    rc, out, err = fx.run(GATE_MODE="flaky")
+    return verdict_of(first_red=rc0 == 1, intermittent=rc1 == 1, refused=rc == 1 and "intermittent-red" in out, one_probe=len(fx.probes()) == 1,
+                      head_ran_once=len(fx.ran()) == 1)
+
+
 CASES = (
     ("a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing", case_a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing, True),
     ("a_red_gate_is_exit_1_and_one_verdict", case_a_red_gate_is_exit_1_and_one_verdict, True),
@@ -2930,6 +2987,9 @@ CASES = (
     ("a_git_error_in_the_whitespace_diff_is_exit_2", case_a_git_error_in_the_whitespace_diff_is_exit_2, False),
     ("a_failed_worktree_add_is_a_probe_with_no_verdict", case_a_failed_worktree_add_is_a_probe_with_no_verdict, False),
     ("a_red_merged_into_main_lifts_the_branch_stop", case_a_red_merged_into_main_lifts_the_branch_stop, False),
+    ("a_receipt_after_an_unprobed_branch_red_is_refused", case_a_receipt_after_an_unprobed_branch_red_is_refused, False),
+    ("a_detached_head_whose_red_is_an_ancestor_is_probed", case_a_detached_head_whose_red_is_an_ancestor_is_probed, False),
+    ("a_detached_head_after_the_stop_is_refused", case_a_detached_head_after_the_stop_is_refused, False),
 )
 
 PLANTS = (
@@ -3074,6 +3134,11 @@ PLANTS = (
      "a_failed_worktree_add_is_a_probe_with_no_verdict"),
     ("G47-19 a red merged into main keeps the branch stop", [("or sdrlib.is_ancestor(root, sha, sdrlib.main_ref(root)) is not True:", "or True:")],
      "a_red_merged_into_main_lifts_the_branch_stop"),
+    ("G47-20 the receipt door ignores an unprobed branch red", [('        if red["sha"] not in accepted() and not probed:', "        if False:")],
+     "a_receipt_after_an_unprobed_branch_red_is_refused"),
+    ("G47-21 a red that is an ancestor of HEAD is not its branch red", [('    return sdrlib.is_ancestor(root, row["sha"], "HEAD") is True\n', "    return False\n")],
+     "a_detached_head_whose_red_is_an_ancestor_is_probed"),
+    ("G47-22 a probe row of a branch red's key does not stop", [('        if p.get("key") in keys:\n            return p\n', "")], "a_detached_head_after_the_stop_is_refused"),
     ("G47-14 the receipt door ignores an intermittent branch", [("    refuse_intermittent_receipt(root, command, T, args.label)\n", "")], "an_intermittent_branch_gets_no_receipt"),
 )
 

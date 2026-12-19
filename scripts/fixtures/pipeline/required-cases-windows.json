@@ -638,6 +638,7 @@
    "hardware-probe.py check that crashes refuses the launch (could not read its input)",
    "hardware-probe.py check that exits 3 refuses the launch (could not read its input)",
    "hardware-probe.py check that times out refuses the launch (could not read its input)",
+   "intermittentAccepted is accepted as a list of full shas, refused otherwise by name, and printed by --check-config",
    "its summary line names the manager's absolute scriptPath",
    "lanes shrunk to 1 refuses while a feature still holds a lane worktree, and says what to do",
    "lanes that is 0 is refused, naming lanes",
@@ -1307,7 +1308,13 @@
    "a_failed_worktree_add_is_a_probe_with_no_verdict",
    "G47-18 a failed worktree add is not a probe with no verdict: killed by `a_failed_worktree_add_is_a_probe_with_no_verdict`",
    "a_red_merged_into_main_lifts_the_branch_stop",
-   "G47-19 a red merged into main keeps the branch stop: killed by `a_red_merged_into_main_lifts_the_branch_stop`"
+   "G47-19 a red merged into main keeps the branch stop: killed by `a_red_merged_into_main_lifts_the_branch_stop`",
+   "a_receipt_after_an_unprobed_branch_red_is_refused",
+   "G47-20 the receipt door ignores an unprobed branch red: killed by `a_receipt_after_an_unprobed_branch_red_is_refused`",
+   "a_detached_head_whose_red_is_an_ancestor_is_probed",
+   "G47-21 a red that is an ancestor of HEAD is not its branch red: killed by `a_detached_head_whose_red_is_an_ancestor_is_probed`",
+   "a_detached_head_after_the_stop_is_refused",
+   "G47-22 a probe row of a branch red's key does not stop: killed by `a_detached_head_after_the_stop_is_refused`"
   ],
   "posixOnlyCases": {
    "G7-1 a signal-ended run claims a floor peak: killed by `sigterm_and_sighup_end_the_gate_and_say_so`": "SIGHUP",
