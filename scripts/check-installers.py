@@ -2883,9 +2883,13 @@ def archive_base_cases(cmd_for, installer, tmp):
         if not (r.returncode == 1 and ARCHIVE_BASE_REFUSED in r.stdout + r.stderr and not ran and not wrote):
             bad.append("%s: rc %s ran %s %s" % (value, r.returncode, ran, (r.stdout + r.stderr)[-200:]))
     expect("install.ps1: SDR_ARCHIVE_BASE=file:///C:\\x, file:///C::/x and https://C:/x are refused by the pattern (exit 1, said)", not bad, "\n".join(bad))
+    name = "install.ps1: a planted installer with the old pattern refuses file:///C:/x (the case sees it)"
+    if text.count(ARCHIVE_BASE_PATTERN) != 1:  # the pattern the plant replaces is not there once: said, never an exception that ends the suite
+        expect(name, False, "the pattern is in install.ps1 %d times (the plant needs it once)" % text.count(ARCHIVE_BASE_PATTERN))
+        return
     planted = mutant(tmp, "ps1-ab-old%s" % ext, text, ARCHIVE_BASE_PATTERN, OLD_ARCHIVE_BASE_PATTERN)
     r, _ran, _wrote = attempt("plant", "file:///C:/x", planted)
-    expect("install.ps1: a planted installer with the old pattern refuses file:///C:/x (the case sees it)", r.returncode == 1 and ARCHIVE_BASE_REFUSED in r.stdout + r.stderr, (r.stdout + r.stderr)[-300:])
+    expect(name, r.returncode == 1 and ARCHIVE_BASE_REFUSED in r.stdout + r.stderr, (r.stdout + r.stderr)[-300:])
 
 
 def path_link_above_cases(cmd_for, installer, tmp, base):
