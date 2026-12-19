@@ -312,7 +312,8 @@
    "a skill file under .claude/skills/ merged after the last green barrier is owed a barrier (an upgraded installed skill)",
    "a git failure while listing the code since the barrier is refused, never read as nothing owed",
    "a barrier record made for another branch than mainBranch cannot prove the main branch, so a barrier is owed",
-   "a main branch git cannot read is refused, never read as nothing owed"
+   "a main branch git cannot read is refused, never read as nothing owed",
+   "intermittentAccepted is accepted as a list of full shas, refused otherwise by name, and printed by --check-config"
   ]
  },
  "status-block": {
