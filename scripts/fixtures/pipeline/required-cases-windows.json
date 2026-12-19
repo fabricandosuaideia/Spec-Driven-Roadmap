@@ -1271,6 +1271,7 @@
    "W43-G1 a receipt is written for a name Windows cannot create: killed by `a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing`"
   ],
   "posixOnlyCases": {
+   "G7-1 a signal-ended run claims a floor peak: killed by `sigterm_and_sighup_end_the_gate_and_say_so`": "SIGHUP",
    "K-F10-G03 a signal to gate-run is read like a machine kill (killedAs red turns it into a red): killed by `a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red`": "SIGTERM from another process",
    "K-F4-G35 postmerge reads the barrier cap: killed by `postmerge_reads_the_gate_cap_and_the_stage_records_its_peak_source`": "systemd-run",
    "K-F4-G42 the whole log is read into memory: killed by `a_30_mb_log_is_streamed_never_read_whole`": "os.wait4",

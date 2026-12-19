@@ -53,8 +53,8 @@ bash or sh that is WSL's, a Python that does not start: exit 2, nothing recorded
 memory cap is the job's limit, and the peak is `unmeasured`; the claim's descriptor is not handed to the gate, because a gate-run
 that is killed closes its job and the gate dies with it (no orphan outlives it, so the claim ending with gate-run is right); a
 process still in the job after the run is exit 2 naming its pids, where POSIX reports it `abandoned` and keeps the verdict; a
-Ctrl-Break (SIGBREAK) to gate-run ends it as a SIGTERM does (exit 128 + the signal, a `killed` row, never a red); and a run that a
-signal ended records `peakSource` `floor`, as on POSIX (kept); an old unlocked claim is released before it is unlinked (Windows refuses to delete an
+Ctrl-Break (SIGBREAK) to gate-run ends it as a SIGTERM does (exit 128 + the signal, a `killed` row, never a red); a run that a
+signal ended records `peakSource` `unmeasured` with `peak` null, on every OS (no peak was read); and an old unlocked claim is released before it is unlinked (Windows refuses to delete an
 open file), so a claim another gate-run holds open stays.
 """
 
@@ -356,7 +356,7 @@ def run_gate(root, args, command, T, key, hw, claim=None):
                                         pass_fds=(claim.fd,) if claim is not None else ())
             except sdrlib.Terminated as sig:  # run_capped has killed the gate's process group on its way out
                 signalled = sig.signum
-                res = {"rc": -signalled, "durationS": sdrlib.mono() - t0, "load": None, "peakRssKiB": None, "peakSource": "floor", "started": True}
+                res = {"rc": -signalled, "durationS": sdrlib.mono() - t0, "load": None, "peakRssKiB": None, "peakSource": "unmeasured", "started": True}
             logsha, logbytes, tail, testname = read_log(logfh)
     except RuntimeError as exc:
         if str(exc) != sdrlib.CAP_UNENFORCEABLE:
@@ -1629,7 +1629,7 @@ def case_sigterm_and_sighup_end_the_gate_and_say_so(w):
             later = fx.child(GATE_MODE="green")
             out[label] = (p.returncode == want, gone, no_stage,
                           len(h) >= 1 and h[0].get("killed") is True and h[0].get("signal") == int(sig) and h[0]["exit"] == 2, "infrastructure: killed" in text, "infrastructure: infrastructure" not in text,
-                          later[0] == 0)
+                          later[0] == 0, len(h) >= 1 and h[0].get("peakSource") == "unmeasured", len(h) >= 1 and "peak" in h[0] and h[0]["peak"] is None)
     finally:
         reap(*pids)
     return verdict_of(**{"%s_%s" % (k, i): v[i] for k, v in out.items() for i in range(len(v))})
@@ -2168,6 +2168,8 @@ CASES = (
 )
 
 PLANTS = (
+    ("G7-1 a signal-ended run claims a floor peak", [('"peakRssKiB": None, "peakSource": "unmeasured", "started": True}', '"peakRssKiB": None, "peakSource": "floor", "started": True}')],
+     "sigterm_and_sighup_end_the_gate_and_say_so"),
     ("W43-G1 a receipt is written for a name Windows cannot create", [("        problem = sdrlib.win_name_problem(args.receipt) if args.receipt is not None else None   # #43",
                                                                        "        problem = None   # #43")],
      "a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing"),
