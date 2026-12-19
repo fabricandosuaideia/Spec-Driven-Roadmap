@@ -6,7 +6,7 @@ verdict, never an agent's own word.
     speckit-gate.py status <feature> --root R [--parse-only] [--json]
     speckit-gate.py hash   <feature> --root R
     speckit-gate.py corpus <fixtures-dir>        (maintainer: runs scripts/fixtures/speckit in process)
-    speckit-gate.py --selftest [--only TEXT] [--quick]   (the real-git matrix and the planted defects)
+    speckit-gate.py --selftest [--only TEXT] [--quick]   (the real-git matrix and the planted defects; the plant table is still checked)
 
 Exit codes: 0 the feature is done; 1 it is not done (one `refused: <key>: <detail>` line per reason, every reason, never
 only the first); 2 the gate could not decide (no specs/ directory, no feature directory, no Spec Kit install, a file it
@@ -1982,7 +1982,7 @@ def build_parser():
     ap = Parser(prog=NAME, description="The completion gate for a feature built with Spec Kit. Exit 0 done, 1 not done, 2 could not gate.")
     ap.add_argument("--selftest", action="store_true", help="run the self-test: every case and every planted defect")
     ap.add_argument("--only", default=None, help="with --selftest: only the cases whose name contains TEXT")
-    ap.add_argument("--quick", action="store_true", help="with --selftest: skip the real-git matrix and the planted defects")
+    ap.add_argument("--quick", action="store_true", help="with --selftest: skip the real-git matrix and running the planted defects (the plant table is still checked)")
     sub = ap.add_subparsers(dest="cmd")
     for name in ("check", "status", "hash"):
         p = sub.add_parser(name, help="%s one feature" % name)
@@ -2015,6 +2015,21 @@ def main(argv=None):
     if args.cmd == "hash":
         return cmd_hash(args)
     return cmd_status(args)
+
+
+def plant_table_problems(plants, case_names):
+    """[problem] of a self-test plant table, in plant order: a killer that is no case, a plant that names no killer, an id used by more than one plant."""
+    problems, seen = [], set()
+    for pid, _what, _old, _new, killers in plants:
+        if pid in seen:
+            problems.append("planted %s: the id is used by more than one plant" % pid)
+        seen.add(pid)
+        if not killers:
+            problems.append("planted %s: names no killer" % pid)
+        for k in killers:
+            if k not in case_names:
+                problems.append("planted %s: killer %s is no case" % (pid, k))
+    return problems
 
 
 
@@ -4762,6 +4777,42 @@ def case_matrix_walk_mains_config_unreadable_is_exit_2():
     with_world(go, roadmap={"docs/process/pipeline.json": json.dumps({"walk": ["sample"]})})
 
 
+# ----- item 51: the plant table itself ------------------------------------------------------------------------------
+
+def case_a_plant_whose_killer_is_no_case_fails_the_selftest():
+    """A plant whose killer is no case, that names no killer, or whose id another plant uses is a `  FAIL plant-table` line and exit 1, in every mode; the real
+    table is clean. The call in selftest() is below the marker, so no plant can remove it: the wiring half of this case guards it, unplanted."""
+    got = plant_table_problems([("X-1", "w", "a", "b", ("no_such_case",))], {"c"})
+    expect(got == ["planted X-1: killer no_such_case is no case"], "a killer that is no case gave %r" % got)
+    got = plant_table_problems([("X-2", "w", "a", "b", ())], {"c"})
+    expect(got == ["planted X-2: names no killer"], "an empty killer tuple gave %r" % got)
+    got = plant_table_problems([("X-3", "w", "a", "b", ("c",)), ("X-3", "w", "a2", "b2", ("c",))], {"c"})
+    expect(got == ["planted X-3: the id is used by more than one plant"], "a reused plant id gave %r" % got)
+    got = plant_table_problems([("X-4", "w", "a", "b", ("c",)), ("X-5", "w", "a", "b", ("c", "d"))], {"c", "d"})
+    expect(got == [], "a clean table gave %r" % got)
+    got = plant_table_problems(PLANTS, {n for n, _f in selftest_cases()})
+    expect(got == [], "the real plant table has problems: %r" % got[:5])
+    g = globals()
+    saved = (g["PLANTS"], g["selftest_cases"])
+    try:
+        for plants, want_rc, want_line in (([("X-1", "w", "a", "b", ("no_such_case",))], 1, "  FAIL plant-table -- planted X-1: killer no_such_case is no case"),
+                                           ([("X-1", "w", "a", "b", ("stub_case",))], 0, None)):
+            g["PLANTS"] = plants
+            g["selftest_cases"] = lambda: [("stub_case", lambda: None)]
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = selftest(argparse.Namespace(only=None, quick=True))
+            text = out.getvalue() + err.getvalue()
+            expect(rc == want_rc, "the selftest with the plant table %r returned %r: %r" % (plants, rc, text[-300:]))
+            if want_line:
+                expect(want_line in text.splitlines(), "the selftest printed no %r: %r" % (want_line, text[-300:]))
+                expect("selftest FAILED: 1 case(s) failed (plant-table)" in text, "the summary does not name plant-table: %r" % text[-300:])
+            else:
+                expect("FAIL" not in text, "a clean plant table printed a FAIL line: %r" % text[-300:])
+    finally:
+        g["PLANTS"], g["selftest_cases"] = saved
+
+
 # ----- the plants ---------------------------------------------------------------------------------------------------
 
 # (id, what is broken, text that occurs once above the marker, its replacement, the cases that must fail)
@@ -5137,6 +5188,9 @@ PLANTS = [
     ("LH-PD-27", "two tree lookups that fail are taken for the same tree", "    return a.rc == 0 and b.rc == 0 and bool(a.text) and a.text == b.text\n", "    return a.text == b.text\n", ("matrix_48_a_detached_older_commit_of_main_is_not_read_as_main_when_the_feature_differs",)),
     ("LH-PD-28", "the spec at HEAD is asked for with the lookup that is silent about a tree it cannot read", "    if here and tree_holds(root, here, rel):\n",
      '    if here and sdrlib.git(root, "rev-parse", "--verify", "--quiet", "%s:%s" % (here, rel)).rc == 0:\n', ("matrix_52_a_git_or_a_main_branch_that_cannot_answer_is_exit_2_never_done_nor_absent",)),
+    # item 51: the plant table check (its call in selftest() is below the marker and cannot be planted; the case's wiring half guards it)
+    ("I51-G1", "a plant whose killer is no case is not reported", "            if k not in case_names:\n", "            if False:\n",
+     ("a_plant_whose_killer_is_no_case_fails_the_selftest",)),
 ]
 
 
@@ -5201,6 +5255,11 @@ def selftest(args):
         say("  %s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else " -- " + clean(why, 400)))
         if not ok:
             failed.append(name)
+    # item 51: a plant whose killer is no case, that names no killer or whose id is reused is a failure in every mode (--only and --quick too), never a plant skipped with no line
+    for problem in plant_table_problems(PLANTS, {n for n, _f in cases}):
+        say("  FAIL plant-table -- %s" % clean(problem, 400))
+        if "plant-table" not in failed:
+            failed.append("plant-table")
     names = set(n for n, _f in chosen)
     ran = killed = 0
     survivors = []
