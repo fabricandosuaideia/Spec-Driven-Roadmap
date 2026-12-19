@@ -791,7 +791,10 @@
    "the module behind a project runner is read: poetry run python3 -m pytest",
    "the module behind a project runner is read: uv run --frozen python3 -m pytest",
    "the probe refuses a line-number command before running anything",
-   "two branches side by side inside the stretch: the last state is named, and the note says why"
+   "two branches side by side inside the stretch: the last state is named, and the note says why",
+   "the tree remover makes a read-only file writable and removes the whole tree",
+   "a tree the remover cannot remove is named on stderr, never silent",
+   "no triage-probe-selftest folder is left in TMP"
   ],
   "posixOnlyCases": {
    "a command the shell cannot start (exit 127) is not a failing test": "/bin/sh"

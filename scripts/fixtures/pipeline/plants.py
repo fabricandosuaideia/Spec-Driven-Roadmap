@@ -152,6 +152,7 @@ PLAN = [PY, "-B", "scripts/plan-pipeline.py", "--selftest"]
 SB = [PY, "-B", "scripts/status-block.py", "--selftest"]
 CG = [PY, "-B", "scripts/config-guard.py", "--selftest"]
 RB = [PY, "-B", "scripts/record-barrier.py", "--selftest"]
+TP = [PY, "-B", "scripts/triage-probe.py", "--selftest"]
 WA = [PY, "-B", "scripts/write-agents.py", "--selftest"]
 RE = [PY, "-B", "scripts/check-release-entry.py", "--selftest"]
 CLI = [PY, "-B", "scripts/fixtures/pipeline/cli_calls.py", "--selftest"]
@@ -266,6 +267,7 @@ PLANTS = [
     ("R4-RB-4", "scripts/plan-pipeline.py", sub('    if sdrlib.is_link(path):\n        raise RuntimeError("%s is a symbolic link: the barrier record is a plain file', '    if False:\n        raise RuntimeError("%s is a symbolic link: the barrier record is a plain file'), RB, "and a link at the record is not read as one either"),
     ("R4-RB-5", "scripts/plan-pipeline.py", sub('"O_CLOEXEC", 0), 0o600)', '"O_CLOEXEC", 0), 0o644)'), RB, "the record is a regular file readable by its owner only, and no temporary file is left in the git directory"),
     ("F26-RB-1", "scripts/record-barrier.py", sub('    except OSError as e:', '    except ZeroDivisionError as e:'), RB, "a record that cannot be written (its path is a directory) is exit 2 with one line, no traceback, and no temporary file is left"),
+    ("F37-TP-1", "scripts/triage-probe.py", sub('                    os.chmod(p, st.st_mode | stat.S_IWRITE)', '                    pass'), TP, "the tree remover makes a read-only file writable and removes the whole tree"),
     ("R4-WA-1", "scripts/write-agents.py", sub('        if is_link(path):\n            state = "link"\n        elif', '        if False:\n            state = "link"\n        elif'), WA, "a link to a file is never written through whatever the file holds, and is reported as a link, not as `current`"),
     ("R4-WA-2", "scripts/write-agents.py", sub('fh = open(path, "x", encoding="utf-8", newline="\\n")', 'fh = open(path, "w", encoding="utf-8", newline="\\n")'), WA, "a link that appears between the plan and the write is not written through either (O_EXCL)"),
     ("R4-WA-3", "scripts/write-agents.py", sub('    for rel in (".claude", os.path.join(".claude", "agents")):', '    for rel in ():'), WA, None),
