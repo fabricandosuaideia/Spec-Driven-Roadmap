@@ -389,9 +389,12 @@ def selftest():
         with open(os.path.join(root7, ".claude", "Agents", "roadmap-builder.md"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(render("roadmap-builder"))
         real_listdir = os.listdir
+        locked = set()   # folders whose listing is refused (a permission error)
 
         def folded(path):
             """os.listdir of a path below root7 with each component below root7 looked up regardless of case."""
+            if os.path.abspath(path) in locked:
+                raise PermissionError(path)
             rel, here = os.path.relpath(path, root7).replace(os.sep, "/"), root7
             for comp in ([] if rel == "." else rel.split("/")):
                 names = real_listdir(here)
@@ -405,12 +408,16 @@ def selftest():
         try:
             walked = (name_mismatch(asked, root7), name_mismatch(os.path.join(root7, ".claude", "Agents", "roadmap-builder.md"), root7),
                       name_mismatch(asked, None), windows_case(asked, root7))
+            locked.add(os.path.join(root7, ".claude"))
+            refused = name_mismatch(os.path.join(root7, ".claude", "Agents", "roadmap-builder.md"), root7)
         finally:
             os.listdir = real_listdir
         expect("the walk names a folder spelled in another case below the root, the exact path passes, and with no root only the file is judged "
                "(a listing that ignores case, as on Windows)",
                walked[0] == (os.path.join(root7, ".claude"), "agents", "Agents") and walked[1] is None and walked[2] is None
                and walked[3].startswith("windows-case: .claude/Agents is not spelled agents; "))
+        expect("the walk names a folder whose listing is refused, never passes it (a listing that ignores case, as on Windows)",
+               refused == (os.path.join(root7, ".claude"), "Agents", "Agents"))
         name = "an agent file under a folder spelled in another case is exit 2 windows-case naming the folder, and nothing is written"
         if not sdrlib.windows_only("case-sensitive file system", name):
             root8 = os.path.join(tmp, "folder-case")

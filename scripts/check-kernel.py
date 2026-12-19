@@ -6312,7 +6312,8 @@ def case_windows_port_name_helpers_are_the_posix_behaviour():
 
 KW3W_CHECK = ("exact_name and case_mismatch with WINDOWS forced and a listing that ignores case, as NTFS answers (the walk on every system): with a "
               "root, specs/Feature/spec.md asked as specs/feature/spec.md or Specs/Feature/spec.md is False and case_mismatch names the folder and "
-              "its spelling on disk, the exact path is True, a mis-cased file is False, a missing middle folder is False; with no root, or for a "
+              "its spelling on disk, the exact path is True, a mis-cased file is False, a missing middle folder is False, a folder that cannot be "
+              "listed is False and case_mismatch names it; with no root, or for a "
               "path outside the root, only the last component is judged (K-W3, #41)")
 KW3W_PLANTS = (
     ("the walk judges the last component only", [("        folder, comps = root, rel.split(\"/\")\n",
@@ -6320,6 +6321,8 @@ KW3W_PLANTS = (
     ("the spelling on disk is not looked up", [("            return folder, comp, next((n for n in names if n.lower() == comp.lower()), comp)\n",
                                                 "            return folder, comp, comp\n")], KW3W_CHECK),
     ("a path outside the root is walked from the root", [("rel == \"..\" or rel.startswith(\"../\"):\n", "False:\n")], KW3W_CHECK),
+    ("a folder that cannot be listed passes", [("        except OSError:\n            return folder, comp, comp\n",
+                                                "        except OSError:\n            return None\n")], KW3W_CHECK),
 )
 
 
@@ -6330,9 +6333,12 @@ def _name_walk_simulated(L):
     with open(os.path.join(d, "specs", "Feature", "spec.md"), "w", encoding="utf-8") as fh:
         fh.write("x\n")
     real_listdir = os.listdir
+    locked = set()   # folders whose listing is refused (a permission error), as a folder the user cannot read answers
 
     def folded(path):
         """os.listdir of a path below `d` with each component below `d` looked up regardless of case, as a case-insensitive file system answers."""
+        if os.path.abspath(path) in locked:
+            raise PermissionError(path)
         rel, here = os.path.relpath(path, d), d
         for comp in ([] if rel == os.curdir else rel.split(os.sep)):
             names = real_listdir(here)
@@ -6356,6 +6362,9 @@ def _name_walk_simulated(L):
                "no root: the last component only": L.exact_name(at("specs", "feature", "spec.md")) is True
                and L.exact_name(at("specs", "feature", "Spec.md")) is False,
                "outside the root: the last component only": L.exact_name(at("specs", "feature", "spec.md"), at("other")) is True}
+        locked.add(at("specs", "Feature"))
+        got["a folder that cannot be listed"] = (L.exact_name(at("specs", "Feature", "spec.md"), d) is False
+                                                 and L.case_mismatch(at("specs", "Feature", "spec.md"), d) == (at("specs", "Feature"), "spec.md", "spec.md"))
     finally:
         L.WINDOWS, os.listdir = saved, real_listdir
     DETAIL[KW3W_CHECK] = "failed: %s" % ", ".join(k for k, v in got.items() if not v)

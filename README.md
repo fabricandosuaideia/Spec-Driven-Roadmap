@@ -97,7 +97,7 @@ It covers forward dependencies, duplicate names, the eight-task budget, the two-
 each feature's open questions and the roll-up, one ledger row per theme, `uncovered: none`, every
 feature's risk tier at or above its floor, the build-order `.txt` agreeing with the roadmap, size thresholds, and name uniqueness against every other
 roadmap and every `specs/` directory — including a built feature no roadmap names any more —
-and a warning for two names in `docs/` that differ only by case, and, on every operating system, a warning for a feature or section name Windows cannot create as a directory, and, on native Windows only, an exit 2 with a `windows-case:` line when the build-order `.txt` or `ROADMAP-INDEX.md` beside a roadmap exists under another spelling of its name or of a folder above it (eight other scripts give the same exit 2 there for a file they read by a fixed name, `pipeline.json` or `spec.md` for instance). A failure is a question for you, not a verdict.
+and a warning for two names in `docs/` that differ only by case, and, on every operating system, a warning for a feature or section name Windows cannot create as a directory, and, on native Windows only, an exit 2 with a `windows-case:` line when the build-order `.txt` or `ROADMAP-INDEX.md` beside a roadmap exists under another spelling of its name or of a folder above it (eight other scripts give the same exit 2 for a file they read by a fixed name, `pipeline.json` or `spec.md` for instance, seven of them also for a folder above it). A failure is a question for you, not a verdict.
 
 Phase 2 runs the same checks whenever it closes a roadmap, so this is for asking later.
 

@@ -433,6 +433,7 @@
    "the verifier body names verifier.md",
    "the verifier changes no code",
    "the walk names a folder spelled in another case below the root, the exact path passes, and with no root only the file is judged (a listing that ignores case, as on Windows)",
+   "the walk names a folder whose listing is refused, never passes it (a listing that ignores case, as on Windows)",
    "tier A builds at xhigh"
   ],
   "posixOnlyCases": {},
