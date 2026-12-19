@@ -104,7 +104,7 @@ never wait for an answer, but never leave one silently unrecorded either:
 - `plan-constitution` — a violation of a principle inside the constitution's managed region is a hard stop naming the
   principle (`BLOCKED: constitution principle <id>: <why>`) and that feature is not done; any other violation may be justified
   in the plan's Complexity Tracking table.
-- `implement-checklist` — proceed and record `Checklist override: proceeded with 1 open item`.
+- `implement-checklist` — with open items, proceed and record `Checklist override: proceeded with open checklist items` and the checklist files that had them; with none open, record nothing.
 - `analyze-remediation` — not run.
 - `hooks` and `constitution-command` — never use `/speckit-constitution`; a hook that fires anyway is a stop: report it and end the iteration.
 - Any other choice about how to execute — ordering inside a feature, how much to do before checking —

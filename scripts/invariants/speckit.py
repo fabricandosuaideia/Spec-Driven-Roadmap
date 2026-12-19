@@ -430,7 +430,7 @@ WORDING_PINS = (
     ("W1", "6b0971ebbe6eebe425f29dd2ce7651e25c4ccaba9d91dcd7982273a4fd14f1bc"),
     ("W2", "874595029ea02daadf4834a32e226515ff33aaad68f006787e3e5b39f0d91637"),
     ("W3", "f95e6a82c8b27b5e2970df009fdc90bce6b22fd0caacc26b70008da53cb2138a"),
-    ("W4", "4ef98bf46934facabb09baa245925048676d56239af0f78b9332bbfba8a4799c"),
+    ("W4", "8c0487f4484a42157e7c39d6ff02bda00e887e31eb2a295539184e46624c3064"),
     ("W5", "8350179c4fc7246dff494865ccae5c2e062d86fafcf282643717bbfb50068e57"),
 )
 SKILL_COMMANDS = ("specify", "clarify", "plan", "checklist", "tasks", "analyze", "implement")
@@ -576,9 +576,9 @@ SECTION_PINS = {
         '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'c3129746ef8076dcf1115235fe4a98b698e9560f4e3c2177990b92e6c98ae4ea',
         '## 2. The cycle for feature `F`': '63591dbd0cb6a864732d0a83a3a8db92f8d292f8a2e6e6433d004f798d6e0c74',
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '253101c17c74e907b1a340811e4f2a5fee6dfbcb42f3b23d6601c1f1a4485702',
-        '### 2b. One feature': '7541ed56932722e754e03f7681c93a3d1573aba9d879e181c71e01228c98d682',
+        '### 2b. One feature': 'd904595370ec5b068d484883736624ebe760deb755820a7106c1bd55affc0c62',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
-        '## 3. The stop table': '6df30043d262fbbbcb3da3d969f557b0aae3a47a0e06184cbff3ed755964b413',
+        '## 3. The stop table': 'fb371ae497002b2e7c747b9857bafeee2d9255027d87184a24e5693225ed378d',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
         '## 4. Tier to depth': 'afab477be7917f6a7ee9ad6920b74346acb9531a3c19d959d5c03d628416a245',
         '## 5. The tests-required clause': '2dc62be32c527906f27ce68ef6ce66fc52dbaf7652ee1d9f52c86eea30ad14a4',
@@ -588,10 +588,10 @@ SECTION_PINS = {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',
         '## 1. Who you are and what you must not do': '857ca94bae9b689a7b41dc72b661b3184a8182e993bff93d54b6f3da97fd6645',
         '## 2. Inputs': 'f973785f01518ddd52ab41fef09c36dc638d68c3bed27af5d2b1e770129774b2',
-        '## 3. The procedure (do V1 to V9 in order)': '187251da6e76057c84c3bb6355186a99f0c1d8a234c55031b685512a15cc4f27',
+        '## 3. The procedure (do V1 to V9 in order)': 'abb0fd406c61a30e475f00b89e309cedf4ce40a897c153f325c76b2554efcd5e',
         '### The mutation step (V5)': '640a6492b37b581dd9409ca3a72d675942c185414fee388ffe75f87932b69fc6',
         '## 4. The report': 'e89837a9837744a343d75de81f5e85965c00fd80810979ae7263dfdb5a9130ea',
-        "## 5. The gate's verdicts, exit codes and every refusal": 'e120b2668974538f01780be8a642bd28944779a1d55f3a23b051289fa3922199',
+        "## 5. The gate's verdicts, exit codes and every refusal": '03ab3101bbc77c07e91f601328d860b597a8bee8479772271807868992562bfd',
         '## 6. The honest limit': '4f26046c19fe4a0b938f38379d17f4360c495a4413e57f569a16190fed759ea0',
     },
 }

@@ -2943,6 +2943,27 @@ Object.assign(scenarios, {
 Object.assign(mutants, {
   'OR3-4: the class rule reaches only attempt 2': ['${JSON.stringify(feedback || [], null, 1)}\\n${WEAK_CLASS(f)}\\n', "${JSON.stringify(feedback || [], null, 1)}\\n${attempt === 2 ? WEAK_CLASS(f) + '\\n' : ''}"],
 })
+// #37: the tasks step records the task list in a commit of its own (speckit-cycle.md section 2b, step 5), so the completion gate can see a task deleted later
+Object.assign(scenarios, {
+  'the tasks step records the list in a commit of its own': async src => {
+    const b = BUILD_OF(await run(src, { features: [feat('a')] }, pass()))
+    return b.includes('git add specs/a && git commit -m "tasks: a" -- specs/a (specs/a alone;')
+  },
+})
+Object.assign(mutants, {
+  '#37 the tasks step no longer commits the list': ['. Then record the list: git add specs/${f.name} && git commit -m "tasks: ${f.name}" -- specs/${f.name} (specs/${f.name} alone; skip it only when git reports nothing to commit there)', ''],
+})
+// #29: the pipeline's implement-checklist stop agrees with W4 (proceed, also with a box open, and record the override as W4 says)
+Object.assign(scenarios, {
+  'the implement-checklist stop agrees with W4': async src => {
+    const b = BUILD_OF(await run(src, { features: [feat('a')] }, pass()))
+    const l = b.split('\n').find(x => x.startsWith('[stop:implement-checklist]')) || ''
+    return l.includes('also when a checklist box is open') && !l.includes('only when no checklist box is open')
+  },
+})
+Object.assign(mutants, {
+  '#29 the implement-checklist stop contradicts W4 again': ['[stop:implement-checklist] answer "yes, proceed" yourself as W4 says, also when a checklist box is open, and record the override as W4 says; the gate still refuses an open box in checklists/requirements.md and only warns (checklist-review-open) for another checklist.', '[stop:implement-checklist] answer "proceed" only when no checklist box is open: the gate still refuses an open checklists/requirements.md.'],
+})
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'
 const RETIRED_MUTANT = 'a removed downstream word is back in the common block'

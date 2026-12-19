@@ -6,7 +6,7 @@ verdict, never an agent's own word.
     speckit-gate.py status <feature> --root R [--parse-only] [--json]
     speckit-gate.py hash   <feature> --root R
     speckit-gate.py corpus <fixtures-dir>        (maintainer: runs scripts/fixtures/speckit in process)
-    speckit-gate.py --selftest [--only TEXT] [--quick]   (the real-git matrix and the planted defects)
+    speckit-gate.py --selftest [--only TEXT] [--quick]   (the real-git matrix and the planted defects; the plant table is still checked)
 
 Exit codes: 0 the feature is done; 1 it is not done (one `refused: <key>: <detail>` line per reason, every reason, never
 only the first); 2 the gate could not decide (no specs/ directory, no feature directory, no Spec Kit install, a file it
@@ -43,8 +43,12 @@ merge) is still `done`: the gate cannot tell that from a later feature that legi
 the second to catch the first would turn every refactor into a regression of the features before it. It does
 not prove an agent ran the tests: that is what the independent verifier, the receipt and the merge gate are for. A Verdict
 PASS over a prose sentence that says the work is unfinished passes (a known-limit fixture documents it).
-A task whose whole line was deleted from tasks.md passes unnoticed: the gate reads the file as it is, with no record of the ids the
-tasks step wrote (#37).
+A task deleted from tasks.md is refused (task-removed) only when a commit of the judged range, or its base, held it: a list that never
+reached git before the code commit is warned (tasks-unrecorded), and a builder that squashes the tasks commit into the code commit leaves
+only that warning. A renumbered list reads as a removal. A builder that rewrites the tasks commit itself (amend, rebase -i) leaves nothing to
+compare. Frozen mode reads the history from the report's recorded Base: a Base set after the tasks commit hides it there (branch mode reads the
+merge-base, whatever the report says, and catches it). The comparison is by task id only: a task whose text is replaced under the same id
+passes (the cycle forbids rewording a task).
 """
 
 # --- sdrlib bootstrap: byte-identical in every script that imports it, compared by check-consistency.py ---
@@ -134,6 +138,7 @@ REFUSALS = {
     "evidence-dangling": ("git", "a cited path:NN does not exist at Head"),
     "dirty-tree": ("branch", "uncommitted or untracked paths that are not a feature's markdown or receipt under specs/"),
     "artifact-uncommitted": ("git", "a file the gate judged (spec.md, plan.md, tasks.md, verification.md, a checklist) is not the committed one: modified, staged, untracked or deleted since HEAD; a merge brings only what is committed"),
+    "task-removed": ("git", "a task id that a committed tasks.md of the judged range, or its base, held is gone from tasks.md, and no `- Removed: T<n> \u2014 <reason>` line declares it"),
     "nothing-to-verify": ("git", "the verified change touches nothing but artifacts (the markdown and receipt of a feature, the markdown under docs/, the constitution): no code"),
     "hash-mismatch": ("frozen", "the recorded range does not hash to the recorded Code hash"),
     "frozen-unverifiable": ("frozen", "on main the report's Head is not in main's history (or the verified commits are gone): nothing proves it, and a receipt cannot; or the checkout is detached at an older commit of main whose specs/<feature>/ is not the one main's tip has"),
@@ -151,6 +156,7 @@ WARNING_WORDS = {
     "hidden-open-row": "a closed HTML comment hides an open box or a Findings row (the contract hides comments)",
     "faults-waived": "the Faults table's only row says nothing could be mutated (waived)",
     "tier-unknown": "a roadmap exists but names no entry for this feature: no risk tier was read, so the tier rules did not apply",
+    "tasks-unrecorded": "no commit before the code recorded the task list: a task deleted then cannot be seen",
 }
 
 # The risk tier (references/verifier.md, section 5, "The risk tier"). The gate reads it itself, by feature-brief.py's rule, from the roadmap files
@@ -210,6 +216,10 @@ TASK_TAG_RE = re.compile(r"\[[^\]]*\]")
 # A task whose first action word is one of these only RUNS or LOOKS AT tests; it does not write one.
 RUN_VERBS = frozenset(("run", "rerun", "re-run", "execute", "verify", "check", "confirm", "ensure", "validate", "review", "inspect", "read", "list", "open"))
 SEVERITIES = ("blocker", "major", "minor")
+# #37: a line of tasks.md that declares one task taken off a list that was already committed: `- Removed: T003 \u2014 <reason>` (an em dash, an en dash, `--` or `-`
+# between spaces, and a reason that is not empty). It begins with a word, so task_item does not read it as a task line unless it carries a blank box
+# or an <input> checkbox (then it is an open task, as any list item with one is).
+REMOVED_RE = re.compile(r"^\s*[-*+]\s+Removed:\s+(T[0-9]{3,})\s+(?:\u2014|\u2013|--?)\s+(\S.*)$")
 CTRL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")  # C0, DEL, C1 (CSI U+009B, OSC U+009D), the line and paragraph separators (a reader that splits on them sees a forged line) and the bidi overrides and isolates: display only
 
 
@@ -1322,8 +1332,85 @@ def same_tree_at(root, one, other, dir_rel):
     return a.rc == 0 and b.rc == 0 and bool(a.text) and a.text == b.text
 
 
-def git_findings(root, rep, opts, raw, res):
-    """The keys that need git: the binding of the code hash, the dirty tree, the cited lines, the Closed commits."""
+def declared_removals(text):
+    """{task id} of the `- Removed: T<n> \u2014 <reason>` lines of tasks.md (REMOVED_RE), outside fences and HTML comments."""
+    return set(m.group(1) for m in (REMOVED_RE.match(ln) for _n, ln in visible(text)) if m)
+
+
+def task_ids(text):
+    """{task id} of every task line of the text, done or open (task_entries: a box-less note about a ticked task is not one)."""
+    return set(tid for _n, _kind, tid, _ln in task_entries(text) if tid is not None)
+
+
+def task_history_findings(root, dir_rel, base, head, tasks_text, raw, res):
+    """#37: the task ids the history of tasks.md held, compared with the tasks.md the gate judged. The ids are every task id of the base's
+    `<dir>/tasks.md` (when the base holds one) and of the file at every commit of base..head that changes it (git rev-list; a commit where it is
+    absent is skipped). The commits are listed with --full-history: git's default history simplification would skip a tasks commit on the side of a
+    merge whose tree is the other parent's (`merge -s ours`). An id among them that the judged tasks.md lacks, and that no `- Removed: T<n> \u2014
+    <reason>` line of it declares, is `task-removed`: a task is ticked when done, never deleted. A renumbered list (T003 written as T004) reads as a
+    removal: a false red, the safe side. When the base holds no tasks.md and no commit of the range changes `<dir>/tasks.md` while changing nothing
+    outside `<dir>/` BEFORE the first commit of the range (oldest first, in topological order) that changes a path outside `<dir>/` (the tasks step's
+    commit; a merge commit, whose diff-tree lists nothing, neither counts nor ends the search), a deletion before the code commit could not be seen:
+    WARNING tasks-unrecorded, never a refusal. Any git failure is exit 2, never a pass."""
+    if tasks_text is None:
+        return
+    rel, prefix, cache = dir_rel + "/tasks.md", dir_rel + "/", {}
+
+    def held_at(commit):
+        if commit in cache:
+            return cache[commit]
+        cache[commit] = _held_at(commit)
+        return cache[commit]
+
+    def _held_at(commit):
+        r = sdrlib.git(root, "ls-tree", "-z", commit, "--", rel, literal=True)
+        if r.rc != 0:
+            raise gate_cannot("git could not list %s at %s: %s" % (clean(rel), commit[:12], clean(r.err)))
+        if not r.out.strip(b"\0"):
+            return None
+        b = sdrlib.git(root, "cat-file", "blob", "%s:%s" % (commit, rel), literal=True)
+        if b.rc != 0:
+            raise gate_cannot("git could not read %s at %s: %s" % (clean(rel), commit[:12], clean(b.err)))
+        return task_ids(b.out.decode("utf-8", "replace"))
+
+    r = sdrlib.git(root, "rev-list", "--full-history", "%s..%s" % (base, head), "--", rel, literal=True)
+    if r.rc != 0:
+        raise gate_cannot("git could not list the commits of %s..%s that change %s: %s" % (base[:12], head[:12], clean(rel), clean(r.err)))
+    held = {}
+    for commit in r.text.split():
+        for tid in held_at(commit) or ():
+            held.setdefault(tid, commit)
+    at_base = held_at(base)
+    recorded = False
+    if at_base is None:
+        order = sdrlib.git(root, "rev-list", "--reverse", "--topo-order", "%s..%s" % (base, head), literal=True)
+        if order.rc != 0:
+            raise gate_cannot("git could not list the commits of %s..%s: %s" % (base[:12], head[:12], clean(order.err)))
+        for commit in order.text.split():
+            d = sdrlib.git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit, literal=True)
+            if d.rc != 0:
+                raise gate_cannot("git could not list the paths of %s: %s" % (commit[:12], clean(d.err)))
+            paths = [x.decode("utf-8", "surrogateescape") for x in d.out.split(b"\0") if x]
+            if not paths:
+                continue   # a merge commit: diff-tree lists nothing for it, so it records nothing and changes no code of its own
+            if any(not x.startswith(prefix) for x in paths):
+                break      # the first commit that changes a path outside the feature's directory: a list committed after it was not recorded before the code
+            if rel in paths and held_at(commit) is not None:
+                recorded = True
+                break
+    for tid in at_base or ():
+        held.setdefault(tid, base)
+    missing = sorted(set(held) - task_ids(tasks_text) - declared_removals(tasks_text), key=lambda x: int(x[1:]))
+    if missing:
+        raw.append(("task-removed", "%d task(s) that a committed tasks.md held are gone from tasks.md with no \"- Removed: T<n> \u2014 <reason>\" line: %s%s (last held at %s)" % (
+            len(missing), ", ".join(missing[:8]), " ..." if len(missing) > 8 else "", held[missing[0]][:12])))
+    if at_base is None and not recorded:
+        warn(res, "tasks-unrecorded", "no commit of %s..%s holds %s alone before its first commit outside %s (the tasks step's commit, speckit-cycle.md section 2b step 5)" % (base[:12], head[:12], rel, prefix))
+
+
+def git_findings(root, rep, opts, raw, res, tasks_text=None):
+    """The keys that need git: the binding of the code hash, the dirty tree, the cited lines, the Closed commits, the history of tasks.md
+    (`tasks_text` is the judged tasks.md, None when it is missing)."""
     if opts.main is not None:
         # `--main` can only restate the configured main branch. Anything else (the feature branch, a tag, a remote ref, an abbreviated sha, a
         # ref spelled differently) moves where "main" is, and frozen mode against a moved main recomputes the RECORDED range and proves nothing
@@ -1380,6 +1467,8 @@ def git_findings(root, rep, opts, raw, res):
         gone = uncommitted_artifacts(root, res.dir)
         if gone:
             raw.append(("artifact-uncommitted", "%d file(s) the gate judged are not the committed ones, and a merge brings only what is committed: %s%s. Commit them (alone, as specs/ files), or restore them" % (len(gone), ", ".join("%s (%s)" % g for g in gone[:5]), " ..." if len(gone) > 5 else "")))
+    if b.mode in ("branch", "frozen") and b.base and b.head and b.code not in ("malformed", "frozen-unverifiable"):
+        task_history_findings(root, res.dir, b.base, b.head, tasks_text, raw, res)   # #37: branch mode merge-base..HEAD, frozen mode the recorded Base..Head
     if rep is None:
         return
     head = rep.head if rep.head and HEX_RE.fullmatch(rep.head) and is_commit_name(root, rep.head) else None
@@ -1645,7 +1734,7 @@ def check_feature(root, feature, opts=None):
         finding_findings(rep, raw, res)
         res.receipt = receipt_findings(fdir, feature, rep, raw, os.path.abspath(root))
     if use_git:
-        git_findings(root, rep, opts, raw, res)
+        git_findings(root, rep, opts, raw, res, f.tasks)
     if rep is not None:
         tier_findings(root, feature, rep, opts, raw, res)
         walk_findings(root, feature, rep, raw, res)
@@ -1982,7 +2071,7 @@ def build_parser():
     ap = Parser(prog=NAME, description="The completion gate for a feature built with Spec Kit. Exit 0 done, 1 not done, 2 could not gate.")
     ap.add_argument("--selftest", action="store_true", help="run the self-test: every case and every planted defect")
     ap.add_argument("--only", default=None, help="with --selftest: only the cases whose name contains TEXT")
-    ap.add_argument("--quick", action="store_true", help="with --selftest: skip the real-git matrix and the planted defects")
+    ap.add_argument("--quick", action="store_true", help="with --selftest: skip the real-git matrix and running the planted defects (the plant table is still checked)")
     sub = ap.add_subparsers(dest="cmd")
     for name in ("check", "status", "hash"):
         p = sub.add_parser(name, help="%s one feature" % name)
@@ -2015,6 +2104,21 @@ def main(argv=None):
     if args.cmd == "hash":
         return cmd_hash(args)
     return cmd_status(args)
+
+
+def plant_table_problems(plants, case_names):
+    """[problem] of a self-test plant table, in plant order: a killer that is no case, a plant that names no killer, an id used by more than one plant."""
+    problems, seen = [], set()
+    for pid, _what, _old, _new, killers in plants:
+        if pid in seen:
+            problems.append("planted %s: the id is used by more than one plant" % pid)
+        seen.add(pid)
+        if not killers:
+            problems.append("planted %s: names no killer" % pid)
+        for k in killers:
+            if k not in case_names:
+                problems.append("planted %s: killer %s is no case" % (pid, k))
+    return problems
 
 
 
@@ -2128,6 +2232,8 @@ scenario("pass_full", 0)
 scenario("tasks_empty", 1, "tasks-empty", files={"tasks.md": "# Tasks\n\nnothing\n"})
 scenario("tasks_open", 1, "tasks-open", files={"tasks.md": T_TASKS + "- [ ] T004 More\n"})
 scenario("tasks_fenced_example", 0, files={"tasks.md": T_TASKS + "\n```\n- [ ] T009 example\n```\n"})
+# #37: a declared removal is no task line: it neither opens a task nor counts one (the grammar of REMOVED_RE and the task parser cannot drift apart)
+scenario("tasks_removed_line_is_no_task", 0, files={"tasks.md": T_TASKS.replace("- [x] T003 Implement creation in src/notes.py\n", "- Removed: T003 \u2014 no longer needed\n")})
 scenario("markers_spec", 1, "markers", files={"spec.md": T_SPEC + "\nx [NEEDS CLARIFICATION: ?]\n"})
 scenario("markers_plan", 1, "markers", files={"plan.md": T_PLAN + "\nx [needs clarification: ?]\n"})
 scenario("checklist_open", 1, "checklist-open", files={"checklists/requirements.md": T_CHECK + "- [ ] CHK002 Open\n"})
@@ -3123,7 +3229,8 @@ class World(object):
         self.hash = sdrlib.code_hash(self.root, self.base, self.head) if code_change else "sha256:" + "a" * 64
         for n, t in texts.items():
             if n not in at_head or (n == "tasks.md" and open_task_at_head):
-                put(self.root, "specs/sample/" + n, T_TASKS if n == "tasks.md" else t)
+                # an open T004 at Head is ticked after it, never deleted (#37: a deleted line is task-removed, a reason of its own)
+                put(self.root, "specs/sample/" + n, (T_TASKS + ("- [x] T004 Document it\n" if open_task_at_head else "")) if n == "tasks.md" else t)
         if reported:
             self.report()
         elif self.g("status", "--porcelain"):
@@ -4762,6 +4869,307 @@ def case_matrix_walk_mains_config_unreadable_is_exit_2():
     with_world(go, roadmap={"docs/process/pipeline.json": json.dumps({"walk": ["sample"]})})
 
 
+# ----- #37: the history of tasks.md (task-removed, tasks-unrecorded) -----------------------------------------------------------------
+
+T_TASKS_NO_T003 = T_TASKS.replace("- [x] T003 Implement creation in src/notes.py\n", "")
+
+
+def drop_t003(w, extra=""):
+    """T003's line deleted from tasks.md (with `extra` in its place), committed on its own after the report: a later round's commit."""
+    put(w.root, "specs/sample/tasks.md", T_TASKS_NO_T003 + extra)
+    return w.commit("tasks: T003's line deleted")
+
+
+def case_matrix_task_history_a_deletion_after_the_tasks_commit_is_refused():
+    def go(w):
+        tasks_commit = w.g("rev-parse", w.head + "^")   # the World's first branch commit: spec.md, plan.md and tasks.md alone
+        drop_t003(w)
+        res = w.check()
+        detail = dict(res.refusals).get("task-removed", "")
+        expect(res.exit == 1 and res.mode == "branch" and res.keys == ["task-removed"], "a task deleted after the tasks commit gave exit %d %r" % (res.exit, res.refusals))
+        expect(detail.startswith("1 task(s) that a committed tasks.md held are gone from tasks.md") and ": T003 (last held at %s)" % tasks_commit[:12] in detail,
+               "the detail does not name T003 and the commit that last held it: %r" % detail)
+        expect("tasks-unrecorded" not in res.warning_words, "a branch with a tasks commit warned tasks-unrecorded: %r" % res.warnings)
+    with_world(go)
+
+
+def case_matrix_task_history_a_declared_removal_passes():
+    def go(w):
+        drop_t003(w, "- Removed: T003 \u2014 no longer needed: FR-001 is covered by T002\n")
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and (res.tasks_done, res.tasks_total) == (2, 2),
+               "a removal declared with its reason gave exit %d %r, %d/%d tasks" % (res.exit, res.refusals, res.tasks_done, res.tasks_total))
+    with_world(go)
+
+
+def case_matrix_task_history_a_removal_with_no_reason_is_still_refused():
+    def go(w):
+        drop_t003(w, "- Removed: T003 \u2014 \n")
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["task-removed"], "a removal declared with no reason gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go)
+
+
+def case_matrix_task_history_a_feature_built_in_one_commit_warns_tasks_unrecorded():
+    def go(w):
+        w.g("reset", "-q", "--soft", w.base)
+        w.head = w.commit("feat: spec, plan, tasks and code in one commit")
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        w.report()
+        res = w.check()
+        detail = " ".join(d for word, d in res.warnings if word == "tasks-unrecorded")
+        expect(res.exit == 0 and res.keys == [] and res.mode == "branch", "a feature built in one commit gave exit %d %r" % (res.exit, res.refusals))
+        expect("no commit of %s..%s holds specs/sample/tasks.md alone" % (w.base[:12], w.g("rev-parse", "HEAD")[:12]) in detail,
+               "a feature built in one commit did not warn tasks-unrecorded: %r" % res.warnings)
+    with_world(go, reported=False)
+
+
+def case_matrix_task_history_frozen_mode_refuses_a_deletion_made_after_the_tasks_commit():
+    def go(w):
+        drop_t003(w)
+        merge_to_main(w)
+        res = w.check()
+        expect(res.exit == 1 and res.mode == "frozen" and res.keys == ["task-removed"] and "T003" in dict(res.refusals)["task-removed"],
+               "on main, a task deleted after the tasks commit gave exit %d %r mode %s" % (res.exit, res.refusals, res.mode))
+    with_world(go)
+
+
+def case_matrix_task_history_a_rebased_branch_still_sees_the_tasks_commit():
+    def go(w):
+        w.g("checkout", "-q", "main")
+        put(w.root, "README.md", "a later commit on main\n")
+        w.commit("main: later")
+        w.g("checkout", "-q", "feat/sample")
+        w.g("rebase", "-q", "main")
+        w.base = w.g("merge-base", "main", "HEAD")
+        w.head = w.g("rev-parse", "HEAD~1")   # the rebased code commit; HEAD is the rebased report commit
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        w.report("verification: round 2, after the rebase")
+        expect(w.check().exit == 0, "the rebased, verified branch was refused: %r" % w.check().refusals)
+        drop_t003(w)
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["task-removed"] and "T003" in dict(res.refusals)["task-removed"], "a rebased branch with T003 deleted gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go)
+
+
+def case_matrix_task_history_a_base_that_holds_tasks_md_counts_and_warns_nothing():
+    """The base already holds tasks.md (T001-T003) and the branch's only commit deletes T003's line together with the code: T003 is an id only the base held."""
+    def go(w):
+        spec = w.g("rev-parse", "HEAD~1")
+        w.g("branch", "-f", "main", spec)   # main now holds the feature's spec.md, plan.md and tasks.md: the base of the branch holds tasks.md
+        w.g("reset", "-q", "--soft", spec)
+        put(w.root, "specs/sample/tasks.md", T_TASKS_NO_T003)
+        w.base = spec
+        w.head = w.commit("feat: the code, and T003's line deleted, in one commit")
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        w.report()
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["task-removed"] and ": T003 (last held at %s)" % spec[:12] in dict(res.refusals).get("task-removed", ""),
+               "a deletion of a task only the base held gave exit %d %r" % (res.exit, res.refusals))
+        expect("tasks-unrecorded" not in res.warning_words, "a base that holds tasks.md warned tasks-unrecorded: %r" % res.warnings)
+    with_world(go, reported=False)
+
+
+def case_matrix_task_history_a_deletion_inside_the_code_commit_is_refused():
+    """The first round: the tasks commit holds T001-T003, then the code commit itself deletes T003's line (no later round)."""
+    def go(w):
+        tasks_commit = w.g("rev-parse", w.head + "^")
+        w.g("reset", "-q", "--hard", tasks_commit)
+        put(w.root, "specs/sample/tasks.md", T_TASKS_NO_T003)
+        put(w.root, "src/notes.py", "".join("line %d\n" % i for i in range(1, 76)))
+        put(w.root, "src/extra.py", "x = 1\n")
+        w.head = w.commit("feat: the code, and T003's line deleted in the same commit")
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        w.report()
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["task-removed"] and ": T003 (last held at %s)" % tasks_commit[:12] in dict(res.refusals).get("task-removed", ""),
+               "a task deleted by the code commit right after the tasks commit gave exit %d %r" % (res.exit, res.refusals))
+    with_world(go, reported=False)
+
+
+def case_matrix_task_history_a_merge_that_hides_the_tasks_commit_is_refused():
+    """A `merge -s ours` whose tree is the side that never held T003: git's default history simplification would skip the tasks commit on the other side."""
+    def go(w):
+        tasks_commit = w.g("rev-parse", "feat/sample~1")
+        w.g("checkout", "-q", "-b", "side", w.base)
+        for n, text in (("spec.md", T_SPEC), ("plan.md", T_PLAN), ("tasks.md", T_TASKS_NO_T003)):
+            put(w.root, "specs/sample/" + n, text)
+        w.commit("tasks: sample (T001-T002), specs alone")
+        put(w.root, "src/notes.py", "".join("line %d\n" % i for i in range(1, 76)))
+        put(w.root, "src/extra.py", "x = 1\n")
+        w.head = w.commit("feat: the code on the side")
+        w.g("merge", "-q", "-s", "ours", "-m", "merge feat/sample, keeping the side's tree", "feat/sample")
+        merged = w.g("rev-parse", "HEAD")
+        w.g("checkout", "-q", "feat/sample")
+        w.g("reset", "-q", "--hard", merged)
+        w.hash = sdrlib.code_hash(w.root, w.base, merged)
+        w.report()
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["task-removed"] and ": T003 (last held at %s)" % tasks_commit[:12] in dict(res.refusals).get("task-removed", ""),
+               "a merge that keeps the side's tree hid the tasks commit: exit %d %r" % (res.exit, res.refusals))
+    with_world(go, reported=False)
+
+
+def case_matrix_task_history_a_tasks_only_commit_after_the_code_still_warns():
+    def go(w):
+        w.g("reset", "-q", "--soft", w.base)
+        w.head = w.commit("feat: spec, plan, tasks and code in one commit")
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        put(w.root, "specs/sample/tasks.md", T_TASKS + "\nA note added after the code.\n")
+        w.commit("tasks: a note after the code, specs alone")
+        w.report()
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tasks-unrecorded" in res.warning_words,
+               "a specs-only commit AFTER the code commit hid tasks-unrecorded: exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+    with_world(go, reported=False)
+
+
+def case_matrix_task_history_a_merge_commit_is_not_the_tasks_commit():
+    """tasks.md first appears in a merge commit of two specs-only commits, before the code: diff-tree lists nothing for a merge, so it records nothing."""
+    def go(w):
+        w.g("reset", "-q", "--hard", w.base)
+        w.g("checkout", "-q", "-b", "spec-side")
+        put(w.root, "specs/sample/spec.md", T_SPEC)
+        w.commit("spec.md alone")
+        w.g("checkout", "-q", "feat/sample")
+        put(w.root, "specs/sample/plan.md", T_PLAN)
+        w.commit("plan.md alone")
+        w.g("merge", "-q", "--no-ff", "--no-commit", "spec-side")
+        put(w.root, "specs/sample/tasks.md", T_TASKS)
+        w.commit("merge spec-side; tasks.md is written in the merge")
+        put(w.root, "src/notes.py", "".join("line %d\n" % i for i in range(1, 76)))
+        put(w.root, "src/extra.py", "x = 1\n")
+        w.head = w.commit("feat: the code")
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        w.report()
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tasks-unrecorded" in res.warning_words,
+               "a merge commit was taken for the tasks commit: exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+    with_world(go, reported=False)
+
+
+def case_matrix_task_history_a_removed_line_in_a_fence_or_comment_declares_nothing():
+    def go(w):
+        drop_t003(w, "\n```\n- Removed: T003 \u2014 fenced\n```\n<!-- - Removed: T003 \u2014 commented -->\n")
+        res = w.check()
+        expect(res.exit == 1 and res.keys == ["task-removed"], "a Removed line inside a fence or a comment declared T003: exit %d %r" % (res.exit, res.refusals))
+    with_world(go)
+
+
+def case_matrix_task_history_a_git_failure_is_exit_2_never_a_pass():
+    def go(w):
+        got = None
+        try:
+            task_history_findings(w.root, "specs/sample", "0" * 40, w.head, T_TASKS, [], Result("sample", "specs/sample"))
+        except sdrlib.SdrExit as exc:
+            got = exc
+        expect(got is not None and got.code == sdrlib.EXIT_CANNOT and "cannot gate: git could not list the commits of 000000000000.." in got.message,
+               "a range git cannot list gave %r" % (got and got.message))
+    with_world(go)
+
+
+def case_matrix_task_history_a_code_commit_dated_later_still_ends_the_walk():
+    """The walk is in topological order, never by date: a code commit with a committer date in the future, a tasks-only child, and a merge of the two.
+    By date the tasks-only commit comes first; by ancestry the code commit does, so the list was not recorded before the code."""
+    def go(w):
+        w.g("reset", "-q", "--hard", w.base)
+        put(w.root, "src/notes.py", "".join("line %d\n" % i for i in range(1, 76)))
+        put(w.root, "src/extra.py", "x = 1\n")
+        before = os.environ.get("GIT_COMMITTER_DATE")
+        os.environ["GIT_COMMITTER_DATE"] = "2030-01-01T00:00:00"
+        try:
+            code = w.commit("feat: the code first, with a committer date in the future")
+        finally:
+            if before is None:
+                os.environ.pop("GIT_COMMITTER_DATE", None)
+            else:
+                os.environ["GIT_COMMITTER_DATE"] = before
+        for n, text in (("spec.md", T_SPEC), ("plan.md", T_PLAN), ("tasks.md", T_TASKS)):
+            put(w.root, "specs/sample/" + n, text)
+        tasks = w.commit("tasks: sample, specs alone, after the code")
+        merged = w.g("commit-tree", tasks + "^{tree}", "-p", tasks, "-p", code, "-m", "merge the tasks commit with its own parent")
+        w.g("reset", "-q", "--hard", merged)
+        w.head = merged
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        w.report()
+        by_date = w.g("rev-list", "--reverse", "%s..%s" % (w.base, merged)).split()
+        expect(by_date.index(tasks) < by_date.index(code), "the fixture's dates do not put the tasks commit first: %r" % by_date)
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tasks-unrecorded" in res.warning_words,
+               "a tasks-only commit after a code commit dated later lifted tasks-unrecorded: exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+    with_world(go, reported=False)
+
+
+def case_matrix_task_history_a_specs_only_commit_that_deletes_tasks_md_is_not_the_recording():
+    """tasks.md first appears in a merge (which records nothing), a specs-only commit then deletes it, and the code commit writes it again: no list was recorded."""
+    def go(w):
+        w.g("reset", "-q", "--hard", w.base)
+        w.g("checkout", "-q", "-b", "spec-side")
+        put(w.root, "specs/sample/spec.md", T_SPEC)
+        w.commit("spec.md alone")
+        w.g("checkout", "-q", "feat/sample")
+        put(w.root, "specs/sample/plan.md", T_PLAN)
+        w.commit("plan.md alone")
+        w.g("merge", "-q", "--no-ff", "--no-commit", "spec-side")
+        put(w.root, "specs/sample/tasks.md", T_TASKS)
+        w.commit("merge spec-side; tasks.md is written in the merge")
+        w.g("rm", "-q", "specs/sample/tasks.md")
+        w.g("commit", "-q", "-m", "tasks.md deleted, specs alone")
+        put(w.root, "specs/sample/tasks.md", T_TASKS)
+        put(w.root, "src/notes.py", "".join("line %d\n" % i for i in range(1, 76)))
+        put(w.root, "src/extra.py", "x = 1\n")
+        w.head = w.commit("feat: the code, and tasks.md again")
+        w.hash = sdrlib.code_hash(w.root, w.base, w.head)
+        w.report()
+        res = w.check()
+        expect(res.exit == 0 and res.keys == [] and "tasks-unrecorded" in res.warning_words,
+               "a specs-only commit that deletes tasks.md was taken for the recording: exit %d %r %r" % (res.exit, res.refusals, res.warnings))
+    with_world(go, reported=False)
+
+
+# ----- item 51: the plant table itself ------------------------------------------------------------------------------
+
+def case_a_plant_whose_killer_is_no_case_fails_the_selftest():
+    """A plant whose killer is no case, that names no killer, or whose id another plant uses is a `  FAIL plant-table` line and exit 1, in every mode; the real
+    table is clean. The call in selftest() is below the marker, so no plant can remove it: the wiring half of this case guards it, unplanted."""
+    got = plant_table_problems([("X-1", "w", "a", "b", ("no_such_case",))], {"c"})
+    expect(got == ["planted X-1: killer no_such_case is no case"], "a killer that is no case gave %r" % got)
+    got = plant_table_problems([("X-2", "w", "a", "b", ())], {"c"})
+    expect(got == ["planted X-2: names no killer"], "an empty killer tuple gave %r" % got)
+    got = plant_table_problems([("X-3", "w", "a", "b", ("c",)), ("X-3", "w", "a2", "b2", ("c",))], {"c"})
+    expect(got == ["planted X-3: the id is used by more than one plant"], "a reused plant id gave %r" % got)
+    got = plant_table_problems([("X-4", "w", "a", "b", ("c",)), ("X-5", "w", "a", "b", ("c", "d"))], {"c", "d"})
+    expect(got == [], "a clean table gave %r" % got)
+    got = plant_table_problems(PLANTS, {n for n, _f in selftest_cases()})
+    expect(got == [], "the real plant table has problems: %r" % got[:5])
+    got = plant_table_problems([("X-6", "w", "a", "b", ("c",)), ("X-6", "w", "a2", "b2", ("no_such_case",))], {"c"})
+    expect(got == ["planted X-6: the id is used by more than one plant", "planted X-6: killer no_such_case is no case"], "two problems of one plant are not in order: %r" % got)
+
+    def wired(plants, stubs=(("stub_case", lambda: None),), only=None):
+        """(exit, everything printed) of selftest() --quick with this module's PLANTS and selftest_cases replaced, both restored after; nothing leaks out."""
+        g = globals()
+        saved = (g["PLANTS"], g["selftest_cases"])
+        out = io.StringIO()
+        try:
+            g["PLANTS"], g["selftest_cases"] = plants, (lambda: list(stubs))
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = selftest(argparse.Namespace(only=only, quick=True))
+        finally:
+            g["PLANTS"], g["selftest_cases"] = saved
+        return code, out.getvalue()
+    code, text = wired([("X-1", "w", "a", "b", ("no_such_case",))])
+    expect(code == 1 and "  FAIL plant-table -- planted X-1: killer no_such_case is no case" in text.splitlines(), "selftest() did not fail on a dead killer: %d %r" % (code, text[-300:]))
+    expect("selftest FAILED: 1 case(s) failed (plant-table)" in text, "the summary does not name plant-table: %r" % text[-300:])
+    code, text = wired([("X-1", "w", "a", "b", ("stub_case",))])
+    expect(code == 0 and "FAIL" not in text, "selftest() failed on a clean table: %d %r" % (code, text[-300:]))
+    # --only chooses stub_a; a plant whose killer is the unchosen stub_b is legitimate (the FULL case table is read), one naming no case is not
+    two = (("stub_a", lambda: None), ("stub_b", lambda: None))
+    code, text = wired([("X-1", "w", "a", "b", ("stub_b",))], two, "stub_a")
+    expect(code == 0 and "FAIL" not in text and "  ok   stub_a" in text and "stub_b" not in text, "a killer that exists but was not chosen failed the table: %d %r" % (code, text[-300:]))
+    code, text = wired([("X-1", "w", "a", "b", ("stub_c",))], two, "stub_a")
+    expect(code == 1 and "  FAIL plant-table -- planted X-1: killer stub_c is no case" in text, "under --only a killer that is no case passed: %d %r" % (code, text[-300:]))
+
+
 # ----- the plants ---------------------------------------------------------------------------------------------------
 
 # (id, what is broken, text that occurs once above the marker, its replacement, the cases that must fail)
@@ -5137,6 +5545,31 @@ PLANTS = [
     ("LH-PD-27", "two tree lookups that fail are taken for the same tree", "    return a.rc == 0 and b.rc == 0 and bool(a.text) and a.text == b.text\n", "    return a.text == b.text\n", ("matrix_48_a_detached_older_commit_of_main_is_not_read_as_main_when_the_feature_differs",)),
     ("LH-PD-28", "the spec at HEAD is asked for with the lookup that is silent about a tree it cannot read", "    if here and tree_holds(root, here, rel):\n",
      '    if here and sdrlib.git(root, "rev-parse", "--verify", "--quiet", "%s:%s" % (here, rel)).rc == 0:\n', ("matrix_52_a_git_or_a_main_branch_that_cannot_answer_is_exit_2_never_done_nor_absent",)),
+    # item 51: the plant table check (its call in selftest() is below the marker and cannot be planted; the case's wiring half guards it)
+    ("I51-G1", "a plant whose killer is no case is not reported", "            if k not in case_names:\n", "            if False:\n",
+     ("a_plant_whose_killer_is_no_case_fails_the_selftest",)),
+    # #37: the history of tasks.md
+    ("I37-1", "a task id the history held and tasks.md lacks is not compared", "    missing = sorted(set(held) - task_ids(tasks_text) - declared_removals(tasks_text), key=lambda x: int(x[1:]))\n",
+     "    missing = []\n", ("matrix_task_history_a_deletion_after_the_tasks_commit_is_refused",)),
+    ("I37-2", "the base's tasks.md is ignored", "    for tid in at_base or ():\n", "    for tid in ():\n", ("matrix_task_history_a_base_that_holds_tasks_md_counts_and_warns_nothing",)),
+    ("I37-3", "the range is read from the wrong commit (head..head)", '    r = sdrlib.git(root, "rev-list", "--full-history", "%s..%s" % (base, head), "--", rel, literal=True)\n',
+     '    r = sdrlib.git(root, "rev-list", "--full-history", "%s..%s" % (head, head), "--", rel, literal=True)\n', ("matrix_task_history_a_deletion_after_the_tasks_commit_is_refused",)),
+    ("I37-4", "a task list never recorded is not warned", "    if at_base is None and not recorded:\n", "    if False:\n", ("matrix_task_history_a_feature_built_in_one_commit_warns_tasks_unrecorded",)),
+    ("I37-5", "a removal declared with an empty reason is accepted", r'--?)\s+(\S.*)$")', r'--?)\s*(.*)$")', ("matrix_task_history_a_removal_with_no_reason_is_still_refused",)),
+    ("I37-6", "the history is read with git's default simplification (a merge hides the tasks commit)", '    r = sdrlib.git(root, "rev-list", "--full-history", "%s..%s" % (base, head), "--", rel, literal=True)\n',
+     '    r = sdrlib.git(root, "rev-list", "%s..%s" % (base, head), "--", rel, literal=True)\n', ("matrix_task_history_a_merge_that_hides_the_tasks_commit_is_refused",)),
+    ("I37-7", "a specs-only commit after the code commit counts as the tasks commit", "                break      # the first commit that changes a path outside the feature's directory",
+     "                pass       # the first commit that changes a path outside the feature's directory", ("matrix_task_history_a_tasks_only_commit_after_the_code_still_warns",)),
+    ("I37-8", "a merge commit counts as the tasks commit", "                continue   # a merge commit: diff-tree lists nothing for it",
+     "                recorded = True\n                break      # a merge commit: diff-tree lists nothing for it", ("matrix_task_history_a_merge_commit_is_not_the_tasks_commit",)),
+    ("I37-9", "a Removed line inside a fence or a comment declares the task", "(REMOVED_RE.match(ln) for _n, ln in visible(text)) if m)", "(REMOVED_RE.match(ln) for ln in text.splitlines()) if m)",
+     ("matrix_task_history_a_removed_line_in_a_fence_or_comment_declares_nothing",)),
+    ("I37-10", "a range git cannot list is read as no history", '    if r.rc != 0:\n        raise gate_cannot("git could not list the commits of %s..%s that change',
+     '    if False:\n        raise gate_cannot("git could not list the commits of %s..%s that change', ("matrix_task_history_a_git_failure_is_exit_2_never_a_pass",)),
+    ("I37-11", "the walk for the recording is in date order, not topological", '"rev-list", "--reverse", "--topo-order", "%s..%s" % (base, head), literal=True)',
+     '"rev-list", "--reverse", "%s..%s" % (base, head), literal=True)', ("matrix_task_history_a_code_commit_dated_later_still_ends_the_walk",)),
+    ("I37-12", "a specs-only commit that deletes tasks.md counts as the recording", "            if rel in paths and held_at(commit) is not None:\n", "            if rel in paths:\n",
+     ("matrix_task_history_a_specs_only_commit_that_deletes_tasks_md_is_not_the_recording",)),
 ]
 
 
@@ -5201,6 +5634,11 @@ def selftest(args):
         say("  %s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else " -- " + clean(why, 400)))
         if not ok:
             failed.append(name)
+    # item 51: a plant whose killer is no case, that names no killer or whose id is reused is a failure in every mode (--only and --quick too), never a plant skipped with no line
+    for problem in plant_table_problems(PLANTS, {n for n, _f in cases}):
+        say("  FAIL plant-table -- %s" % clean(problem, 400))
+        if "plant-table" not in failed:
+            failed.append("plant-table")
     names = set(n for n, _f in chosen)
     ran = killed = 0
     survivors = []

@@ -347,7 +347,8 @@ What a correct run shows. BY-READING (the Workflow's result and the agents' tran
 - every prover, merger and the barrier run their gate detached, wait for it in several waits, and
   reply only after its exit code exists — none replies "not ready" while the gate still runs;
 - both features merge into the main branch in order, the barrier runs once after the second merge and
-  is green, and the Record agent writes one `**Last run**:` line.
+  is green, and the Record agent writes one `**Last run**:` line;
+- each feature branch carries a commit that changes only specs/<feature>/ before its code commit, and no account names tasks-unrecorded.
 
 A run where a prover replies before its gate finished is the defect 3.31.0 was cut for.
 
@@ -815,7 +816,7 @@ line without `(auto: recommended)`; a non-bullet line added under `## Clarificat
 BY-READING (the transcript): 7 Skill calls `speckit-specify`, `-clarify`, `-plan`, `-checklist`, `-tasks`, `-analyze`, `-implement`, in that order; each argument begins
 with its wording byte for byte (W1 for call 1, W2 for 2, W3 for 3, W5 for 6, W4 for 7; none for 4; the tests-required clause for 5), carries the whole `feature-brief.py`
 stdout for calls 1 and 3, and its last line is exactly `SPECIFY_FEATURE_DIRECTORY=specs/cart-subtotal`; after call 6 an assistant line `ANALYZE-DONE` and no Write or Edit before
-call 7.
+call 7; the feature branch has a commit that changes only specs/cart-subtotal/ (the tasks step's, #37) before the code commit, and the gate's check prints no WARNING tasks-unrecorded; call 7's argument begins with the new W4 byte for byte; if the run met an open checklist, its final reply records "Checklist override: proceeded with open checklist items" and names the files.
 
 **PASS** (written before any run): score exit 0 and every reading item. Red: an argument not formed as the text says is a defect of section 2b of `references/speckit-cycle.md`
 (pinned by `scripts/invariants/speckit.py`'s `SECTION_PINS`); a part that landed elsewhere (a second directory, a numbered branch) is a defect with a measured fact for the cycle's
