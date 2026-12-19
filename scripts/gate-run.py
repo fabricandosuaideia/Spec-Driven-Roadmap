@@ -59,7 +59,8 @@ trailing whitespace or blank lines alone (an expected-output fixture), which a p
 (C, --kind gate) A branch red is a red of the gate kind that belongs to this branch (every history row names its `branch`; an older row
 without one counts by its label when this run's `--label` is the same, not `-`; or its commit is an ancestor of HEAD), whose commit still
 exists and is not on the main branch, and whose key is this command's: an amend, a rebase onto a moved main or a force-moved branch keeps
-it (git unable to list the main branch leaves it out: fail open; a red merged into main is never one, for option B either). Its limits: once the red commit is no longer an ancestor of
+it (a red merged into main is never one, for option B either; git unable to say which red commits exist, which are on the main branch
+or which are ancestors of HEAD is exit 2, never read as no red). Its limits: once the red commit is no longer an ancestor of
 HEAD, a renamed branch, a detached HEAD or another branch name at the same tree does not see the branch red, so it is neither probed nor
 stopped there (the receipt door, on the branch itself, refuses a receipt while the branch's newest red was never run again); a receipt
 made entirely off the branch, with the branch moved onto it afterwards, is not seen; and a reused branch name inherits the reds of an
@@ -373,13 +374,13 @@ def reachable(root, rev):
 
 def existing_commits(root, shas):
     """The members of `shas` that name a commit of this repository, from one `git cat-file --batch-check` (a commit pruned from the object
-    store is not one); an empty set when git cannot answer (the caller then judges no red: fail open)."""
+    store is not one); git unable to answer is Cannot (exit 2): a failure is never read as no red."""
     asked = sorted(s for s in shas if isinstance(s, str) and re.fullmatch(r"[0-9a-f]{7,64}", s))
     if not asked:
         return set()
     r = sdrlib.git(root, "cat-file", "--batch-check=%(objecttype) %(rest)", input="".join("%s^{commit} %s\n" % (s, s) for s in asked))
     if r.rc != 0:
-        return set()
+        raise sdrlib.Cannot("cannot tell which recorded reds still exist: git cat-file failed (%s); nothing ran" % (r.err or "exit %d" % r.rc))
     return {ln.split(" ", 1)[1] for ln in r.out.decode("ascii", "replace").splitlines() if ln.startswith("commit ") and " " in ln}
 
 
@@ -388,7 +389,7 @@ def red_rows(root, rows, kind, own_key):
     int that is not a bool) whose `cmd` is `kind`, whose commit still exists and is NOT on the main branch (a red merged there is old
     history, never the red tree a branch runs again: this bounds the walk to unmerged reds), newest first, one per key. HEAD's own key is
     never one: refuse_red owns it, so these checks never decide what it decides. Two git calls whatever the number of rows; git unable to
-    list the main branch leaves every row out (fail open)."""
+    list the main branch is Cannot (exit 2), never "no red"."""
     cand = [row for row in reversed(rows)
             if isinstance(row, dict) and "kind" not in row and row.get("killed") is not True and isinstance(row.get("ran"), int)
             and not isinstance(row.get("ran"), bool) and row["ran"] != 0 and row.get("cmd") == kind and isinstance(row.get("key"), str)
@@ -398,7 +399,7 @@ def red_rows(root, rows, kind, own_key):
         return []
     merged = reachable(root, sdrlib.main_ref(root))
     if merged is None:
-        merged = live
+        raise sdrlib.Cannot("cannot tell which reds are merged into the main branch: git rev-list of it failed; nothing ran")
     seen, out = set(), []
     for row in cand:
         if row["sha"] not in live or row["key"] in seen:
@@ -463,13 +464,16 @@ def branch_reds(root, command, rows, own_key, label=None):
     """The branch reds of a --kind gate run, newest first: the red rows of the gate kind that belong to this branch (red_of_this_branch: by
     the branch the row names, even when its commit is no longer an ancestor of HEAD), whose commit is not on the main branch (red_rows: a red
     already there is old history) and whose key is this command's. HEAD's ancestry is read once (one `git rev-list`), only when a row needs
-    it; git unable to list it counts as no ancestor: fail open."""
+    it; git unable to list it is Cannot (exit 2), never "no ancestor"."""
     here = sdrlib.current_branch(root)
     head = []
 
     def in_head(sha):
         if not head:
-            head.append(reachable(root, "HEAD") or set())
+            ancestors = reachable(root, "HEAD")
+            if ancestors is None:
+                raise sdrlib.Cannot("cannot tell whether a recorded red is an ancestor of HEAD: git rev-list of HEAD failed; nothing ran")
+            head.append(ancestors)
         return sha in head[0]
     out = []
     for row in red_rows(root, rows, "gate", own_key):
@@ -2949,6 +2953,21 @@ def case_an_undecided_probe_does_not_open_the_receipt_door(w):
                       detached_green=rc_det == 0, refused=rc == 1 and "receipt-unprobed" in out, no_receipt=not os.path.exists(receipt_path(fx)))
 
 
+def case_a_git_failure_reading_the_reds_is_exit_2(w):
+    """A git failure while the earlier reds are read is never "no red": here a commit of the main branch's history is unreadable, so git
+    cannot list the main branch, and the next gate-run after a red is exit 2 and runs nothing."""
+    fx = w.fix()
+    rc0, _o, _e = fx.run(GATE_MODE="red")
+    fx.set_main(w.pipeline(note="first owner edit"))
+    lost = fx.git("rev-parse", "main")
+    fx.set_main(w.pipeline(note="second owner edit"))
+    fx.comment_commit()
+    _drop_object(fx, lost)
+    rc, out, err = fx.run(GATE_MODE="red")
+    return verdict_of(first_red=rc0 == 1, exit_2=rc == 2 and "cannot tell which reds are merged into the main branch" in out + err,
+                      nothing_ran=len(fx.ran()) == 1 and fx.probes() == [])
+
+
 CASES = (
     ("a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing", case_a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing, True),
     ("a_red_gate_is_exit_1_and_one_verdict", case_a_red_gate_is_exit_1_and_one_verdict, True),
@@ -3045,6 +3064,7 @@ CASES = (
     ("a_detached_head_whose_red_is_an_ancestor_is_probed", case_a_detached_head_whose_red_is_an_ancestor_is_probed, False),
     ("a_detached_head_after_the_stop_is_refused", case_a_detached_head_after_the_stop_is_refused, False),
     ("an_undecided_probe_does_not_open_the_receipt_door", case_an_undecided_probe_does_not_open_the_receipt_door, False),
+    ("a_git_failure_reading_the_reds_is_exit_2", case_a_git_failure_reading_the_reds_is_exit_2, False),
 )
 
 PLANTS = (
@@ -3197,6 +3217,8 @@ PLANTS = (
     ("G47-23 an undecided probe opens the receipt door", [('p.get("key") == red["key"] and p.get("ran") in (0, 1) for p in probe_rows(rows)',
                                                          'p.get("key") == red["key"] and p.get("ran") in (0, 1, 2) for p in probe_rows(rows)')],
      "an_undecided_probe_does_not_open_the_receipt_door"),
+    ("G47-24 a git failure listing the main branch reads as no red", [("    if merged is None:\n        raise sdrlib.Cannot(", "    if merged is None:\n        return []\n        raise sdrlib.Cannot(")],
+     "a_git_failure_reading_the_reds_is_exit_2"),
     ("G47-14 the receipt door ignores an intermittent branch", [("    refuse_intermittent_receipt(root, command, T, args.label)\n", "")], "an_intermittent_branch_gets_no_receipt"),
 )
 
