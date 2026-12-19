@@ -817,7 +817,9 @@
    "the record is a regular file and no temporary file is left in the git directory",
    "the record is no tracked file",
    "the temporary file is made with O_EXCL and O_NOFOLLOW",
-   "with the link gone the record is made again"
+   "with the link gone the record is made again",
+   "a record that cannot be written (its path is a directory) is exit 2 with one line, no traceback, and no temporary file is left",
+   "a pipeline.json that cannot be read is exit 2 with one line naming it, and nothing is recorded"
   ],
   "posixOnlyCases": {
    "the record is a regular file readable by its owner only, and no temporary file is left in the git directory": "POSIX permission bits"

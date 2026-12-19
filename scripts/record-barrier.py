@@ -13,13 +13,16 @@ cannot be told from one obeying the relay.
 
 The record lives inside the git directory (no commit, no HEAD moved, shared by every worktree). It
 refuses a commit the main branch (`mainBranch` in docs/process/pipeline.json, default main) does not
-contain. Exit codes: 0 recorded, 1 refused or --selftest failed, 2 usage (or, on native Windows, a pipeline.json spelled in another
-case on disk: `windows-case`).
+contain. Exit codes: 0 recorded, 1 refused or --selftest failed, 2 usage, a record that could not be written or a pipeline.json
+that could not be read (one line, nothing recorded), or, on native Windows, a pipeline.json spelled in another case on disk
+(`windows-case`).
 """
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -44,12 +47,22 @@ class WindowsCase(Exception):
     RuntimeError, so main's refusal (exit 1) never takes it."""
 
 
+class CouldNotRead(Exception):
+    """Exit 2: docs/process/pipeline.json could not be read or parsed. Not a RuntimeError, so main's refusal (exit 1) never takes it."""
+
+
 def record(root, sha):
     plan = _plan()
     cfg_path = os.path.join(root, plan.CONFIG)
     if os.path.lexists(cfg_path) and not plan.sdrlib.exact_name(cfg_path, root):  # addendum C.2 (b): its mainBranch decides the barrier's branch
         raise WindowsCase(plan.windows_case(cfg_path, root))
-    cfg = json.load(open(cfg_path, encoding="utf-8")) if os.path.isfile(cfg_path) else {}
+    cfg = {}
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path, encoding="utf-8") as fh:
+                cfg = json.load(fh)
+        except (OSError, ValueError) as exc:  # item 26: could not read is exit 2, never a traceback with the refusal's exit 1
+            raise CouldNotRead("record-barrier: could not read %s: %s" % (plan.CONFIG_GIT, exc))
     return plan.record_barrier(root, cfg.get("mainBranch") or "main", sha)
 
 
@@ -152,10 +165,41 @@ def selftest(sdrlib):
             finally:
                 os.open = real_open
             expect("the temporary file is made with O_EXCL and O_NOFOLLOW", exists and all(e and (f or not hasattr(os, "O_NOFOLLOW")) for e, f in exists))
+
+            def run_captured():
+                """main() on h1 with stderr captured: (rc, the stderr lines); an escaped exception (a traceback) is rc None."""
+                err = io.StringIO()
+                try:
+                    with contextlib.redirect_stderr(err):
+                        rc = main(["--root", repo, "--sha", h1])
+                except Exception:
+                    rc = None
+                return rc, err.getvalue().splitlines()
+            # item 26: an OSError while writing the record was a traceback with exit 1, the code of a refusal
+            name = "a record that cannot be written (its path is a directory) is exit 2 with one line, no traceback, and no temporary file is left"
+            os.unlink(record)
+            os.mkdir(record)
+            rc, lines = run_captured()
+            ok = (rc == 2 and len(lines) == 1 and lines[0].startswith("record-barrier: could not write the record: ") and os.path.isdir(record)
+                  and not [n for n in os.listdir(gitdir) if n.startswith("." + os.path.basename(record)) and n.endswith(".tmp")])
+            os.rmdir(record)
+            rc_after = main(["--root", repo, "--sha", h1])
+            expect(name, ok and rc_after == 0)
+            # item 26: a pipeline.json that does not parse was a traceback with exit 1 too
+            name = "a pipeline.json that cannot be read is exit 2 with one line naming it, and nothing is recorded"
+            os.unlink(record)
+            docs = os.path.join(repo, "docs")
+            os.makedirs(os.path.join(docs, "process"))
+            with open(os.path.join(docs, "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("{bad")
+            rc, lines = run_captured()
+            ok = (rc == 2 and len(lines) == 1 and lines[0].startswith("record-barrier: could not read docs/process/pipeline.json: ")
+                  and not os.path.lexists(record))
+            shutil.rmtree(docs)
+            rc_after = main(["--root", repo, "--sha", h1])
+            expect(name, ok and rc_after == 0)
             name = "pipeline.json under a folder spelled in another case is exit 2 windows-case naming the folder, and nothing is recorded"  # #41
             if not sdrlib.windows_only("case-sensitive file system", name):
-                import contextlib
-                import io
                 os.unlink(record)
                 os.makedirs(os.path.join(repo, "Docs", "process"))
                 with open(os.path.join(repo, "Docs", "process", "pipeline.json"), "w", encoding="utf-8", newline="\n") as fh:
@@ -194,6 +238,12 @@ def main(argv=None):
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
         return 1
+    except CouldNotRead as e:  # item 26: nothing recorded, the barrier stays owed
+        print(str(e), file=sys.stderr)
+        return 2
+    except OSError as e:  # item 26: the record could not be written (record_barrier removed its temporary file); exit 2, one line
+        print("record-barrier: could not write the record: %s" % e, file=sys.stderr)
+        return 2
     return 0
 
 
