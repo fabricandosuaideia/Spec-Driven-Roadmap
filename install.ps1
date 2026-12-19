@@ -172,21 +172,52 @@ if ($Global) {
 
 $DestShown = Get-Shown $Dest
 # The PATH keeps an entry only when it is rooted, is not the current folder (compared by RESOLVED identity: `.`, a doubled separator, `sub\..` and a link to it are the
-# same folder) and is not inside the installed copy. A link (a junction or a symbolic link) is followed to its final target: on PowerShell 7 by ResolveLinkTarget; Windows
-# PowerShell 5.1 (.NET Framework) has no such method, so there its Target is followed, a relative one against the link's folder, at most 16 links deep. A path that cannot be
-# resolved is $null, and the guard FAILS CLOSED on it: a PATH entry that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer.
+# same folder) and is not inside the installed copy. EVERY part of a path is resolved, from its root, as install.sh's `cd -P` does: a part that is a link (a junction or a
+# symbolic link) is followed to its final target, whose own path is resolved part by part in turn, before the next part. On PowerShell 7 a link is followed by
+# ResolveLinkTarget; Windows PowerShell 5.1 (.NET Framework) has no such method, so there its Target is followed, a relative one against the link's folder. ONE bound for the
+# whole path, every part and every target included: at most 16 links. On Windows a part is looked up by listing its folder, which also expands an 8.3 short name (PROGRA~1)
+# to the long one, and `.` and `..` are taken out of the text first, as Win32 does; on POSIX a `..` goes to the parent of the folder resolved so far, never a textual collapse
+# (cd -P's answer, and the path a program found there is started by). A path given on a PowerShell drive (proj:\sub) is turned into its file system path first. A path that
+# cannot be resolved is $null, and the guard FAILS CLOSED on it: a PATH entry that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer.
 function Get-Real {
-    param([string]$p)
+    param([string]$p, $left)
+    if ($null -eq $left) { $left = [ref]16 }
     try {
-        $i = Get-Item -LiteralPath $p -Force -ErrorAction Stop
-        if (-not $i.LinkType) { return $i.FullName.TrimEnd('\', '/') }
-        if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if ($t) { return $t.FullName.TrimEnd('\', '/') }; return $null }
-        for ($n = 0; $n -lt 16; $n++) {
-            $t = [string](@($i.Target)[0]) -replace '^\\(?:\?\?|\\\?)\\(?=[A-Za-z]:)', ''
-            if (-not $t) { return $null }
-            $i = Get-Item -LiteralPath ([IO.Path]::GetFullPath([IO.Path]::Combine([IO.Path]::GetDirectoryName($i.FullName.TrimEnd('\', '/')), $t))) -Force -ErrorAction Stop
-            if (-not $i.LinkType) { return $i.FullName.TrimEnd('\', '/') }
+        if ($p -match '^[^\\/]{2,}:') { $p = Convert-Path -LiteralPath $p }
+        $win = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
+        if ($win) { $full = [IO.Path]::GetFullPath($p) }
+        elseif ($p.StartsWith('/')) { $full = $p }
+        else { return $null }
+        $root = [IO.Path]::GetPathRoot($full)
+        $cur = $root.TrimEnd('\', '/')
+        $over = $false
+        $sep = '/'
+        if ($win) { $sep = '[\\/]' }
+        foreach ($part in @($full.Substring($root.Length) -split $sep)) {
+            if ($part -eq '' -or $part -eq '.') { continue }
+            if ($part -eq '..') { $k = $cur.LastIndexOf([IO.Path]::DirectorySeparatorChar); if ($k -ge 0) { $cur = $cur.Substring(0, $k) }; continue }
+            if ($win) {
+                if ($part -match '[*?<>\x22]') { return $null }
+                $hit = @([IO.Directory]::EnumerateFileSystemEntries($cur + '\', $part))
+                if ($hit.Count -ne 1) { return $null }
+                $i = Get-Item -LiteralPath $hit[0] -Force -ErrorAction Stop
+            } else {
+                $i = Get-Item -LiteralPath (Join-Path ($cur + '/') $part) -Force -ErrorAction Stop
+            }
+            if (-not $i.LinkType) { $cur = $i.FullName.TrimEnd('\', '/'); continue }
+            if ($i.LinkType -ne 'SymbolicLink' -and $i.LinkType -ne 'Junction') { return $null }
+            if ($left.Value -le 0) { $over = $true; break }
+            $left.Value -= 1
+            if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if (-not $t) { return $null }; $t = $t.FullName }
+            else {
+                $t = [string](@($i.Target)[0]) -replace '^\\(?:\?\?|\\\?)\\(?=[A-Za-z]:)', ''
+                if (-not $t) { return $null }
+                $t = [IO.Path]::Combine($cur + [IO.Path]::DirectorySeparatorChar, $t)
+            }
+            $cur = Get-Real $t $left
+            if (-not $cur) { return $null }
         }
+        if (-not $over) { return $cur }
         return $null
     } catch { return $null }
 }

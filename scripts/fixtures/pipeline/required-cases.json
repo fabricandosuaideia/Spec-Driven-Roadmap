@@ -898,7 +898,7 @@
    "install.ps1: a planted call operator of an install command is caught",
    "install.ps1: a planted iex of an install command is caught",
    "install.ps1: a fresh install prints a pointer to the seeder's preflight and none of the removed words",
-   "branch coverage: install.ps1 has the 156 conditionals the table was written for (a branch added or removed needs a scenario)",
+   "branch coverage: install.ps1 has the 170 conditionals the table was written for (a branch added or removed needs a scenario)",
    "install.ps1: --check --diff on a copy with a pipe where a payload file was returns (no hang) and says it is not a regular file",
    "install.ps1: a planted installer that diffs the pipe hangs (the case sees it: the bound is hit)",
    "install.ps1: a lock that is a file: refused, called 'file or link' (not 'folder'), the exact removal command is printed, and pasting it removes the lock (path with a space)",
@@ -926,7 +926,17 @@
    "install.ps1: a current folder Get-Real cannot resolve stops the installer before PATH is filtered (exit 1, said)",
    "install.ps1: a planted filter that keeps an entry Get-Real cannot resolve keeps it (the case sees it)",
    "install.ps1: a planted installer that does not stop on a current folder it cannot resolve goes on to filter PATH (the case sees it)",
-   "install.ps1: from a location that is not a folder (Env:) the current-folder refusal is skipped and the PATH filter goes on, as a -Global install needs; from a filesystem folder Get-Real cannot resolve it still stops (exit 1, said)"
+   "install.ps1: from a location that is not a folder (Env:) the current-folder refusal is skipped and the PATH filter goes on, as a -Global install needs; from a filesystem folder Get-Real cannot resolve it still stops (exit 1, said)",
+   "install.ps1: Get-Real by Windows PowerShell 5.1's walk of Target (run here with the mode test replaced): a link above the last part (lnk/sub), a link whose target passes through another link, and a link above the current folder resolve to the real folder",
+   "install.ps1: Get-Real on PowerShell 7 (ResolveLinkTarget): a link above the last part (lnk/sub), a link whose target passes through another link, and a link above the current folder resolve to the real folder",
+   "install.ps1: Get-Real follows .. after a link the way the system does (on POSIX lnk/.. is the parent of the link's target, not the folder holding the link)",
+   "install.ps1: a planted Get-Real that resolves only the last part keeps lnk/sub unresolved (the case sees it)",
+   "install.ps1: Get-Real turns a current folder on a PowerShell drive (sdrgr:/lnk/sub) into its file system path and resolves it like any other",
+   "install.ps1: a planted Get-Real without that step resolves the PowerShell drive's folder to nothing (the case sees it)",
+   "install.ps1: a PATH entry that reaches a subfolder of the current folder through a link above it (<link-to-cwd>/sub) is dropped: its python3 never runs",
+   "install.ps1: a PATH entry <link>/.. whose link points inside the current folder is dropped: its python3 never runs",
+   "install.ps1: a planted installer whose Get-Real resolves only the last part runs the python3 of <link-to-cwd>/sub (the case sees it)",
+   "install.ps1: a planted installer whose Get-Real collapses .. as text runs the python3 of <link>/.. (the case sees it)"
   ],
   "needsVocabulary": [
    "install.ps1: a planted run of the package runner is caught by the sentinel",
