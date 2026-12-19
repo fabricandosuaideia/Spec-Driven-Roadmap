@@ -2947,11 +2947,11 @@ Object.assign(mutants, {
 Object.assign(scenarios, {
   'the tasks step records the list in a commit of its own': async src => {
     const b = BUILD_OF(await run(src, { features: [feat('a')] }, pass()))
-    return b.includes('git add specs/a && git commit -m "tasks: a"')
+    return b.includes('git add specs/a && git commit -m "tasks: a" -- specs/a (specs/a alone;')
   },
 })
 Object.assign(mutants, {
-  '#37 the tasks step no longer commits the list': ['. Then record the list: git add specs/${f.name} && git commit -m "tasks: ${f.name}" (specs/${f.name} alone; skip it only when git reports nothing to commit there)', ''],
+  '#37 the tasks step no longer commits the list': ['. Then record the list: git add specs/${f.name} && git commit -m "tasks: ${f.name}" -- specs/${f.name} (specs/${f.name} alone; skip it only when git reports nothing to commit there)', ''],
 })
 // #29: the pipeline's implement-checklist stop agrees with W4 (proceed, also with a box open, and record the override as W4 says)
 Object.assign(scenarios, {
