@@ -65,7 +65,7 @@ import tempfile
 
 # sdrlib, loaded by path: this script is older than the library and is not one of its importers (the kernel's rules for importers
 # do not apply to it, except the one that no exclusion list is copied outside sdrlib.py, which judges path-loaders too since #38);
-# it takes the library's git isolation and nothing else.
+# it takes the library's git isolation, the code-hash path list (b_paths) and a few helpers.
 import importlib.util as _ilu
 sys.dont_write_bytecode = True  # the library is loaded for its helper; no .pyc beside it
 _sdrlib_spec = _ilu.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
@@ -277,16 +277,26 @@ def barrier_pending(root, cfg):
                            "gate (an unreadable record is not the same as no record)" % (path, main_branch))
     if not isinstance(state, dict):
         raise RuntimeError("%s is not a record: delete it, as above" % path)
-    if state.get("main") != main_branch or not state.get("sha"):
+    if not state.get("sha"):
         return None
-    head = git(root, "rev-parse", "refs/heads/" + main_branch)
-    if head is None or head == state["sha"]:
+    head = git(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + main_branch)
+    if head is None:  # #38: a main branch git cannot read is a failure, never "nothing owed" (lesson 6)
+        raise RuntimeError("cannot read the head of %s to compare it with the last green barrier %s: check mainBranch in %s"
+                           % (main_branch, state["sha"][:9], CONFIG_GIT))
+    if head == state["sha"]:
         return None
+    other = state.get("main") != main_branch  # #38: a record made for another branch cannot prove this one: owed, not None
     if subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", state["sha"], head],
                       capture_output=True).returncode != 0:
+        if other:
+            raise RuntimeError("the last green barrier was recorded for %r, not for %s, and %s is not on %s: "
+                               "delete %s once you know the current %s passes the barrier gate"
+                               % (state.get("main"), main_branch, state["sha"][:9], main_branch, barrier_state_path(root), main_branch))
         raise RuntimeError("the last green barrier, %s, is not an ancestor of %s: the main branch was rewritten. "
                            "Delete %s once you know the current %s passes the barrier gate"
                            % (state["sha"][:9], main_branch, barrier_state_path(root), main_branch))
+    if other:
+        return {"base": state["sha"], "head": head}
     try:
         code = sdrlib.b_paths(root, state["sha"], head)
     except sdrlib.SdrExit as exc:  # #38: a diff git could not give is a failure, never "nothing owed" (lesson 6)
@@ -2012,6 +2022,11 @@ x
             record_barrier(root, "master", before)
             landed = land(path)
             expect(name, barrier_pending(root, gated) == {"base": before, "head": landed})
+        before = git(root, "rev-parse", "master")
+        landed = land("docs/after.md")  # an artifact only: with a record for master nothing would be owed
+        json.dump({"main": "trunk", "sha": before}, open(barrier_state_path(root), "w", encoding="utf-8", newline="\n"))
+        expect("a barrier record made for another branch than mainBranch cannot prove the main branch, so a barrier is owed",
+               barrier_pending(root, gated) == {"base": before, "head": landed})
         record_barrier(root, "master", h1)
         h3 = land("src/b.py")
         real_b_paths = sdrlib.b_paths
@@ -2028,6 +2043,12 @@ x
             sdrlib.b_paths = real_b_paths
         expect("a git failure while listing the code since the barrier is refused, never read as nothing owed",
                "cannot tell whether code reached" in failed)
+        try:
+            unread = barrier_pending(root, dict(gated, mainBranch="no-such-branch"))
+            unread = "returned %r" % (unread,)
+        except RuntimeError as e:
+            unread = str(e)
+        expect("a main branch git cannot read is refused, never read as nothing owed", "cannot read the head of no-such-branch" in unread)
         orphan = subprocess.run(["git", "-C", root, "commit-tree", "-m", "orphan", git(root, "rev-parse", "master^{tree}")],
                                 capture_output=True, text=True, env=env, check=True, encoding="utf-8").stdout.strip()
         try:
