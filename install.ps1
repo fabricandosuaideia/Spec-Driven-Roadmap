@@ -17,7 +17,8 @@
     TRIPWIRE against someone adding a command by accident, not a proof against an editor who means harm.
 
     What this installer RUNS besides those cmdlets: a Python (`py -3`, `python3` or `python`) with `-I -c` to test that it is 3.11 or later (-I is isolated mode: the current
-    folder and PYTHON* variables are ignored); on Windows only, `git --exec-path`, then Git for Windows' own `<git root>\usr\bin\timeout.exe` running its
+    folder and PYTHON* variables are ignored), never a candidate that Get-Command finds in WindowsApps (the Microsoft Store's alias, or a Store Python's), which it tells by
+    the path text (a PATH entry written in 8.3 form or reached through a link can escape that test); on Windows only, `git --exec-path`, then Git for Windows' own `<git root>\usr\bin\timeout.exe` running its
     `<git root>\bin\bash.exe` (both by absolute path, `<git root>` being the third parent of `git --exec-path`, never a `bash` from PATH; a git root under the
     Windows folder or WindowsApps, a drive root, or one inside the current folder or the installed copy is not used; the exec path must be absolute) to see whether
     `python3` starts Python 3.11 or later in Git Bash, the shell Claude Code runs commands in there. git, timeout.exe and bash run with GIT_EXEC_PATH, BASH_ENV, ENV,
@@ -565,15 +566,21 @@ try {
     Push-Location -LiteralPath $neutral
     $pushed = $true
     $pyOk = $false
+    $pySkipped = $false   # a candidate found in WindowsApps was not run
     $pyWord = 'python3'   # the command the next step prints: the interpreter that was DETECTED, else python3
     foreach ($cand in @(@('py', '-3'), @('python3'), @('python'))) {
         if (Get-Command $cand[0] -ErrorAction SilentlyContinue) {
+            # WindowsApps holds the Microsoft Store's alias (it may open the Store, or wait), or a Store Python's: never run, told by the path text as the Git Bash check does
+            $pyApp = Get-Command $cand[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($pyApp -and ([string]$pyApp.Source -match '[\\/]WindowsApps[\\/]')) { $pySkipped = $true; continue }
             $pyArgs = @($cand | Select-Object -Skip 1) + @('-I', '-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)')
             try { & $cand[0] @pyArgs *> $null; if ($LASTEXITCODE -eq 0) { $pyOk = $true; $pyWord = ($cand -join ' '); break } } catch { }
         }
     }
     if ($pyOk -and $pyWord -eq 'python3') { Write-Host '  python3: 3.11 or later' }
     elseif ($pyOk) { Write-Host ("  Python 3.11 or later: found as '" + $pyWord + "'") }
+    # two literals, so the statement of the minimum on the line below stays the one scripts/invariants/installer_text.py reads (it must be there once)
+    elseif ($pySkipped) { Write-Host ("  WARNING python3: not found or older than 3.11 - Spec Kit and this skill's scripts need 3.11" + " or later. A Python in WindowsApps (the Microsoft Store's alias) was found and not run: turn off its App execution alias in Windows Settings, or install Python from python.org.") }
     else { Write-Host "  WARNING python3: not found or older than 3.11 - Spec Kit and this skill's scripts need 3.11 or later" }
     # Windows only: Claude Code runs commands in Git Bash there, and every command the skill gives says python3. Git for Windows' own bash.exe is found by absolute
     # path (the third parent of `git --exec-path`, the rule of scripts/sdrlib.py's gate shell, which also refuses a root under the Windows folder or WindowsApps),

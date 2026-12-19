@@ -1348,6 +1348,7 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
     ("uv missing", r"WARNING uv: not found", r"WARNING uv: not found"),
     ("python 3.11 or later", r"python3: 3\.11 or later", r"python3: 3\.11 or later"),
     ("python missing or older", r"WARNING python3: not found or older than 3\.11", r"WARNING python3: not found or older than 3\.11"),
+    ("python found only in WindowsApps: not run, and the warning names it", None, r"WARNING python3: not found or older than 3\.11[^\n]*WindowsApps"),
     ("specify missing", r"specify: not found", r"specify: not found"),
     ("specify found (never run)", r"^  specify: found$", r"^  specify: found$"),
     ("a lock folder of another install: refused", r"Another install is running here, or one was killed", r"Another install is running here, or one was killed"),
@@ -1372,7 +1373,7 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
 # Conditionals of each installer (a line that starts with if/elif/elseif/case/switch/while/for/foreach/try/catch, and every line with && or ||
 # / -and / -or that is not a comment or printed text): a change of the count means a branch was added or removed, and the table above
 # (and the scenarios behind it) has to be looked at again. Not a proof that every branch is in the table: the tripwire for the day one is not.
-CONDITIONALS = {"install.sh": 120, "install.ps1": 170}
+CONDITIONALS = {"install.sh": 120, "install.ps1": 172}
 UNREACHABLE = (  # branches no run can reach, with the reason (the coverage check names them, so they are never mistaken for covered ones)
     ("install.ps1: the unreadable-folder branches (could not be read completely, could not be verified, the previous copy could not be removed)", "the snap-packaged PowerShell of this host cannot start as another user, so the case is skipped and said so; install.sh's three are reached"),
     ("install.ps1: could not move the old copy aside / could not put the new one in place; install.sh the same", "needs a failing rename on a writable parent: no portable way to make one in this suite (not run)"),
@@ -2778,6 +2779,42 @@ def get_real_cases(tmp):
     expect("install.ps1: a planted Get-Real without that step resolves the PowerShell drive's folder to nothing (the case sees it)", nodrive != text and got_nodrive.get("cwd") == "", "got %r" % got_nodrive.get("cwd"))
 
 
+# The one line of install.ps1 that skips a Python candidate found in WindowsApps (#45); a planted installer without it runs the candidate.
+PY_WINDOWSAPPS_SKIP = "            if ($pyApp -and ([string]$pyApp.Source -match '[\\\\/]WindowsApps[\\\\/]')) { $pySkipped = $true; continue }\n"
+
+
+def windowsapps_cases(cmd_for, installer, tmp, base):
+    """install.ps1 (#45): a Python candidate that Get-Command finds in a folder named WindowsApps (where the Microsoft Store's alias lives) is never run; the warning names
+    it when no other Python passes, and a python elsewhere is still found. The WindowsApps stubs write a marker outside the sentinel folder and exit 0 (a pass, if run)."""
+    text = open(installer, encoding="utf-8").read()
+    ext = os.path.splitext(installer)[1]
+
+    def scene(tag, names, keep_python, plant=False):
+        env, _s = scenario_env("wa-" + tag, shell="ps1")
+        stubs = env["PATH"].split(os.pathsep)[0]
+        for name in ("python3",) + (() if keep_python else ("python",)):
+            os.remove(os.path.join(stubs, name))
+        apps = os.path.join(tmp, "ps1-wa-%s" % tag, "WindowsApps")
+        os.makedirs(apps)
+        marker = os.path.join(tmp, "ps1-wa-%s-windowsapps-marker" % tag)
+        for name in names:
+            write_stub(os.path.join(apps, name), 'echo "$0 $*" >> "%s"\nexit 0\n' % marker)
+        env["PATH"] = os.pathsep.join([apps, env["PATH"]])
+        proj = os.path.join(tmp, "ps1-wa-%s-proj" % tag)
+        os.makedirs(proj)
+        path = mutant(tmp, "ps1-wa-%s%s" % (tag, ext), text, PY_WINDOWSAPPS_SKIP, "") if plant else installer
+        r = run(cmd_for(path), proj, base, extra_env=env, record=not plant)
+        return r, os.path.exists(marker)
+    r, ran = scene("only", ("python3", "python"), keep_python=False)
+    expect("install.ps1: a python3 found in WindowsApps is never run, and with no other Python the warning names WindowsApps",
+           not ran and r.returncode == 0 and "WARNING python3: not found or older than 3.11" in r.stdout and "WindowsApps" in r.stdout, (r.stdout + r.stderr)[-500:])
+    r, ran = scene("elsewhere", ("python3",), keep_python=True)
+    expect("install.ps1: a python3 in WindowsApps is skipped and a python elsewhere is still found (the next step prints python)",
+           not ran and r.returncode == 0 and re.search(r"^       python '", r.stdout, re.M) is not None, (r.stdout + r.stderr)[-500:])
+    r, ran = scene("plant", ("python3", "python"), keep_python=False, plant=True)
+    expect("install.ps1: a planted installer without the WindowsApps skip runs the python3 there (the case sees it)", ran, (r.stdout + r.stderr)[-300:])
+
+
 def path_link_above_cases(cmd_for, installer, tmp, base):
     """install.ps1 (#42): a PATH entry that reaches the current folder through a link ABOVE its last part (<link-to-cwd>/sub) is dropped, and so is <elsewhere>/<link>/..
     whose link points inside the current folder. PowerShell's command search tests a program's existence on the entry with `..` collapsed as text (<elsewhere>/python3, which
@@ -3227,6 +3264,7 @@ def suite(hold=None):
             newline_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             path_identity_cases("ps1", ps_shell, ps_installer, tmp, base)
             path_link_above_cases(ps_shell, ps_installer, tmp, base)
+            windowsapps_cases(ps_shell, ps_installer, tmp, base)
             special_file_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             unreadable_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             ps_function_cases(tmp)

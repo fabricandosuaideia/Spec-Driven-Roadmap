@@ -384,6 +384,7 @@ SLOW = [
     ("P-PD-43i", "install.ps1", sdrlib_dropped, [PY, "-B", "scripts/check-installers.py"], None),
     ("P-PD-44i", "install.sh", PLANTS[[p[0] for p in PLANTS].index("P-PD-44")][2], [PY, "-B", "scripts/check-installers.py"], None),
     ("P-INS-42i", "install.ps1", sub(_GET_REAL_EVERY_PART, _GET_REAL_LAST_PART), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-45i", "install.ps1", sub("            if ($pyApp -and ([string]$pyApp.Source -match '[\\\\/]WindowsApps[\\\\/]')) { $pySkipped = $true; continue }\n", ""), [PY, "-B", "scripts/check-installers.py"], None),
 ]
 
 
