@@ -31,7 +31,7 @@ git worktree in the temporary folder: it is removed before the command ends, unl
 feature, so that a merged feature is not read as work in flight; a feature that failed, or that this tree changed, stays `refused`.
 
 `constitution` writes only the managed region of `.specify/memory/constitution.md`: the settled, deferred and undecided rows of the
-roadmap's Cross-Cutting Decisions ledger (a settled row that manager mode decided says so in its bullet, never "by the owner"), the principles pack of `references/constitution-principles.md` (required: a missing or
+roadmap's Cross-Cutting Decisions ledger (a settled row that manager mode decided says so in its bullet, never "Settled by the owner"), the principles pack of `references/constitution-principles.md` (required: a missing or
 broken pack is a refusal, never an empty section), the test command, and a version line. Text outside the two marker lines is
 never touched, byte for byte; a file that holds anything but a clean pair of markers (two regions, a missing end marker, a link,
 a directory, a FIFO) is refused and left alone. A pristine Spec Kit template is replaced by a skeleton with no placeholder token.
@@ -1195,17 +1195,17 @@ def entry(argv=None):
 
 
 def plant_table_problems(plants, case_names):
-    """The problems of a planted-defect table, in plant order: a killer that is no case, no killer at all, an id used twice."""
+    """The problems of a planted-defect table, in plant order (within one plant: an id used twice, no killer at all, a killer that is no case)."""
     problems, seen = [], set()
     for pid, _what, _old, _new, killers in plants:
+        if pid in seen:
+            problems.append("planted %s: the id is used by more than one plant" % pid)
+        seen.add(pid)
         if not killers:
             problems.append("planted %s: names no killer" % pid)
         for k in killers:
             if k not in case_names:
                 problems.append("planted %s: killer %s is no case" % (pid, k))
-        if pid in seen:
-            problems.append("planted %s: the id is used by more than one plant" % pid)
-        seen.add(pid)
     return problems
 
 
@@ -3848,16 +3848,26 @@ def case_a_plant_whose_killer_is_no_case_fails_the_selftest():
     real = plant_table_problems(PLANTS, {n for n, _f in selftest_cases()})
     expect(real == [], "the real plant table has problems: %r" % real)
 
-    def wired(plants):
+    got = plant_table_problems([("X-6", "w", "a", "b", ("c",)), ("X-6", "w", "a2", "b2", ("no_such_case",))], names)
+    expect(got == ["planted X-6: the id is used by more than one plant", "planted X-6: killer no_such_case is no case"], "two problems of one plant are not in order: %r" % got)
+
+    def wired(plants, stubs=(("stub_case", lambda: None),), only=None):
         out = io.StringIO()
-        with patched("PLANTS", plants), patched("selftest_cases", lambda: [("stub_case", lambda: None)]):
+        with patched("PLANTS", plants), patched("selftest_cases", lambda: list(stubs)):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-                code = selftest(argparse.Namespace(only=None, quick=True))
+                code = selftest(argparse.Namespace(only=only, quick=True))
         return code, out.getvalue()
     code, text = wired([("X-1", "w", "a", "b", ("no_such_case",))])
     expect(code == 1 and "  FAIL plant-table -- planted X-1: killer no_such_case is no case" in text, "selftest() did not fail on a dead killer: %d %r" % (code, text[-300:]))
+    expect("selftest FAILED: 1 case(s) failed (plant-table)" in text, "the summary does not name plant-table: %r" % text[-300:])
     code, text = wired([("X-1", "w", "a", "b", ("stub_case",))])
     expect(code == 0 and "FAIL" not in text, "selftest() failed on a clean table: %d %r" % (code, text[-300:]))
+    # --only chooses stub_a; a plant whose killer is the unchosen stub_b is legitimate (the FULL case table is read), one naming no case is not
+    two = (("stub_a", lambda: None), ("stub_b", lambda: None))
+    code, text = wired([("X-1", "w", "a", "b", ("stub_b",))], two, "stub_a")
+    expect(code == 0 and "FAIL" not in text and "  ok   stub_a" in text and "stub_b" not in text, "a killer that exists but was not chosen failed the table: %d %r" % (code, text[-300:]))
+    code, text = wired([("X-1", "w", "a", "b", ("stub_c",))], two, "stub_a")
+    expect(code == 1 and "  FAIL plant-table -- planted X-1: killer stub_c is no case" in text, "under --only a killer that is no case passed: %d %r" % (code, text[-300:]))
 
 
 # ---------------------------------------------------------------------------
@@ -4079,7 +4089,7 @@ def selftest(args):
             failed.append(name)
     table_problems = plant_table_problems(PLANTS, {n for n, _f in selftest_cases()})   # the FULL case table, in every mode
     for problem in table_problems:
-        say("  FAIL plant-table -- %s" % problem)
+        say("  FAIL plant-table -- %s" % clean(problem, 400))
     if table_problems:
         failed.append("plant-table")
     names = set(n for n, _f in chosen)
