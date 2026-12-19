@@ -791,7 +791,10 @@
    "the module behind a project runner is read: poetry run python3 -m pytest",
    "the module behind a project runner is read: uv run --frozen python3 -m pytest",
    "the probe refuses a line-number command before running anything",
-   "two branches side by side inside the stretch: the last state is named, and the note says why"
+   "two branches side by side inside the stretch: the last state is named, and the note says why",
+   "the tree remover makes a read-only file writable and removes the whole tree",
+   "a tree the remover cannot remove is named on stderr, never silent",
+   "no triage-probe-selftest folder is left in TMP"
   ],
   "posixOnlyCases": {
    "a command the shell cannot start (exit 127) is not a failing test": "/bin/sh"
@@ -817,7 +820,10 @@
    "the record is a regular file and no temporary file is left in the git directory",
    "the record is no tracked file",
    "the temporary file is made with O_EXCL and O_NOFOLLOW",
-   "with the link gone the record is made again"
+   "with the link gone the record is made again",
+   "a record that cannot be written (its path is a directory) is exit 2 with one line, no traceback, and no temporary file is left",
+   "a pipeline.json that cannot be read is exit 2 with one line naming it, and nothing is recorded",
+   "a record whose directory cannot be synced after the rename is exit 2 with one line, and the record is in place"
   ],
   "posixOnlyCases": {
    "the record is a regular file readable by its owner only, and no temporary file is left in the git directory": "POSIX permission bits"

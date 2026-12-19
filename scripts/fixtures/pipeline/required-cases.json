@@ -985,7 +985,10 @@
   "cases": [
    "a link planted at the old fixed temporary name is not written through: the sentinel is unchanged and the record is made",
    "a link at the record itself is refused (exit 1), the sentinel is unchanged and the link is still a link",
-   "the temporary file is made with O_EXCL and O_NOFOLLOW"
+   "the temporary file is made with O_EXCL and O_NOFOLLOW",
+   "a record that cannot be written (its path is a directory) is exit 2 with one line, no traceback, and no temporary file is left",
+   "a pipeline.json that cannot be read is exit 2 with one line naming it, and nothing is recorded",
+   "a record whose directory cannot be synced after the rename is exit 2 with one line, and the record is in place"
   ]
  },
  "git-isolation": {

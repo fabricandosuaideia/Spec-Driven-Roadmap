@@ -47,6 +47,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,43 @@ def line_selector(test):
     return None
 
 
+def remove_tree(path):
+    """Remove a tree, and say on stderr when any of it is left (errors ignored in silence once left folders behind).
+
+    On native Windows git writes the object files of a repository read-only, and `rmtree` cannot delete a read-only file:
+    a failed unlink or rmdir clears the read-only bit (never through a symbolic link or a junction) and is retried once.
+    Any other failed step is not retried. True when nothing is left (or nothing was there); False, after one stderr line
+    naming the path, when something is."""
+    if not os.path.lexists(path):
+        return True
+    seen = {"first": None, "retry": None}
+
+    def handler(func, p, exc):
+        try:
+            if seen["first"] is None:
+                seen["first"] = exc if sys.version_info >= (3, 12) else exc[1]
+            if func in (os.unlink, os.remove, os.rmdir):  # compared at call time, so a patched os.unlink still matches
+                st = os.lstat(p)
+                if not sdrlib.is_link(st):  # a symbolic link, or on native Windows any reparse point (a junction too)
+                    os.chmod(p, st.st_mode | stat.S_IWRITE)
+                try:
+                    func(p)
+                except Exception as retry_exc:
+                    if seen["retry"] is None:  # the first failing retry names the cause; a later "Directory not empty" does not
+                        seen["retry"] = retry_exc
+        except Exception:  # never re-raised: the removal goes on, and what is left is said below
+            pass
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=handler)
+    else:
+        shutil.rmtree(path, onerror=handler)
+    if os.path.lexists(path):
+        why = seen["retry"] if seen["retry"] is not None else seen["first"]
+        print("triage-probe: could not remove %s entirely: %s" % (path, why if why is not None else "unknown"), file=sys.stderr)
+        return False
+    return True
+
+
 class Trees:
     """Temporary detached worktrees, removed on exit whatever happens."""
 
@@ -121,7 +159,7 @@ class Trees:
     def close(self):
         for wt in self.made:
             subprocess.run(["git", "-C", self.root, "worktree", "remove", "--force", wt], capture_output=True)
-            shutil.rmtree(wt, ignore_errors=True)
+            remove_tree(wt)
         subprocess.run(["git", "-C", self.root, "worktree", "prune"], capture_output=True)
 
 
@@ -368,7 +406,9 @@ def selftest():
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end
     repo = tempfile.mkdtemp(prefix="triage-probe-selftest-")
+    made.append(repo)
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                GIT_COMMITTER_EMAIL="t@t")
 
@@ -382,6 +422,7 @@ def selftest():
     try:
         if sdrlib.WINDOWS:  # addendum D.5: Git's sh starts this Python as python3 (and python3.<minor>), first on PATH
             shims = tempfile.mkdtemp(prefix="triage-probe-selftest-shim-")
+            made.append(shims)
             drive, rest = os.path.splitdrive(sys.executable)
             for shim in ("python3", "python%d.%d" % sys.version_info[:2]):
                 with open(os.path.join(shims, shim), "w", encoding="utf-8", newline="\n") as fh:
@@ -404,6 +445,7 @@ def selftest():
         # #15: a test that fails on its first call only. Its counter lives outside the repository, so both trees share it:
         # HEAD runs first and fails once in three, BASE passes every run.
         flaky = tempfile.mkdtemp(prefix="triage-probe-selftest-flaky-")
+        made.append(flaky)
         try:
             once = ("python3 -c \"import os,sys; p=os.path.join(%r,'calls'); first=not os.path.exists(p); "
                     "open(p,'a').close(); sys.exit(1 if first else 0)\"" % flaky.replace(os.sep, "/"))
@@ -412,10 +454,11 @@ def selftest():
                    r["kind"] == "intermittent" and r["failedOnHead"] == 1 and r["failedOnBase"] == 0
                    and "commit" not in r and "feature" not in r)
         finally:
-            shutil.rmtree(flaky, ignore_errors=True)
+            remove_tree(flaky)
         # 3.48.0, the review of 3.47.0's repository: feature b's branch forked at c0, broke add() in b1, then took the
         # main branch (feature a, merged meanwhile) by a merge before it fast-forwarded. The old bisect blamed feature a.
         repo2 = tempfile.mkdtemp(prefix="triage-probe-selftest-merge-")
+        made.append(repo2)
         try:
             g = lambda *a: subprocess.run(["git", "-C", repo2] + list(a), check=True, env=env, capture_output=True)
             subprocess.run(["git", "init", "-q", "-b", "main", repo2], check=True)
@@ -457,9 +500,10 @@ def selftest():
             expect("two branches side by side inside the stretch: the last state is named, and the note says why",
                    r.get("commit") == me and "side by side" in r.get("note", ""))
         finally:
-            shutil.rmtree(repo2, ignore_errors=True)
+            remove_tree(repo2)
         # The review of 3.48.0's draft, three more paths, in a repository of their own.
         repo3 = tempfile.mkdtemp(prefix="triage-probe-selftest-order-")
+        made.append(repo3)
         try:
             h = lambda *a: subprocess.run(["git", "-C", repo3] + list(a), check=True, env=env, capture_output=True)
             subprocess.run(["git", "init", "-q", "-b", "main", repo3], check=True)
@@ -485,7 +529,7 @@ def selftest():
             expect("a BASE the head is not built on names the head, and says why",
                    r.get("commit") == q2 and r.get("note", "").startswith("no commit lies on a path"))
         finally:
-            shutil.rmtree(repo3, ignore_errors=True)
+            remove_tree(repo3)
         r = classify(repo, c0, "HEAD", test, 2, merged=["feature-a:%s:%s" % (c0, a1)])
         expect("a break after every merged state (a second cycle's repair) is pinned on no feature",
                r["kind"] == "regression" and "feature" not in r and r.get("commit") == b1
@@ -530,6 +574,7 @@ def selftest():
         # Review of the fix: a module the test imports, or the package above the `-m` module, that the head deleted is a
         # regression, never a missing runner.
         repo4 = tempfile.mkdtemp(prefix="triage-probe-selftest-module-")
+        made.append(repo4)
         try:
             k = lambda *a: subprocess.run(["git", "-C", repo4] + list(a), check=True, env=env, capture_output=True)
             subprocess.run(["git", "init", "-q", "-b", "main", repo4], check=True)
@@ -552,7 +597,7 @@ def selftest():
             r = judged("python3 -B -m unittest test_imp")
             r2 = judged("python3 -m mypkg.check")
         finally:
-            shutil.rmtree(repo4, ignore_errors=True)
+            remove_tree(repo4)
         expect("a test command whose runner is missing is not a failing test, and never reads preexisting",
                rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue()
                and (MISSING_RUNNER % (1, "No module named no_such_runner_for_selftest")) in err.getvalue()
@@ -593,6 +638,7 @@ def selftest():
                       "pdm run python3 -m pytest", "hatch run --quiet python3 -m pytest"):
             expect("the module behind a project runner is read: %s" % shape, command_runs(shape)[0] == {"pytest"})
         fake = tempfile.mkdtemp(prefix="triage-probe-selftest-uv-")
+        made.append(fake)
         try:
             uv = os.path.join(fake, "uv")
             with open(uv, "w", encoding="utf-8", newline="\n") as fh:
@@ -610,7 +656,7 @@ def selftest():
                 expect("a missing runner behind uv run is not a failing test: %s" % shape.replace(ufake, "<dir>"),
                        rc == 2 and out.getvalue() == "" and "preexisting" not in err.getvalue() and said in err.getvalue())
         finally:
-            shutil.rmtree(fake, ignore_errors=True)
+            remove_tree(fake)
         if not sdrlib.posix_only("/bin/sh", "a command the shell cannot start (exit 127) is not a failing test"):  # addendum Revision 11 (1)
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -637,11 +683,56 @@ def selftest():
         with contextlib.redirect_stderr(err):
             rc = main(["--root", repo, "--base", c0, "--test", "yarn playwright test e2e/a.spec.ts:157"])
         expect("the probe refuses a line-number command before running anything", rc == 2 and "line" in err.getvalue())
+        # on native Windows git writes object files read-only and rmtree cannot delete them; a patched os.unlink that
+        # refuses a file without the write bit makes this system behave the same way.
+        real_unlink = os.unlink
+        rm1 = tempfile.mkdtemp(prefix="triage-probe-selftest-rm-")
+        made.append(rm1)
+        os.mkdir(os.path.join(rm1, "sub"))
+        ro = os.path.join(rm1, "sub", "ro.txt")
+        with open(ro, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("read-only\n")
+        os.chmod(ro, stat.S_IREAD)
+
+        def guarded(path, *, dir_fd=None):
+            if not os.stat(path, dir_fd=dir_fd, follow_symlinks=False).st_mode & stat.S_IWRITE:
+                raise PermissionError(13, "read-only", path)
+            return real_unlink(path, dir_fd=dir_fd)
+        removed = False
+        os.unlink = guarded
+        try:
+            removed = remove_tree(rm1) and not os.path.lexists(rm1)
+        finally:
+            os.unlink = real_unlink
+            if os.path.lexists(rm1):  # a red run (or the plant) leaves no tree behind either
+                remove_tree(rm1)
+        expect("the tree remover makes a read-only file writable and removes the whole tree", removed)
+        rm2 = tempfile.mkdtemp(prefix="triage-probe-selftest-rm2-")
+        made.append(rm2)
+        with open(os.path.join(rm2, "stuck.txt"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("stuck\n")
+
+        def refuse(path, *, dir_fd=None):
+            if os.path.basename(path) == "stuck.txt":
+                raise PermissionError(13, "refused by the selftest", path)
+            return real_unlink(path, dir_fd=dir_fd)
+        kept, err = None, io.StringIO()
+        os.unlink = refuse
+        try:
+            with contextlib.redirect_stderr(err):
+                kept = remove_tree(rm2)
+        finally:
+            os.unlink = real_unlink
+        gone = remove_tree(rm2) and not os.path.lexists(rm2)
+        expect("a tree the remover cannot remove is named on stderr, never silent",
+               kept is False and "triage-probe: could not remove " in err.getvalue() and rm2 in err.getvalue()
+               and "refused by the selftest" in err.getvalue() and gone)
     finally:
-        shutil.rmtree(repo, ignore_errors=True)
+        remove_tree(repo)
         if shims is not None:
             os.environ["PATH"] = path0
-            shutil.rmtree(shims, ignore_errors=True)
+            remove_tree(shims)
+    expect("no triage-probe-selftest folder is left in TMP", not [d for d in made if os.path.lexists(d)])
     print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))
     return 1 if failures else 0
 
