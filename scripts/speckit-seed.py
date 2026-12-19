@@ -750,9 +750,14 @@ def pointer_text(feature):
 
 
 def name_refusal(feature):
-    """[(key, detail)] for a word that is not shaped like a feature name; [] for one that is."""
+    """[(key, detail)] for a word that is not shaped like a feature name; [] for one that is. On native Windows a name Windows cannot
+    create as a directory (`x.` lands in `x`, `nul` is a device) is exit 2 windows-name, raised here before anything is read or written
+    (#43; sdrlib.win_name_problem is None on POSIX, where it stays a name)."""
     if not SLUG_RE.fullmatch(feature or ""):
         return [("pointer-not-a-feature", "%s is not a feature name (letters, digits, dot, dash and underscore; no slash)" % clean(feature))]
+    problem = sdrlib.win_name_problem(feature)
+    if problem:
+        raise seed_cannot("windows-name: %s cannot be a feature directory on native Windows, %s; nothing was read or written" % (clean(feature), problem))
     return []
 
 
@@ -2616,6 +2621,54 @@ def case_pointer_state_reads_and_never_writes():
     with_project(go)
 
 
+WINDOWS_FEATURE_NAME = "a feature name Windows cannot create is exit 2 windows-name for pointer and --state, nothing is written, and x.y, null, console are still names"
+POSIX_FEATURE_NAME = "on POSIX a Windows device name is still a feature name"
+WINDOWS_ODD_NAMES = ("x.", "nul", "NUL.tar.gz", "com1")
+
+
+@named(WINDOWS_FEATURE_NAME)
+def named_windows_feature_name():
+    """Native Windows (#43): `x.` would point at `specs/x` (Win32 drops the trailing dot) and `nul` is a device; each is exit 2
+    windows-name before anything is read or written. A name Windows can create keeps its answer."""
+    if sdrlib.windows_only("legal name on POSIX", WINDOWS_FEATURE_NAME):
+        return
+
+    def go(root, tmp):
+        for name in WINDOWS_ODD_NAMES:
+            for argv in (("pointer", name), ("pointer", name, "--state")):
+                code, out, err = seed(root, *argv)
+                expect(code == 2 and "windows-name: " in out + err, "%s gave %d %r" % (" ".join(argv), code, (out + err)[-300:]))
+            expect(not os.path.lexists(os.path.join(root, FEATURE_JSON)), "a refused name wrote the pointer")
+        for name in ("x.y", "null", "console"):
+            code, obj, out, _e = state_line(root, name)
+            expect(code == 0 and obj == {"feature": name, "state": "absent"}, "a name Windows can create (%s) gave %d %s" % (name, code, out))
+    with_project(go)
+
+
+@named(POSIX_FEATURE_NAME)
+def named_posix_feature_name():
+    """POSIX (#43): the refusal is native Windows only; on Linux and macOS `x.`, `nul`, `NUL.tar.gz` and `com1` are still feature names."""
+    if sdrlib.posix_only("POSIX output", POSIX_FEATURE_NAME):
+        return
+
+    def go(root, tmp):
+        for name in WINDOWS_ODD_NAMES:
+            code, obj, out, _e = state_line(root, name)
+            expect(code == 0 and obj == {"feature": name, "state": "absent"}, "%s gave %d %s" % (name, code, out))
+    with_project(go)
+
+
+@named("a feature name with a trailing space is not a feature name, on every system")
+def named_trailing_space_name():
+    """Every OS (#43): SLUG_RE already refuses `x ` (a trailing space Windows would drop), before the Windows-only check."""
+    def go(root, tmp):
+        for argv in (("pointer", "x "), ("pointer", "x ", "--state")):
+            code, out, err = seed(root, *argv)
+            expect(code == 1 and refused(out) == ["pointer-not-a-feature"] and "windows-name" not in out + err, "%s gave %d %r" % (" ".join(argv), code, (out + err)[-300:]))
+        expect(not os.path.lexists(os.path.join(root, FEATURE_JSON)), "a refused name wrote the pointer")
+    with_project(go)
+
+
 def case_pointer_state_says_done_for_a_feature_merged_into_main():
     """Issue 4: read from a feature branch, a feature already merged into the main branch is `refused` for the gate, and the seed's Step 1 and
     the conversion's list counted it as work in flight. `--state` gives the pointer rule's answer, and changes nothing."""
@@ -3746,6 +3799,8 @@ def case_a_corrupted_sdrlib_is_exit_2():
 # ---------------------------------------------------------------------------
 
 PLANTS = [
+    ("W43-S1", "a feature name Windows cannot create is pointed at", "    problem = sdrlib.win_name_problem(feature)\n    if problem:\n        raise seed_cannot(",
+     "    problem = None\n    if problem:\n        raise seed_cannot(", (WINDOWS_FEATURE_NAME,)),
     ("G-PD-31", "preflight accepts an untracked .specify/", '    if problems:\n        refusals.append(("specify-untracked",', '    if False:\n        refusals.append(("specify-untracked",', ("preflight_specify_untracked",)),
     ("G-PD-32a", "preflight accepts a git extension named in extensions.yml", '    if "git" in body.lower():\n', "    if False:\n", ("preflight_git_extension",)),
     ("G-PD-32b", "preflight accepts the extensions/git directory", '    if kind_of(os.path.join(root, EXTENSIONS_GIT)) != "absent":\n', "    if False:\n", ("preflight_git_extension",)),

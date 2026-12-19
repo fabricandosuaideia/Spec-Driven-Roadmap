@@ -394,7 +394,8 @@
    "a `##` heading is named as the first that does not match",
    "a long heading with control characters is cleaned and cut at 60",
    "with no `##` or `###` heading at all it says so",
-   "a non-UTF-8 roadmap is 'could not run' (exit 2), a plain line, no traceback"
+   "a non-UTF-8 roadmap is 'could not run' (exit 2), a plain line, no traceback",
+   "a feature named with a trailing dot or a reserved device name warns, never fails"
   ]
  },
  "conversion-guards": {

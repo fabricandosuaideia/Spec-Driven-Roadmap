@@ -773,11 +773,20 @@ class Opts(object):
         self.tier = tier  # --tier: it RAISES the tier the gate reads, never lowers it
 
 
+def windows_name_refusal(feature):
+    """#43, native Windows only: exit 2 for a feature name Windows cannot create as a directory (`x.` lands in `x`, `nul` is a device),
+    before anything is read; sdrlib.win_name_problem is None on POSIX, where every such name stays a feature name."""
+    problem = sdrlib.win_name_problem(feature)
+    if problem:
+        raise gate_cannot("windows-name: %s cannot be a feature directory on native Windows, %s; nothing was read" % (clean(feature), problem))
+
+
 def resolve_feature_dir(root, feature):
     """specs/<feature> under root, or None when there is none. A root with no specs/ directory is exit 2; so is a feature
-    name that is not one name, and (the numbered fallback) two directories for one feature."""
+    name that is not one name, (native Windows) one Windows cannot create, and (the numbered fallback) two directories for one feature."""
     if not FEATURE_RE.fullmatch(feature or "") or feature in (".", ".."):
         raise gate_cannot("%r is not a feature name" % clean(feature))
+    windows_name_refusal(feature)
     specs = os.path.join(root, "specs")
     if not os.path.isdir(root) or not os.path.isdir(specs):
         raise gate_cannot("no specs/ directory under %s" % root)
@@ -1951,6 +1960,7 @@ def cmd_hash(args):
     """The code hash of (merge-base(main, HEAD), HEAD): sha256:<hex> and exit 0, or `empty` on stderr and exit 1."""
     if not FEATURE_RE.fullmatch(args.feature or ""):
         raise gate_cannot("%r is not a feature name" % clean(args.feature))
+    windows_name_refusal(args.feature)
     if not kernel(in_git, args.root):
         raise gate_cannot("%s is not a git repository%s" % (args.root, sdrlib.repository_refusal(args.root)))
     h = kernel(lambda: sdrlib.code_hash(args.root, sdrlib.branch_base(args.root, "HEAD"), "HEAD"))
@@ -2870,6 +2880,50 @@ def named_windows_folder_case():
         code, out, err = run_main(["check", "sample", "--root", root, "--parse-only"])
     said = out + err
     expect(code == 2 and "windows-case: " in said and "Sample is not spelled sample; " in said, "a mis-cased feature folder gave exit %s: %r" % (code, said[-400:]))
+
+
+WINDOWS_FEATURE_NAME = "a feature name Windows cannot create is exit 2 windows-name for check, status and hash, and x.y, null, console are still names"
+POSIX_FEATURE_NAME = "on POSIX a Windows device name is still a feature name"
+WINDOWS_ODD_NAMES = ("x.", "nul", "NUL.tar.gz", "com1")
+
+
+@named(WINDOWS_FEATURE_NAME)
+def named_windows_feature_name():
+    """Native Windows (#43): `x.` would judge `specs/x` (Win32 drops the trailing dot) and `nul` is a device; each is exit 2 windows-name
+    before anything is read, in every subcommand that takes a feature. A name Windows can create keeps its answer (absent here)."""
+    if sdrlib.windows_only("legal name on POSIX", WINDOWS_FEATURE_NAME):
+        return
+    with Tmp() as tmp:
+        root = parse_project(tmp, feature="x")
+        for name in WINDOWS_ODD_NAMES:
+            for argv in (["check", name, "--root", root, "--parse-only"], ["status", name, "--root", root, "--parse-only"], ["hash", name, "--root", root]):
+                code, out, err = run_main(argv)
+                expect(code == 2 and "windows-name: " in out + err, "%s gave exit %s: %r" % (" ".join(argv[:2]), code, (out + err)[-300:]))
+        for name in ("x.y", "null", "console"):
+            code, out, err = run_main(["status", name, "--root", root, "--parse-only"])
+            expect(code == 0 and '"state":"absent"' in out.replace(" ", "") and "windows-name" not in out + err, "status %s gave exit %s: %r" % (name, code, (out + err)[-300:]))
+
+
+@named(POSIX_FEATURE_NAME)
+def named_posix_feature_name():
+    """POSIX (#43): the refusal is native Windows only; on Linux and macOS `x.`, `nul`, `NUL.tar.gz` and `com1` are still feature names."""
+    if sdrlib.posix_only("POSIX output", POSIX_FEATURE_NAME):
+        return
+    with Tmp() as tmp:
+        root = parse_project(tmp, feature="x")
+        for name in WINDOWS_ODD_NAMES:
+            code, out, err = run_main(["status", name, "--root", root, "--parse-only"])
+            expect(code == 0 and '"state":"absent"' in out.replace(" ", "") and "windows-name" not in out + err, "status %s gave exit %s: %r" % (name, code, (out + err)[-300:]))
+
+
+@named("a feature name with a trailing space is not a feature name, on every system")
+def named_trailing_space_name():
+    """Every OS (#43): FEATURE_RE already refuses `x ` (a trailing space Windows would drop), exit 2, before the Windows-only check."""
+    with Tmp() as tmp:
+        root = parse_project(tmp, feature="x")
+        for argv in (["check", "x ", "--root", root, "--parse-only"], ["status", "x ", "--root", root, "--parse-only"], ["hash", "x ", "--root", root]):
+            code, out, err = run_main(argv)
+            expect(code == 2 and "is not a feature name" in out + err and "windows-name" not in out + err, "%s gave exit %s: %r" % (argv[0], code, (out + err)[-300:]))
 
 
 @named("a judged file that is missing keeps its existing answer (no windows-case)")
@@ -4712,6 +4766,10 @@ def case_matrix_walk_mains_config_unreadable_is_exit_2():
 
 # (id, what is broken, text that occurs once above the marker, its replacement, the cases that must fail)
 PLANTS = [
+    ("W43-1", "a feature name Windows cannot create is read", "    if problem:\n        raise gate_cannot(\"windows-name: %s cannot be a feature directory", "    if False:\n        raise gate_cannot(\"windows-name: %s cannot be a feature directory",
+     (WINDOWS_FEATURE_NAME,)),
+    ("W43-2", "check and status take a feature name Windows cannot create", "    windows_name_refusal(feature)\n", "", (WINDOWS_FEATURE_NAME,)),
+    ("W43-3", "hash takes a feature name Windows cannot create", "    windows_name_refusal(args.feature)\n", "", (WINDOWS_FEATURE_NAME,)),
     ("W-1", "walk.features is never read", "    features = walk_features(root, res)\n    if not features or feature not in features:\n", "    features = []\n    if not features or feature not in features:\n",
      ("scenario_walk_listed_no_line", "matrix_walk_main_lists_the_feature")),
     ("W-2", "m different from n passes", "    elif int(m.group(2)) != int(m.group(3)):\n", "    elif False:\n", ("scenario_walk_listed_m_not_n", "scenario_walk_listed_more_screenshots")),

@@ -6254,13 +6254,16 @@ def case_windows_port_default_signal_names_skip_the_absent_sigbreak():
     run_checks(((KW2_CHECK, _default_signal_names),), KW2_PLANTS)
 
 
-KW3_CHECK = ("on POSIX the name helpers are the POSIX behaviour: win_name_problem is None for every Windows-forbidden row, exact_name is True "
+KW3_CHECK = ("on POSIX the name helpers are the POSIX behaviour: win_name_problem is None for every Windows-forbidden row (win_name_problem_any names "
+             "each, and none of the accepted names), exact_name is True "
              "without listing the directory (given a root or not), case_mismatch is None, rel_shown equals os.path.relpath, names_matching equals glob.glob for names that differ only by case "
              "and for hidden names, posix_only returns False, prints nothing and leaves NOT_RUN empty, windows_only prints its NOT RUN on POSIX "
              "line once, appends its pair once and returns True on both calls, and not_run_suffix is the empty string whatever NOT_RUN holds (K-W3)")
 KW3_PLANTS = (
     ("names_matching folds case on POSIX", [("fnmatch.fnmatchcase(n, pattern)", "fnmatch.fnmatchcase(n.lower(), pattern.lower())")], KW3_CHECK),
     ("win_name_problem active on POSIX", [("        return None   # win_name_problem: a POSIX name is never judged\n", "        pass\n")], KW3_CHECK),
+    ("win_name_problem_any silent on POSIX", [("    return _win_name_problem(rel)   # win_name_problem_any: judged on every system\n",
+                                               "    return win_name_problem(rel)   # win_name_problem_any: judged on every system\n")], KW3_CHECK),
     ("exact_name walks on POSIX", [("        return True   # exact_name: a POSIX name is exact\n", "        pass\n")], KW3_CHECK),
     ("case_mismatch walks on POSIX", [("        return None   # case_mismatch: a POSIX name is exact\n", "        pass\n")], KW3_CHECK),
     ("posix_only True on POSIX", [("        return False   # posix_only: on POSIX the case runs", "        return True   # posix_only: on POSIX the case runs")], KW3_CHECK),
@@ -6276,6 +6279,8 @@ def _name_helpers_are_posix(L):
         with open(os.path.join(d, n), "w", encoding="utf-8") as fh:
             fh.write("x\n")
     got = {"win_name_problem": all(L.win_name_problem(r) is None for r in WINDOWS_FORBIDDEN_ROWS),
+           "win_name_problem_any": all(L.win_name_problem_any(r) for r in WINDOWS_FORBIDDEN_ROWS)
+           and all(L.win_name_problem_any(r) is None for r in ("docs/sub/x.md", "a.b/c.md", "null.md", "x.y", "console")),
            "exact_name": L.exact_name(os.path.join(d, "no-such-directory", "Spec.md")) is True and L.exact_name(os.path.join(d, "SPEC.md")) is True
            and L.exact_name(os.path.join(d, "No-Such-Directory", "SPEC.md"), d) is True,
            "case_mismatch": L.case_mismatch(os.path.join(d, "No-Such-Directory", "SPEC.md"), d) is None,

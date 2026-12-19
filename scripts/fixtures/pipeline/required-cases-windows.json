@@ -89,7 +89,6 @@
   "posixOnlyCases": {
    "a section slugged index next to the index warns": "case-insensitive file system",
    "any two names that differ only by case warn": "case-insensitive file system",
-   "on POSIX the Windows-name check prints nothing and the output is unchanged": "POSIX output",
    "the log and a section slugged history, both present, WARN and never fail (a failure blocks manager mode)": "case-insensitive file system",
    "with a feature built under that slug it still only warns, and says the slug is frozen": "case-insensitive file system"
   },
@@ -1266,7 +1265,9 @@
    "two_gate_runs_at_once_run_the_gate_once",
    "workers_env_is_exported_and_declined_withholds_it",
    "a_project_fresh_from_init_with_a_confirmed_gate_runs_it",
-   "K-502-L15 a null hardware key is refused again (every gate-run of a project fresh from --init is exit 2): killed by `a_project_fresh_from_init_with_a_confirmed_gate_runs_it`"
+   "K-502-L15 a null hardware key is refused again (every gate-run of a project fresh from --init is exit 2): killed by `a_project_fresh_from_init_with_a_confirmed_gate_runs_it`",
+   "a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing",
+   "W43-G1 a receipt is written for a name Windows cannot create: killed by `a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing`"
   ],
   "posixOnlyCases": {
    "K-F10-G03 a signal to gate-run is read like a machine kill (killedAs red turns it into a red): killed by `a_signal_to_gate_run_is_never_a_red_even_when_killedas_is_red`": "SIGTERM from another process",
@@ -1337,6 +1338,8 @@
   "prefix": "  ok   ",
   "cases": [
    "a feature folder spelled in another case is exit 2 windows-case naming the folder",
+   "a feature name Windows cannot create is exit 2 windows-name for check, status and hash, and x.y, null, console are still names",
+   "a feature name with a trailing space is not a feature name, on every system",
    "a judged file spelled in another case is exit 2 windows-case, never read",
    "a judged file that is missing keeps its existing answer (no windows-case)",
    "a junction among what check reads is refused like a link",
@@ -1699,6 +1702,9 @@
    "planted W-7",
    "planted W-8",
    "planted W-9",
+   "planted W43-1",
+   "planted W43-2",
+   "planted W43-3",
    "scenario_backtick_info_with_a_backtick_is_no_fence",
    "scenario_cell_escaped_pipe",
    "scenario_checklist_box_dash",
@@ -2278,6 +2284,7 @@
    "a_fifo_or_a_device_is_exit_2_not_a_hang": "fifo",
    "a_separator_in_a_file_name_forges_no_line": "Win32 file name: colon",
    "matrix_46b_odd_spellings_windows_cannot_create_are_stale": "Win32 file name: trailing dot or space",
+   "on POSIX a Windows device name is still a feature name": "POSIX output",
    "output_is_clean": "Win32 file name: bytes that are not UTF-16",
    "planted G-PD-98": "fifo"
   },
@@ -2305,6 +2312,8 @@
   "cases": [
    "a .specify that is a junction is refused like a link",
    "a fake that is not on PATH fails the case, never passes it",
+   "a feature name Windows cannot create is exit 2 windows-name for pointer and --state, nothing is written, and x.y, null, console are still names",
+   "a feature name with a trailing space is not a feature name, on every system",
    "a file read under a .specify spelled in another case is exit 2 windows-case naming the folder",
    "a_corrupted_sdrlib_is_exit_2",
    "constitution_bullets_are_one_line_and_cannot_break_the_region",
@@ -2444,6 +2453,7 @@
    "planted S-PD-5",
    "planted S-PD-6",
    "planted S-PD-9",
+   "planted W43-S1",
    "pointer_allowed_after_done_or_when_the_other_is_absent",
    "pointer_asks_main_only_from_a_feature_branch_and_fails_closed",
    "pointer_busy_refusal",
@@ -2491,6 +2501,7 @@
   "posixOnlyCases": {
    "a_rewritten_file_keeps_its_permission_bits": "POSIX permission bits",
    "constitution_refuses_unsafe_files": "fifo",
+   "on POSIX a Windows device name is still a feature name": "POSIX output",
    "planted F4-PD-20": "/proc",
    "planted F4-PD-21": "/proc",
    "planted F4-PD-22": "/proc",

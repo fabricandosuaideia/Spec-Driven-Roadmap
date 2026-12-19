@@ -2332,6 +2332,12 @@ def _win_name_problem(rel):
     return None
 
 
+def win_name_problem_any(rel):
+    """win_name_problem judged on every system: the sentence for a name native Windows cannot hold, on POSIX too. For a warning only
+    (check-roadmap's, #43), never a refusal: a refusal takes win_name_problem, which is None on POSIX."""
+    return _win_name_problem(rel)   # win_name_problem_any: judged on every system
+
+
 def exact_name(path, root=None):
     """True when `path` is on disk exactly as written: with `root`, every component of `relpath(path, root)` is in the listing of its
     exactly-spelled parent; with `root=None` (a path the person typed, whose folders are theirs), or a `path` outside `root`, only its last

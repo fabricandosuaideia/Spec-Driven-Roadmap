@@ -476,6 +476,9 @@ def cmd_receipt(root, args, command, T):
     feature = args.receipt
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", feature):
         raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "--receipt names a feature directory under specs/, got %r" % feature)
+    problem = sdrlib.win_name_problem(feature)   # #43, native Windows only: `x.` would write specs/x's receipt, `nul` is a device
+    if problem:
+        raise sdrlib.SdrExit(sdrlib.EXIT_CANNOT, "windows-name: --receipt %s cannot be a feature directory on native Windows, %s; nothing was written" % (feature, problem))
     if args.kind != "gate":
         raise sdrlib.Refusal("a receipt is written for the gate verdict only, not --kind %s" % args.kind, "receipt-kind")
     stage = sdrlib.read_gate_stage(root, T, command, args.kind)
@@ -2067,7 +2070,28 @@ def case_a_green_stage_over_an_unreadable_history_is_exit_2_for_the_receipt_too(
     return verdict_of(green_ran=rc0 == 0, receipt_is_exit_2=rc == 2 and "history-corrupt" in out + err, no_receipt=not os.path.exists(os.path.join(fx.root, "specs", "f1", "gate-receipt.json")))
 
 
+def case_a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing(w):
+    """#43, native Windows: `--receipt x.` would write specs/x/gate-receipt.json (Win32 drops the trailing dot) and `nul` is a device;
+    after a green gate each such name is exit 2 windows-name and nothing under specs/ changes, the other feature's receipt included."""
+    name = "a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing"
+    if sdrlib.windows_only("legal name on POSIX", name):
+        return verdict_of()
+    fx = w.fix()
+    rc0, _o, _e = fx.child()
+    mine = os.path.join(fx.root, "specs", "x", "gate-receipt.json")
+    fx.put("specs/x/gate-receipt.json", "the receipt of the feature x\n")
+
+    def tree():
+        return sorted((os.path.join(d, f), open(os.path.join(d, f), "rb").read())
+                      for d, _s, fs in os.walk(os.path.join(fx.root, "specs")) for f in fs)
+    before = tree()
+    said = [fx.child("--receipt", n) for n in ("x.", "nul", "NUL.tar.gz", "com1")]
+    return verdict_of(green_ran=rc0 == 0, each_is_exit_2=all(rc == 2 and "windows-name: " in out + err for rc, out, err in said),
+                      nothing_written=tree() == before and open(mine, encoding="utf-8").read() == "the receipt of the feature x\n")
+
+
 CASES = (
+    ("a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing", case_a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing, True),
     ("a_red_gate_is_exit_1_and_one_verdict", case_a_red_gate_is_exit_1_and_one_verdict, True),
     ("a_green_gate_writes_its_stage_and_a_history_line", case_a_green_gate_writes_its_stage_and_a_history_line, True),
     ("the_gate_command_is_the_one_main_confirms", case_the_gate_command_is_the_one_main_confirms, False),
@@ -2141,6 +2165,8 @@ CASES = (
 )
 
 PLANTS = (
+    ("W43-G1 a receipt is written for a name Windows cannot create", [("    problem = sdrlib.win_name_problem(feature)   # #43", "    problem = None   # #43")],
+     "a_receipt_for_a_name_windows_cannot_create_is_exit_2_and_writes_nothing"),
     ("K-PD-G1 a red gate is run again", [("    refuse_red(root, T, command, args.kind)\n    n = killed_count", "    n = killed_count")], "pd55_a_gate_that_fails_once_and_passes_alone_is_refused_after_one_run"),
     ("K-PD-G2 a red verdict is never refused", [('    """A (tree, command) whose stage is red has had its one verdict: refused, whatever the tip."""\n', '    return\n')], "pd57_the_same_tip_is_refused_a_second_run"),
     ("K-PD-G3 a red verdict is keyed on the tip", [('    T = sdrlib.binding_T(root, "HEAD")\n    return command, T,', '    T = sdrlib.resolve(root, "HEAD")\n    return command, T,')],

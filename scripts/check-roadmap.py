@@ -788,9 +788,9 @@ WINDOWS_NAMES = "every feature and section name can be a directory on native Win
 
 
 def check_windows_names(root, all_feats, paths):
-    """D3 (addendum I), native Windows only (main calls it under sdrlib.WINDOWS): a feature name or a section slug that Windows cannot
-    create as a directory (a trailing dot or space, a device name such as `nul`, a forbidden character) is a WARNING, never a failure: the
-    exit code and the failure count are those the run had without it."""
+    """D3 (addendum I), on every system (#43: a project planned on Linux learns of `nul` before anyone opens it on Windows): a feature name
+    or a section slug that Windows cannot create as a directory (a trailing dot or space, a device name such as `nul`, a forbidden
+    character) is a WARNING, never a failure: the exit code and the failure count are those the run had without it."""
     lines = []
     for path in paths:
         shown = sdrlib.rel_shown(path, root)  # the key main gave this roadmap in all_feats
@@ -798,7 +798,7 @@ def check_windows_names(root, all_feats, paths):
         names = [base[len("ROADMAP-"):-3]] if base.startswith("ROADMAP-") and base.endswith(".md") else []
         names += [n for n, _f, _b in all_feats.get(shown, [])]
         for name in names:
-            problem = sdrlib.win_name_problem(name)
+            problem = sdrlib.win_name_problem_any(name)
             if problem:
                 lines.append("%s (%s): %s; a Windows clone cannot hold specs/%s/: rename it while nothing is built under it" % (name, shown, problem, name))
     if lines:
@@ -1056,44 +1056,13 @@ def selftest():
                        "- Open questions: none", "- Needs pre-written context.md: no", "- Risk tier: C"]
             return {"ROADMAP.md": "\n".join(md) + "\n", "roadmap.txt": "".join(f + "\n" for f in feats)}
         odd = ("x.", "nul", "nul.tar.gz")
-        name = "a feature named with a trailing dot or a reserved device name warns, never fails"
-        if not sdrlib.windows_only("Windows names", name):
-            rc_with, out_with, _e = lint(named_roadmap(odd))
-            rc_without, out_without, _e = lint(named_roadmap(()))
-            lines = out_with.splitlines()
-            expect(name, rc_with == rc_without == 0 and "0 failed" in out_with and "  ! " + WINDOWS_NAMES in lines
-                   and all(any(l.startswith("      %s (docs/ROADMAP.md): " % n) for l in lines) for n in odd)
-                   and "  \u2713 " + WINDOWS_NAMES in out_without.splitlines())
-        name = "on POSIX the Windows-name check prints nothing and the output is unchanged"
-        if not sdrlib.posix_only("POSIX output", name):
-            import contextlib
-            import io
-            d = os.path.join(tmp, "posix-names")
-            os.makedirs(os.path.join(d, "docs"))
-            for f, body in named_roadmap(odd).items():
-                with open(os.path.join(d, "docs", f), "w", encoding="utf-8", newline="\n") as fh:
-                    fh.write(body)
-
-            def in_process():
-                saved = sys.argv
-                sys.argv = [me, "--root", d]
-                del RESULTS[:]
-                out, err = io.StringIO(), io.StringIO()
-                try:
-                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                        rc = main()
-                finally:
-                    sys.argv = saved
-                    del RESULTS[:]
-                return rc, out.getvalue(), err.getvalue()
-            real = in_process()
-            saved_check = globals()["check_windows_names"]
-            globals()["check_windows_names"] = lambda *a: None  # the reference: the same run with the check removed
-            try:
-                reference = in_process()
-            finally:
-                globals()["check_windows_names"] = saved_check
-            expect(name, real == reference and real[0] == 0 and "0 failed" in real[1] and WINDOWS_NAMES not in real[1])
+        name = "a feature named with a trailing dot or a reserved device name warns, never fails"  # every system (#43)
+        rc_with, out_with, _e = lint(named_roadmap(odd))
+        rc_without, out_without, _e = lint(named_roadmap(()))
+        lines = out_with.splitlines()
+        expect(name, rc_with == rc_without == 0 and "0 failed" in out_with and "  ! " + WINDOWS_NAMES in lines
+               and all(any(l.startswith("      %s (docs/ROADMAP.md): " % n) for l in lines) for n in odd)
+               and "  \u2713 " + WINDOWS_NAMES in out_without.splitlines())
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         del RESULTS[:]
@@ -1200,8 +1169,7 @@ def main():
         check_size(rm, text)
     check_global_names(root, all_feats)
     check_case_collisions(root)
-    if sdrlib.WINDOWS:  # D3 (addendum I): a Windows-only warning; on POSIX nothing is checked and nothing is printed
-        check_windows_names(root, all_feats, paths)
+    check_windows_names(root, all_feats, paths)  # D3 (addendum I), #43: a warning on every system, never a failure
 
     cur = None
     for kind, rm, check, detail in RESULTS:
