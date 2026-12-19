@@ -392,6 +392,12 @@ def programs_run(sent):
     return sorted(n for n in os.listdir(sent) if n.startswith("ran-"))
 
 
+def archive_url(base):
+    """The SDR_ARCHIVE_BASE of a folder of archives: file://<base> on POSIX, file:///C:/... on Windows (install.ps1 accepts a drive letter for file:// only, with
+    forward slashes; this suite runs on Linux today, so the Windows form only removes one obstacle to running it there)."""
+    return "file:///" + base.replace("\\", "/") if os.name == "nt" else "file://" + base
+
+
 def run(cmd, cwd, base, extra_env=None, record=True, scen=None, **kw):
     """One installer run, always under the stubs. extra_env with a SDR_SENTINELS key is a complete environment built by scenario_env;
     scen = keyword arguments of scenario_env otherwise (the default state has uv, specify and a new python). record=False is for runs
@@ -400,7 +406,7 @@ def run(cmd, cwd, base, extra_env=None, record=True, scen=None, **kw):
         env, sent = dict(extra_env), extra_env["SDR_SENTINELS"]
     else:
         env, sent = scenario_env("run", extra=extra_env, shell="ps1" if "-File" in cmd else "sh", **(scen or {}))
-    env["SDR_ARCHIVE_BASE"] = "file://" + base
+    env["SDR_ARCHIVE_BASE"] = archive_url(base)
     r = run_group(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="surrogateescape",
                        start_new_session=True, timeout=STEP_FULL, **kw)  # no controlling terminal: /dev/tty cannot be opened; a run that hangs is a failure
     r.ran = programs_run(sent)
@@ -538,7 +544,7 @@ def control_byte_matrix(kind, cmd, flag, tmp, base, old_tree):
     env["SDR_BRANCH"] = "main" + ESC_TEXT
     check("SDR_BRANCH", run(cmd, proj, base, extra_env=env))
     env, _s = scenario_env("cbbase", shell=kind)
-    env["SDR_ARCHIVE_BASE"] = "file://" + base + ESC_TEXT
+    env["SDR_ARCHIVE_BASE"] = archive_url(base) + ESC_TEXT
     r = run(cmd, proj, base, extra_env=env)
     # run() overwrites SDR_ARCHIVE_BASE: call the installer directly with the dirty one
     r = run_group(cmd, cwd=proj, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="surrogateescape", start_new_session=True, timeout=STEP_INSTALL)
@@ -624,7 +630,7 @@ def lock_cases(kind, cmd, flag, tmp, base, old_tree):
     dest = installed_copy(proj, old_tree)
 
     def start(path, env):
-        e = dict(env, SDR_ARCHIVE_BASE="file://" + base)
+        e = dict(env, SDR_ARCHIVE_BASE=archive_url(base))
         return popen_group(["bash", path, "--force"], cwd=proj, env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="surrogateescape", start_new_session=True)
     envA, sentA = scenario_env("lockA", shell="sh")
     envA["SDR_SLOW"] = PAUSE_BOUND  # a bound: A's chmod stub waits for the `release` file, which this case writes once B has been judged
@@ -793,7 +799,7 @@ def cap_and_links_cases(kind, cmd, flag, tmp, base, old_tree):
 def run_bounded(cmd, cwd, base, secs, env=None, stdin=None):
     """One run with a hard limit (a hang is a failure, not a stuck suite)."""
     e = dict(env or scenario_env("bounded", shell="ps1" if "-File" in cmd else "sh")[0])
-    e["SDR_ARCHIVE_BASE"] = "file://" + base
+    e["SDR_ARCHIVE_BASE"] = archive_url(base)
     try:
         return bounded_run_group(cmd, cwd=cwd, env=e, stdin=stdin or subprocess.DEVNULL, capture_output=True, text=True, errors="surrogateescape", start_new_session=True, timeout=secs)
     except subprocess.TimeoutExpired:
@@ -859,7 +865,7 @@ def readonly_archive_cases(kind, cmd, flag, tmp, new_tree, old_tree):
             run_group(["chmod", "-R", "a+rX", d], check=False)
         os.chmod(proj, 0o777)
         env, _s = scenario_env("ro", shell="sh")
-        env["SDR_ARCHIVE_BASE"] = "file://" + base
+        env["SDR_ARCHIVE_BASE"] = archive_url(base)
         try:
             r = run_group(["bash", path], cwd=proj, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="surrogateescape", user=65534, group=65534, start_new_session=True, timeout=STEP_INSTALL)
         except (PermissionError, OSError) as exc:
@@ -1017,7 +1023,7 @@ def signal_cases(cmd, tmp, base, old_tree):
         installed_copy(proj, old_tree)
         env, sent = scenario_env("sig6", shell="sh")
         env.update(envextra)
-        env["SDR_ARCHIVE_BASE"] = "file://" + base
+        env["SDR_ARCHIVE_BASE"] = archive_url(base)
         c = popen_group(["bash", path, "--force"], cwd=proj, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="surrogateescape", start_new_session=True)
         expect("install.sh: the installer reached its pause point (%s) before the signal" % wait_for, wait_marker(os.path.join(sent, wait_for)), "no marker within the bound")
         os.killpg(c.pid, sig)
@@ -1065,7 +1071,7 @@ def run_pty(cmd, cwd, base, answers, scen=None, timeout=STEP_TERMINAL, user=None
     import select
     import time
     env, sent = scenario_env("pty", shell="ps1" if "-File" in cmd else "sh", **(scen or {}))
-    env["SDR_ARCHIVE_BASE"] = "file://" + base
+    env["SDR_ARCHIVE_BASE"] = archive_url(base)
     env["TERM"] = "dumb"
     pid, fd = pty.fork()
     if pid == 0:
@@ -2815,6 +2821,40 @@ def windowsapps_cases(cmd_for, installer, tmp, base):
     expect("install.ps1: a planted installer without the WindowsApps skip runs the python3 there (the case sees it)", ran, (r.stdout + r.stderr)[-300:])
 
 
+# install.ps1's pattern for SDR_ARCHIVE_BASE before item 4 (5.1.0): no drive letter, so a Windows file:/// address was refused.
+OLD_ARCHIVE_BASE_PATTERN = r"'^(https|file)://[0-9A-Za-z._/-]{1,300}\z'"
+ARCHIVE_BASE_PATTERN = r"'^(?:(?:https|file)://[0-9A-Za-z._/-]{1,300}|file:///[A-Za-z]:/[0-9A-Za-z._/-]{0,300})\z'"
+ARCHIVE_BASE_REFUSED = "is not an https:// or file:// address"
+
+
+def archive_base_cases(cmd_for, installer, tmp):
+    """install.ps1 (item 4): SDR_ARCHIVE_BASE may be a Windows file:/// address with a drive letter (file:///C:/x); a backslash, a second colon and a drive letter after
+    https:// are still refused. Each run calls the installer directly with the environment's SDR_ARCHIVE_BASE (run() would overwrite it); on Linux the accepted address
+    names no folder, so the installer goes on and fails at the download."""
+    text = open(installer, encoding="utf-8").read()
+    ext = os.path.splitext(installer)[1]
+
+    def attempt(tag, value, path=installer):
+        env, sent = scenario_env("ab-" + tag, shell="ps1")
+        env["SDR_ARCHIVE_BASE"] = value
+        proj = os.path.join(tmp, "ps1-ab-%s" % tag)
+        os.makedirs(proj)
+        r = run_group(cmd_for(path), cwd=proj, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="surrogateescape", start_new_session=True, timeout=STEP_INSTALL)
+        return r, programs_run(sent), os.path.exists(os.path.join(proj, ".claude"))
+    r, ran, wrote = attempt("drive", "file:///C:/x")
+    expect("install.ps1: SDR_ARCHIVE_BASE=file:///C:/x passes the pattern (a drive letter, file:// only): the installer goes on and fails only at the download",
+           r.returncode == 1 and ARCHIVE_BASE_REFUSED not in r.stdout + r.stderr and "Failed to download" in r.stdout + r.stderr and not ran and not wrote, "rc %s ran %s\n%s" % (r.returncode, ran, (r.stdout + r.stderr)[-400:]))
+    bad = []
+    for n, value in enumerate(("file:///C:\\x", "file:///C::/x", "https://C:/x")):
+        r, ran, wrote = attempt("bad%d" % n, value)
+        if not (r.returncode == 1 and ARCHIVE_BASE_REFUSED in r.stdout + r.stderr and not ran and not wrote):
+            bad.append("%s: rc %s ran %s %s" % (value, r.returncode, ran, (r.stdout + r.stderr)[-200:]))
+    expect("install.ps1: SDR_ARCHIVE_BASE=file:///C:\\x, file:///C::/x and https://C:/x are refused by the pattern (exit 1, said)", not bad, "\n".join(bad))
+    planted = mutant(tmp, "ps1-ab-old%s" % ext, text, ARCHIVE_BASE_PATTERN, OLD_ARCHIVE_BASE_PATTERN)
+    r, _ran, _wrote = attempt("plant", "file:///C:/x", planted)
+    expect("install.ps1: a planted installer with the old pattern refuses file:///C:/x (the case sees it)", r.returncode == 1 and ARCHIVE_BASE_REFUSED in r.stdout + r.stderr, (r.stdout + r.stderr)[-300:])
+
+
 def path_link_above_cases(cmd_for, installer, tmp, base):
     """install.ps1 (#42): a PATH entry that reaches the current folder through a link ABOVE its last part (<link-to-cwd>/sub) is dropped, and so is <elsewhere>/<link>/..
     whose link points inside the current folder. PowerShell's command search tests a program's existence on the entry with `..` collapsed as text (<elsewhere>/python3, which
@@ -3265,6 +3305,7 @@ def suite(hold=None):
             path_identity_cases("ps1", ps_shell, ps_installer, tmp, base)
             path_link_above_cases(ps_shell, ps_installer, tmp, base)
             windowsapps_cases(ps_shell, ps_installer, tmp, base)
+            archive_base_cases(ps_shell, ps_installer, tmp)
             special_file_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             unreadable_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             ps_function_cases(tmp)

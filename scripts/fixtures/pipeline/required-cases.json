@@ -940,7 +940,10 @@
    "install.ps1: a python3 found in WindowsApps is never run, and with no other Python the warning names WindowsApps",
    "install.ps1: a python3 in WindowsApps is skipped and a python elsewhere is still found (the next step prints python)",
    "install.ps1: a planted installer without the WindowsApps skip runs the python3 there (the case sees it)",
-   "branch coverage: install.ps1: python found only in WindowsApps: not run, and the warning names it is reached by a run under the sentinel stubs"
+   "branch coverage: install.ps1: python found only in WindowsApps: not run, and the warning names it is reached by a run under the sentinel stubs",
+   "install.ps1: SDR_ARCHIVE_BASE=file:///C:/x passes the pattern (a drive letter, file:// only): the installer goes on and fails only at the download",
+   "install.ps1: SDR_ARCHIVE_BASE=file:///C:\\x, file:///C::/x and https://C:/x are refused by the pattern (exit 1, said)",
+   "install.ps1: a planted installer with the old pattern refuses file:///C:/x (the case sees it)"
   ],
   "needsVocabulary": [
    "install.ps1: a planted run of the package runner is caught by the sentinel",

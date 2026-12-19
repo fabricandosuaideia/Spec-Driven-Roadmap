@@ -80,7 +80,7 @@ $SkillName = 'spec-driven-roadmap'
 # Where the release archives live. Only tests change it (a file:// folder), so nothing here needs the network.
 $ArchiveBase = if ($env:SDR_ARCHIVE_BASE) { $env:SDR_ARCHIVE_BASE } else { "https://github.com/$Repo/archive/refs" }
 if ($Branch -cnotmatch '^[0-9A-Za-z._/-]{1,100}\z') { Write-Host 'SDR_BRANCH holds a character this installer does not accept (letters, digits and . _ / - only).'; exit 1 }
-if ($ArchiveBase -cnotmatch '^(https|file)://[0-9A-Za-z._/-]{1,300}\z') { Write-Host 'SDR_ARCHIVE_BASE is not an https:// or file:// address of plain characters (letters, digits and . _ / - only).'; exit 1 }
+if ($ArchiveBase -cnotmatch '^(?:(?:https|file)://[0-9A-Za-z._/-]{1,300}|file:///[A-Za-z]:/[0-9A-Za-z._/-]{0,300})\z') { Write-Host 'SDR_ARCHIVE_BASE is not an https:// or file:// address of plain characters (letters, digits and . _ / - only).'; exit 1 }
 
 # The skill is these files and nothing else. Used to validate the download
 # before anything on disk is touched.
