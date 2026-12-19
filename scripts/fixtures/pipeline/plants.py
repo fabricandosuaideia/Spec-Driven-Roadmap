@@ -319,7 +319,7 @@ _GET_REAL_EVERY_PART = r"""function Get-Real {
     param([string]$p, $left)
     if ($null -eq $left) { $left = [ref]16 }
     try {
-        if ($p -match '^[^\\/]{2,}:') { $p = Convert-Path -LiteralPath $p }
+        if ($p -match '^[^\\/]{2,}:|::') { $p = Convert-Path -LiteralPath $p }
         $win = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
         if ($win) { $full = [IO.Path]::GetFullPath($p) }
         elseif ($p.StartsWith('/')) { $full = $p }
@@ -344,14 +344,14 @@ _GET_REAL_EVERY_PART = r"""function Get-Real {
             if ($i.LinkType -ne 'SymbolicLink' -and $i.LinkType -ne 'Junction') { return $null }
             if ($left.Value -le 0) { $over = $true; break }
             $left.Value -= 1
-            if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if (-not $t) { return $null }; $t = $t.FullName }
+            if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if (-not $t) { return $null }; $t = $t.ToString() }
             else {
                 $t = [string](@($i.Target)[0]) -replace '^\\(?:\?\?|\\\?)\\(?=[A-Za-z]:)', ''
                 if (-not $t) { return $null }
                 $t = [IO.Path]::Combine($cur + [IO.Path]::DirectorySeparatorChar, $t)
             }
             $cur = Get-Real $t $left
-            if (-not $cur) { return $null }
+            if ($null -eq $cur) { return $null }
         }
         if (-not $over) { return $cur }
         return $null

@@ -1385,7 +1385,7 @@ UNREACHABLE = (  # branches no run can reach, with the reason (the coverage chec
     ("install.ps1: could not move the old copy aside / could not put the new one in place; install.sh the same", "needs a failing rename on a writable parent: no portable way to make one in this suite (not run)"),
     ("install.ps1: an archive that holds a link: refused", "Expand-Archive writes a zip member that is marked as a link out as a plain file (the case hostile_archives checks that no link comes out); the refusal is a belt for a host that would create one"),
     ("install.ps1: Get-Real's walk of Target (a link followed through Target, relative to its folder, at most 16 links for the whole path) and the current folder that cannot be resolved: refused", "unreachable on PowerShell 7: the walk is the Windows PowerShell 5.1 branch (no ResolveLinkTarget there); a whole run from a filesystem folder that ResolveLinkTarget cannot resolve is not made here (not run), and a location that is not a folder (Env:, HKCU:) skips the refusal by design; get_real_cases runs the walk, the refusal and the Env: skip extracted from install.ps1 on this host"),
-    ("install.ps1: Get-Real's Windows lookup of each part (its folder listed with the part as the pattern, which expands an 8.3 short name; not exactly one entry, or a wildcard character in the part: nothing)", "Windows only: on PowerShell on Linux a part is looked up by Join-Path and Get-Item; reached by a native Windows run (a junction above a PATH entry, an 8.3 parent), by hand, not by this suite"),
+    ("install.ps1: Get-Real's Windows lookup of each part (its folder listed with the part as the pattern; not exactly one entry, or a wildcard character in the part: nothing; Windows PowerShell 5.1's listing expands an 8.3 short name, whether PowerShell 7's does is not measured)", "Windows only: on PowerShell on Linux a part is looked up by Join-Path and Get-Item; reached by a native Windows run (a junction above a PATH entry, an 8.3 parent under both PowerShells), by hand, not by this suite"),
     ("install.ps1: the python3-in-Git-Bash check (the version; not found; in WindowsApps, not run; no answer in time; too old; could not run; not checked; a .python-version in the project or a parent, which the python-version scenario creates; one above the folder the check ran in, which no scenario creates)",
      "Windows only: on PowerShell 7 on Linux $onWindows is false, so the check is skipped and git, Git's timeout.exe and bash.exe are never called (git keeps its sentinel stub); reached by a native Windows run of install.ps1, not by this suite"),
     ("install.sh / install.ps1: a local change, no terminal: refused", "the guard before it already refuses an existing install without a terminal and without --force/--check, so this one is reached only when the terminal opens once and not the second time"),
@@ -2648,7 +2648,9 @@ OLD_GET_REAL = r"""function Get-Real {
 }
 """
 # The one line that turns a path on a PowerShell drive (proj:/sub) into its file system path.
-GET_REAL_DRIVE = "        if ($p -match '^[^\\\\/]{2,}:') { $p = Convert-Path -LiteralPath $p }\n"
+GET_REAL_DRIVE = "        if ($p -match '^[^\\\\/]{2,}:|::') { $p = Convert-Path -LiteralPath $p }\n"
+# PowerShell 7's step of Get-Real: the text ResolveLinkTarget reached, `..` left in for the walk (ToString). A planted Get-Real that takes FullName collapses `..` as text.
+GET_REAL_PS7_TEXT = "$t = $i.ResolveLinkTarget($true); if (-not $t) { return $null }; $t = $t.ToString() }"
 
 
 def ps_lit(text):
@@ -2783,6 +2785,33 @@ def get_real_cases(tmp):
     nodrive = text.replace(GET_REAL_DRIVE, "", 1)
     got_nodrive = get_real_results(pw, nodrive, root, walk=False, paths=(), location="sdrgr:/lnk/sub", prelude=drive) if nodrive != text else {}
     expect("install.ps1: a planted Get-Real without that step resolves the PowerShell drive's folder to nothing (the case sees it)", nodrive != text and got_nodrive.get("cwd") == "", "got %r" % got_nodrive.get("cwd"))
+    # a location written with its provider (Microsoft.PowerShell.Core\FileSystem::<dir>: what Set-Location to a UNC share gives on Windows) goes the same way
+    qualified = "Microsoft.PowerShell.Core\\FileSystem::" + os.path.join(root, "lnk", "sub")
+    got_q = get_real_results(pw, text, root, walk=False, paths=(), location=qualified)
+    expect("install.ps1: Get-Real turns a current folder written with its provider (Microsoft.PowerShell.Core\\FileSystem::<root>/lnk/sub, what Set-Location to a UNC share gives on Windows) into its file system path and resolves it",
+           got_q.get("cwd") == sub, "got %r" % got_q.get("cwd"))
+    narrow = text.replace(GET_REAL_DRIVE, GET_REAL_DRIVE.replace("|::'", "'"), 1)
+    got_narrow = get_real_results(pw, narrow, root, walk=False, paths=(), location=qualified) if narrow != text else {}
+    expect("install.ps1: a planted Get-Real whose drive pattern does not see `::` resolves that provider-qualified folder to nothing (the case sees it)", narrow != text and got_narrow.get("cwd") == "", "got %r" % got_narrow.get("cwd"))
+    # a link's relative target walked part by part (PowerShell 7's ResolveLinkTarget joins it to the link's folder as TEXT and its FullName collapses `..` as text):
+    # a2 -> b2/c with b2 a link to other/dir and other/dir/c -> ../z, and x2 -> b2/../z, both reach other/z, never root/z (which exists, so the wrong answer would resolve)
+    other = os.path.join(tmp, "gr-other")
+    os.makedirs(os.path.join(other, "dir"))
+    os.makedirs(os.path.join(other, "z"))
+    os.makedirs(os.path.join(root, "z"))
+    os.symlink(os.path.join(other, "dir"), os.path.join(root, "b2"))
+    os.symlink(os.path.join("..", "z"), os.path.join(other, "dir", "c"))
+    os.symlink(os.path.join("b2", "c"), os.path.join(root, "a2"))
+    os.symlink(os.path.join("b2", "..", "z"), os.path.join(root, "x2"))
+    oz = os.path.realpath(os.path.join(other, "z"))
+    texts = {"a2": oz, "x2": oz}
+    got_texts = [get_real_results(pw, text, root, walk=m, paths=tuple(texts)) for m in (True, False)]
+    expect("install.ps1: Get-Real walks a link's relative target part by part in both modes (a2 -> b2/c with b2 a link and c -> ../z, and x2 -> b2/../z): the folder the system reaches (other/z), never the textual collapse (root/z)",
+           all(g.get(k) == v for g in got_texts for k, v in texts.items()), "walk %s | native %s" % tuple({k: g.get(k) for k in texts} for g in got_texts))
+    fullname = text.replace(GET_REAL_PS7_TEXT, GET_REAL_PS7_TEXT.replace("$t.ToString()", "$t.FullName"), 1)
+    got_full = get_real_results(pw, fullname, root, walk=False, paths=("x2",)) if fullname != text else {}
+    expect("install.ps1: a planted Get-Real that takes ResolveLinkTarget's FullName (`..` collapsed as text) resolves x2 to root/z (the case sees it)",
+           fullname != text and got_full.get("x2") == os.path.join(os.path.realpath(root), "z"), "got %r" % got_full.get("x2"))
 
 
 # The one line of install.ps1 that skips a Python candidate found in WindowsApps (#45); a planted installer without it runs the candidate.

@@ -175,16 +175,19 @@ $DestShown = Get-Shown $Dest
 # The PATH keeps an entry only when it is rooted, is not the current folder (compared by RESOLVED identity: `.`, a doubled separator, `sub\..` and a link to it are the
 # same folder) and is not inside the installed copy. EVERY part of a path is resolved, from its root, as install.sh's `cd -P` does: a part that is a link (a junction or a
 # symbolic link) is followed to its final target, whose own path is resolved part by part in turn, before the next part. On PowerShell 7 a link is followed by
-# ResolveLinkTarget; Windows PowerShell 5.1 (.NET Framework) has no such method, so there its Target is followed, a relative one against the link's folder. ONE bound for the
-# whole path, every part and every target included: at most 16 links. On Windows a part is looked up by listing its folder, which also expands an 8.3 short name (PROGRA~1)
-# to the long one, and `.` and `..` are taken out of the text first, as Win32 does; on POSIX a `..` goes to the parent of the folder resolved so far, never a textual collapse
-# (cd -P's answer, and the path a program found there is started by). A path given on a PowerShell drive (proj:\sub) is turned into its file system path first. A path that
-# cannot be resolved is $null, and the guard FAILS CLOSED on it: a PATH entry that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer.
+# ResolveLinkTarget, and the TEXT it reached (a relative target joined to the link's folder, `..` left in: ToString, never FullName, which collapses `..` as text) is
+# resolved part by part; Windows PowerShell 5.1 (.NET Framework) has no such method, so there its Target is followed, a relative one against the link's folder. ONE bound for
+# the whole path, every part and every target included: at most 16 links. On Windows a part is looked up by listing its folder (Windows PowerShell 5.1's listing also
+# matches an 8.3 short name, PROGRA~1, and gives the long one; whether PowerShell 7's does is not measured, and a part the listing does not match exactly once is $null), and
+# `.` and `..` are taken out of the text first, as Win32 does; on POSIX a `..` goes to the parent of the folder resolved so far, never a textual collapse (cd -P's answer, and
+# the path a program found there is started by). A path given on a PowerShell drive (proj:\sub) or with its provider (Microsoft.PowerShell.Core\FileSystem::\\server\share,
+# what Set-Location to a share gives) is turned into its file system path first. A path that cannot be resolved is $null, and the guard FAILS CLOSED on it: a PATH entry
+# that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer.
 function Get-Real {
     param([string]$p, $left)
     if ($null -eq $left) { $left = [ref]16 }
     try {
-        if ($p -match '^[^\\/]{2,}:') { $p = Convert-Path -LiteralPath $p }
+        if ($p -match '^[^\\/]{2,}:|::') { $p = Convert-Path -LiteralPath $p }
         $win = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
         if ($win) { $full = [IO.Path]::GetFullPath($p) }
         elseif ($p.StartsWith('/')) { $full = $p }
@@ -209,14 +212,14 @@ function Get-Real {
             if ($i.LinkType -ne 'SymbolicLink' -and $i.LinkType -ne 'Junction') { return $null }
             if ($left.Value -le 0) { $over = $true; break }
             $left.Value -= 1
-            if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if (-not $t) { return $null }; $t = $t.FullName }
+            if ($i.PSObject.Methods['ResolveLinkTarget']) { $t = $i.ResolveLinkTarget($true); if (-not $t) { return $null }; $t = $t.ToString() }
             else {
                 $t = [string](@($i.Target)[0]) -replace '^\\(?:\?\?|\\\?)\\(?=[A-Za-z]:)', ''
                 if (-not $t) { return $null }
                 $t = [IO.Path]::Combine($cur + [IO.Path]::DirectorySeparatorChar, $t)
             }
             $cur = Get-Real $t $left
-            if (-not $cur) { return $null }
+            if ($null -eq $cur) { return $null }
         }
         if (-not $over) { return $cur }
         return $null
