@@ -1354,7 +1354,7 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
     ("uv missing", r"WARNING uv: not found", r"WARNING uv: not found"),
     ("python 3.11 or later", r"python3: 3\.11 or later", r"python3: 3\.11 or later"),
     ("python missing or older", r"WARNING python3: not found or older than 3\.11", r"WARNING python3: not found or older than 3\.11"),
-    ("python found only in WindowsApps: not run, and the warning names it", None, r"WARNING python3: not found or older than 3\.11[^\n]*WindowsApps"),
+    ("python found only in WindowsApps: not run, and the warning names it", None, r"WARNING python3: not found or older than 3\.11[^\n]*\n  A Python in WindowsApps \(the Microsoft Store's alias\) was found and not run"),
     ("specify missing", r"specify: not found", r"specify: not found"),
     ("specify found (never run)", r"^  specify: found$", r"^  specify: found$"),
     ("a lock folder of another install: refused", r"Another install is running here, or one was killed", r"Another install is running here, or one was killed"),
@@ -2846,8 +2846,12 @@ def windowsapps_cases(cmd_for, installer, tmp, base):
     r, ran = scene("elsewhere", ("python3",), keep_python=True)
     expect("install.ps1: a python3 in WindowsApps is skipped and a python elsewhere is still found (the next step prints python)",
            not ran and r.returncode == 0 and re.search(r"^       python '", r.stdout, re.M) is not None, (r.stdout + r.stderr)[-500:])
+    name = "install.ps1: a planted installer without the WindowsApps skip runs the python3 there (the case sees it)"
+    if text.count(PY_WINDOWSAPPS_SKIP) != 1:  # the line the plant takes out is not there once: said, never an exception that ends the suite
+        expect(name, False, "the skip line is in install.ps1 %d times (the plant needs it once)" % text.count(PY_WINDOWSAPPS_SKIP))
+        return
     r, ran = scene("plant", ("python3", "python"), keep_python=False, plant=True)
-    expect("install.ps1: a planted installer without the WindowsApps skip runs the python3 there (the case sees it)", ran, (r.stdout + r.stderr)[-300:])
+    expect(name, ran, (r.stdout + r.stderr)[-300:])
 
 
 # install.ps1's pattern for SDR_ARCHIVE_BASE before item 4 (5.1.0): no drive letter, so a Windows file:/// address was refused.

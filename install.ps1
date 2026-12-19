@@ -582,9 +582,8 @@ try {
     }
     if ($pyOk -and $pyWord -eq 'python3') { Write-Host '  python3: 3.11 or later' }
     elseif ($pyOk) { Write-Host ("  Python 3.11 or later: found as '" + $pyWord + "'") }
-    # two literals, so the statement of the minimum on the line below stays the one scripts/invariants/installer_text.py reads (it must be there once)
-    elseif ($pySkipped) { Write-Host ("  WARNING python3: not found or older than 3.11 - Spec Kit and this skill's scripts need 3.11" + " or later. A Python in WindowsApps (the Microsoft Store's alias) was found and not run: turn off its App execution alias in Windows Settings, or install Python from python.org.") }
     else { Write-Host "  WARNING python3: not found or older than 3.11 - Spec Kit and this skill's scripts need 3.11 or later" }
+    if ($pySkipped -and -not $pyOk) { Write-Host "  A Python in WindowsApps (the Microsoft Store's alias) was found and not run: turn off its App execution alias in Windows Settings, or install Python from python.org." }
     # Windows only: Claude Code runs commands in Git Bash there, and every command the skill gives says python3. Git for Windows' own bash.exe is found by absolute
     # path (the third parent of `git --exec-path`, the rule of scripts/sdrlib.py's gate shell, which also refuses a root under the Windows folder or WindowsApps),
     # never `bash` from PATH (that can be WSL's launcher), and it runs under Git's own timeout.exe (bash is killed after 30 s; the probe writes into a file of the empty
