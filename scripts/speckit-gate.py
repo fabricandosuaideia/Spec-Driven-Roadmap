@@ -4965,25 +4965,32 @@ def case_a_plant_whose_killer_is_no_case_fails_the_selftest():
     expect(got == [], "a clean table gave %r" % got)
     got = plant_table_problems(PLANTS, {n for n, _f in selftest_cases()})
     expect(got == [], "the real plant table has problems: %r" % got[:5])
-    g = globals()
-    saved = (g["PLANTS"], g["selftest_cases"])
-    try:
-        for plants, want_rc, want_line in (([("X-1", "w", "a", "b", ("no_such_case",))], 1, "  FAIL plant-table -- planted X-1: killer no_such_case is no case"),
-                                           ([("X-1", "w", "a", "b", ("stub_case",))], 0, None)):
-            g["PLANTS"] = plants
-            g["selftest_cases"] = lambda: [("stub_case", lambda: None)]
-            out, err = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                rc = selftest(argparse.Namespace(only=None, quick=True))
-            text = out.getvalue() + err.getvalue()
-            expect(rc == want_rc, "the selftest with the plant table %r returned %r: %r" % (plants, rc, text[-300:]))
-            if want_line:
-                expect(want_line in text.splitlines(), "the selftest printed no %r: %r" % (want_line, text[-300:]))
-                expect("selftest FAILED: 1 case(s) failed (plant-table)" in text, "the summary does not name plant-table: %r" % text[-300:])
-            else:
-                expect("FAIL" not in text, "a clean plant table printed a FAIL line: %r" % text[-300:])
-    finally:
-        g["PLANTS"], g["selftest_cases"] = saved
+    got = plant_table_problems([("X-6", "w", "a", "b", ("c",)), ("X-6", "w", "a2", "b2", ("no_such_case",))], {"c"})
+    expect(got == ["planted X-6: the id is used by more than one plant", "planted X-6: killer no_such_case is no case"], "two problems of one plant are not in order: %r" % got)
+
+    def wired(plants, stubs=(("stub_case", lambda: None),), only=None):
+        """(exit, everything printed) of selftest() --quick with this module's PLANTS and selftest_cases replaced, both restored after; nothing leaks out."""
+        g = globals()
+        saved = (g["PLANTS"], g["selftest_cases"])
+        out = io.StringIO()
+        try:
+            g["PLANTS"], g["selftest_cases"] = plants, (lambda: list(stubs))
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = selftest(argparse.Namespace(only=only, quick=True))
+        finally:
+            g["PLANTS"], g["selftest_cases"] = saved
+        return code, out.getvalue()
+    code, text = wired([("X-1", "w", "a", "b", ("no_such_case",))])
+    expect(code == 1 and "  FAIL plant-table -- planted X-1: killer no_such_case is no case" in text.splitlines(), "selftest() did not fail on a dead killer: %d %r" % (code, text[-300:]))
+    expect("selftest FAILED: 1 case(s) failed (plant-table)" in text, "the summary does not name plant-table: %r" % text[-300:])
+    code, text = wired([("X-1", "w", "a", "b", ("stub_case",))])
+    expect(code == 0 and "FAIL" not in text, "selftest() failed on a clean table: %d %r" % (code, text[-300:]))
+    # --only chooses stub_a; a plant whose killer is the unchosen stub_b is legitimate (the FULL case table is read), one naming no case is not
+    two = (("stub_a", lambda: None), ("stub_b", lambda: None))
+    code, text = wired([("X-1", "w", "a", "b", ("stub_b",))], two, "stub_a")
+    expect(code == 0 and "FAIL" not in text and "  ok   stub_a" in text and "stub_b" not in text, "a killer that exists but was not chosen failed the table: %d %r" % (code, text[-300:]))
+    code, text = wired([("X-1", "w", "a", "b", ("stub_c",))], two, "stub_a")
+    expect(code == 1 and "  FAIL plant-table -- planted X-1: killer stub_c is no case" in text, "under --only a killer that is no case passed: %d %r" % (code, text[-300:]))
 
 
 # ----- the plants ---------------------------------------------------------------------------------------------------
