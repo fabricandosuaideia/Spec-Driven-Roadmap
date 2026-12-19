@@ -751,13 +751,13 @@ def pointer_text(feature):
 
 def name_refusal(feature):
     """[(key, detail)] for a word that is not shaped like a feature name; [] for one that is. On native Windows a name Windows cannot
-    create as a directory (`x.` lands in `x`, `nul` is a device) is exit 2 windows-name, raised here before anything is read or written
+    create as a directory (`x.` lands in `x`, `nul` is a device) is exit 2 windows-name, raised here before anything is written
     (#43; sdrlib.win_name_problem is None on POSIX, where it stays a name)."""
     if not SLUG_RE.fullmatch(feature or ""):
         return [("pointer-not-a-feature", "%s is not a feature name (letters, digits, dot, dash and underscore; no slash)" % clean(feature))]
     problem = sdrlib.win_name_problem(feature)
     if problem:
-        raise seed_cannot("windows-name: %s cannot be a feature directory on native Windows, %s; nothing was read or written" % (clean(feature), problem))
+        raise seed_cannot("windows-name: %s cannot be a feature directory on native Windows, %s; nothing was written" % (clean(feature), problem))
     return []
 
 
@@ -2629,7 +2629,7 @@ WINDOWS_ODD_NAMES = ("x.", "nul", "NUL.tar.gz", "com1")
 @named(WINDOWS_FEATURE_NAME)
 def named_windows_feature_name():
     """Native Windows (#43): `x.` would point at `specs/x` (Win32 drops the trailing dot) and `nul` is a device; each is exit 2
-    windows-name before anything is read or written. A name Windows can create keeps its answer."""
+    windows-name before anything is written. A name Windows can create keeps its answer."""
     if sdrlib.windows_only("legal name on POSIX", WINDOWS_FEATURE_NAME):
         return
 
