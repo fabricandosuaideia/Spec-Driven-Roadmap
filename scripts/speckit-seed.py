@@ -181,7 +181,7 @@ def windows_case(path, root):
     below `root`, a folder included (`.Specify` asked as `.specify`). Reached only where sdrlib.exact_name said no, which it never says
     on POSIX."""
     folder, want, on_disk = sdrlib.case_mismatch(path, root) or (os.path.dirname(path), os.path.basename(path), os.path.basename(path))
-    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: type the name as it is spelled on disk, or rename it with git mv" % (
         clean(os.path.join(folder, on_disk)), clean(want))
 
 

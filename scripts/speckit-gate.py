@@ -285,7 +285,7 @@ def windows_case(path, root):
     when `spec.md` is asked for, and git holds the other spelling. It names the first wrong component below `root`, a folder included
     (`specs/Sample` asked as `specs/sample`). Only reached where sdrlib.exact_name said no, which it never says on POSIX."""
     folder, want, on_disk = sdrlib.case_mismatch(path, root) or (os.path.dirname(path), os.path.basename(path), os.path.basename(path))
-    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: rename it with git mv" % (
+    return "windows-case: %s is not spelled %s; Windows matches names regardless of case and git does not: type the name as it is spelled on disk, or rename it with git mv" % (
         clean(os.path.join(folder, on_disk)), clean(want))
 
 
@@ -4766,6 +4766,8 @@ def case_matrix_walk_mains_config_unreadable_is_exit_2():
 
 # (id, what is broken, text that occurs once above the marker, its replacement, the cases that must fail)
 PLANTS = [
+    ("W41-1", "the judged files are read with no root (the last component only)", "    f = load_files(fdir, os.path.abspath(root))\n", "    f = load_files(fdir, None)\n",
+     (WINDOWS_FOLDER_CASE,)),
     ("W43-1", "a feature name Windows cannot create is read", "    if problem:\n        raise gate_cannot(\"windows-name: %s cannot be a feature directory", "    if False:\n        raise gate_cannot(\"windows-name: %s cannot be a feature directory",
      (WINDOWS_FEATURE_NAME,)),
     ("W43-2", "check and status take a feature name Windows cannot create", "    windows_name_refusal(feature)\n", "", (WINDOWS_FEATURE_NAME,)),
