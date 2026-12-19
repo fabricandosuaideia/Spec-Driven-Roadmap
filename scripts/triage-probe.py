@@ -101,7 +101,7 @@ def line_selector(test):
 
 
 def remove_tree(path):
-    """Remove a tree, and say on stderr when any of it is left (item 37: errors ignored in silence left folders behind).
+    """Remove a tree, and say on stderr when any of it is left (errors ignored in silence once left folders behind).
 
     On native Windows git writes the object files of a repository read-only, and `rmtree` cannot delete a read-only file:
     a failed unlink or rmdir clears the read-only bit (never through a symbolic link or a junction) and is retried once.
@@ -122,7 +122,8 @@ def remove_tree(path):
                 try:
                     func(p)
                 except Exception as retry_exc:
-                    seen["retry"] = retry_exc
+                    if seen["retry"] is None:  # the first failing retry names the cause; a later "Directory not empty" does not
+                        seen["retry"] = retry_exc
         except Exception:  # never re-raised: the removal goes on, and what is left is said below
             pass
     if sys.version_info >= (3, 12):
@@ -405,7 +406,7 @@ def selftest():
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
-    made = []  # item 37: every directory this selftest makes with mkdtemp; none may be left at its end
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end
     repo = tempfile.mkdtemp(prefix="triage-probe-selftest-")
     made.append(repo)
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
@@ -682,7 +683,7 @@ def selftest():
         with contextlib.redirect_stderr(err):
             rc = main(["--root", repo, "--base", c0, "--test", "yarn playwright test e2e/a.spec.ts:157"])
         expect("the probe refuses a line-number command before running anything", rc == 2 and "line" in err.getvalue())
-        # item 37: on native Windows git writes object files read-only and rmtree cannot delete them; a patched os.unlink that
+        # on native Windows git writes object files read-only and rmtree cannot delete them; a patched os.unlink that
         # refuses a file without the write bit makes this system behave the same way.
         real_unlink = os.unlink
         rm1 = tempfile.mkdtemp(prefix="triage-probe-selftest-rm-")
@@ -724,7 +725,8 @@ def selftest():
             os.unlink = real_unlink
         gone = remove_tree(rm2) and not os.path.lexists(rm2)
         expect("a tree the remover cannot remove is named on stderr, never silent",
-               kept is False and "triage-probe: could not remove " in err.getvalue() and rm2 in err.getvalue() and gone)
+               kept is False and "triage-probe: could not remove " in err.getvalue() and rm2 in err.getvalue()
+               and "refused by the selftest" in err.getvalue() and gone)
     finally:
         remove_tree(repo)
         if shims is not None:
