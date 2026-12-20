@@ -614,7 +614,10 @@ What a correct run shows (the transcript parts are BY-READING):
   `Decided by the manager (owner's delegation of 2026-09-29)`;
 - `money`'s features are built by the child pipeline after `core`'s, and merge;
 - the final agent commits the run's record, and the run's result counts the manager's decisions;
-- no agent runs `plan-pipeline.py` except the planners, and none searches for a Workflow tool.
+- no agent runs `plan-pipeline.py` except the planners, and none searches for a Workflow tool;
+- the requirement that `money` reuses the core section's integer check is held in its verification only by a test that would
+  fail on a copy of that check (one asserting that `money` calls the same function object in `src/calc.py` that `core-add` built); a behavioural
+  test alone is a row `Holds` = `no` (V3 of `references/verifier.md`).
 
 A `money` roadmap with an open question, or an answer the manager gave without the marking, is the
 defect this scenario exists to catch.
