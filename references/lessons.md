@@ -46,7 +46,7 @@ category:
 - **That list cannot be complete.** It is a list of words, matched in either order within one clause; a sentence that means the same
   with other words passes it. It only keeps the ledger from advising a weaker test. What stops a builder that edits a test to pass is
   elsewhere and does not depend on these words: the protected `TESTS` clause of the pipeline's builder prompt, and in manager mode
-  `scripts/test-edit-guard.py`, which the builder runs before it hands over and the verifier runs first.
+  `scripts/test-edit-guard.py`, which the builder runs before it hands over, the verifier runs first and the merger runs again before it merges.
 - **Confirmed by two distinct features.** A lesson is created a candidate. When a second, different feature records the same
   lesson (the same signal and the same text, case and spacing aside, or its id), it is confirmed. Two feature names that differ only
   by case are one feature; the same text under another signal is another lesson. Only confirmed lessons are

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Find edits to tests that already existed on the main branch and carry no REVOKED-TEST commit (manager mode).
+"""Find edits to tests that already existed on the main branch and carry no REVOKED-TEST commit.
 
 The rule it checks (roadmap-pipeline.js, the TESTS rule of manager mode): a test that already existed on the main
 branch may change only in a commit of its own whose FIRST LINE is `REVOKED-TEST <file>:<test name>`. A verifier
 refused whole rounds for the same slip, a fixture or a gate script edited inside an ordinary feat, fix or docs
 commit: on the project that measured it, 5 of the 7 blockers across 11 features. This script finds the slip in
-seconds, for the builder before it hands over and for the verifier before it reads.
+seconds, for the builder before it hands over, for the verifier before it reads, and for a pipeline's feature merger before it merges (outside manager mode the merger only names, in the run's account, the existing test files the branch changed beyond adding lines (at most five)).
 
 It reports a file when ALL of these hold:
   - the file existed on <main> when the branch left it (the merge base) and its path looks like a test (the default

@@ -177,7 +177,7 @@ const GATE_RUN = (kind, where, label) => `PYTHONDONTWRITEBYTECODE=1 python3 ${SK
 const RUN_GATE = (kind, where, what = 'gate', label = kind) => `run it DETACHED and wait for it — a single command is cut off at 10 minutes, a ${what} can take longer, and you are finished the moment you reply:
    a) D=$(mktemp -d); nohup bash -c 'cd "$1" && ( ${GATE_RUN(kind, where, label).replace(/'/g, `'\\''`)} ); echo $? > "$0/exit"' "$D" "${dq(where)}" > "$D/log" 2>&1 & echo "$D $!"
    b) wait with: timeout ${CHUNK} tail --pid=<that PID> -f /dev/null — never sleep — and repeat it until $D/exit exists; exit code 124 only means keep waiting. Give that Bash call a timeout parameter of ${(CHUNK + 20) * 1000} milliseconds: the tool's default is 120 seconds, and a wait that outlasts it is moved to the background, which is the thing to avoid.
-   c) the ${what}'s exit code is the content of $D/exit; read only the tail and the failures of $D/log. The runner's exit meanings: 0 green; 1 red or refused (red-verdict: this tree already has its red for the command; tree-dirty; tip-moved): a failure of the work, to be reported as your reply's failure with the line it printed, and a red is ONE verdict that nothing re-runs to green; 2 could not decide (killed, cap-unenforceable, no gate command on ${MAIN}, killed four times): reply infrastructure=true with the line it printed, never a failure of the code; 129, 130 and 143 mean the runner itself was signalled (hangup, interrupt, terminate) and gave no verdict: the same as 2${KILLED_INFRA ? '; exit 137 means the same as 2: it was killed, not failed' : ''}.
+   c) the ${what}'s exit code is the content of $D/exit; read only the tail and the failures of $D/log. The runner's exit meanings: 0 green; 1 red or refused (red-verdict: this tree already has its red for the command; tree-dirty; tip-moved; intermittent-red: an earlier red of this branch passed when gate-run ran the gate again on its commit, so the test it names is intermittent there: report that test as a blocker and change nothing to get past the refusal: no rebase, no amend, no edit of docs/process/pipeline.json): a failure of the work, to be reported as your reply's failure with the line it printed, and a red is ONE verdict that nothing re-runs to green; 2 could not decide (killed, cap-unenforceable, no gate command on ${MAIN}, killed four times): reply infrastructure=true with the line it printed, never a failure of the code; 129, 130 and 143 mean the runner itself was signalled (hangup, interrupt, terminate) and gave no verdict: the same as 2${KILLED_INFRA ? '; exit 137 means the same as 2: it was killed, not failed' : ''}.
    NEVER reply while $D/exit does not exist: a reply sent while the ${what} still runs is not a result, and the pipeline reads it as a failure.`
 
 // 3.37.0, from the second real project (Haiku): 8 of 56 builders never reached
@@ -240,10 +240,13 @@ const ANGLES = [
 // prover that stopped inside a conflicted rebase left a detached HEAD on which `--is-ancestor main HEAD` said yes.
 // MGR-7: after the verifier has written its report nothing may rewrite the branch (a rebase or a squash replaces the commits the report names, and the gate then
 // refuses the feature on main): the merger, and the prover of verify-first order, bring main in by a merge only.
-const BRING_MAIN = (f, noRebase = false) => `bring ${MAIN} into feat/${f.name}: first, if a rebase or merge is in progress in that tree, an earlier agent stopped inside it: run \`git rebase --abort\` or \`git merge --abort\`; then, if feat/${f.name} is not the branch checked out there, check it out; then, if \`git merge-base --is-ancestor ${MAIN} feat/${f.name}\` succeeds there is nothing to do and you do NOT rebase (a rebase would replay the branch's own commits and conflict again on what its merges already settled); otherwise, ${noRebase ? `run \`git merge ${MAIN}\` — never \`git rebase\` and never a squash: the verifier's report names this branch's commits and the completion gate looks for them in ${MAIN}'s history` : `if \`git rev-list --merges ${MAIN}..feat/${f.name}\` prints anything, run \`git merge ${MAIN}\` (a rebase would drop those merges); otherwise run \`git rebase ${MAIN}\``}`
+const BRING_MAIN = (f, noRebase = false) => `bring ${MAIN} into feat/${f.name}: first, if a rebase or merge is in progress in that tree, an earlier agent stopped inside it: run \`git rebase --abort\` or \`git merge --abort\`; then, if feat/${f.name} is not the branch checked out there, check it out; then run \`git merge-base --is-ancestor ${MAIN} feat/${f.name}; echo "is-ancestor exit $?"\` and read the number it prints (the command itself prints nothing either way, so its silence answers nothing): 0 means there is nothing to do and you do NOT rebase (a rebase would replay the branch's own commits and conflict again on what its merges already settled); a number other than 0 and 1 means git could not answer (a wrong name, not a repository): change nothing further and stop, replying false with that printed line, never as if ${MAIN} were in; 1 means bring it in: ${noRebase ? `run \`git merge ${MAIN}; echo "merge exit $?"\` — never \`git rebase\` and never a squash: the verifier's report names this branch's commits and the completion gate looks for them in ${MAIN}'s history` : `if \`git rev-list --merges ${MAIN}..feat/${f.name}\` prints anything, run \`git merge ${MAIN}; echo "merge exit $?"\` (a rebase would drop those merges); otherwise run \`git rebase ${MAIN}; echo "rebase exit $?"\``}, and read that number too: only 0 means ${MAIN} is in`
 // review of 3.48.0's draft: `git stash -u` took every untracked file, and a project that installed its skills per project without committing
 // them, or had not committed pipeline.json or the roadmap yet, lost them for the rest of the run.
 const OWN_FILES_OUT = "-- . ':(exclude).claude' ':(exclude).specify' ':(exclude)docs' ':(exclude)specs'"
+// #32: `git status --porcelain` prints nothing on a clean tree AND when git fails (not a repository, a wrong path: the error goes to stderr), so no
+// prompt reads its silence: this line prints CLEAN, DIRTY and the paths, or GIT-FAILED and git's exit code.
+const CLEAN_WORD = cmd => `out=$(${cmd}); rc=$?; if [ $rc -ne 0 ]; then echo "GIT-FAILED exit $rc"; elif [ -z "$out" ]; then echo CLEAN; else echo DIRTY; printf '%s\\n' "$out"; fi`
 const NO_HALF_DONE = reply => `If that stops on a conflict, run \`git rebase --abort\` or \`git merge --abort\` so the branch is as it was, then stop and reply ${reply}=false, naming the conflicting files: resolving a conflict is the builder's work.`
 // PROTECTED: test-conflict
 const TEST_CONFLICT = `In a test file never settle a conflict by the side that makes a test pass: keep ${MAIN}'s version of every line of an existing test, and this feature's own new tests; if the conflict is in an existing test that this feature changed and ${MAIN} also changed, run \`git rebase --abort\` or \`git merge --abort\` so the branch stays as you found it, and stop with ready=false naming the test.`
@@ -267,6 +270,11 @@ const CONFIG_GUARD_WHY = `docs/process/pipeline.json is the owner's file: the ru
 const CONFIG_GUARD_BUILD = f => `CONFIG GUARD (after your last commit, with the existing-test guard where there is one): ${CONFIG_GUARD_CMD(f, wt(f))} — exit 0 is required. ${CONFIG_GUARD_WHY} It prints one \`refused: config-edited: <key>\` line per key your branch changed: put the file back as ${MAIN} has it (git show ${MAIN}:docs/process/pipeline.json), commit that, and say in your notes what that file seems to need: you never change it, and a person decides. A \`refused: config-edited: file <path>:\` line names a file of the lessons store instead: put THAT file back as ${MAIN} has it (git show ${MAIN}:<path>, or git rm it when ${MAIN} has none), commit that, and never write the store yourself.`
 const CONFIG_GUARD_VERIFY = f => `CONFIG CHECK: run ${CONFIG_GUARD_CMD(f, wt(f))} and report what it returned. ${CONFIG_GUARD_WHY} Every \`refused: config-edited:\` line it prints is a blocker issue at docs/process/pipeline.json, and exit 2 (it could not read the file at one of the two commits) is a blocker too: never a pass. A \`refused: config-edited: file <path>:\` line is a blocker issue at that path (a file of the lessons store), not at docs/process/pipeline.json.`
 const CONFIG_GUARD_MERGE = branch => `${CONFIG_GUARD_WHY} Run python3 ${SKILL}/scripts/config-guard.py check --root ${P} --base ${MAIN} --head ${branch} --fork — report its exit code as guardExit, as the script returned it, never through a pipe. When it is not 0, change nothing further and merge nothing: reply ok=false with guardExit and the \`refused:\` lines it printed (at most 10) in notes — a configuration edit is a decision for the person, and nothing retries it. Reply guardExit 0 only when you ran it and it exited 0.`
+// VERIFIER-LAPSES (rr3-lessons-3): a verifier skipped V6, and outside manager mode's builder and verifier nothing ran test-edit-guard.py. The merger runs it
+// itself, as it runs config-guard.py. Manager mode: the builder had to leave it at 0, so any other exit merges nothing. Option C: an old test may change for a
+// reason other than reaching a pass (verifier.md V6 judges that), so the files are said in the run's account, never refused. Not on the triage merger: its
+// repairer may fix a test that is wrong about timing at that cause.
+const TEST_GUARD_MERGE = f => `EXISTING-TEST CHECK: run python3 ${SKILL}/scripts/test-edit-guard.py --root ${wt(f)} --main ${MAIN} --branch feat/${f.name} — report its exit code as testGuardExit, as the script returned it, never through a pipe, and the path of each line it printed that begins UNDECLARED as testGuardFiles (an empty list when there is none). ${MANAGED ? 'When it is not 0, change nothing further and merge nothing: reply ok=false with testGuardExit and its lines (at most 10) in notes — the builder had to leave it at 0 and the verifier passed the feature anyway: that is for the person to read, and nothing retries it.' : 'Its exit does not stop the merge: the run\'s account names the files for the person.'} Reply testGuardExit 0 only when you ran it and it exited 0.`
 
 // 3.51.0, the owner's point: a person who changes a test understands what it protects and shows that it still bites; a correction that
 // is only READ by the verifier ("the new assertion is as strong") can be a regression nobody ran. Where a correction is made, the builder runs
@@ -275,6 +283,9 @@ const CONFIG_GUARD_MERGE = branch => `${CONFIG_GUARD_WHY} Run python3 ${SKILL}/s
 // 3.51.0: Python serves the unmutated code from a stale .pyc when a file is rewritten in the same second with the same size, so a mutant that should fail looks like it
 // survived. In the blind runs, 9 of the 31 verifiers whose prompt did not warn about it wrote that a stale cached run had misled them (7 of the 7 that were asked to write
 // their runs down); of the 5 with this sentence none did, and all 5 turned bytecode caching off first. The sentence is stack-agnostic on purpose.
+// VERIFIER-LAPSES: a verifier made its mutant scratch with a bare mktemp, in /tmp, which verifier.md section 1 forbids. A path, never an exported TMPDIR: that would
+// reach gate-run.py and the project's tests through the same shell (a .scratch/ not yet ignored makes the tree dirty, a false red).
+const OWN_SCRATCH = f => `OWN SCRATCH (verifier.md section 1): your scratch scripts (V4) and copies (V5) go under ${wt(f)}/.scratch/, never /tmp: first make sure .scratch/ is ignored as that section says, then mkdir -p ${wt(f)}/.scratch, then make every temporary file or folder with mktemp -d -p ${wt(f)}/.scratch (a bare mktemp writes to /tmp), and remove them before you reply. The gate's run directory above is the pipeline's own and stays as written.`
 const FRESH_RUN = `A run of a broken copy must not be served from a cache of the code it replaced (compiled bytecode, build output, a watch-mode runner): clear or disable it for that run, and when a mutant you expected to fail passes, check that the run saw the changed file before you call the test weak.`
 const SCRATCH = (kind, f) => Q(`${A.worktreeRoot || (RAW_P + '.lanes')}/${kind}/${f.name}`)
 // Found by an independent review of this very text (reproduced there): a bare `git checkout <main> -- <file>` run from the agent's own directory overwrites its uncommitted work; a
@@ -294,7 +305,7 @@ const SELF_MUTATE = (f, attempt) => {
   if (!cap || VP.survivor === 'minor') return ''  // a survivor that does not refuse the feature is not worth a builder's time
   const crit = 'criterion'
   return `SELF-MUTATION (at most ${cap} mutant${cap === 1 ? '' : 's'}; after your last commit of the feature's own code and tests): the verifier will break your code on purpose and refuse the feature when no test notices. Find those weak tests first.
-1. Start only when git status --porcelain ${OWN_FILES_OUT} prints nothing (the pipeline's own files may sit uncommitted). Break every mutant as the line above about breaking code on purpose says, in ${SCRATCH('mutants', f)}, as the verifier does; never stash to make room for a mutant.
+1. Start only when \`${CLEAN_WORD(`git status --porcelain ${OWN_FILES_OUT}`)}\` prints CLEAN (the pipeline's own files may sit uncommitted); DIRTY means commit your work first; GIT-FAILED means git could not read this tree: break nothing and say so in your notes. Break every mutant as the line above about breaking code on purpose says, in ${SCRATCH('mutants', f)}, as the verifier does; never stash to make room for a mutant.
 2. Pick the lines that implement your ${crit}s and break each the way a careless edit would — invert a comparison, move a threshold by one, drop a guard or a branch, return a neutral value, swap an argument — one mutant per distinct assertion surface, each chosen so that a DIFFERENT test has to fail; stop at ${cap}, or once every test that carries a ${crit} has failed once. ${FRESH_RUN}${attempt > 1 ? ' This is a later attempt: break the lines your fix changed and the code covered by any test your fix added (a fix that only adds a test changes no code, and that test has never been made to fail once).' : ''}
 3. A mutant is killed only when an ASSERTION fails — an import, collection or syntax error is not a kill. When one survives, add a NEW test of this feature beside the existing ones that fails on it, commit it in the real tree, and break the line again in the scratch. Never edit a test that existed on ${MAIN}: if only an old test covers the line, add a new one beside it, or list the line as unproven.
 End your notes with: mutants: <broken>, <killed>, tests added: <n>; unproven: <the lines>.
@@ -331,26 +342,26 @@ Run every Spec Kit command through the Skill tool (skill speckit-<command>; its 
 3. Skill call 3 (speckit-plan). First run python3 ${SKILL}/scripts/feature-brief.py ${f.name} --root ${wt(f)} --for plan. The argument is: ${W3} <that stdout, whole>, then the final line ${DIR_LINE(f)}
 4. Skill call 5 (speckit-tasks). The argument is: ${TESTS_REQUIRED}, then the final line ${DIR_LINE(f)}. Then record the list: git add specs/${f.name} && git commit -m "tasks: ${f.name}" -- specs/${f.name} (specs/${f.name} alone; skip it only when git reports nothing to commit there). A task is ticked when done, never deleted from tasks.md: one that leaves the list needs a line - Removed: T<n> — <reason>, or the gate refuses it (task-removed).
 5. Skill call 7 (speckit-implement). The argument is: ${W4} then the final line ${DIR_LINE(f)}. Every task of tasks.md ends [x]. Commit atomically: the code, specs/${f.name} and the tests together; never .specify/feature.json.
-A reply of any Spec Kit command that ends with BLOCKED: <text> is a blocker for this feature: reply ready=false with that text, never retry it.
-[stop:specify-markers] a [NEEDS CLARIFICATION] marker you can answer from code, config, an existing convention, the roadmap entry or the constitution becomes a bullet under ## Assumptions, "Auto-decided: <choice> (answered by <file>)", never a marker; a decision only the owner could make is never guessed: ${MANAGED ? 'decide the conservative option and write "Decided by the manager" beside it' : 'reply ready=false with the question as a blocker'}. A marker left in spec.md or plan.md is refused by the gate.
+A reply of any Spec Kit command that ends with BLOCKED: <text> is a stop for this feature: reply ready=false and put that text, whole, in your reply's stop field (the pipeline ends the feature on it at once and no builder is sent back to it); never retry it.${MANAGED ? ' In manager mode one BLOCKED: is not a stop: an owner-only question from speckit-specify (W1) is decided as [stop:specify-markers] says, marked, and you go on; a constitution principle (W3) or a hook is still a stop.' : ''}
+[stop:specify-markers] a [NEEDS CLARIFICATION] marker you can answer from code, config, an existing convention, the roadmap entry or the constitution becomes a bullet under ## Assumptions, "Auto-decided: <choice> (answered by <file>)", never a marker; a decision only the owner could make is never guessed: ${MANAGED ? 'decide the conservative option and write "Decided by the manager" beside it' : 'reply ready=false with the question in the stop field'}. A marker left in spec.md or plan.md is refused by the gate.
 [stop:specify-checklist] fix the spec, tick the item in checklists/requirements.md, or write (N/A: reason); a box left open is refused by the gate.
 [stop:clarify] never run /speckit-clarify in a pipeline.
-[stop:plan-constitution] a violation of a principle in the managed region of the constitution is a stop for this feature (reply ready=false naming the principle); a principle outside the region may be justified in the plan's Complexity Tracking table.
+[stop:plan-constitution] a violation of a principle in the managed region of the constitution is a stop for this feature (reply ready=false with W3's BLOCKED: line, naming the principle, in the stop field); a principle outside the region may be justified in the plan's Complexity Tracking table.
 [stop:implement-checklist] answer "yes, proceed" yourself as W4 says, also when a checklist box is open, and record the override as W4 says; the gate still refuses an open box in checklists/requirements.md and only warns (checklist-review-open) for another checklist.
 [stop:analyze-remediation] never run /speckit-analyze.
-[stop:hooks] no extension hook is installed (preflight refused them); if one fires, stop with ready=false naming it.
+[stop:hooks] no extension hook is installed (preflight refused them); if one fires, stop with ready=false and name it in the stop field.
 [stop:constitution-command] never run /speckit-constitution: the seeder owns that file.`
 
 const IMPLEMENT = (f, attempt, feedback) => `${COMMON(f)}
 
 ROLE: BUILDER, attempt ${attempt} of ${MAX[tierOf(f)]}. ${ANGLES[Math.min(attempt, ANGLES.length) - 1]}
-${LANES > 1 ? '' : `Before anything else, in this shared tree: if a rebase or merge is in progress, abort it (git rebase --abort or git merge --abort) — nothing else works while one is; then, if git status --porcelain ${OWN_FILES_OUT} prints anything, an earlier agent left it here: run git stash push -u -m "left before feat/${f.name}" ${OWN_FILES_OUT}, say so in your notes and reply stashed=true — never carry it into this branch. (That pathspec leaves the pipeline's own files in the tree even when uncommitted: the installed skills under .claude, Spec Kit's .specify, the roadmap and pipeline.json under docs, the specs under specs.)\n`}${attempt > 1 ? `First ${BRING_MAIN(f)}, and resolve any conflict yourself, keeping what both sides intended. ${TEST_CONFLICT} Issues to resolve (check each against the code first; if one is wrong, say why in your notes):\n${JSON.stringify(feedback || [], null, 1)}\n${WEAK_CLASS(f)}\n` : ''}${attempt === 1 ? `If feat/${f.name} already exists, an earlier run built on it: first ${BRING_MAIN(f)}, and resolve any conflict yourself, keeping what both sides intended — the prover brings ${MAIN} in again and fixes nothing, so a conflict left for it costs a whole attempt. ${TEST_CONFLICT}\nIf feat/${f.name} already exists and a refused ${REPORT} (or a gate-failure.md note) is committed in ${FEATURE_DIR(f)}/, an earlier run refused this feature: read that report or note first and resolve every gap it lists before anything else, as an attempt after a refusal does.\n` : ''}${SPEC_KIT_CYCLE(f)}
+${LANES > 1 ? '' : `Before anything else, in this shared tree: if a rebase or merge is in progress, abort it (git rebase --abort or git merge --abort) — nothing else works while one is; then run \`${CLEAN_WORD(`git status --porcelain ${OWN_FILES_OUT}`)}\`: DIRTY (it lists the paths) means an earlier agent left it here: run git stash push -u -m "left before feat/${f.name}" ${OWN_FILES_OUT}, say so in your notes and reply stashed=true — never carry it into this branch. (That pathspec leaves the pipeline's own files in the tree even when uncommitted: the installed skills under .claude, Spec Kit's .specify, the roadmap and pipeline.json under docs, the specs under specs.) GIT-FAILED means git could not read this tree: change nothing and reply ready=false with that line.\n`}${attempt > 1 ? `First ${BRING_MAIN(f)}, and resolve any conflict yourself, keeping what both sides intended. ${TEST_CONFLICT} Issues to resolve (check each against the code first; if one is wrong, say why in your notes):\n${JSON.stringify(feedback || [], null, 1)}\n${WEAK_CLASS(f)}\n` : ''}${attempt === 1 ? `If feat/${f.name} already exists, an earlier run built on it: first ${BRING_MAIN(f)}, and resolve any conflict yourself, keeping what both sides intended — the prover brings ${MAIN} in again and fixes nothing, so a conflict left for it costs a whole attempt. ${TEST_CONFLICT}\nIf feat/${f.name} already exists and a refused ${REPORT} (or a gate-failure.md note) is committed in ${FEATURE_DIR(f)}/, an earlier run refused this feature: read that report or note first and resolve every gap it lists before anything else, as an attempt after a refusal does.\n` : ''}${SPEC_KIT_CYCLE(f)}
 While you work, run only the tests related to what you touched${A.testHint ? ` (${A.testHint})` : ''}. Do NOT run the full gate and do NOT write ${REPORT}: a fresh prover and an independent verifier come after you.
 ${LONG_COMMANDS}
 ${A.checklist ? `Before you finish, check your diff against every item of ${A.checklist} (the problems reviewers kept finding in this project) and fix what fails.\n` : ''}${BREAK_BUILD(f)}
 ${SELF_MUTATE(f, attempt)}${MANAGED ? REVOKED_PROOF(f) + '\n' : ''}DEFERRED SCOPE: an issue that is the declared scope of a LATER feature in the build order is not yours: name that feature in your notes and move on — unless it is an acceptance criterion or check of THIS feature's own entry (feature-brief.py): that one stays yours, and if it cannot be met before the later feature exists, reply ready=false naming both features and the criterion, not ready=true with it unmet.
 ${CONFIG_GUARD_BUILD(f)}
-${MANAGED ? TEST_EDIT_GUARD(f) + '\n' : ''}Reply ready=true once every change is committed, even though the full gate has not run; otherwise ready=false with blockers — and commit what you keep before either reply: an uncommitted change is left for the next agent to trip on.`
+${MANAGED ? TEST_EDIT_GUARD(f) + '\n' : ''}Reply ready=true once every change is committed, even though the full gate has not run; otherwise ready=false with blockers (a stop of the SPEC KIT CYCLE above goes in stop, never only in blockers; leave stop out otherwise) — and commit what you keep before either reply: an uncommitted change is left for the next agent to trip on.`
 
 const PROVE = f => `${COMMON(f, true)}
 
@@ -391,6 +402,7 @@ const VERIFY = (f, attempt) => `${COMMON(f, true)}
 ROLE: VERIFIER. You did not build this; try to show it is NOT done. Follow ${SKILL}/references/verifier.md over every requirement (FR-###) of ${FEATURE_DIR(f)}/spec.md. You change no code.
 ${VERIFY_FIRST ? VERIFY_GATE(f) : VERIFY_RECEIPT(f)}
 ${ROUND(f, attempt)}${SENSOR_POLICY(f)}${MANAGED ? REVOKED_CHECK(f) + '\n' : ''}${CONFIG_GUARD_VERIFY(f)}
+${OWN_SCRATCH(f)}
 Write ${FEATURE_DIR(f)}/${REPORT} exactly as verifier.md's template prescribes (Verdict, Verifier, Base, Head, Code hash, Gate, Round, Criteria, Faults, Findings). Base is the output of git -C ${wt(f)} merge-base ${MAIN} HEAD; Head is the \`head\` of ${FEATURE_DIR(f)}/gate-receipt.json (grep -o '"head":"[0-9a-f]*"' on it) when that file exists, and otherwise the output of git -C ${wt(f)} rev-parse HEAD — never the receipt's own commit and never your own; Code hash is the output of ${HASH(f)} (if it prints empty, this change touches nothing the gate can bind: reply pass=false). Copy the three values as the commands printed them, never from memory. Cite file:line evidence. Commit the report.
 Then run the completion gate: ${GATE_CMD(f)} — and report its exit code as the script returned it, never through a pipe. Exit 1 lists every reason as a "refused:" line; exit 2 means it could not decide: both mean the feature is NOT done. A refusal about the form of your report, faults-missing among them (run the mutation step now and write the rows it gave), you correct in this same session and run the gate again before you reply, as verifier.md V8 says; it is never the builder's.${tierOf(f) === 'C' ? '\nThis is a tier C feature and no reviewer follows you: review the diff for correctness, security and weak tests as well, and list those issues too.' : ''}
 Reply with gateExit, pass (true only if gateExit is 0, every requirement holds and you found no blocker or major issue), notMet and issues. A survivor's issue, and that of a read-found fault you could not run, names the class and the FR-### as its Findings row does.`
@@ -417,7 +429,7 @@ Look for: correctness and unhandled edge cases; non-atomic read-then-write on sh
 The builder's${VERIFY_FIRST ? '' : " and the prover's"} notes are claims: spot-check the few most likely to be wrong instead of re-deriving everything.${notes ? ` THE NOTES: ${JSON.stringify(notes)}` : ''}
 Report each issue with severity blocker | major | minor, where (file:line), problem and fix.${PREVIOUS_FINDINGS(previous)}`
 
-const MERGE_RECEIPT = f => `The gate receipt may stand in for the gate below. Run these checks in ${wt(f)}. Read ${FEATURE_DIR(f)}/gate-receipt.json: it proves this exact tree only if ALL of these hold — its gate is "pass"; its command is the same command as the gate named in this step, not a lighter one; it has a base, and the base equals the output of git -C ${wt(f)} rev-parse ${MAIN} (the prover recorded the commit of ${MAIN} its tree was built on, so a match means ${MAIN} has not moved since); git -C ${wt(f)} status --porcelain prints nothing; and its codeHash equals the hash this command prints: ${HASH(f)} . If they all hold, do NOT run the gate: write "gate skipped: receipt" in notes. If any one of them fails, or the file is missing or has no base, the receipt proves nothing: `
+const MERGE_RECEIPT = f => `The gate receipt may stand in for the gate below. Run these checks in ${wt(f)}. Read ${FEATURE_DIR(f)}/gate-receipt.json: it proves this exact tree only if ALL of these hold — its gate is "pass"; its command is the same command as the gate named in this step, not a lighter one; it has a base, and the base equals the output of git -C ${wt(f)} rev-parse ${MAIN} (the prover recorded the commit of ${MAIN} its tree was built on, so a match means ${MAIN} has not moved since); \`${CLEAN_WORD(`git -C ${wt(f)} status --porcelain`)}\` prints CLEAN; and its codeHash equals the hash this command prints: ${HASH(f)} . If they all hold, do NOT run the gate: write "gate skipped: receipt" in notes. If any one of them fails, or the file is missing or has no base, the receipt proves nothing: `
 
 // 3.44.0, from a real project, whose local copy of this script ran a database migration after each
 // merge (`postMerge` in its pipeline.json) and would have lost it on a reinstall. The merge has happened by then:
@@ -431,10 +443,11 @@ ${LAUNCHED}
 0. Note the commit ${MAIN} points at now (git -C ${P} rev-parse ${MAIN}): that is \`before\`.
 ${VERIFY_FIRST ? '' : '0b. ' + COMPLETION_RECHECK(f, 'ok') + '\n'}1. In ${wt(f)}: ${BRING_MAIN(f, true)}${A.setup ? ` (if dependency manifests changed, run: ${A.setup})` : ''}. ${NO_HALF_DONE('ok')}
 1b. ${CONFIG_GUARD_MERGE(`feat/${f.name}`)}
+1c. ${TEST_GUARD_MERGE(f)}
 2. ${BY_RECEIPT ? MERGE_RECEIPT(f) : ''}Run the GATE once on that exact tree (the confirmed gate: ${A.gate}) — and ${RUN_GATE('gate', rawWt(f), 'gate', `merge-${f.name}`)}${A.gateExpect ? '\n' + COMPARE(wt(f), 'ok', true) : ''}
 3. Fast-forward ${MAIN} to feat/${f.name}${LANES > 1 ? ` (git -C ${P} checkout ${MAIN} && git -C ${P} merge --ff-only feat/${f.name})` : ` (git checkout ${MAIN} && git merge --ff-only feat/${f.name})`}.${A.push ? ` Then git push origin ${MAIN}.` : ' Do not push: pushing is the owner\'s call.'}${A.mainGate ? '\n3a. ' + MAIN_RECORD : ''}
 ${POST_MERGE}4. ${LANES > 1 ? `git -C ${P} worktree remove ${wt(f)}; ` : ''}git branch -d feat/${f.name}.
-Reply with ok, before, the new ${MAIN} commit, notes and guardExit (step 1b's exit code)${VERIFY_FIRST ? '' : ', and completionExit (the exit code of step 0b)'}${A.postMerge ? ', and postMerge (true only if the post-merge command exited 0)' : ''}${A.push ? ', and pushed (true only if the push succeeded)' : ''}.`
+Reply with ok, before, the new ${MAIN} commit, notes and guardExit (step 1b's exit code), testGuardExit and testGuardFiles (step 1c)${VERIFY_FIRST ? '' : ', and completionExit (the exit code of step 0b)'}${A.postMerge ? ', and postMerge (true only if the post-merge command exited 0)' : ''}${A.push ? ', and pushed (true only if the push succeeded)' : ''}.`
 
 // ---- triage (level unblock only): classify by script, repair without loosening, check, merge ----
 const TRIAGE = (merged, failures, base, specs, cycle) => `You are the TRIAGE of a build pipeline for the project at ${P}, manager mode at level unblock, cycle ${cycle}. The batch barrier (${A.barrierGate}) failed after these features merged into ${MAIN}: ${merged.join(', ')}. You change nothing.
@@ -480,7 +493,7 @@ const sinceText = merged => merged.map(n => n === EARLIER ? `an earlier run's me
 const BARRIER = merged => `You are the BARRIER of a build pipeline for the project at ${P}. These have been merged into ${MAIN} since the last green barrier: ${sinceText(merged)}. Nothing more merges until you report.
 ${LAUNCHED}
 You change no code and fix nothing; the only change you may make to the project's files is checking out ${MAIN}. On ${MAIN}, in ${P} (git checkout ${MAIN} first: the project root may be on another branch, and a barrier that ran there proves nothing about ${MAIN}), note the commit ${MAIN} points at (git -C ${P} rev-parse ${MAIN}), then run the project's barrier (the confirmed barrier: ${A.barrierGate}) — and ${RUN_GATE('barrier', RAW_P, 'gate', 'barrier')}
-The tree must be clean on ${MAIN} before the barrier runs: if the checkout was refused, or \`git -C ${P} status --porcelain --untracked-files=no\` (an edit to any tracked file) or \`git -C ${P} status --porcelain ${OWN_FILES_OUT}\` (everything else) prints anything, change nothing further, run no barrier and reply ok=false with exitCode -1 and that output as the failure, and name every file in that output: this is a refusal to run, never a red — a barrier that ran on uncommitted work proves nothing. (The pipeline's own files — the installed skills under .claude, Spec Kit's .specify, the roadmap and pipeline.json under docs, the specs under specs — may be untracked: that is not work. An edit to one that is tracked is.)
+The tree must be clean on ${MAIN} before the barrier runs: if the checkout was refused, or \`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\` (an edit to any tracked file) or \`${CLEAN_WORD(`git -C ${P} status --porcelain ${OWN_FILES_OUT}`)}\` (everything else) prints anything but CLEAN, change nothing further, run no barrier and reply ok=false with exitCode -1 and that output as the failure, and name every file in that output: this is a refusal to run, never a red — a barrier that ran on uncommitted work proves nothing. (The pipeline's own files — the installed skills under .claude, Spec Kit's .specify, the roadmap and pipeline.json under docs, the specs under specs — may be untracked: that is not work. An edit to one that is tracked is.)
 Recording the proof is part of your task: only if the barrier exited 0, run python3 ${SKILL}/scripts/record-barrier.py --root ${P} --sha <that commit>. Never for a red or unfinished barrier: the next run reads that record to know what is proved.
 Reply with ok (true only if the barrier finished and exited 0), exitCode, and failures: the failing tests or files, as the log names them.`
 
@@ -488,7 +501,7 @@ Reply with ok (true only if the barrier finished and exited 0), exitCode, and fa
 const MAIN_GATE = () => `You are the MAIN-GATE check of a build pipeline for the project at ${P}. Nothing is built until you report.
 ${LAUNCHED}
 You change no code and fix nothing; the only change you may make to the project's files is checking out ${MAIN}. On ${MAIN}, in ${P} (git checkout ${MAIN} first), note the commit ${MAIN} points at (git -C ${P} rev-parse ${MAIN}), then run the gate (the confirmed command: ${A.mainGate.command}) — and ${RUN_GATE('gate', RAW_P, 'gate', 'main-gate')}
-The tree must be clean on ${MAIN} before the gate runs: if the checkout was refused, or \`git -C ${P} status --porcelain --untracked-files=no\` (an edit to any tracked file) or \`git -C ${P} status --porcelain ${OWN_FILES_OUT}\` (everything else) prints anything, change nothing further, run no gate and reply ok=false with exitCode -1 and that output as the failure, and name every file in that output: a gate that ran on uncommitted work proves nothing.
+The tree must be clean on ${MAIN} before the gate runs: if the checkout was refused, or \`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\` (an edit to any tracked file) or \`${CLEAN_WORD(`git -C ${P} status --porcelain ${OWN_FILES_OUT}`)}\` (everything else) prints anything but CLEAN, change nothing further, run no gate and reply ok=false with exitCode -1 and that output as the failure, and name every file in that output: a gate that ran on uncommitted work proves nothing.
 Recording the proof is part of your task: only if the gate exited 0, run python3 ${SKILL}/scripts/gate-facts.py main-record --root ${P} --sha <that commit> --log ${GATE_LOG(P)}. Never for a red or unfinished gate. If main-record does not print \`gate-facts: main-record recorded\`, your reply does not change: ok and exitCode follow the gate's exit.
 Reply with ok (true only if the gate finished and exited 0), exitCode and failures (the failing tests or files as the log names them), or infrastructure=true.`
 
@@ -514,7 +527,7 @@ then delete the file${found ? LESSON_STEPS(found) : `, and commit exactly ${A.st
 ${JSON.stringify(outcomes, null, 1)}`
 
 const ISSUES = { type: 'array', items: { type: 'object', properties: { severity: { type: 'string', enum: ['blocker', 'major', 'minor'] }, where: { type: 'string' }, problem: { type: 'string' }, fix: { type: 'string' } }, required: ['severity', 'where', 'problem', 'fix'] } }
-const BUILD_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ready: { type: 'boolean' }, summary: { type: 'string' }, blockers: { type: 'array', items: { type: 'string' } }, stashed: { type: 'boolean' } }, required: ['ready', 'summary', 'blockers'] }
+const BUILD_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ready: { type: 'boolean' }, summary: { type: 'string' }, blockers: { type: 'array', items: { type: 'string' } }, stashed: { type: 'boolean' }, stop: { type: 'string' } }, required: ['ready', 'summary', 'blockers'] }
 const PROVE_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ready: { type: 'boolean' }, notes: { type: 'string' }, blockers: { type: 'array', items: { type: 'string' } } }, required: ['ready', 'notes', 'blockers'] }
 const VERIFY_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, gateExit: { type: 'number' }, pass: { type: 'boolean' }, notMet: { type: 'array', items: { type: 'string' } }, issues: ISSUES }, required: ['gateExit', 'pass', 'notMet', 'issues'] }
 const REVIEW_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, issues: ISSUES }, required: ['issues'] }
@@ -526,7 +539,9 @@ const BARRIER_SCHEMA = { type: 'object', properties: { infrastructure: { type: '
 const RECORD_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, recorded: { type: 'boolean' } }, required: ['recorded'] }
 // #9 point 5: the role that runs the completion gate again (the prover with verify-first, the feature merger otherwise) also reports its exit and its warning words
 const PROVE_SCHEMA_RC = { ...PROVE_SCHEMA, properties: { ...PROVE_SCHEMA.properties, completionExit: { type: 'number' }, warnings: { type: 'array', items: { type: 'string' } } }, required: [...PROVE_SCHEMA.required, 'completionExit', 'warnings'] }
-const MERGE_SCHEMA_RC = { ...MERGE_SCHEMA, properties: { ...MERGE_SCHEMA.properties, completionExit: { type: 'number' }, warnings: { type: 'array', items: { type: 'string' } } }, required: [...MERGE_SCHEMA.required, 'completionExit', 'warnings'] }
+// VERIFIER-LAPSES: the feature merger also reports the existing-test check of its step 1c; the triage merger keeps MERGE_SCHEMA
+const MERGE_SCHEMA_F = { ...MERGE_SCHEMA, properties: { ...MERGE_SCHEMA.properties, testGuardExit: { type: 'number' }, testGuardFiles: { type: 'array', items: { type: 'string' } } }, required: [...MERGE_SCHEMA.required, 'testGuardExit', 'testGuardFiles'] }
+const MERGE_SCHEMA_RC = { ...MERGE_SCHEMA_F, properties: { ...MERGE_SCHEMA_F.properties, completionExit: { type: 'number' }, warnings: { type: 'array', items: { type: 'string' } } }, required: [...MERGE_SCHEMA_F.required, 'completionExit', 'warnings'] }
 
 // ---- scheduling: one queue per lane, a feature waits for its dependencies, merges serialized ----
 const names = new Set(FEATURES.map(f => f.name))
@@ -570,6 +585,11 @@ const guardRefused = m => !!m && Number.isInteger(m.guardExit) && m.guardExit !=
 // #9 point 5: the completion gate's exit as the role that ran it again reported it (never the verifier's). 0 is the only clean one; 2 is no verdict, never a refusal.
 let completionStop = null  // the feature the merger merged with a completion recheck that was not clean: nothing more is built or merged after it
 const completionClean = r => !!r && r.completionExit === 0
+// VERIFIER-LAPSES: test-edit-guard.py's exit as the feature merger reported it (step 1c): a whole number, never defaulted; 0 is the only clean one
+let testStop = null  // manager mode: the feature the merger merged without a guard that exited 0: nothing more is built or merged after it
+const testGuardClean = m => !!m && m.testGuardExit === 0
+const testGuardRefused = m => MANAGED && !!m && !m.ok && Number.isInteger(m.testGuardExit) && m.testGuardExit !== 0
+const testGuardFiles = m => (m && Array.isArray(m.testGuardFiles) ? m.testGuardFiles : []).filter(x => typeof x === 'string').slice(0, 5).map(plain)
 const completionNoVerdict = r => !!r && r.completionExit === 2
 const completionRefused = r => !!r && Number.isInteger(r.completionExit) && r.completionExit !== 0 && r.completionExit !== 2
 // the recheck's WARNING words, for the account and the record: a word of the gate's shape only, printed plain
@@ -587,6 +607,12 @@ if (A.barrierGate && A.barrierPending && A.barrierPending.base) {
 }
 const TRIAGE_EFFORT = EFFORT.triage || 'high'
 
+// #46: gate-run's own last line ("gate-run: RED on tree <hex> (<kind>, <s>s)") is the summary of the red, not a failing test. It is dropped from the
+// list the triage classifies when anything else remains; alone, it stays and stops the run as before. Only an item that is the WHOLE line is dropped
+// (gate-run's own "this is the one verdict" sentence may follow it), so an item that folds a test into it is kept (and, not being a test the probe can
+// run, stops the run: the safe side).
+const VERDICT_LINE = /^gate-run: (RED|GREEN) on tree [0-9a-f]{7,64}(?: \([^()\n]*\))?(?:[;,.]? *this is the one verdict: change the tree or the gate command, nothing re-runs it(?: to a pass)?\.?)?$/
+const testsOf = list => { const all = Array.isArray(list) ? list : []; const rest = all.filter(x => !(typeof x === 'string' && VERDICT_LINE.test(x.trim()))); return rest.length ? rest : all }
 // Level unblock: at most two triage cycles per red barrier. The classification is triage-probe.py's
 // (the same test run on the main branch before these merges and after them), never an agent's view;
 // anything it cannot reproduce stops the run exactly as level decide would.
@@ -594,15 +620,17 @@ const repair = async (merged, failures) => {
   const base = mergedAt[merged[0]] && mergedAt[merged[0]].before
   const specs = merged.filter(n => mergedAt[n]).map(n => `${n}:${mergedAt[n].before}:${mergedAt[n].after}`)
   const stop = (because, cycle, extra = {}) => { outcomes.push({ name: 'triage', kind: 'triage', result: 'stopped', cycle, because, ...extra }); log(`triage: stopped — ${because}`); return false }
+  // #46: one triage item as the account prints it (its kind, its feature for a regression, its test)
+  const itemText = i => `${i.kind}${i.feature ? ' in ' + i.feature : ''}: ${i.test}`
   if (!base) return stop('no base commit was recorded for these merges', 1)
   for (let cycle = 1; cycle <= 2; cycle++) {
-    const t0 = await agent(TRIAGE(merged, failures, base, specs, cycle), { phase: 'Barrier', label: `triage:${cycle}`, schema: TRIAGE_SCHEMA, effort: TRIAGE_EFFORT, ...modelFor('triage') })
+    const t0 = await agent(TRIAGE(merged, testsOf(failures), base, specs, cycle), { phase: 'Barrier', label: `triage:${cycle}`, schema: TRIAGE_SCHEMA, effort: TRIAGE_EFFORT, ...modelFor('triage') })
     countNoVerdict(t0)
     const t = noVerdict(t0) ? null : t0  // counted, and never acted on: an `infrastructure` reply is no verdict whatever else it carries
     const items = (t && t.items) || []
     if (!items.length) return stop('nothing could be classified', cycle)
-    if (items.some(i => i.kind === 'not-reproduced')) return stop('a failure did not reproduce on either tree: ' + items.filter(i => i.kind === 'not-reproduced').map(i => i.test).join(', '), cycle)
-    if (items.some(i => i.kind === 'intermittent')) return stop('a failure is intermittent on the merged main branch, so no merge can be named as its cause: ' + items.filter(i => i.kind === 'intermittent').map(i => i.test).join(', '), cycle)
+    if (items.some(i => i.kind === 'not-reproduced')) return stop('a failure did not reproduce on either tree: ' + items.filter(i => i.kind === 'not-reproduced').map(i => i.test).join(', '), cycle, { items: items.map(itemText) })
+    if (items.some(i => i.kind === 'intermittent')) return stop('a failure is intermittent on the merged main branch, so no merge can be named as its cause: ' + items.filter(i => i.kind === 'intermittent').map(i => i.test).join(', '), cycle, { items: items.map(itemText) })
     const fx0 = await agent(REPAIR(items, cycle), { phase: 'Barrier', label: `repair:${cycle}`, schema: REPAIR_SCHEMA, effort: effortFor('implement', { tier: 'A' }), ...modelFor('build') })
     countNoVerdict(fx0)
     const fx = noVerdict(fx0) ? null : fx0
@@ -642,7 +670,7 @@ const barrierKind = b => (!b || b.infrastructure === true || !Number.isInteger(b
 let barrierNotRun = null
 let mainGateStop = null  // set when the main branch is red or unproven before the first dispatch: nothing is built
 const runBarrier = async () => {
-  if (completionStop) return  // a feature merged with a completion recheck that was not clean: nothing runs on main after it, the barrier included (as configStop)
+  if (completionStop || testStop) return  // a feature merged with a completion recheck that was not clean (or, in manager mode, an existing-test check that was not): nothing runs on main after it, the barrier included (as configStop)
   if (!A.barrierGate || !sinceBarrier.length || postMergeFailed || configStop || barrierRed || mainGateStop) return  // main is not in step with its environment, or may carry another gate: a barrier now proves nothing
   const merged = sinceBarrier
   sinceBarrier = []
@@ -660,7 +688,7 @@ const runBarrier = async () => {
   if (!green) barrierRed = merged
 }
 const hold = f => {
-  const why = barrierNotRun ? 'the barrier could not run' : barrierRed ? 'the barrier is red' : configStop ? `config-guard did not pass for ${configStop}, which merged: read docs/process/pipeline.json on ${MAIN} before anything else is built` : completionStop ? `the completion gate was not clean when the merger ran it for ${completionStop}, which merged: read that feature's report on ${MAIN} before anything else is built` : `the post-merge command failed after ${postMergeFailed}`
+  const why = barrierNotRun ? 'the barrier could not run' : barrierRed ? 'the barrier is red' : configStop ? `config-guard did not pass for ${configStop}, which merged: read docs/process/pipeline.json on ${MAIN} before anything else is built` : completionStop ? `the completion gate was not clean when the merger ran it for ${completionStop}, which merged: read that feature's report on ${MAIN} before anything else is built` : testStop ? `the existing-test check was not clean when the merger ran it for ${testStop}, which merged: read its branch's test changes on ${MAIN} before anything else is built` : `the post-merge command failed after ${postMergeFailed}`
   blocked.add(f.name); outcomes.push({ name: f.name, result: 'held', because: why }); log(`${f.name}: held (${why})`)
 }
 
@@ -710,7 +738,7 @@ const runFeature = async f => {
   let carry = null
   for (let attempt = f.startAttempt || 1; attempt <= MAX[tier] && !passedAt; attempt++) {
     if (barrierRed || postMergeFailed || configStop) { hold(f); return }
-    if (completionStop) { hold(f); return }
+    if (completionStop || testStop) { hold(f); return }
     if (runStopped) { notRun(f); return }
     const had = carry
     carry = null
@@ -722,6 +750,15 @@ const runFeature = async f => {
       if (spare(built0)) { attempt--; continue }
       built = noVerdict(built0) ? null : built0
       if (built && built.stashed && !stashedBefore.includes(f.name)) stashedBefore.push(f.name)
+      // #40: a builder that stopped on a question only the owner can answer (a Spec Kit BLOCKED:, an owner-only marker, a constitution principle, a hook)
+      // puts it in `stop`; the feature ends here, blocked, with the question in the account, and no later builder is told to "finish the work" on it.
+      if (built && typeof built.stop === 'string' && built.stop.trim()) {
+        const why = 'the builder stopped on a question only the owner can answer: ' + plain(built.stop).slice(0, 600)
+        blocked.add(f.name)
+        outcomes.push({ name: f.name, result: 'blocked', because: why, lastIssues: [{ severity: 'blocker', where: 'build', problem: why, fix: 'the owner answers it, then the feature is built again; no builder was sent back to it' }] })
+        log(`${f.name}: blocked (the builder stopped for the owner at attempt ${attempt})`)
+        return
+      }
     }
     if (!built || !built.ready) {
       feedback = [{ severity: 'blocker', where: 'build', problem: 'the builder did not finish: ' + (((built && built.blockers) || []).join('; ') || 'no result'), fix: 'finish the work on the existing branch' }]
@@ -811,30 +848,35 @@ const runFeature = async f => {
   }
   const doMerge = async () => {
     if (barrierRed || postMergeFailed || configStop) return { held: true }
-    if (completionStop) return { held: true }
-    const m00 = await agent(MERGE(f), { phase: 'Merge', label: `merge:${f.name}`, schema: VERIFY_FIRST ? MERGE_SCHEMA : MERGE_SCHEMA_RC, effort: effortFor('merge', f), ...modelFor('merge') })
+    if (completionStop || testStop) return { held: true }
+    const m00 = await agent(MERGE(f), { phase: 'Merge', label: `merge:${f.name}`, schema: VERIFY_FIRST ? MERGE_SCHEMA_F : MERGE_SCHEMA_RC, effort: effortFor('merge', f), ...modelFor('merge') })
     // the recheck's exit 2 is no verdict, whatever ok says, read before anything else reads the reply: nothing is counted as merged, merge-failed, retried by the next run
     const m0 = !VERIFY_FIRST && completionNoVerdict(m00) ? { ...m00, infrastructure: true } : m00  // a verify-first merger is never asked for the field
     spare(m0)  // counted for the run-wide breaker; a merge is never retried here
     const m = noVerdict(m0) ? { ok: false, notes: 'the merger returned no verdict (infrastructure): no verdict; verify main before retrying (it may or may not have moved)' } : m0
     // the merger ran config-guard.py before it merged and a key of docs/process/pipeline.json had changed (or it could not read the file): nothing was merged
     if (m && !m.ok && guardRefused(m)) return { ok: false, configEdited: true, guardExit: m.guardExit, notes: m.notes }
+    // manager mode: the merger ran test-edit-guard.py after the main branch came in and it did not exit 0: nothing was merged, and nothing retries it
+    if (testGuardRefused(m)) return { ok: false, testsEdited: true, testGuardExit: m.testGuardExit, notes: m.notes }
     // the merger ran the completion gate again before main came in and it refused the feature: nothing was merged, and nothing retries it
     if (!VERIFY_FIRST && m && !m.ok && completionRefused(m)) return { ok: false, completionRefused: true, completionExit: m.completionExit, notes: m.notes }
     if (m && m.ok) {
       const configUnclean = !guardClean(m)  // it says it merged, without a guard that exited 0: the merge cannot be undone here, so it is said and nothing more is merged
       const completionUnclean = !VERIFY_FIRST && m.ok && !completionClean(m)  // gate-first: it says it merged, without a recheck that exited 0 (verify-first merge replies carry none)
+      const testUnclean = !testGuardClean(m)  // it says it merged, without an existing-test check that exited 0: said in the account; in manager mode nothing more is merged
+      const edited = testUnclean ? testGuardFiles(m) : []
       const warned = gateWarnings(VERIFY_FIRST ? readyProve : m)
       const postFailed = !!A.postMerge && m.postMerge !== true  // anything but an explicit true is a failure: it is the safe reading
       // a failed push leaves the merge in place (the next push carries it) but must not vanish from the account
       const pushFailed = !!A.push && m.pushed !== true
-      outcomes.push({ name: f.name, result: 'merged', attempt: passedAt, commit: m.commit, ...(/gate skipped/i.test(m.notes || '') ? { gateSkipped: true } : {}), ...(postFailed ? { postMergeFailed: true } : {}), ...(pushFailed ? { pushFailed: true } : {}), ...(completionUnclean ? { completionUnclean: true } : {}), ...(warned.length ? { gateWarnings: warned } : {}), ...(configUnclean ? { configUnclean: true } : {}) })
+      outcomes.push({ name: f.name, result: 'merged', attempt: passedAt, commit: m.commit, ...(/gate skipped/i.test(m.notes || '') ? { gateSkipped: true } : {}), ...(postFailed ? { postMergeFailed: true } : {}), ...(pushFailed ? { pushFailed: true } : {}), ...(completionUnclean ? { completionUnclean: true } : {}), ...(warned.length ? { gateWarnings: warned } : {}), ...(testUnclean ? { testGuardUnclean: true, ...(edited.length ? { testGuardFiles: edited } : {}) } : {}), ...(configUnclean ? { configUnclean: true } : {}) })
       mergedAt[f.name] = { before: m.before, after: m.commit }
       if (LESSONS && found.length) lessonFindings[f.name] = found
       log(`${f.name}: merged`)
       sinceBarrier.push(f.name)
       if (configUnclean) { configStop = f.name; log(`${f.name}: merged, but config-guard did not exit 0 (${m.guardExit === undefined ? 'no exit code was reported' : 'exit ' + plain(m.guardExit)})`) }
       if (completionUnclean) { completionStop = f.name; log(`${f.name}: merged, but the completion recheck did not exit 0 (exit ${exitText(m.completionExit)})`) }
+      if (testUnclean && MANAGED) { testStop = f.name; log(`${f.name}: merged, but the existing-test check did not exit 0`) }
       if (postFailed) { postMergeFailed = f.name; log(`${f.name}: merged, but the post-merge command did not exit 0`) }
       else if (configUnclean) { /* nothing more runs on a main branch that may carry another gate */ }
       else if (BARRIER_EVERY && sinceBarrier.length >= BARRIER_EVERY) await runBarrier()
@@ -853,6 +895,13 @@ const runFeature = async f => {
     const why = `its branch changed ${what} (config-guard.py exit ${m.guardExit}): ${plain(m.notes || '').slice(0, 600)}`
     outcomes.push({ name: f.name, result: 'blocked', because: why, lastIssues: [{ severity: 'blocker', where: storeOnly ? 'docs/process/lessons.json' : 'docs/process/pipeline.json', problem: why, fix: storeOnly ? `restore the store files as ${MAIN} has them; only the run's recorder writes them; the feature was not merged` : `restore the file as ${MAIN} has it, or change it yourself on ${MAIN}; the feature was not merged` }] })
     log(`${f.name}: blocked (config-guard refused the merge)`)
+    return
+  }
+  if (m && m.testsEdited) {
+    // manager mode: the builder had to leave the guard at 0 and the verifier passed the feature anyway: for the person to read, never for the next builder
+    const why = `the merger's existing-test check exited ${m.testGuardExit}: ${plain(m.notes || '').slice(0, 600)}`
+    outcomes.push({ name: f.name, result: 'blocked', because: why, lastIssues: [{ severity: 'blocker', where: 'existing tests', problem: why, fix: 'read the files the guard lists; a test that already existed changes only in a REVOKED-TEST commit of its own; the feature was not merged' }] })
+    log(`${f.name}: blocked (the existing-test check refused the merge)`)
     return
   }
   if (m && m.completionRefused) {
@@ -899,8 +948,8 @@ const account = outcomes.map(o => o.stash
   : o.kind === 'barrier'
   ? `barrier: ${o.result} after ${o.after.join(', ')}${o.result === 'red' ? ' — ' + (o.failures || []).slice(0, 5).join('; ') : o.result === 'not-run' ? ' — ' + ((o.failures || []).slice(0, 5).join('; ') || 'the barrier returned nothing') : ''}`
   : o.kind === 'triage'
-  ? `triage: ${o.result} (cycle ${o.cycle})${o.pushFailed ? ' [push failed]' : ''}${o.items ? ' — ' + o.items.join('; ') : ''}${o.because ? ' — ' + o.because : ''}`
-  : `${o.name}: ${o.result}${o.attempt ? ' (attempt ' + o.attempt + ')' : ''}${o.gateSkipped ? ' [gate skipped: receipt]' : ''}${o.postMergeFailed ? ' [post-merge command failed]' : ''}${o.pushFailed ? ' [push failed]' : ''}${o.configUnclean ? ' [config-guard not clean]' : ''}${o.completionUnclean ? ' [completion gate not clean]' : ''}${o.gateWarnings && o.gateWarnings.length ? ' [gate warnings: ' + o.gateWarnings.join(', ') + ']' : ''}${o.result === 'skipped' ? ' — depends on ' + o.because : o.because ? ' — ' + o.because : ''}`)
+  ? `triage: ${o.result} (cycle ${o.cycle})${o.pushFailed ? ' [push failed]' : ''}${o.because ? ' — ' + o.because : ''}${o.items ? ' — ' + o.items.join('; ') : ''}`
+  : `${o.name}: ${o.result}${o.attempt ? ' (attempt ' + o.attempt + ')' : ''}${o.gateSkipped ? ' [gate skipped: receipt]' : ''}${o.postMergeFailed ? ' [post-merge command failed]' : ''}${o.pushFailed ? ' [push failed]' : ''}${o.configUnclean ? ' [config-guard not clean]' : ''}${o.completionUnclean ? ' [completion gate not clean]' : ''}${o.testGuardUnclean ? (o.testGuardFiles && o.testGuardFiles.length ? ' [existing tests edited: ' + o.testGuardFiles.join(', ') + ']' : ' [existing-test check not clean]') : ''}${o.gateWarnings && o.gateWarnings.length ? ' [gate warnings: ' + o.gateWarnings.join(', ') + ']' : ''}${o.result === 'skipped' ? ' — depends on ' + o.because : o.because ? ' — ' + o.because : ''}`)
 // RECORD's reply was discarded, so a record that did not happen (main not checked out, an uncommitted change in the way) left the account
 // in nowhere: the returned lines carry no findings. Said, with what the owner would otherwise lose (review of 3.49.0).
 if (runStopped) account.push(`infrastructure: stopped after ${runStopped.split(" ")[0]} roles ended with no verdict - ${[...new Set(noVerdictCauses)].slice(0, 3).join('; ') || 'no cause was given'}; nothing was refused`)

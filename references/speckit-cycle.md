@@ -179,7 +179,7 @@ One row per human stop of Spec Kit. Option A has a person; loop, pipeline and ma
 argument of the command (the wordings below passed the spike twice each, with a baseline that showed the stop was real; they are two samples each, no
 rate is claimed). `[NEEDS CLARIFICATION` triage follows rule 8's test 1: answerable from code, configuration, an existing convention, the roadmap entry or the
 constitution is decided and recorded in `## Assumptions` as `Auto-decided: <choice> (answered by <file>)`, never as a marker; only the owner could decide it:
-do not guess, reply `ready=false` with the question as a blocker (manager mode decides and marks `Decided by the manager`).
+do not guess, reply `ready=false` with the question as a blocker (in a pipeline, in the reply's `stop` field; manager mode decides and marks `Decided by the manager`).
 
 | stop | option A (a person is present) | loop / pipeline / manager |
 |---|---|---|
@@ -218,11 +218,11 @@ W5's "final reply", for an inline caller (section 1): print `ANALYZE-DONE` as a 
 
 W4's last sentence is for checklists that have open items: when every item of the checklists is ticked there is no override to record, so the run writes no `Checklist override` line (it would be false) and implements. (This sentence is outside the wording block on purpose: the block is verbatim.)
 
-A reply ending `BLOCKED: ...` is a blocker for the feature (report it as `ready=false` with the text), never a failure to retry. W2 is the one wording with the ASCII
+A reply ending `BLOCKED: ...` is a blocker for the feature (report it as `ready=false` with the text), never a failure to retry; in a pipeline the builder puts that text in its reply's `stop` field and the pipeline ends the feature on it at once, with the question in the run's account (in manager mode an owner-only question of `specify` is decided and marked instead, as above). W2 is the one wording with the ASCII
 arrow `->` (verbatim from the spike); everywhere else the question-to-answer form is `- Q: <question> → A: <answer>`, and the gate reads neither arrow.
 
 **What an unattended run does at the first owner-only decision.** At the FIRST step that sees a `BLOCKED:` or an owner-only decision, write the disposition `BLOCKED: <the question>` (the line the launching instruction asks for; in a
-pipeline `ready=false` with the text) and STOP the feature there: do not run the next step, because nothing past the stop is built. When the cause is a conflict between what the roadmap entry or brief asks for and a principle of
+pipeline `ready=false` with the text in the reply's `stop` field) and STOP the feature there: do not run the next step, because nothing past the stop is built. When the cause is a conflict between what the roadmap entry or brief asks for and a principle of
 the constitution's managed region, the line is W3's, `BLOCKED: constitution principle <id>: <why>`, and `<why>` names both sides (the words of the entry or brief and the principle's words). Such a conflict is the hard stop of W3 wherever it is
 noticed, at `specify` as much as at the Constitution Check of `plan`, and neither the entry nor the agent settles it. The stop is valid at whichever step first sees it: the run is not required to reach `plan` to stop there.
 
@@ -275,7 +275,7 @@ It is printed by `feature-brief.py --for specify`, so it reaches `specify` and `
 ## 6. What this cycle does not prove, and what is not in this file
 
 W1 tells the builder to fill and tick `checklists/requirements.md` itself, so a self-ticked checklist is accepted by the gate, which cannot tell a ticked box from a true one.
-The control is the verifier's own execution, with the command and its output in the report (`references/verifier.md`, V2 to V5 and the honest limit of its section 6).
+The control is the verifier's own execution, with the command and its output in the report (`references/verifier.md`, V2 to V6 and the honest limit of its section 6).
 
 The code hash ignores artifacts only (a feature's markdown, checklists and receipt, the markdown under `docs/`, the constitution): every script, template, extension and skill of `.specify/` and `.claude/` is code, so a Spec Kit install or upgrade after the verification makes every verified feature `stale` on purpose, and the answer is to verify it again (`references/verifier.md`, section 4).
 

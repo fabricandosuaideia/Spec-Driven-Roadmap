@@ -94,7 +94,7 @@ every attempt up to the tier's ceiling, and the owner settles it (checked on bli
 A script does the mechanical half of that check. `scripts/test-edit-guard.py` lists every existing test file whose net diff removes or
 rewrites a line and for which no `REVOKED-TEST` commit names that exact path **and changes it**: a header on a commit that touches
 something else declares nothing (a feature on a real project passed its verifier with exactly that). The builder runs it as the last
-thing before it hands over, the verifier runs it first, and each undeclared line is a blocker at that file. It proves only that a commit
+thing before it hands over, the verifier runs it first, and each undeclared line is a blocker at that file. The feature's merger runs it once more, after the main branch comes in and before the gate, and merges nothing when it does not exit 0. It proves only that a commit
 which declares a file also changes it (a declaration is per file, not per edit, and its test name is not checked); it says nothing about whether the
 correction is justified or still bites, and it does not see the gate script, an edit that is not committed or a line added to an existing test,
 which the verifier still reads. The default patterns can be extended on its command line (`--pattern`, `--exclude`); `pipeline.json` cannot pass them yet.
@@ -175,7 +175,7 @@ section against the code as the previous ones left it.
    blocked instead of spending its remaining attempts; the price is a feature stopped that the next attempt might have passed).
    One more key, `gateExpect`, is declared by the owner alone and stays `null` unless they do: how to count what the gate ran and skipped
    (`{"format": "unittest"|"node-test"|"pytest"}` or a `ran` and a `skipped` pattern), so that a green with fewer tests than the last proved run is noticed;
-   `plan-pipeline.py` prints it as it is (`null` or the object) and refuses a malformed one. The completion gate (`speckit-gate.py check`) reads each feature's risk tier itself, from the roadmap: at tier A and B an absent or empty `## Faults` table is refused
+   `plan-pipeline.py` prints it as it is (`null` or the object) and refuses a malformed one. A last key, `intermittentAccepted`, is written by the owner alone and only after looking: a list of the full shas of red commits that `gate-run.py` refused as `intermittent-red` (the red passed when the gate ran again on its commit), which then stop nothing. It is read from the main branch's committed copy, `config-guard.py` refuses a feature branch that changes it, and `plan-pipeline.py` refuses a value that is not such a list. The completion gate (`speckit-gate.py check`) reads each feature's risk tier itself, from the roadmap: at tier A and B an absent or empty `## Faults` table is refused
    (`faults-missing`, which the verifier answers by running its mutation step, never the builder); at tier C it does not block `done`, and
    `speckit-gate.py check <feature> --root <R> --require-faults` asks for it at every tier. At tier A a `self-verified` report is refused too; in manager mode the verifier is always a separate agent, so this never stops a run.
 6. **The level.** `manager.autonomy`: `decide` (the default) or `unblock` — ask, with the price of each
