@@ -345,8 +345,8 @@ Keep the phrase verbatim: `scripts/check-roadmap.py` classifies a row by the wor
 opens with (`deferred to feature`, `not decided`, `N/A because`), and the seed reads the ledger through
 the same function ([seed-phase.md](seed-phase.md) Step 6). A row that opens with the phrase is a
 deferral. A part-settled row opens with its settled part, so both read it as a decision, and the phrase
-travels as its words into the constitution's settled bullet, where the builder of `<name>` reads that
-the rest is its question. A paraphrase leaves even a whole-theme deferral reading as a plain decision
+travels as its words into the constitution's settled bullet, which `scripts/speckit-seed.py` ends with
+`Settled by the owner: do not re-decide.`: nothing there marks the rest as open. A paraphrase leaves even a whole-theme deferral reading as a plain decision
 to both.
 
 **An unanswered theme is written in two places, and neither of them is a decision.** It passed test 2,
