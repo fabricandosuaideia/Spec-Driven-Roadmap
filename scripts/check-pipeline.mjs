@@ -3205,6 +3205,19 @@ Object.assign(managerScenarios, {
 Object.assign(managerMutants, {
   'manager: an unclean existing-test check does not stop the run': ['  if (testUnclean) { stopped =', '  if (false) { stopped ='],
 })
+// #47: gate-run.py refuses intermittent-red (an earlier red of this branch passed when it ran the gate again on its commit); every gate role is told
+// that the refusal is a blocker, and that nothing (a rebase, an amend, an edit of pipeline.json) is done to get past it.
+Object.assign(scenarios, {
+  'every gate role is told that intermittent-red is a blocker it never works around': async src => {
+    const r = await run(src, { barrierGate: 'make all', features: [feat('a')] }, pass())
+    const ps = ['prove', 'merge', 'barrier'].map(role => (r.calls.find(c => c.role === role) || {}).prompt || '')
+    return !r.error && ps.every(p => p.includes('tip-moved; intermittent-red: an earlier red of this branch passed when gate-run ran the gate again on its commit, so the test it names is intermittent there: report that test as a blocker') &&
+      p.includes('change nothing to get past the refusal: no rebase, no amend, no edit of docs/process/pipeline.json):'))
+  },
+})
+Object.assign(mutants, {
+  '#47 the intermittent-red sentence is gone': ['; intermittent-red: an earlier red of this branch passed when gate-run ran the gate again on its commit, so the test it names is intermittent there: report that test as a blocker and change nothing to get past the refusal: no rebase, no amend, no edit of docs/process/pipeline.json', ''],
+})
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'
 const RETIRED_MUTANT = 'a removed downstream word is back in the common block'

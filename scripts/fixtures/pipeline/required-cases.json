@@ -243,7 +243,9 @@
    "mutant caught: guard flag not in account",
    "mutant caught: verifier scratch sentence dropped",
    "mutant caught: manager merge without the guard's exit holds nothing",
-   "manager mutant caught: manager: an unclean existing-test check does not stop the run"
+   "manager mutant caught: manager: an unclean existing-test check does not stop the run",
+   "every gate role is told that intermittent-red is a blocker it never works around",
+   "mutant caught: #47 the intermittent-red sentence is gone"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
