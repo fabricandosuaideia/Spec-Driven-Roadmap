@@ -1379,7 +1379,7 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
 # Conditionals of each installer (a line that starts with if/elif/elseif/case/switch/while/for/foreach/try/catch, and every line with && or ||
 # / -and / -or that is not a comment or printed text): a change of the count means a branch was added or removed, and the table above
 # (and the scenarios behind it) has to be looked at again. Not a proof that every branch is in the table: the tripwire for the day one is not.
-CONDITIONALS = {"install.sh": 120, "install.ps1": 173}
+CONDITIONALS = {"install.sh": 120, "install.ps1": 174}
 UNREACHABLE = (  # branches no run can reach, with the reason (the coverage check names them, so they are never mistaken for covered ones)
     ("install.ps1: the unreadable-folder branches (could not be read completely, could not be verified, the previous copy could not be removed)", "the snap-packaged PowerShell of this host cannot start as another user, so the case is skipped and said so; install.sh's three are reached"),
     ("install.ps1: could not move the old copy aside / could not put the new one in place; install.sh the same", "needs a failing rename on a writable parent: no portable way to make one in this suite (not run)"),
@@ -2907,6 +2907,110 @@ def archive_base_cases(cmd_for, installer, tmp):
     expect(name, r.returncode == 1 and ARCHIVE_BASE_REFUSED in r.stdout + r.stderr, (r.stdout + r.stderr)[-300:])
 
 
+# W-25 (b): a location written with its provider (Microsoft.PowerShell.Core\FileSystem::<path>, what Set-Location to a UNC share gives on Windows). The wrapper moves
+# there and runs the installer; the two lines that measure a copy by Resolve-Path's file system path (a provider-qualified .Path is longer than FullName) are planted back to .Path.
+PQ_PREFIX = "Microsoft.PowerShell.Core\\FileSystem::"
+PQ_WRAPPER = "param($loc, $inst)\nSet-Location -LiteralPath $loc\n& $inst @args\nexit $LASTEXITCODE\n"
+PQ_LOCAL_CHANGES_LINE = "    $base = (Resolve-Path -LiteralPath $Installed).ProviderPath.TrimEnd('\\', '/')\n"
+PQ_LISTING_LINE = "    $destBase = (Resolve-Path -LiteralPath $Dest).ProviderPath.TrimEnd('\\', '/')\n"
+PQ_DEST_PLANT = ("$Dest = Join-Path $herePath", "$Dest = Join-Path (Get-Location).Path")
+PQ_ROOT_PLANT = ("(Get-Lit $herePath))", "(Get-Lit (Get-Location).Path))")
+
+
+def provider_location_cases(cmd_for, installer, tmp, base, old_tree, new_v):
+    """install.ps1 (W-25 (b)): from a provider-qualified location the destination, the installed-file list, -Check, -Force and the printed preflight use the file system
+    path. End to end through a wrapper that does Set-Location there (the pwsh process starts in an empty folder of its own, which must stay empty: on Linux a destination
+    built from the location's .Path is a RELATIVE path under it), and Get-LocalChanges and the Installed: listing extracted and given a provider-qualified copy."""
+    text = open(installer, encoding="utf-8").read()
+    ext = os.path.splitext(installer)[1]
+    wrapper = os.path.join(tmp, "ps1-pq-wrap.ps1")
+    with open(wrapper, "w", encoding="utf-8") as fh:
+        fh.write(PQ_WRAPPER)
+
+    def go(tag, proj, path, flags=(), record=True):
+        pcwd = os.path.join(tmp, "ps1-pq-%s-cwd" % tag)
+        os.makedirs(pcwd)
+        r = run(cmd_for(wrapper) + [PQ_PREFIX + proj, path] + list(flags), pcwd, base, record=record)
+        return r, os.listdir(pcwd)
+
+    def roots(r):
+        return [ln for ln in r.stdout.split("\n") if " preflight --root " in ln]
+
+    proj = os.path.join(tmp, "ps1-pq-fresh-proj")
+    os.makedirs(proj)
+    r, left = go("fresh", proj, installer)
+    listing = r.stdout.split("Installed:", 1)[1].split("Prerequisites", 1)[0] if "Installed:" in r.stdout else ""
+    lines = roots(r)
+    expect("install.ps1: from a provider-qualified location (Microsoft.PowerShell.Core\\FileSystem::<proj>, what Set-Location to a UNC share gives on Windows) a fresh install writes into the project, lists the installed files, prints the prerequisites report and a preflight --root that is the file system path, and writes nothing in the process's own folder",
+           r.returncode == 0 and os.path.isfile(os.path.join(proj, ".claude", "skills", "spec-driven-roadmap", "SKILL.md")) and "\n  SKILL.md\n" in listing and "Prerequisites for Spec Kit" in r.stdout
+           and len(lines) == 1 and lines[0].rstrip().endswith("--root " + ps_lit(proj)) and "FileSystem::" not in lines[0] and left == [],
+           "rc %s, process folder %s, root lines %s\n%s" % (r.returncode, left, lines, (r.stdout + r.stderr)[-600:]))
+    cproj = os.path.join(tmp, "ps1-pq-check-proj")
+    os.makedirs(cproj)
+    dest = installed_copy(cproj, old_tree, patch=True)
+    before = digest(dest)
+    r, left = go("check", cproj, installer, ["-Check"])
+    expect("install.ps1: from a provider-qualified location, -Check on an installed copy with local changes lists them and changes nothing",
+           r.returncode == 0 and re.search(r"modified scripts/plan-pipeline\.py", r.stdout) is not None and re.search(r"added\s+scripts/extra-local\.py", r.stdout) is not None
+           and "nothing was changed" in r.stdout and digest(dest) == before and left == [], "rc %s, process folder %s\n%s" % (r.returncode, left, (r.stdout + r.stderr)[-600:]))
+    r, left = go("force", cproj, installer, ["-Force"])
+    expect("install.ps1: from a provider-qualified location, -Force on an installed copy with local changes lists what it replaces, then installs the current version",
+           r.returncode == 0 and "REPLACES them" in r.stdout and "v%s installed" % new_v in r.stdout and not os.path.exists(os.path.join(dest, "scripts", "extra-local.py")) and left == [],
+           "rc %s, process folder %s\n%s" % (r.returncode, left, (r.stdout + r.stderr)[-600:]))
+    # the end-to-end plants (the destination one is a Linux fact: on Windows that plant installs into the project and throws later; this suite does not run there)
+    for tag, name, (old, new) in (("dest", "install.ps1: a planted installer that builds the destination from the location's PowerShell path (.Path) does not install into the project from a provider-qualified location (the case sees it)", PQ_DEST_PLANT),
+                                  ("root", "install.ps1: a planted installer that prints the location's PowerShell path after preflight --root prints the provider-qualified text from a provider-qualified location (the case sees it)", PQ_ROOT_PLANT)):
+        if text.count(old) != 1:  # the anchor is not there once: said, never an exception that ends the suite
+            expect(name, False, "the anchor %r is in install.ps1 %d times (the plant needs it once)" % (old, text.count(old)))
+            continue
+        pproj = os.path.join(tmp, "ps1-pq-plant-%s-proj" % tag)
+        os.makedirs(pproj)
+        r, left = go("plant-" + tag, pproj, mutant(tmp, "ps1-pq-plant-%s%s" % (tag, ext), text, old, new), record=False)
+        if tag == "dest":
+            caught = not os.path.isfile(os.path.join(pproj, ".claude", "skills", "spec-driven-roadmap", "SKILL.md")) or left != []
+        else:
+            caught = any("FileSystem::" in ln for ln in roots(r))
+        expect(name, caught, "rc %s, process folder %s, root lines %s\n%s" % (r.returncode, left, roots(r), (r.stdout + r.stderr)[-400:]))
+    # the extracts: Get-LocalChanges and the Installed: listing, each given a provider-qualified copy, then the same with its one line put back to .Path
+    pw = shutil.which("pwsh") or shutil.which("powershell")
+    if not pw:
+        return
+    xproj = os.path.join(tmp, "ps1-pq-extract-proj")
+    os.makedirs(xproj)
+    xdest = installed_copy(xproj, old_tree, patch=True)
+
+    def extract(tag, src, which):
+        fns = [re.search(r"^function Get-Shown .*\n", src, re.M)] + [re.search(r"function %s \{.*?\n\}\n" % n, src, re.S) for n in ("Get-LocalChangesIn", "Get-LocalChanges")]
+        blk = re.search(r"\n(    \$destBase = [^\n]*\n    foreach [^\n]*\n[^\n]*\n    \}\n)", src)
+        if not all(fns) or not blk:
+            return "NOT EXTRACTED: a function or the listing block is not in install.ps1"
+        script = "$ErrorActionPreference = 'Stop'\n" + "".join(m.group(0) for m in fns)
+        if which == "changes":
+            script += "try { Get-LocalChanges %s %s } catch { 'THROW ' + $_.Exception.Message }\n" % (ps_lit(PQ_PREFIX + xdest), ps_lit(old_tree))
+        else:
+            script += "$Dest = %s\ntry {\n%s} catch { 'THROW ' + $_.Exception.Message }\n" % (ps_lit(PQ_PREFIX + xdest), blk.group(1))
+        xcwd = os.path.join(tmp, "ps1-pq-x-%s-cwd" % tag)
+        os.makedirs(xcwd)
+        r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=xcwd)
+        return r.stdout + r.stderr
+    for which, line, name, plant_name in (
+            ("changes", PQ_LOCAL_CHANGES_LINE, "install.ps1: Get-LocalChanges given a provider-qualified installed copy (what Resolve-Path's .Path gives for a UNC folder on Windows) names each local change by its path inside the copy",
+             "install.ps1: a planted Get-LocalChanges that measures the copy by Resolve-Path's .Path throws on a provider-qualified copy (the case sees it)"),
+            ("listing", PQ_LISTING_LINE, "install.ps1: the Installed: listing given a provider-qualified destination names each file by its path inside the copy",
+             "install.ps1: a planted Installed: listing that measures the destination by Resolve-Path's .Path throws on a provider-qualified destination (the case sees it)")):
+        out = extract(which, text, which)
+        if which == "changes":
+            ok = "modified scripts/plan-pipeline.py" in out and re.search(r"added\s+scripts/extra-local\.py", out) is not None and "THROW" not in out
+        else:
+            ok = re.search(r"^  SKILL\.md$", out, re.M) is not None and re.search(r"^  scripts/plan-pipeline\.py$", out, re.M) is not None and "THROW" not in out
+        expect(name, ok, out[-600:])
+        if text.count(line) != 1:
+            expect(plant_name, False, "the line %r is in install.ps1 %d times (the plant needs it once)" % (line.strip(), text.count(line)))
+            continue
+        out = extract(which + "-plant", text.replace(line, line.replace(".ProviderPath.", ".Path."), 1), which)
+        expect(plant_name, "THROW" in out and "startIndex" in out, out[-600:])
+
+
 def path_link_above_cases(cmd_for, installer, tmp, base):
     """install.ps1 (#42): a PATH entry that reaches the current folder through a link ABOVE its last part (<link-to-cwd>/sub) is dropped, and so is <elsewhere>/<link>/..
     whose link points inside the current folder. PowerShell's command search tests a program's existence on the entry with `..` collapsed as text (<elsewhere>/python3, which
@@ -3372,6 +3476,7 @@ def suite(hold=None):
             path_link_above_cases(ps_shell, ps_installer, tmp, base)
             windowsapps_cases(ps_shell, ps_installer, tmp, base)
             archive_base_cases(ps_shell, ps_installer, tmp)
+            provider_location_cases(ps_shell, ps_installer, tmp, base, old_tree, new_v)
             special_file_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             unreadable_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             ps_function_cases(tmp)

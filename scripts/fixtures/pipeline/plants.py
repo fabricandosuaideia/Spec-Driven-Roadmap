@@ -391,6 +391,7 @@ SLOW = [
     ("P-INS-42i", "install.ps1", sub(_GET_REAL_EVERY_PART, _GET_REAL_LAST_PART), [PY, "-B", "scripts/check-installers.py"], None),
     ("P-INS-45i", "install.ps1", sub("            if ($pyApp -and ([string]$pyApp.Source -match '[\\\\/]WindowsApps[\\\\/]')) { $pySkipped = $true; continue }\n", ""), [PY, "-B", "scripts/check-installers.py"], None),
     ("P-INS-4i", "install.ps1", sub(r"'^(?:(?:https|file)://[0-9A-Za-z._/-]{1,300}|file:///[A-Za-z]:/[0-9A-Za-z._/-]{0,300})\z'", r"'^(https|file)://[0-9A-Za-z._/-]{1,300}\z'"), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-UNCi", "install.ps1", sub("    $base = (Resolve-Path -LiteralPath $Installed).ProviderPath.TrimEnd('\\', '/')\n", "    $base = (Resolve-Path -LiteralPath $Installed).Path.TrimEnd('\\', '/')\n"), [PY, "-B", "scripts/check-installers.py"], None),
 ]
 
 

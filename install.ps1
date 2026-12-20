@@ -166,10 +166,13 @@ function Get-SkillVersion {
     return 'unknown'
 }
 
+# The current folder as a file system path: a folder on a share is a provider-qualified location (Microsoft.PowerShell.Core\FileSystem::\\server\share\...), whose .Path is longer than FullName.
+$herePath = (Get-Location).Path
+if ((Get-Location).Provider.Name -eq 'FileSystem') { $herePath = (Get-Location).ProviderPath }
 if ($Global) {
     $Dest = Join-Path $HOME ".claude\skills\$SkillName"
 } else {
-    $Dest = Join-Path (Get-Location).Path ".claude\skills\$SkillName"
+    $Dest = Join-Path $herePath ".claude\skills\$SkillName"
 }
 
 $DestShown = Get-Shown $Dest
@@ -360,7 +363,7 @@ function Get-LocalChanges {
     param([string]$Installed, [string]$Release)
     # Everything under the installed copy that is not a plain file of the release: a file the project changed or added, a symbolic link (to anything),
     # a folder it added that holds nothing. Links are not followed. Same set as install.sh.
-    $base = (Resolve-Path -LiteralPath $Installed).Path.TrimEnd('\', '/')
+    $base = (Resolve-Path -LiteralPath $Installed).ProviderPath.TrimEnd('\', '/')
     $script:Unreadable = $false
     Get-LocalChangesIn $base $base $Release
 }
@@ -531,7 +534,7 @@ try {
     Write-Host ''
     Write-Host 'Installed:'
     # Every file of the installed copy (not only the ones the lists name).
-    $destBase = (Resolve-Path -LiteralPath $Dest).Path.TrimEnd('\', '/')
+    $destBase = (Resolve-Path -LiteralPath $Dest).ProviderPath.TrimEnd('\', '/')
     foreach ($f in (Get-ChildItem -LiteralPath $Dest -Recurse -Force -File | Sort-Object { $_.FullName } -CaseSensitive)) {
         Write-Host ('  ' + (Get-Shown ($f.FullName.Substring($destBase.Length).TrimStart('\', '/') -replace '\\', '/')))
     }
@@ -692,7 +695,7 @@ Next steps:
      the command below only reads files and git.)
      On native Windows, python3 must start Python 3.11 or later in Git Bash: the report above says.
 '@
-    Write-Host ("       " + $pyWord + " " + (Get-Lit $seeder) + " preflight --root " + (Get-Lit (Get-Location).Path))
+    Write-Host ("       " + $pyWord + " " + (Get-Lit $seeder) + " preflight --root " + (Get-Lit $herePath))
     Write-Host @'
      It prints the pinned install command and what else is missing, and installs nothing.
      After you install Spec Kit with the command it prints, commit .specify/ (the pipeline's
