@@ -2907,7 +2907,7 @@ def archive_base_cases(cmd_for, installer, tmp):
     expect(name, r.returncode == 1 and ARCHIVE_BASE_REFUSED in r.stdout + r.stderr, (r.stdout + r.stderr)[-300:])
 
 
-# W-25 (b): a location written with its provider (Microsoft.PowerShell.Core\FileSystem::<path>, what Set-Location to a UNC share gives on Windows). The wrapper moves
+# A Windows run from a UNC share: a location written with its provider (Microsoft.PowerShell.Core\FileSystem::<path>, what Set-Location to a UNC share gives on Windows). The wrapper moves
 # there and runs the installer; the two lines that measure a copy by Resolve-Path's file system path (a provider-qualified .Path is longer than FullName) are planted back to .Path.
 PQ_PREFIX = "Microsoft.PowerShell.Core\\FileSystem::"
 PQ_WRAPPER = "param($loc, $inst)\nSet-Location -LiteralPath $loc\n& $inst @args\nexit $LASTEXITCODE\n"
@@ -2918,7 +2918,7 @@ PQ_ROOT_PLANT = ("(Get-Lit $herePath))", "(Get-Lit (Get-Location).Path))")
 
 
 def provider_location_cases(cmd_for, installer, tmp, base, old_tree, new_v):
-    """install.ps1 (W-25 (b)): from a provider-qualified location the destination, the installed-file list, -Check, -Force and the printed preflight use the file system
+    """install.ps1 (a Windows run from a UNC share): from a provider-qualified location the destination, the installed-file list, -Check, -Force and the printed preflight use the file system
     path. End to end through a wrapper that does Set-Location there (the pwsh process starts in an empty folder of its own, which must stay empty: on Linux a destination
     built from the location's .Path is a RELATIVE path under it), and Get-LocalChanges and the Installed: listing extracted and given a provider-qualified copy."""
     text = open(installer, encoding="utf-8").read()
@@ -2957,7 +2957,7 @@ def provider_location_cases(cmd_for, installer, tmp, base, old_tree, new_v):
     expect("install.ps1: from a provider-qualified location, -Force on an installed copy with local changes lists what it replaces, then installs the current version",
            r.returncode == 0 and "REPLACES them" in r.stdout and "v%s installed" % new_v in r.stdout and not os.path.exists(os.path.join(dest, "scripts", "extra-local.py")) and left == [],
            "rc %s, process folder %s\n%s" % (r.returncode, left, (r.stdout + r.stderr)[-600:]))
-    # the end-to-end plants (the destination one is a Linux fact: on Windows that plant installs into the project and throws later; this suite does not run there)
+    # the end-to-end plants (the destination one is a Linux fact: on Windows that plant installs into the project without throwing, since Get-LocalChanges and the listing measure by ProviderPath, so this case would not see it there; this suite does not run there)
     for tag, name, (old, new) in (("dest", "install.ps1: a planted installer that builds the destination from the location's PowerShell path (.Path) does not install into the project from a provider-qualified location (the case sees it)", PQ_DEST_PLANT),
                                   ("root", "install.ps1: a planted installer that prints the location's PowerShell path after preflight --root prints the provider-qualified text from a provider-qualified location (the case sees it)", PQ_ROOT_PLANT)):
         if text.count(old) != 1:  # the anchor is not there once: said, never an exception that ends the suite
