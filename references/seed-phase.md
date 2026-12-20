@@ -601,7 +601,8 @@ Tell the user, plainly:
 **When Step 8 follows, the report is not the end of the turn** — the same reply carries Step 8's question, so
 the user never has to guess that a choice exists. When Steps 1-7 ran in a sub-agent, its report's last line is
 `Next: Step 8 — ask the user how to build (handover-prompt.md)`, and the session that delegated asks it. The
-script that writes the Status block prints the same reminder, for the same reason.
+script that writes the Status block prints the same reminder on every `--body` write, with a second line saying it
+applies only when Step 8 follows; at an exit of the list below, the report does not end with it.
 
 Then go to Step 8 — **unless** any of these hold, in which case there is no prompt to hand over and this
 procedure ends here:
