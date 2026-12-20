@@ -108,7 +108,7 @@ pergunta qual deles é o autoritativo.
 | `.specify/memory/constitution.md` (só a região gerenciada) e `.specify/feature.json` | Só quando o Spec Kit está instalado, o preflight dele passa e há algo para semear — seis finais, abaixo |
 | `docs/roadmap-history.md` | Sempre que o seed reescreve o bloco de Status: o antigo vem para cá, literal. Um registro para pessoas; nenhum agente é apontado para ele |
 | `.claude/agents/roadmap-*.md` | Só se você escolher a opção B e sua sessão puder disparar sub-agentes |
-| `docs/process/pipeline.json` | Quando o seed não encontra nenhum e o preflight do Spec Kit passa (escreve um palpite, que você confirma antes de qualquer coisa ser semeada), ou quando você escolhe a opção C (a esteira); o comando de gate é sempre o que você confirmou |
+| `docs/process/pipeline.json` | Quando o seed não encontra nenhum e o preflight do Spec Kit passa, ou recusa só o que uma instalação nova deixa sem commit (escreve um palpite quando encontra um executor de testes, senão um gate vazio que você preenche; você o confirma antes de qualquer coisa ser semeada), ou quando você escolhe a opção C (a esteira); o comando de gate é sempre o que você confirmou |
 | `docs/process/cost-baseline.json` | Só quando você atualiza um projeto, ou pede para salvar uma linha de base de custo |
 
 O próprio arquivo de roadmap contém, por feature: um objetivo, do que ela depende, uma estimativa

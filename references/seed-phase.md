@@ -424,8 +424,8 @@ state that is actually true:
   on this block until Phase 2 re-runs and this skill's seed runs again from Step 1` — Step 9 writes this one at
   its re-run exit
 
-**When two of these hold, write the first of them in this order:** `not rewritten this run — work in flight on <feature>`, then a
-`pending —` state of Step 6, then `blocked — <question>`, then `seeded — ...` (`superseded` and the conversion's line are written by
+**When two of these hold, write the first of them in this order:** `not rewritten this run — work in flight on <feature>`, then
+`not seeded — every decomposed feature is done` (Step 6 does not run then), then a `pending —` state of Step 6, then `blocked — <question>`, then `seeded — ...` (`superseded` and the conversion's line are written by
 Step 9 and by `convert-to-multi.py`, as their items say). This order wins over the state an item of Step 6 names. Step 7's report names
 every other state that held: a gate still to confirm, or a blocker found while work is in flight, is the next action once that feature closes.
 
