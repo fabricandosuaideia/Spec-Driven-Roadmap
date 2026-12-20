@@ -459,8 +459,8 @@ RULE_SENTENCES = {
         "never the receipt commit of (d): the gate refuses that as `receipt-disagrees`",
         "**at most as many times as the tier's attempts**",
         "a squash or a rebase-merge reads as not done, on purpose",
-        "the combined argument (the wording of section 3, then the brief, then the directory line) was never run as one prompt",
-        "The spike measured it on `specify` only; the other six commands carry it by analogy (not measured).",
+        "The benchmark scenario `speckit-args` then ran every Skill call of section 2b with its argument as this text forms it, in one real session",
+        "`speckit-args` then ran the other six commands with it as their argument's last line, and no other feature directory was created (5.0.0 pre-release, one fixture).",
         "so a self-ticked checklist is accepted by the gate, which cannot tell a ticked box from a true one",
         "The code hash ignores artifacts only",
         "a Spec Kit install or upgrade after the verification makes every verified feature `stale` on purpose",
@@ -572,8 +572,8 @@ RULE_SENTENCES = {
 # guard of prose is to pin it. A deliberate edit of a section changes its pin in the same commit: `python3 scripts/invariants/speckit.py` prints the table.
 SECTION_PINS = {
     'references/speckit-cycle.md': {
-        '# The Spec Kit cycle': '4f705c08a4e9c14e448f3efd726131f24931dd1e87b82b5fb0d5f3c7be2e4d26',
-        '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'c3129746ef8076dcf1115235fe4a98b698e9560f4e3c2177990b92e6c98ae4ea',
+        '# The Spec Kit cycle': 'dab4d6b4295095deec62fa3f69911130ffc8a2152dec47702312058ff6a37c24',
+        '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'f3a104a45d8a1258fc0a628b3a7a206cb8bebc73c57095e6b69da6f45a8475ef',
         '## 2. The cycle for feature `F`': '63591dbd0cb6a864732d0a83a3a8db92f8d292f8a2e6e6433d004f798d6e0c74',
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '253101c17c74e907b1a340811e4f2a5fee6dfbcb42f3b23d6601c1f1a4485702',
         '### 2b. One feature': 'cc7b53d311ff80645a4d1718d6c84d96435aa1a5fc053265a33956854113625c',
