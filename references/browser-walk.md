@@ -47,7 +47,8 @@ verifier.md). The screenshots are the one thing you write outside the worktree, 
    scenario does (the clicks, the text typed), look at what it says should follow, and take ONE screenshot of the state the scenario
    ends in. Never restart the app for it: step 7 stops the one process group step 2 started. A scenario whose Given you could not
    reach that way, or that does not behave as `spec.md` says, is a finding of the report (section 4 of verifier.md), naming the
-   scenario and its screenshot's file name; it is walked all the same, and counted.
+   scenario and its screenshot's file name; it is walked all the same, and counted. A Given you could not reach because an earlier
+   scenario left state the page cannot undo is a `minor` finding naming the scenario (not a defect of the feature).
 6. **Keep each screenshot in the git directory.** The folder is
    `$(git rev-parse --path-format=absolute --git-common-dir)/sdr/walk/<feature>/`: the COMMON git directory, the same for every
    worktree of the project, never a worktree's private one (`--git-dir` would name that one), and no subfolder per head or per round.
