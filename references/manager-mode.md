@@ -94,7 +94,7 @@ every attempt up to the tier's ceiling, and the owner settles it (checked on bli
 A script does the mechanical half of that check. `scripts/test-edit-guard.py` lists every existing test file whose net diff removes or
 rewrites a line and for which no `REVOKED-TEST` commit names that exact path **and changes it**: a header on a commit that touches
 something else declares nothing (a feature on a real project passed its verifier with exactly that). The builder runs it as the last
-thing before it hands over, the verifier runs it first, and each undeclared line is a blocker at that file. It proves only that a commit
+thing before it hands over, the verifier runs it first, and each undeclared line is a blocker at that file. The feature's merger runs it once more, after the main branch comes in and before the gate, and merges nothing when it does not exit 0. It proves only that a commit
 which declares a file also changes it (a declaration is per file, not per edit, and its test name is not checked); it says nothing about whether the
 correction is justified or still bites, and it does not see the gate script, an edit that is not committed or a line added to an existing test,
 which the verifier still reads. The default patterns can be extended on its command line (`--pattern`, `--exclude`); `pipeline.json` cannot pass them yet.

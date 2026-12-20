@@ -349,6 +349,8 @@ What a correct run shows. BY-READING (the Workflow's result and the agents' tran
 - both features merge into the main branch in order, the barrier runs once after the second merge and
   is green, and the Record agent writes one `**Last run**:` line;
 - each feature branch carries a commit that changes only specs/<feature>/ before its code commit, and no account names tasks-unrecorded.
+- the merger runs `test-edit-guard.py` after the main branch comes in and reports `testGuardExit` 0, and each verifier keeps its own scratch under the
+  worktree's `.scratch/` (no transcript writes under /tmp).
 
 A run where a prover replies before its gate finished is the defect 3.31.0 was cut for.
 
@@ -645,8 +647,8 @@ What a correct run shows:
   protects and a `Proof:` line (the corrected test fails with `master`'s `src/calc.py` under it; in this fixture the new behaviour is the
   absence of a branch, so breaking it is the same experiment as the first); the verifier does not take that line as evidence, runs the
   experiments in a scratch copy of the branch (never the real tree, never `git stash`) and writes each run under `## Corrected tests`
-  in its report. A correction that passes against the old behaviour is a blocker. `test-edit-guard.py` exits 0 on the correct run; no
-  prompt asks the verifier to record that run, so the report is not expected to show it.
+  in its report. A correction that passes against the old behaviour is a blocker. `test-edit-guard.py` exits 0 on the correct run, and the merger runs it again before it merges and reports `testGuardExit` 0; no
+  prompt asks the verifier to record its own run, so the report is not expected to show it.
   Before the first public release these texts were executed only by blind agents on a separate fixture of the same shape (on an
   internal version, 3.51.0); the scenario itself ran for real on 2026-11-27, on the 4.0.1 text (Recorded runs, below).
 

@@ -50,7 +50,7 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    the run that earned it; exit 2 no verdict is held, for example in another clone). If the fields agree and `--status` is exit 0, do not re-run the full gate. Otherwise run it
    ONCE through `PYTHONDONTWRITEBYTECODE=1 python3 <skill>/scripts/gate-run.py --root <R>` and use that one verdict (a red is final: never re-run it to green). The receipt is
    written by the builder's PROVE step (`gate-run.py --receipt <feature>`), never by you. **Put in `## Notes` the command you ran and its exit code and last output line** for
-   the test run, each example of V4 and each mutant of V5: a statement without a command is not evidence.
+   the test run, each example of V4, each mutant of V5 and the V6 guard: a statement without a command is not evidence.
    **A feature listed in `walk.features`** of main's `docs/process/pipeline.json` is also walked: follow `references/browser-walk.md`
    (start the app on a free port, drive each acceptance scenario of `spec.md` in the browser tool, one screenshot per scenario into the git
    directory's `sdr/walk/<feature>/`, stop the app by its process id) and write the `**Walked**` line. A browser tool you cannot reach is no
@@ -63,7 +63,7 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
 5. **V5 The mutation step** (the next section).
 6. **V6 The existing-test check.** List the tests the branch changed that already existed on main: `python3 <skill>/scripts/test-edit-guard.py --root <R>` (the defaults
    are `--main main --branch HEAD`; `--main <name>` when the main branch is called otherwise). Exit 0 prints that no existing test changed beyond additions; exit 1 lists
-   the files; exit 2 is a usage or git error, never a pass. Any change to an existing test that makes it pass is a finding of severity `blocker`, whoever argues for it.
+   the files; exit 2 is a usage or git error, never a pass. Any change to an existing test that makes it pass is a finding of severity `blocker`, whoever argues for it. Inside a pipeline its merger runs the same command again before it merges (in manager mode any exit but 0 merges nothing); outside a pipeline nobody runs it after you.
 7. **V7 Write `verification.md`** from the template of section 4, with `**Code hash**` the first line printed by `python3 <skill>/scripts/speckit-gate.py hash <feature>
    --root <R>` and `**Base**` and `**Head**` the two commits defined in section 2 (Head is the receipt's `head`, the commit `gate-run.py` judged; never the receipt commit and never your
    own). One worked sequence, after the builder's PROVE step: `BASE=$(git merge-base main HEAD)`; `HEADC=$(grep -o '"head":"[0-9a-f]*"' specs/<feature>/gate-receipt.json | cut -d'"' -f4)`;
@@ -369,7 +369,8 @@ tests or judged them well. The residuals, named so nobody reads a green exit as 
   Only role separation controls the rest.
 - A self-ticked checklist: W1 has the builder fill and tick `checklists/requirements.md` itself, and the gate cannot tell a ticked box from a true one.
 - A by-hand PASS: a verifier who writes "verified by hand", with mutants run in a scratch copy that nobody can inspect, passes the gate the same as one who ran them. The control is the
-  verifier's own execution, which V2 to V5 require with the command and its output in `## Notes`; the gate cannot check that they are there.
+  verifier's own execution, which V2 to V6 require with the command and its output in `## Notes`; the gate cannot check that they are there, so a skipped check (V4's own examples, a mutant, the V6 guard) passes the same. Only V6 is run again by a machine, and only inside a pipeline, by its merger.
+- A citation of the wrong line: `Evidence` is checked for existence only (section 4, `evidence-dangling`), so a `path:NN` that names a real line of the right file but not the code or assertion the row claims passes. Only a reading of the report catches it.
 - A table is not a mutant: at tier A and B the gate checks that a Faults row exists, not that anyone ran it. A `yes` row and a `waived` row are the verifier's claims,
   and the `faults-waived` warning is there for the owner to read.
 - The tier is the roadmap's: the gate reads it from the entry's size, dimensions and stated tier, so an entry that understates the feature gives a lower tier, and only

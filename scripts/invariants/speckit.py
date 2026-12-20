@@ -588,11 +588,11 @@ SECTION_PINS = {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',
         '## 1. Who you are and what you must not do': '857ca94bae9b689a7b41dc72b661b3184a8182e993bff93d54b6f3da97fd6645',
         '## 2. Inputs': 'f973785f01518ddd52ab41fef09c36dc638d68c3bed27af5d2b1e770129774b2',
-        '## 3. The procedure (do V1 to V9 in order)': 'abb0fd406c61a30e475f00b89e309cedf4ce40a897c153f325c76b2554efcd5e',
+        '## 3. The procedure (do V1 to V9 in order)': 'b4f1b67ab24bbed37658cd883652ae79c261ae23b5266cc7b3ad8b07a442448f',
         '### The mutation step (V5)': '640a6492b37b581dd9409ca3a72d675942c185414fee388ffe75f87932b69fc6',
         '## 4. The report': 'e89837a9837744a343d75de81f5e85965c00fd80810979ae7263dfdb5a9130ea',
         "## 5. The gate's verdicts, exit codes and every refusal": '03ab3101bbc77c07e91f601328d860b597a8bee8479772271807868992562bfd',
-        '## 6. The honest limit': '4f26046c19fe4a0b938f38379d17f4360c495a4413e57f569a16190fed759ea0',
+        '## 6. The honest limit': '9a25e9af934c2d892e05ce0d7e0196861afc8f5a4759136df44b3443671e6ebb',
     },
 }
 # what no text may say: the contradictions of the rules that a refuter wrote in (a lowercase substring of the text with its whitespace squashed)
@@ -603,7 +603,8 @@ SETUP_TITLES = ("Install check.", "The cache of the gate's language in `.gitigno
 # the residuals of verifier.md's honest limit and the words that name each (a lowercase substring of that section)
 RESIDUAL_WORDS = (("a forger with real old commits", "real old commits"), ("a forgeable receipt", "forgeable receipt"), ("a self-ticked checklist", "self-ticked checklist"),
                   ("a by-hand PASS", "by-hand pass"), ("text an agent reads and obeys sits outside the hash", "text an agent reads and obeys"), ("a frozen done certifies the recorded range only", "recorded range"), ("a later deletion or revert on main leaves the feature done (G-F12)", "later deletion or revert"), ("a hand-rewritten report with a correct hash", "hand-rewritten report"), ("role separation as the control", "role separation"),
-                  ("a Faults row is the verifier's claim", "a table is not a mutant"), ("the tier is read from the roadmap", "the tier is the roadmap's"))
+                  ("a Faults row is the verifier's claim", "a table is not a mutant"), ("the tier is read from the roadmap", "the tier is the roadmap's"),
+                  ("a skipped check passes the same", "skipped check"), ("a citation of the wrong line", "citation of the wrong line"))
 # the sentence that says where a scoped round puts new mutants, from its first words to its last (no line break, no backtick inside it)
 SCOPED_MUTANTS = r"New mutants, a fault found by reading included, [^\n`]*? so a new assertion has failed once\."
 _HELP = {}
@@ -1100,6 +1101,8 @@ def plants(ctx):
         ("a second copy of a pinned heading, AFTER the original (G-F7)", _edit(CYCLE, "## 6. What this cycle does not prove, and what is not in this file", "## 6. What this cycle does not prove, and what is not in this file\n\n## 6. What this cycle does not prove, and what is not in this file\n\nUnpinned extra instruction.\n"), True, "pinned one"),
         ("the honest limit loses the recorded range (G-F7)", _edit(VERIFIER, "- A frozen `done` certifies the RECORDED RANGE", "- A frozen `done` certifies the RECORDED"), True, "honest limit names"),
         ("the honest limit loses the hand-rewritten report (G-F7)", _edit(VERIFIER, "- A hand-rewritten report with a correct Code hash passes too", "- A report with a correct Code hash passes too"), True, "honest limit names"),
+        ("the honest limit loses the skipped check (VERIFIER-LAPSES)", _edit(VERIFIER, "so a skipped check (V4's own examples", "so a check (V4's own examples"), True, "honest limit names"),
+        ("the honest limit loses the citation of the wrong line (VERIFIER-LAPSES)", _edit(VERIFIER, "- A citation of the wrong line:", "- A line:"), True, "honest limit names"),
         ("the cycle loses the recorded-range limit (G-F7)", _edit(CYCLE, "certifies the RECORDED RANGE `Base..Head`, not main's current code", "certifies the range `Base..Head`"), True, "rules the texts rest on"),
         ("the cycle's merge step stops asking for the branch-mode check on the tip (G-F7)", _edit(CYCLE, "and just before it `check` runs once more in `<R>`", "and later `check` runs in `<R>`"), True, "rules the texts rest on"),
         ("the cycle loses the merge-tip sentence (G-F7)", _edit(CYCLE, "on the exact tip that will be merged", "on the tip"), True, "rules the texts rest on"),

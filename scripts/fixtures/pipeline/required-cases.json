@@ -229,7 +229,21 @@
    "mutant caught: #32 the receipt reads silence again",
    "mutant caught: #32 the barrier reads silence again",
    "mutant caught: #32 the main gate reads silence again",
-   "mutant caught: #32 self-mutation starts on silence again"
+   "mutant caught: #32 self-mutation starts on silence again",
+   "the feature merger runs the existing-test guard after the config check and before the gate, in both modes",
+   "manager mode: a merger whose existing-test guard did not exit 0 merges nothing, and the feature is blocked, never built again",
+   "outside manager mode an edited existing test merges, and the account names the file",
+   "manager mode: a merge reported without the guard's exit holds the next feature",
+   "the triage merger is never told to run the existing-test guard",
+   "the verifier makes its own scratch under the worktree's .scratch with mktemp -d -p",
+   "manager: a merged feature whose existing-test check was not clean stops the run",
+   "mutant caught: merger guard dropped",
+   "mutant caught: manager guard refusal ignored",
+   "mutant caught: option C guard refuses",
+   "mutant caught: guard flag not in account",
+   "mutant caught: verifier scratch sentence dropped",
+   "mutant caught: manager merge without the guard's exit holds nothing",
+   "manager mutant caught: manager: an unclean existing-test check does not stop the run"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"

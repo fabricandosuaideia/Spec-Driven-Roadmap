@@ -262,6 +262,8 @@ for (const s of SECTIONS) {
   const configUnclean = out.find(l => /^[^\s:]+: merged\b.*\[config-guard not clean\]/.test(l))
   // #9 point 5: the child merged a feature whose completion recheck was not clean: the next section must not be built on it
   const completionUnclean = out.find(l => /^[^\s:]+: merged\b.*\[completion gate not clean\]/.test(l))
+  // VERIFIER-LAPSES: the child merged a feature whose existing-test check (test-edit-guard.py, run by its merger) was not clean: the next section must not be built on it
+  const testUnclean = out.find(l => /^[^\s:]+: merged\b.*\[(existing tests edited: [^\]]*|existing-test check not clean)\]/.test(l))
   // The last barrier line decides: at level unblock a red barrier can be repaired and run again
   // green, and a real run stopped on the first, red line after its triage had fixed the cause.
   const red = lastBarrier
@@ -301,6 +303,7 @@ for (const s of SECTIONS) {
   // environment out of step with the code (handover-prompt.md Step 10 says nothing runs after it).
   if (configUnclean) { stopped = `config-guard did not pass after ${configUnclean.split(':')[0]}, in ${s.slug}: read docs/process/pipeline.json on ${A.mainBranch} before anything runs again`; break }
   if (completionUnclean) { stopped = `the completion gate was not clean when the merger ran it for ${completionUnclean.split(':')[0]}, in ${s.slug}: read that feature's report on ${A.mainBranch} before anything runs again`; break }
+  if (testUnclean) { stopped = `the existing-test check was not clean when the merger ran it for ${testUnclean.split(':')[0]}, in ${s.slug}: read its branch's test changes on ${A.mainBranch} before anything runs again`; break }
   if (postMergeFailed) { stopped = `the post-merge command failed after ${postMergeFailed.split(':')[0]}, in ${s.slug}`; break }
 }
 
