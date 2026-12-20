@@ -537,8 +537,8 @@ const mutants = {
   'reviewer ignored': ["(tier !== 'A' || (rev && serious(rev.issues).length === 0))", 'true'],
   'dependants not skipped': ['if (bad) {', 'if (false) {'],
   'red barrier ignored': ['if (!green) barrierRed = merged', 'if (false) barrierRed = merged'],
-  'launch request not scoped': ['never ask.\n${LAUNCHED}', 'never ask.'],
-  'gate not waited for': ['tail --pid=<that PID>', 'cat <that PID>'],
+  'launch request not scoped': ['under ## Assumptions), never ask.\n${LAUNCHED}', 'under ## Assumptions), never ask.'],
+  'gate not waited for': ['wait with: timeout ${CHUNK} tail --pid=<that PID>', 'wait with: timeout ${CHUNK} cat <that PID>'],
   'receipt merge ignored': ["const BY_RECEIPT = A.mergeGate === 'receipt'", 'const BY_RECEIPT = false'],
   'receipt without a barrier still stands in': ["A.mergeGate === 'receipt' && !!A.barrierGate", "A.mergeGate === 'receipt'"],
   'a skipped gate is not shown': ["${o.gateSkipped ? ' [gate skipped: receipt]' : ''}", ''],
@@ -585,14 +585,14 @@ const mutants = {
   'an owed barrier never run': ['await withMergeLock(runBarrier)\n\nawait parallel', 'await parallel'],
   'the barrier does not record itself': ['record-barrier.py --root ${P} --sha <that commit>', 'true'],
   'the record agent may paraphrase the account': [' BYTE FOR BYTE: it is JSON, so copy it unchanged, with no reformatting and no summary.', ''],
-  'the barrier runs on a dirty tree': ['if the checkout was refused, or \\`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\\`', 'if the checkout was refused, or \\`${CLEAN_WORD(`git -C ${P} status --short --untracked-files=no`)}\\`'],
-  'the barrier is blind to an edit of a tracked file under the pipeline\'s own paths': ['\\`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\\` (an edit to any tracked file) or ', ''],
-  'the barrier counts the pipeline\'s own files as work': ['status --porcelain ${OWN_FILES_OUT}`)}\\` (everything else) prints anything but CLEAN', 'status --porcelain`)}\\` (everything else) prints anything but CLEAN'],
+  'the barrier runs on a dirty tree': ['before the barrier runs: if the checkout was refused, or \\`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\\`', 'before the barrier runs: if the checkout was refused, or \\`${CLEAN_WORD(`git -C ${P} status --short --untracked-files=no`)}\\`'],
+  'the barrier is blind to an edit of a tracked file under the pipeline\'s own paths': ['before the barrier runs: if the checkout was refused, or \\`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\\` (an edit to any tracked file) or ', 'before the barrier runs: if the checkout was refused, or '],
+  'the barrier counts the pipeline\'s own files as work': ['status --porcelain ${OWN_FILES_OUT}`)}\\` (everything else) prints anything but CLEAN, change nothing further, run no barrier', 'status --porcelain`)}\\` (everything else) prints anything but CLEAN, change nothing further, run no barrier'],
   'a multi-lane barrier is not told to check out the main branch': ["(git checkout ${MAIN} first: the project root may be on another branch", "(the project root may be on another branch"],
   'a triage repair is merged without the post-merge command': ['${POST_MERGE}4. git branch -d triage/${cycle}.', '4. git branch -d triage/${cycle}.'],
   'a triage repair whose post-merge command failed goes on to the barrier': ["if (A.postMerge && m.postMerge !== true) return stop(", "if (false) return stop("],
   'checker told nothing about a command that finds no test': ['No tests found', 'Something else'],
-  'triage allowed a line selector': ['never a file:line', 'any selector'],
+  'triage allowed a line selector': ['by its NAME or id, never a file:line', 'by its NAME or id, any selector'],
   'a not-reproduced failure repaired anyway': ["if (items.some(i => i.kind === 'not-reproduced')) return stop(", "if (false) return stop("],
   'an intermittent failure repaired anyway': ["if (items.some(i => i.kind === 'intermittent')) return stop(", "if (false) return stop("],
 }
@@ -891,8 +891,8 @@ Object.assign(mutants, {
   'a record that was not written is not said': ["if (!(rec && rec.recorded)) {", "if (false) {"],
   'a stale reviewer finding is kept across attempts': ['    reviewerIssues = []\n    let built', '    let built'],
   'a merge failure is lost with an unwritten record': ["account.push(`  ${o.name}: merge-failed — ${o.notes}`)", "account.push('')"],
-  'the push mark is lost on the post-merge stop': ["A.push && m.pushed !== true ? { pushFailed: true } : {})", "{})"],
-  'a failed push vanishes from the account': ["${o.pushFailed ? ' [push failed]' : ''}", ''],
+  'the push mark is lost on the post-merge stop': ["so no barrier ran', cycle, A.push && m.pushed !== true ? { pushFailed: true } : {})", "so no barrier ran', cycle, {})"],
+  'a failed push vanishes from the account': ["${o.postMergeFailed ? ' [post-merge command failed]' : ''}${o.pushFailed ? ' [push failed]' : ''}", "${o.postMergeFailed ? ' [post-merge command failed]' : ''}"],
   'a stash is never said': ["if (stashedBefore.length) outcomes.push(", 'if (false) outcomes.push('],
   'the verify-first reviewer is sent to notes no prover wrote yet': ["...(VERIFY_FIRST ? {} : { prover: proverNotes })", 'prover: proverNotes'],
   'the push is not named among what follows the move': ["${A.push ? 'the push, ' : ''}${LANES > 1", '${LANES > 1'],
@@ -970,7 +970,7 @@ Object.assign(mutants, {
   'only an explicit false counts as a failure': ["!!A.postMerge && m.postMerge !== true", "!!A.postMerge && m.postMerge === false"],
   'features after a failed post-merge command are not held': ["if (barrierRed || postMergeFailed || configStop) { hold(f); return }", "if (barrierRed || configStop) { hold(f); return }"],
   'the merger is not told the merge stays': ['the merge STAYS: never undo the fast-forward', 'the merge is undone'],
-  'the post-merge command is missing from the merger\'s prompt': ["${POST_MERGE}4. ", "4. "],
+  'the post-merge command is missing from the merger\'s prompt': ["${POST_MERGE}4. ${LANES > 1 ?", "4. ${LANES > 1 ?"],
   'a barrier runs while the environment is out of step': ["|| postMergeFailed || configStop || barrierRed || mainGateStop) return  // main is not in step", "|| configStop || barrierRed || mainGateStop) return  // main is not in step"],
 })
 
@@ -2308,7 +2308,7 @@ Object.assign(mutants, {
   'R4 the merger is not told what to reply for the guard': ['Reply with ok, before, the new ${MAIN} commit, notes and guardExit (step 1b\'s exit code), testGuardExit and testGuardFiles (step 1c)${VERIFY_FIRST ? \'\' : \', and completionExit (the exit code of step 0b)\'}', 'Reply with ok, before, the new ${MAIN} commit, notes, testGuardExit and testGuardFiles (step 1c)${VERIFY_FIRST ? \'\' : \', and completionExit (the exit code of step 0b)\'}'],
   'R4 the merger is not told that a configuration edit is nobody\'s to retry': ['a configuration edit is a decision for the person, and nothing retries it', 'carry on'],
   'R4 a refused guard is read as a failed merge': ['if (m && !m.ok && guardRefused(m)) return { ok: false, configEdited: true, guardExit: m.guardExit, notes: m.notes }', ''],
-  'R4 a blocked config edit is not recorded as blocked': ["outcomes.push({ name: f.name, result: 'blocked', because: why, lastIssues:", "outcomes.push({ name: f.name, result: 'merge-failed', because: why, lastIssues:"],
+  'R4 a blocked config edit is not recorded as blocked': ["outcomes.push({ name: f.name, result: 'blocked', because: why, lastIssues: [{ severity: 'blocker', where: storeOnly", "outcomes.push({ name: f.name, result: 'merge-failed', because: why, lastIssues: [{ severity: 'blocker', where: storeOnly"],
   'R4 a refused guard is also recorded as a failed merge': ["    log(`${f.name}: blocked (config-guard refused the merge)`)\n    return\n", "    log(`${f.name}: blocked (config-guard refused the merge)`)\n"],
   'R4 a merge without a guardExit is clean': ['const guardClean = m => !!m && m.guardExit === 0', 'const guardClean = m => !!m && !guardRefused(m)'],
   'R4 a nonzero guardExit with ok=true is clean': ['const guardClean = m => !!m && m.guardExit === 0', 'const guardClean = m => !!m'],
@@ -2319,7 +2319,7 @@ Object.assign(mutants, {
   'R4 a barrier runs after an unclean merge': ['!sinceBarrier.length || postMergeFailed || configStop || barrierRed', '!sinceBarrier.length || postMergeFailed || barrierRed'],
   'R4 the unclean merge is not recorded': ['...(configUnclean ? { configUnclean: true } : {}) })', '})'],
   'R4 the unclean merge does not set the stop': ['if (configUnclean) { configStop = f.name;', 'if (false) { configStop = f.name;'],
-  'R4 the account line shows the raw control characters': ["${plain(m.notes || '').slice(0, 600)}", "${(m.notes || '').slice(0, 600)}"],
+  'R4 the account line shows the raw control characters': ["(config-guard.py exit ${m.guardExit}): ${plain(m.notes || '').slice(0, 600)}", "(config-guard.py exit ${m.guardExit}): ${(m.notes || '').slice(0, 600)}"],
   'R4 the verifier is not told to run the guard': ['${MANAGED ? REVOKED_CHECK(f) + \'\\n\' : \'\'}${CONFIG_GUARD_VERIFY(f)}\n', '${MANAGED ? REVOKED_CHECK(f) + \'\\n\' : \'\'}'],
   'R4 the verifier does not treat a changed key as a blocker': ['is a blocker issue at docs/process/pipeline.json, and exit 2', 'is worth a note, and exit 2'],
   'R4 the builder is not told to run the guard': ['${CONFIG_GUARD_BUILD(f)}\n${MANAGED ? TEST_EDIT_GUARD(f)', '${MANAGED ? TEST_EDIT_GUARD(f)'],
@@ -3181,7 +3181,7 @@ Object.assign(scenarios, {
   'the verifier makes its own scratch under the worktree\'s .scratch with mktemp -d -p': async src => {
     const one = (await run(src, { features: [feat('a')] }, pass())).calls.find(c => c.role === 'verify').prompt
     const two = (await run(src, { lanes: 2, features: [feat('a')] }, pass())).calls.find(c => c.role === 'verify').prompt
-    return one.includes('OWN SCRATCH (verifier.md section 1): your scratch scripts (V4) and copies (V5) go under /p/.scratch/, never /tmp') && one.includes('mktemp -d -p /p/.scratch (a bare mktemp writes to /tmp)') &&
+    return one.includes('OWN SCRATCH (verifier.md section 1): your scratch scripts (V4) and copies (V5) go under /p/.scratch/, never /tmp') && one.includes('then mkdir -p /p/.scratch, then make every temporary file or folder with mktemp -d -p /p/.scratch (a bare mktemp writes to /tmp)') &&
       two.includes('mktemp -d -p /p.wt/lane1/a/.scratch (a bare mktemp writes to /tmp)') && one.indexOf('OWN SCRATCH') > one.indexOf('CONFIG CHECK') && one.indexOf('OWN SCRATCH') < one.indexOf('Write specs/a/')
   },
 })

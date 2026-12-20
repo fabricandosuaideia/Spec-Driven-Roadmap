@@ -761,7 +761,7 @@ neither side depends on the other.
 Say, beside it: the pipeline merges into the main branch locally and pushes only if `pipeline.json`
 says `"push": true`; it never merges a feature whose branch changed `docs/process/pipeline.json` (the gate,
 `confirmed` and every other key are the person's: the merger runs `config-guard.py` before it merges and reports
-such a feature as blocked, with the keys it changed, and it runs `test-edit-guard.py` too: outside manager mode the run's account then names every existing test the branch edited); blocked features and their last issues land in `docs/roadmap-history.md` through
+such a feature as blocked, with the keys it changed, and it runs `test-edit-guard.py` too: outside manager mode the run's account then names the existing test files the branch changed beyond adding lines (at most five)); blocked features and their last issues land in `docs/roadmap-history.md` through
 the Last run line; and `scripts/measure-agents.py` afterwards shows what it cost, by role — the
 before/after that tells them whether the levers worked on their project. A run that returns `main gate: red before the first dispatch`
 has refused, not failed (`plan-pipeline.py` printing `"proved": false` for `mainGate` and exiting 0 only says the gate is owed and the workflow

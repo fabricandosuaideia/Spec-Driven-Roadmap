@@ -350,7 +350,7 @@ What a correct run shows. BY-READING (the Workflow's result and the agents' tran
   is green, and the Record agent writes one `**Last run**:` line;
 - each feature branch carries a commit that changes only specs/<feature>/ before its code commit, and no account names tasks-unrecorded.
 - the merger runs `test-edit-guard.py` after the main branch comes in and reports `testGuardExit` 0, and each verifier keeps its own scratch under the
-  worktree's `.scratch/` (no transcript writes under /tmp).
+  worktree's `.scratch/` (no verifier makes its own scratch under /tmp; the gate's run directory may stay there).
 
 A run where a prover replies before its gate finished is the defect 3.31.0 was cut for.
 
