@@ -10573,8 +10573,8 @@ selftest_group(st_loop_chain)
 
 def fixture_model_problems(bench=None):
     """(pipeline.json files read, problems): every `benchmark/*-fixture/docs/process/pipeline.json` and `benchmark/tasks-fixture/*/docs/process/pipeline.json` must name a
-    model (a non-empty string under `"model"`): a config with none runs every agent on the launching session's model, and plan-pipeline.py prints a notice, so a fixture
-    without one does not measure the model it was set up for. Reading no file is a problem."""
+    model (a non-empty string under `"model"`): plan-pipeline.py refuses the launch of a config that chooses no model, so a fixture
+    without one would not run as set up. Reading no file is a problem."""
     bench = bench or BENCH
     paths = sorted(glob.glob(os.path.join(bench, "*-fixture", "docs", "process", "pipeline.json")) + glob.glob(os.path.join(bench, "tasks-fixture", "*", "docs", "process", "pipeline.json")))
     out = [] if paths else ["no benchmark fixture pipeline.json under %s" % bench]
@@ -10593,7 +10593,7 @@ def fixture_model_problems(bench=None):
 
 
 def st_fixture_models(t, tmp):
-    """Every fixture config names a model (a config with none runs every agent on the launching session's model, and plan-pipeline.py prints a notice); shown on the repository and red on each planted defect."""
+    """Every fixture config names a model (plan-pipeline.py refuses the launch of a config that chooses no model); shown on the repository and red on each planted defect."""
     paths, bad = fixture_model_problems()
     t.ck("every fixture config names a model: each benchmark/*-fixture and benchmark/tasks-fixture/*/ docs/process/pipeline.json (%d files read)" % len(paths), len(paths) >= 5 and not bad, bad)
     fake = os.path.join(tmp, "models-bench")
