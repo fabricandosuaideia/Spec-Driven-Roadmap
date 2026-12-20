@@ -1319,9 +1319,10 @@ def concurrency_case(base):
 
 
 def selftest():
-    import shutil
     import tempfile
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end (never a glob of the temporary folder)
     tmp = tempfile.mkdtemp(prefix="lessons-selftest-")
+    made.append(tmp)
     failed, survivors, killed, n_ok = [], [], 0, 0
     try:
         results = checks(tmp) + concurrency_case(tmp)
@@ -1370,7 +1371,12 @@ def selftest():
                 survivors.append(pid)
                 print("  planted %s: %s: SURVIVED (check %r: %s)" % (pid, what, killer, got.get(killer, "no such check")))
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, NAME)
+    left = [d for d in made if os.path.lexists(d)]
+    print(("  ok   " if not left else "  FAIL ") + "no lessons-selftest folder is left" + ("" if not left else " -- left behind: %s" % ", ".join(left[:3])))
+    n_ok += not left
+    if left:
+        failed.append("no lessons-selftest folder is left")
     if failed or survivors:
         sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:4]), len(survivors), ", ".join(survivors[:4]),
                                                                                                                  sdrlib.not_run_suffix()))

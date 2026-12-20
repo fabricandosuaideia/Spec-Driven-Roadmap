@@ -363,7 +363,8 @@
    "a git failure while listing the code since the barrier is refused, never read as nothing owed",
    "a barrier record made for another branch than mainBranch cannot prove the main branch, so a barrier is owed",
    "a main branch git cannot read is refused, never read as nothing owed",
-   "intermittentAccepted is accepted as a list of full shas, refused otherwise by name, and printed by --check-config"
+   "intermittentAccepted is accepted as a list of full shas, refused otherwise by name, and printed by --check-config",
+   "no plan-pipeline-selftest folder is left"
   ]
  },
  "status-block": {
@@ -455,7 +456,10 @@
    "a long heading with control characters is cleaned and cut at 60",
    "with no `##` or `###` heading at all it says so",
    "a non-UTF-8 roadmap is 'could not run' (exit 2), a plain line, no traceback",
-   "a feature named with a trailing dot or a reserved device name warns, never fails"
+   "a feature named with a trailing dot or a reserved device name warns, never fails",
+   "sdrlib.remove_tree makes a read-only file writable and removes the whole tree",
+   "a tree sdrlib.remove_tree cannot remove is named on stderr, never silent",
+   "no check-roadmap-selftest folder is left"
   ]
  },
  "conversion-guards": {
@@ -1072,7 +1076,8 @@
    "the temporary file is made with O_EXCL and O_NOFOLLOW",
    "a record that cannot be written (its path is a directory) is exit 2 with one line, no traceback, and no temporary file is left",
    "a pipeline.json that cannot be read is exit 2 with one line naming it, and nothing is recorded",
-   "a record whose directory cannot be synced after the rename is exit 2 with one line, and the record is in place"
+   "a record whose directory cannot be synced after the rename is exit 2 with one line, and the record is in place",
+   "no record-barrier-selftest folder is left"
   ]
  },
  "git-isolation": {

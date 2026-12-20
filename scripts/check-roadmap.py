@@ -858,7 +858,6 @@ def check_case_collisions(root):
 
 def selftest():
     import tempfile
-    import shutil
     failures = []
 
     def expect(name, cond):
@@ -870,7 +869,9 @@ def selftest():
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end (never a glob of the temporary folder)
     tmp = tempfile.mkdtemp(prefix="check-roadmap-selftest-")
+    made.append(tmp)
     try:
         def run(files, built=(), repo=False, held=False):
             """`repo`: the tree is a git repository (git init inside sdrlib.git_isolation), so on native Windows the collision check's git
@@ -1063,9 +1064,61 @@ def selftest():
         expect(name, rc_with == rc_without == 0 and "0 failed" in out_with and "  ! " + WINDOWS_NAMES in lines
                and all(any(l.startswith("      %s (docs/ROADMAP.md): " % n) for l in lines) for n in odd)
                and "  \u2713 " + WINDOWS_NAMES in out_without.splitlines())
+        # sdrlib.remove_tree, which every self-test's cleanup goes through: on native Windows git writes object files read-only and rmtree
+        # cannot delete them; a patched os.unlink that refuses a file without the write bit makes this system behave the same way.
+        import contextlib
+        import io
+        import stat
+        real_unlink = os.unlink
+        rm1 = tempfile.mkdtemp(prefix="check-roadmap-selftest-rm-")
+        made.append(rm1)
+        os.mkdir(os.path.join(rm1, "sub"))
+        ro = os.path.join(rm1, "sub", "ro.txt")
+        with open(ro, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("read-only\n")
+        os.chmod(ro, stat.S_IREAD)
+
+        def guarded(path, *, dir_fd=None):
+            if not os.stat(path, dir_fd=dir_fd, follow_symlinks=False).st_mode & stat.S_IWRITE:
+                raise PermissionError(13, "read-only", path)
+            return real_unlink(path, dir_fd=dir_fd)
+        removed = False
+        os.unlink = guarded
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                removed = sdrlib.remove_tree(rm1, "check-roadmap") and not os.path.lexists(rm1)
+        finally:
+            os.unlink = real_unlink
+            if os.path.lexists(rm1):  # a red run (or the plant) leaves no tree behind either
+                sdrlib.remove_tree(rm1, "check-roadmap")
+        expect("sdrlib.remove_tree makes a read-only file writable and removes the whole tree", removed)
+        rm2 = tempfile.mkdtemp(prefix="check-roadmap-selftest-rm2-")
+        made.append(rm2)
+        with open(os.path.join(rm2, "stuck.txt"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("stuck\n")
+
+        def refuse(path, *, dir_fd=None):
+            if os.path.basename(path) == "stuck.txt":
+                raise PermissionError(13, "refused by the selftest", path)
+            return real_unlink(path, dir_fd=dir_fd)
+        kept, err = None, io.StringIO()
+        os.unlink = refuse
+        try:
+            with contextlib.redirect_stderr(err):
+                kept = sdrlib.remove_tree(rm2, "check-roadmap")
+        finally:
+            os.unlink = real_unlink
+        gone = sdrlib.remove_tree(rm2, "check-roadmap") and not os.path.lexists(rm2)
+        expect("a tree sdrlib.remove_tree cannot remove is named on stderr, never silent",
+               kept is False and "check-roadmap: could not remove " in err.getvalue() and rm2 in err.getvalue()
+               and "refused by the selftest" in err.getvalue() and gone)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, "check-roadmap")
         del RESULTS[:]
+    left = [d for d in made if os.path.lexists(d)]
+    expect("no check-roadmap-selftest folder is left", not left)
+    if left:
+        print("       left behind: %s" % ", ".join(left[:3]))
     print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))
     return 1 if failures else 0
 

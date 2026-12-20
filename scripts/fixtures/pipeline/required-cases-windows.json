@@ -84,7 +84,10 @@
    "the log and a section slugged history, both present, WARN and never fail (a failure blocks manager mode) (the names git holds; the disk keeps what it can)",
    "the orphan warning says what it found, in the words a person acts on: the directory, under specs/<name>/, and the name",
    "with a feature built under that slug it still only warns, and says the slug is frozen (the names git holds; the disk keeps what it can)",
-   "with no `##` or `###` heading at all it says so"
+   "with no `##` or `###` heading at all it says so",
+   "sdrlib.remove_tree makes a read-only file writable and removes the whole tree",
+   "a tree sdrlib.remove_tree cannot remove is named on stderr, never silent",
+   "no check-roadmap-selftest folder is left"
   ],
   "posixOnlyCases": {
    "a section slugged index next to the index warns": "case-insensitive file system",
@@ -719,7 +722,8 @@
    "a skill file under .claude/skills/ merged after the last green barrier is owed a barrier (an upgraded installed skill)",
    "a git failure while listing the code since the barrier is refused, never read as nothing owed",
    "a barrier record made for another branch than mainBranch cannot prove the main branch, so a barrier is owed",
-   "a main branch git cannot read is refused, never read as nothing owed"
+   "a main branch git cannot read is refused, never read as nothing owed",
+   "no plan-pipeline-selftest folder is left"
   ],
   "posixOnlyCases": {
    "a pipeline.json that is a directory or a named pipe is refused without being opened": "fifo"
@@ -832,7 +836,8 @@
    "with the link gone the record is made again",
    "a record that cannot be written (its path is a directory) is exit 2 with one line, no traceback, and no temporary file is left",
    "a pipeline.json that cannot be read is exit 2 with one line naming it, and nothing is recorded",
-   "a record whose directory cannot be synced after the rename is exit 2 with one line, and the record is in place"
+   "a record whose directory cannot be synced after the rename is exit 2 with one line, and the record is in place",
+   "no record-barrier-selftest folder is left"
   ],
   "posixOnlyCases": {
    "the record is a regular file readable by its owner only, and no temporary file is left in the git directory": "POSIX permission bits"
@@ -1332,7 +1337,8 @@
    "an_undecided_probe_does_not_open_the_receipt_door",
    "G47-23 an undecided probe opens the receipt door: killed by `an_undecided_probe_does_not_open_the_receipt_door`",
    "a_git_failure_reading_the_reds_is_exit_2",
-   "G47-24 a git failure listing the main branch reads as no red: killed by `a_git_failure_reading_the_reds_is_exit_2`"
+   "G47-24 a git failure listing the main branch reads as no red: killed by `a_git_failure_reading_the_reds_is_exit_2`",
+   "no gate-run-selftest folder is left"
   ],
   "posixOnlyCases": {
    "G7-1 a signal-ended run claims a floor peak: killed by `sigterm_and_sighup_end_the_gate_and_say_so`": "SIGHUP",
@@ -2376,7 +2382,8 @@
    "unfilled_template_exits_1",
    "walk_config_that_cannot_be_read_is_exit_2",
    "walk_missing_names_what_to_do",
-   "warn_only_turns_a_refusal_into_a_warning"
+   "warn_only_turns_a_refusal_into_a_warning",
+   "no speckit-gate-selftest folder is left"
   ],
   "posixOnlyCases": {
    "a_fifo_or_a_device_is_exit_2_not_a_hang": "fifo",
@@ -2598,7 +2605,9 @@
    "preflight_warns_when_the_template_copy_is_unusable",
    "seed_takes_the_lock",
    "the pointer worktree holds only what the gate needs",
-   "usage_errors_are_exit_2"
+   "usage_errors_are_exit_2",
+   "the lock child writes no bytecode cache",
+   "no speckit-seed-selftest folder is left"
   ],
   "posixOnlyCases": {
    "a_rewritten_file_keeps_its_permission_bits": "POSIX permission bits",
@@ -3503,7 +3512,8 @@
    "the first lesson is L-001, a candidate, with its day labels",
    "the same text with another signal is a NEW lesson",
    "the store under a folder spelled in another case is exit 2 windows-case naming the folder",
-   "two distinct harmed features quarantine it, and a quarantined lesson is never printed"
+   "two distinct harmed features quarantine it, and a quarantined lesson is never printed",
+   "no lessons-selftest folder is left"
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {

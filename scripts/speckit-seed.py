@@ -740,7 +740,7 @@ def done_on_main(root, feature, dir_rel, gate):
             restore()
             if base is not None:
                 sdrlib.git(root, "worktree", "remove", "--force", os.path.join(base, "tip"))
-                shutil.rmtree(base, ignore_errors=True)
+                sdrlib.remove_tree(base, NAME)
     except (sdrlib.SdrExit, OSError):
         return False
 
@@ -1308,15 +1308,22 @@ def named(name):
     return keep
 
 
+MADE = []          # every directory this self-test made with mkdtemp (Tmp, the symlink probe); none may be left at its end
+TMP_CLOSED = [0]   # how many Tmp blocks ended: a run that used Tmp and recorded no directory is a red end case, never a vacuous pass
+END_CASE = "no speckit-seed-selftest folder is left"
+
+
 class Tmp(object):
-    """A temporary directory, removed on exit."""
+    """A temporary directory, recorded in MADE and removed on exit (sdrlib.remove_tree: a removal that fails is said on stderr)."""
 
     def __enter__(self):
         self.path = tempfile.mkdtemp(prefix="speckit-seed-selftest-")
+        MADE.append(self.path)
         return self.path
 
     def __exit__(self, *exc):
-        shutil.rmtree(self.path, ignore_errors=True)
+        TMP_CLOSED[0] += 1
+        sdrlib.remove_tree(self.path, NAME)
 
 
 def put(root, rel, text):
@@ -2057,13 +2064,36 @@ def case_no_command_starts_a_process_or_reaches_a_network():
     with_project(bare, specify=False, skill=False)
 
 
+def lock_holder(lock_file, scripts_dir=SCRIPTS_DIR):
+    """A child that takes the lock at `lock_file` with the sdrlib of `scripts_dir`, prints `ready` and holds it until its stdin closes. `-B`:
+    under `-I` Python ignores PYTHONDONTWRITEBYTECODE, and without it the child's import wrote scripts/__pycache__/sdrlib.*.pyc."""
+    code = ("import sys; sys.path.insert(0, %r); import sdrlib; sdrlib.lock(sys.argv[1], 30); print('ready', flush=True); sys.stdin.read()" % scripts_dir)
+    return subprocess.Popen([sys.executable, "-B", "-I", "-c", code, lock_file], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+
+
+@named("the lock child writes no bytecode cache")
+def named_lock_child_writes_no_bytecode_cache():
+    """W-25 found scripts/__pycache__/sdrlib.cpython-3xx.pyc after the runs: the lock child imported sdrlib under -I with no -B. The child here
+    imports a copy of sdrlib.py from a directory of its own, takes a lock there, and is ended: no __pycache__ may appear beside the copy."""
+    with Tmp() as tmp:
+        shutil.copy(os.path.join(SCRIPTS_DIR, "sdrlib.py"), os.path.join(tmp, "sdrlib.py"))
+        child = lock_holder(os.path.join(tmp, "held.lock"), scripts_dir=tmp)
+        try:
+            expect(child.stdout.readline().strip() == "ready", "the child did not take the lock")
+        finally:
+            child.stdin.close()
+            child.wait(10)
+            child.stdout.close()
+        cache = os.path.join(tmp, "__pycache__")
+        expect(not os.path.lexists(cache), "the lock child wrote a bytecode cache: %s" % (sorted(os.listdir(cache)) if os.path.isdir(cache) else cache))
+
+
 def case_fix_gitignore_takes_the_lock():
     def go(root, tmp):
         put(root, ".gitignore", "build/\n")
         commit(root, ".gitignore")
         lock_file = sdrlib.lock_path(root, "seed")
-        code = ("import sys; sys.path.insert(0, %r); import sdrlib; sdrlib.lock(sys.argv[1], 30); print('ready', flush=True); sys.stdin.read()" % SCRIPTS_DIR)
-        child = subprocess.Popen([sys.executable, "-I", "-c", code, lock_file], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        child = lock_holder(lock_file)
         try:
             expect(child.stdout.readline().strip() == "ready", "the child did not take the lock")
             before = read(root, ".gitignore")
@@ -2123,6 +2153,7 @@ def symlink_privilege_missing(case):
     WinError 1314 (native Windows without the symlink privilege) the case says NOT RUN through posix_only and this is True (the case
     returns). On POSIX the link is made and this is False."""
     probe = tempfile.mkdtemp(prefix="speckit-seed-symlink-probe-")
+    MADE.append(probe)
     try:
         os.symlink(os.path.join(probe, "target"), os.path.join(probe, "link"))
         return False
@@ -2131,7 +2162,7 @@ def symlink_privilege_missing(case):
             return sdrlib.posix_only("symlink privilege", case)
         raise
     finally:
-        shutil.rmtree(probe, ignore_errors=True)
+        sdrlib.remove_tree(probe, NAME)
 
 
 def symlink_or_not_run(src, dst, case):
@@ -3215,8 +3246,7 @@ def case_pointer_refuses_a_bad_existing_file_and_a_missing_install():
 def case_seed_takes_the_lock():
     def go(root, tmp):
         lock_file = sdrlib.lock_path(root, "seed")
-        code = ("import sys; sys.path.insert(0, %r); import sdrlib; sdrlib.lock(sys.argv[1], 30); print('ready', flush=True); sys.stdin.read()" % SCRIPTS_DIR)
-        child = subprocess.Popen([sys.executable, "-I", "-c", code, lock_file], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        child = lock_holder(lock_file)
         try:
             expect(child.stdout.readline().strip() == "ready", "the child did not take the lock")
             with environ(SDR_LOCK_WAIT_S="0.4"):
@@ -3994,7 +4024,7 @@ PLANTS = [
     ('P29-PD-11', 'the throwaway worktree gets no feature directory', '"--", SPECIFY_DIR, dir_rel, literal=True).rc != 0:', '"--", SPECIFY_DIR, literal=True).rc != 0:', ('pointer_is_released_by_a_feature_merged_into_main',)),
     ('P29-PD-12', "a feature that main's gate refuses is called done", 'return gate.status_of(wt, feature)["state"] == "done"', 'return gate.status_of(wt, feature)["state"] != "absent"', ('pointer_stays_refused_while_the_feature_has_work_this_tree_holds',)),
     ('P29-PD-13', 'the worktree is left registered', '                sdrlib.git(root, "worktree", "remove", "--force", os.path.join(base, "tip"))\n', '                pass\n', ('pointer_leaves_no_scratch_behind', 'pointer_stays_refused_while_the_feature_has_work_this_tree_holds')),
-    ('P29-PD-14', 'the scratch directory is left behind', '                shutil.rmtree(base, ignore_errors=True)\n', '                pass\n', ('pointer_leaves_no_scratch_behind',)),
+    ('P29-PD-14', 'the scratch directory is left behind', '                sdrlib.remove_tree(base, NAME)\n', '                pass\n', ('pointer_leaves_no_scratch_behind',)),
     ('P29-PD-15', 'git failing while main is asked crashes the pointer instead of refusing it', '    except (sdrlib.SdrExit, OSError):\n        return False\n', '    except OSError:\n        return False\n', ('pointer_asks_main_only_from_a_feature_branch_and_fails_closed',)),
     ('P29-PD-16', 'the worktree is removed without --force (a partial checkout is dirty: it stays)', '"worktree", "remove", "--force", os.path.join(base, "tip"))', '"worktree", "remove", os.path.join(base, "tip"))', ('pointer_leaves_no_scratch_behind', 'pointer_stays_refused_while_the_feature_has_work_this_tree_holds')),
     ('P29-PD-17', "main's verdict is asked of a worktree at this branch's tip, not main's", '"worktree", "add", "--detach", "--no-checkout", wt, tip)', '"worktree", "add", "--detach", "--no-checkout", wt, "HEAD")', ('pointer_is_released_by_a_feature_merged_into_main',)),
@@ -4058,6 +4088,18 @@ def planted_module(old, new, index):
     return mod
 
 
+def scratch_left(made, closed):
+    """(ok, why) of the end case END_CASE: no directory of `made` (every one this run's Tmp, and its plants' Tmp, made) still exists, read
+    by its own path (never a glob of the temporary folder, which another run may share); a run that closed `closed` Tmp blocks and recorded
+    no directory is red too (a Tmp that stopped recording would make the case pass on nothing)."""
+    left = [p for p in made if os.path.lexists(p)]
+    if left:
+        return False, "%d left behind: %s" % (len(left), ", ".join(left[:3]))
+    if closed and not made:
+        return False, "no directory was recorded, though Tmp was used %d time(s)" % closed
+    return True, ""
+
+
 def selftest(args):
     cases = selftest_cases()
     chosen = [(n, f) for n, f in cases if not args.only or args.only in n]
@@ -4116,6 +4158,8 @@ def selftest(args):
             table = dict(mod.selftest_cases())
             n0 = len(sdrlib.NOT_RUN)
             verdicts = [(k,) + mod.run_case(table[k]) for k in wanted]
+            MADE.extend(getattr(mod, "MADE", ()))   # the planted module has its own Tmp and its own list: its directories are checked too
+            TMP_CLOSED[0] += getattr(mod, "TMP_CLOSED", [0])[0]
             if sdrlib.NOT_RUN[n0:]:   # B.1a item 3: a killer that ran in the case phase said NOT RUN under the plant
                 survivors.append(pid)
                 say("  planted %s: %s: SURVIVED -- its killer ran unplanted and not under the plant" % (pid, what))
@@ -4125,6 +4169,11 @@ def selftest(args):
             else:
                 survivors.append(pid)
                 say("  planted %s: %s: SURVIVED -- %s" % (pid, what, clean("; ".join("%s %s" % (k, why or "passed") for k, _ok, why in verdicts), 300)))
+    ok, why = scratch_left(MADE, TMP_CLOSED[0])   # after the last removal, before the summary line, in every mode
+    n_ok += ok
+    say("  %s %s%s" % ("ok  " if ok else "FAIL", END_CASE, "" if ok else " -- " + clean(why, 400)))
+    if not ok:
+        failed.append(END_CASE)
     if failed or survivors:
         sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6]),
                                                                                                                  sdrlib.not_run_suffix()))

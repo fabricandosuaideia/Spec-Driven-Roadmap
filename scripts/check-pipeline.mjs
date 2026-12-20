@@ -1426,7 +1426,7 @@ Object.assign(scenarios, {
     const fresh = lines.filter(l => !cliSeen.has(l))
     if (lines.length < 5) return false
     if (!fresh.length) return true
-    const res = spawnSync('python3', [path.join(HERE, 'fixtures', 'pipeline', 'cli_calls.py')], { input: fresh.join('\n'), encoding: 'utf8', timeout: 600000 })
+    const res = spawnSync('python3', ['-B', path.join(HERE, 'fixtures', 'pipeline', 'cli_calls.py')], { input: fresh.join('\n'), encoding: 'utf8', timeout: 600000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } })
     if (res.status !== 0) return false
     for (const l of fresh) cliSeen.add(l)
     return true

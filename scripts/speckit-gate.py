@@ -2173,15 +2173,22 @@ def report_text(verdict="PASS", label="Verdict", verifier="independent", base=T_
     return "\n".join(lines + ["", "## Notes", "", notes]) + "\n" + tail
 
 
+MADE = []          # every directory this self-test made with mkdtemp (Tmp); none may be left at its end
+TMP_CLOSED = [0]   # how many Tmp blocks ended: a run that used Tmp and recorded no directory is a red end case, never a vacuous pass
+END_CASE = "no speckit-gate-selftest folder is left"
+
+
 class Tmp(object):
-    """A temporary directory, removed on exit."""
+    """A temporary directory, recorded in MADE and removed on exit (sdrlib.remove_tree: a removal that fails is said on stderr)."""
 
     def __enter__(self):
         self.path = tempfile.mkdtemp(prefix="speckit-gate-selftest-")
+        MADE.append(self.path)
         return self.path
 
     def __exit__(self, *exc):
-        shutil.rmtree(self.path, ignore_errors=True)
+        TMP_CLOSED[0] += 1
+        sdrlib.remove_tree(self.path, NAME)
 
 
 def put(root, rel, text):
@@ -5605,6 +5612,18 @@ def planted_module(old, new, index):
     return mod
 
 
+def scratch_left(made, closed):
+    """(ok, why) of the end case END_CASE: no directory of `made` (every one this run's Tmp, and its plants' Tmp, made) still exists, read
+    by its own path (never a glob of the temporary folder, which another run may share); a run that closed `closed` Tmp blocks and recorded
+    no directory is red too (a Tmp that stopped recording would make the case pass on nothing)."""
+    left = [p for p in made if os.path.lexists(p)]
+    if left:
+        return False, "%d left behind: %s" % (len(left), ", ".join(left[:3]))
+    if closed and not made:
+        return False, "no directory was recorded, though Tmp was used %d time(s)" % closed
+    return True, ""
+
+
 def selftest(args):
     cases = selftest_cases()
     chosen = [(n, f) for n, f in cases if (not args.only or args.only in n) and not (args.quick and n.startswith("matrix_"))]
@@ -5663,6 +5682,8 @@ def selftest(args):
             table = dict(mod.selftest_cases())
             n0 = len(sdrlib.NOT_RUN)
             verdicts = [(k,) + mod.run_case(table[k]) for k in wanted]
+            MADE.extend(getattr(mod, "MADE", ()))   # the planted module has its own Tmp and its own list: its directories are checked too
+            TMP_CLOSED[0] += getattr(mod, "TMP_CLOSED", [0])[0]
             if sdrlib.NOT_RUN[n0:]:   # B.1a item 3: a killer that ran in the case phase said NOT RUN under the plant
                 survivors.append(pid)
                 say("  planted %s: %s: SURVIVED -- its killer ran unplanted and not under the plant" % (pid, what))
@@ -5672,6 +5693,11 @@ def selftest(args):
             else:
                 survivors.append(pid)
                 say("  planted %s: %s: SURVIVED -- %s" % (pid, what, clean("; ".join("%s %s" % (k, why or "passed") for k, _ok, why in verdicts), 300)))
+    ok, why = scratch_left(MADE, TMP_CLOSED[0])   # after the last removal, before the summary line, in every mode
+    n_ok += ok
+    say("  %s %s%s" % ("ok  " if ok else "FAIL", END_CASE, "" if ok else " -- " + clean(why, 400)))
+    if not ok:
+        failed.append(END_CASE)
     if failed or survivors:
         sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6]),
                                                                                                                  sdrlib.not_run_suffix()))
