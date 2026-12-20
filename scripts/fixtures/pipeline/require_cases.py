@@ -4,6 +4,7 @@
     require_cases.py [--table T] <key> [<key> ...] [--output-file F --rc N]
     require_cases.py --table T --coverage <key> --output-file F
     require_cases.py --table T --script-keys
+    require_cases.py --table T --coverage-keys
     require_cases.py --table T --ceiling <key> [--wall S ...]
     require_cases.py --selftest
 
@@ -43,7 +44,7 @@ the names listed): (1) a line starting `NOT RUN` that does not match it; (2) a N
 no ok line; (6) a machine-dependent case with neither; (7) a K on the last line (`, K not run on native Windows`) other than the number of
 NOT RUN lines; (8) a name with both an ok (or FAIL) line and a NOT RUN line. One `machine-dependent: <case>: ran` or `...: NOT RUN
 (<facility>)` line per machine-dependent case comes before the summary, which stays last. A name's ok line is the key's prefix line and,
-in the four plant keys (PLANT_KEYS), a `  planted <pid>: ...: killed` line for `planted <pid>`; its FAIL line is `  FAIL <name>` (alone
+in the four plant keys (PLANT_KEYS) and their shard keys, a `  planted <pid>: ...: killed` line for `planted <pid>`; its FAIL line is `  FAIL <name>` (alone
 or followed by two spaces), `  FAIL <name> -- <why>` (addendum Revision 12), `  FAIL plant <pid> did not hold` for `plant held: <pid>` in the four Tally keys (TALLY_KEYS), and the
 `: SURVIVED` line in the plant keys; the only normalisations, in judgement and in coverage alike, are the Tally `  (timing retry
 used)` suffix and a name the key lists under `nameRegex`. In the default table a `NOT RUN on native Windows` line is a refusal (a
@@ -55,7 +56,18 @@ FACILITIES, a name in two sets, and, in the Windows table only, a key with no `c
 `NOT RUN on POSIX` case in neither required nor machineDependentCases; rc 1 when any, the line
 `require_cases: <key>: coverage: <N> ok-line names of the Linux run, <U> not in the Windows table` last; a missing or empty log is exit 2.
 `--script-keys` prints every key but `windows-kernel`, one per line, in table order (exit 2 when the table cannot be read, never an
-empty list in its place). `--ceiling <key>` prints `<ceilingS> <measureS or 0>`; with `--wall S` (once or more) it prints 1.5 x the
+empty list in its place).
+
+Shard families (#39): a self-test too long for one key runs as N shards (`--selftest --shard I/N`), one key each, named `<family>-1` ..
+`<family>-N` (`windows-speckit-gate-1` .. `windows-speckit-gate-6`), each with a field `"shard": "I/N"`; together their three sets are the
+suite's. Every reader refuses (exit 2) a Windows table with a `shard` that is not I/N (integers, 1 <= I <= N, 2 <= N <= 16), a shard key
+whose command does not hold `--shard <its shard>` exactly once, a key without `shard` whose command holds `--shard`, a shard key not named
+`<family>-<I>`, a family whose keys are not exactly `<family>-1` .. `<family>-N` with one N, a key named `<family>-<I>` with no `shard`
+field, or a family name that is itself a key: so a dropped shard key refuses the table for every reader, windows-lane.sh included.
+`--script-keys` lists every shard key (windows-lane.sh runs each, under its own ceiling). `--coverage-keys` prints, in table order, what the
+release gate's coverage step judges: every key `--script-keys` prints, each family's N keys printed once as the family name.
+`--coverage <family>` judges the Linux log of the whole (unsharded) suite against the UNION of the family's three sets, so a name in no
+shard key is a name not in the Windows table; a key with no `shard` is judged as before. `--ceiling <key>` prints `<ceilingS> <measureS or 0>`; with `--wall S` (once or more) it prints 1.5 x the
 largest wall rounded up to a multiple of 60, never below ceilingS and never above 3600 (then followed by ` capped`). An unknown key, an
 unreadable table or a wall that is not a positive number is exit 2.
 """
@@ -99,6 +111,8 @@ NOT_RUN_WINDOWS = re.compile(r"^NOT RUN on native Windows \(([^()]+)\): (.+)$")
 NOT_RUN_POSIX = re.compile(r"^NOT RUN on POSIX \(([^()]+)\): (.+)$")
 NOT_RUN_COUNT = re.compile(r", (\d+) not run on native Windows$")
 PLANT_KEYS = ("windows-speckit-gate", "windows-speckit-seed", "windows-lessons", "windows-feature-brief")   # their plants print a kill line
+SHARD_RE = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)", re.ASCII)   # a shard key's `shard` field and its command's --shard value: I/N
+SHARD_MAX = 16
 TALLY_KEYS = ("windows-bench-gate", "windows-bench-workers", "windows-hardware-probe", "windows-gate-facts")  # Tally.plant's FAIL form
 TIMING_RETRY = "  (timing retry used)"
 CEILING_CAP = 3600
@@ -226,7 +240,89 @@ def table_problems(table):
             out.append("%s: measureS and ceilingRow together (a measured key still marked for measuring)" % key)
         if "ceilingRow" in spec and not (isinstance(spec["ceilingRow"], str) and spec["ceilingRow"].strip()):
             out.append("%s: ceilingRow is empty" % key)
+    if windows:
+        out += shard_problems(table)
     return out
+
+
+def _shard_of(spec):
+    """(I, N) of a key's `shard` field, or None when it is not I/N with integers 1 <= I <= N and 2 <= N <= SHARD_MAX."""
+    m = SHARD_RE.fullmatch(spec["shard"]) if isinstance(spec.get("shard"), str) else None
+    if not m or not (2 <= int(m.group(2)) <= SHARD_MAX and 1 <= int(m.group(1)) <= int(m.group(2))):
+        return None
+    return int(m.group(1)), int(m.group(2))
+
+
+def shard_problems(table):
+    """[why] for the shard keys of a Windows table (the refusals of the module docstring's "Shard families"); each names the key or the family."""
+    out, fams = [], {}
+    keys = table_keys(table)
+    for key in keys:
+        spec = table[key]
+        if not isinstance(spec, dict):
+            continue
+        cmd = spec.get("command") if isinstance(spec.get("command"), list) else []
+        at = [j for j, a in enumerate(cmd) if a == "--shard"]
+        if "shard" not in spec:
+            if at:
+                out.append("%s: its command holds --shard and the key has no shard field" % key)
+            continue
+        got = _shard_of(spec)
+        if got is None:
+            out.append("%s: shard %r is not I/N with integers 1 <= I <= N and 2 <= N <= %d" % (key, spec["shard"], SHARD_MAX))
+            continue
+        i, n = got
+        if len(at) != 1 or at[0] + 1 >= len(cmd) or cmd[at[0] + 1] != spec["shard"]:
+            out.append("%s: its command must hold --shard %s exactly once: %s" % (key, spec["shard"], " ".join(str(a) for a in cmd)))
+        suffix = "-%d" % i
+        if not key.endswith(suffix) or len(key) <= len("windows-") + len(suffix):
+            out.append("%s: a key with shard %s is named <family>-%d" % (key, spec["shard"], i))
+            continue
+        fams.setdefault(key[:-len(suffix)], []).append((i, n, key))
+    for fam, members in fams.items():
+        ns = sorted({n for _i, n, _k in members})
+        if len(ns) != 1 or sorted(i for i, _n, _k in members) != list(range(1, ns[0] + 1)):
+            out.append("%s: the family's keys are not exactly %s-1 .. %s-N with one N: %s" % (fam, fam, fam, ", ".join(k for _i, _n, k in members)))
+        if fam in table:
+            out.append("%s: the name of a shard family is itself a key" % fam)
+        for key in keys:
+            if re.fullmatch(re.escape(fam) + r"-[0-9]+", key) and isinstance(table[key], dict) and "shard" not in table[key]:
+                out.append("%s: named like a shard of %s, with no shard field" % (key, fam))
+    return out
+
+
+def shard_family(table, key):
+    """The family of a shard key (its name without `-<I>`), or None for a key with no `shard` field (read from a table load_checked accepted)."""
+    spec = table.get(key)
+    return key.rsplit("-", 1)[0] if isinstance(spec, dict) and "shard" in spec else None
+
+
+def is_plant_key(key):
+    """A key whose plants print a kill line: one of PLANT_KEYS, or a shard key of one of their families (`windows-speckit-gate-3`)."""
+    return key in PLANT_KEYS or re.sub(r"-[0-9]+$", "", key) in PLANT_KEYS
+
+
+def coverage_keys(table):
+    """What the release gate's coverage step judges, in table order: every key script_keys prints, each family's keys once as the family."""
+    out = []
+    for key in script_keys(table):
+        name = shard_family(table, key) or key
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def family_spec(table, fam):
+    """One spec holding the UNION of a family's keys' three sets (and nameRegex), with the first key's prefix; None when no key has `fam`."""
+    members = [k for k in table_keys(table) if shard_family(table, k) == fam]
+    if not members:
+        return None
+    spec = {"prefix": table[members[0]]["prefix"], "cases": [], "posixOnlyCases": {}, "machineDependentCases": {}, "nameRegex": {}}
+    for k in members:
+        spec["cases"] += [c for c in table[k]["cases"] if c not in spec["cases"]]
+        for field in ("posixOnlyCases", "machineDependentCases", "nameRegex"):
+            spec[field].update(table[k].get(field) or {})
+    return spec
 
 
 def load_checked(path):
@@ -257,7 +353,7 @@ def ok_names(key, spec, lines):
     for ln in lines:
         if ln.startswith(spec["prefix"]):
             found.add(_normal(ln[len(spec["prefix"]):], spec))
-        elif key in PLANT_KEYS and ln.startswith("  planted ") and ln.endswith(": killed"):
+        elif is_plant_key(key) and ln.startswith("  planted ") and ln.endswith(": killed"):
             found.add("planted " + ln[len("  planted "):].split(": ", 1)[0])
     return found
 
@@ -271,7 +367,7 @@ def has_fail_line(key, spec, lines, name):
         text = ln[:-len(TIMING_RETRY)] if ln.endswith(TIMING_RETRY) else ln
         if any(text == f or text.startswith(f + "  ") or text.startswith(f + " -- ") for f in forms):  # Revision 12: `  FAIL <name> -- <why>` too
             return True
-        if key in PLANT_KEYS and name.startswith("planted ") and ln.startswith("  " + name + ": ") and ": SURVIVED" in ln:
+        if is_plant_key(key) and name.startswith("planted ") and ln.startswith("  " + name + ": ") and ": SURVIVED" in ln:
             return True
     return False
 
@@ -442,8 +538,8 @@ def judge(key, spec, output, rc, state="present", release=False):
     return present, len(names), failed, problems, skipped
 
 
-USAGE = ("usage: require_cases.py [--table T] <key> [<key> ...] [--output-file F --rc N] | --table T --coverage <key> --output-file F"
-         " | --table T --script-keys | --table T --ceiling <key> [--wall S ...] | --selftest")
+USAGE = ("usage: require_cases.py [--table T] <key> [<key> ...] [--output-file F --rc N] | --table T --coverage <key or family> --output-file F"
+         " | --table T --script-keys | --table T --coverage-keys | --table T --ceiling <key> [--wall S ...] | --selftest")
 
 
 def parse_args(argv):
@@ -451,7 +547,7 @@ def parse_args(argv):
     opts, keys, i = {"--wall": []}, [], 0
     while i < len(argv):
         a = argv[i]
-        if a == "--script-keys":
+        if a in ("--script-keys", "--coverage-keys"):
             opts[a] = True
         elif a in ("--table", "--output-file", "--rc", "--coverage", "--ceiling", "--wall"):
             if i + 1 >= len(argv):
@@ -481,7 +577,7 @@ def main(argv):
         return 2
     opts, keys = parsed
     path = opts.get("--table", TABLE)
-    modes = [m for m in ("--script-keys", "--coverage", "--ceiling") if m in opts]
+    modes = [m for m in ("--script-keys", "--coverage-keys", "--coverage", "--ceiling") if m in opts]
     if len(modes) > 1 or (modes and keys) or (not modes and not keys) or (opts["--wall"] and modes != ["--ceiling"]):
         print(USAGE, file=sys.stderr)
         return 2
@@ -491,6 +587,10 @@ def main(argv):
         return 2
     if modes == ["--script-keys"]:
         for k in script_keys(table):
+            print(k)
+        return 0
+    if modes == ["--coverage-keys"]:
+        for k in coverage_keys(table):
             print(k)
         return 0
     if modes == ["--ceiling"]:
@@ -504,8 +604,9 @@ def main(argv):
         return 0
     if modes == ["--coverage"]:
         key = opts["--coverage"]
-        if key not in table_keys(table) or "--output-file" not in opts:
-            print("require_cases: --coverage %s: no such key in %s, or no --output-file" % (key, path), file=sys.stderr)
+        spec = table[key] if key in table_keys(table) else family_spec(table, key)   # a shard family is judged against the union of its keys
+        if spec is None or "--output-file" not in opts:
+            print("require_cases: --coverage %s: no such key or shard family in %s, or no --output-file" % (key, path), file=sys.stderr)
             return 2
         try:
             with open(opts["--output-file"], encoding="utf-8") as fh:
@@ -516,7 +617,7 @@ def main(argv):
         if not output.strip():
             print("require_cases: --coverage %s: the Linux log %s is empty: nothing to cover (never a pass)" % (key, opts["--output-file"]), file=sys.stderr)
             return 2
-        lines, code = coverage(key, table[key], output)
+        lines, code = coverage(key, spec, output)
         for ln in lines:
             print(ln)
         return code
@@ -850,6 +951,71 @@ def selftest():
                and c("windows-b", "--wall", "2401") == (0, "3600 capped\n") and c("windows-b", "--wall", "2400") == (0, "3600\n")
                and c("windows-zz")[0] == 2 and c("posixOnlyScripts")[0] == 2 and c("windows-b", "--wall", "0")[0] == 2 and c("windows-b", "--wall", "x")[0] == 2
                and c("windows-b", "--wall", "-5")[0] == 2 and mainrun(["--table", os.path.join(tmp, "absent.json"), "--ceiling", "windows-b"])[0] == 2)
+        # Shard families (#39): a family is the suite's three sets split over N keys; every reader refuses a broken family.
+        fam = "windows-speckit-gate"   # a plant key's family, so its shards' plant lines count
+        def shard_key(i, n, **kw):
+            k = dict(wspec, command=["python3", "-B", "scripts/x.py", "--selftest", "--shard", "%d/%d" % (i, n)], shard="%d/%d" % (i, n))
+            k.update(kw)
+            return k
+        ftable = {"windows-kernel": dict(wspec, ceilingS=1260), "windows-a": dict(wspec, ceilingS=60),
+                  fam + "-1": shard_key(1, 2, cases=["r1", "planted P-1"]),
+                  fam + "-2": shard_key(2, 2, cases=["r2", "planted P-2"], posixOnlyCases={}, machineDependentCases={}),
+                  "windows-z": dict(wspec, ceilingS=120)}
+        fpath = write_table("fam.json", ftable)
+        expect("a complete shard family is a valid table, --script-keys lists every shard key, and --coverage-keys prints each family once, by its name, in table order",
+               table_problems(ftable) == [] and mainrun(["--table", fpath, "--script-keys"])[:2] == (0, "windows-a\n%s-1\n%s-2\nwindows-z\n" % (fam, fam))
+               and mainrun(["--table", fpath, "--coverage-keys"])[:2] == (0, "windows-a\n%s\nwindows-z\n" % fam)
+               and mainrun(["--table", tpath, "--coverage-keys"])[:2] == (0, "windows-b\nwindows-a\n")
+               and mainrun(["--table", os.path.join(tmp, "absent.json"), "--coverage-keys"])[:2] == (2, ""))
+        expect("the shard keys of a plant key's family are plant keys too, and no other key ending in a number is",
+               is_plant_key(fam + "-3") and is_plant_key(fam) and not is_plant_key("windows-x-3") and not is_plant_key("windows-a"))
+
+        def flog(extra=""):
+            p = os.path.join(tmp, "fam.log")
+            with open(p, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("  ok   r1\n  ok   r2\n  planted P-1: a defect: killed\n  planted P-2: a defect: killed\n" + extra + "0 failed\n")
+            return mainrun(["--table", fpath, "--coverage", fam, "--output-file", p])
+        rc_u, out_u, _e = flog()
+        rc_c, out_c, _e = flog("  ok   r9\n")
+        rc_p, out_p, _e = flog("  planted P-9: a defect: killed\n")
+        expect("--coverage <family> judges the Linux log against the union of the family's keys: it passes when every name is in one shard key, and "
+               "fails (exit 1) on a case name or a planted <pid> that is in no shard key",
+               rc_u == 0 and out_u.splitlines()[-1].endswith("coverage: 4 ok-line names of the Linux run, 0 not in the Windows table")
+               and rc_c == 1 and "not in the Windows table: r9" in out_c and rc_p == 1 and "not in the Windows table: planted P-9" in out_p
+               and mainrun(["--table", fpath, "--coverage", "windows-nofam", "--output-file", os.path.join(tmp, "fam.log")])[0] == 2)
+        broken = {
+            "a shard that is not I/N (0/2)": {fam + "-1": shard_key(1, 2, shard="0/2")},
+            "a shard past its N (3/2)": {fam + "-1": shard_key(1, 2, shard="3/2")},
+            "a shard of one (1/1)": {fam + "-1": shard_key(1, 2, shard="1/1")},
+            "a shard of 17": {fam + "-1": shard_key(1, 2, shard="1/17")},
+            "a shard with a leading zero": {fam + "-1": shard_key(1, 2, shard="01/2")},
+            "a shard that is no text": {fam + "-1": shard_key(1, 2, shard=12)},
+            "a --shard value that is not the shard field": {fam + "-1": shard_key(1, 2, command=["python3", "x.py", "--selftest", "--shard", "2/2"])},
+            "a shard key whose command has no --shard": {fam + "-1": shard_key(1, 2, command=["python3", "x.py", "--selftest"])},
+            "a shard key whose command has --shard twice": {fam + "-1": shard_key(1, 2, command=["python3", "x.py", "--selftest", "--shard", "1/2", "--shard", "1/2"])},
+            "a key whose command has --shard and no shard field": {"windows-a": dict(wspec, ceilingS=60, command=["python3", "x.py", "--shard", "1/2"])},
+            "a shard key not named <family>-<I>": {fam + "-1": shard_key(2, 2), fam + "-2": shard_key(1, 2)},
+            "a family with a key dropped": {fam + "-2": None},
+            "a family with two Ns": {fam + "-2": shard_key(2, 3)},
+            "a family whose name is a key": {fam: dict(wspec)},
+            "a key named like a shard with no shard field": {fam + "-3": dict(wspec)},
+        }
+        refused_shards = []
+        for i, (why, change) in enumerate(sorted(broken.items())):
+            t = dict(ftable)
+            for k, v in change.items():
+                if v is None:
+                    del t[k]
+                else:
+                    t[k] = v
+            if not table_problems(t) or mainrun(["--table", write_table("s%d.json" % i, t), "--script-keys"])[:2] != (2, ""):
+                refused_shards.append(why)
+        expect("a broken shard family refuses the Windows table for every reader (exit 2, nothing printed): a shard that is not I/N with 1 <= I <= N "
+               "and 2 <= N <= 16, a command whose --shard is not its shard (or absent, or twice), --shard with no shard field, a key not named "
+               "<family>-<I>, a family that is not exactly <family>-1 .. <family>-N with one N, a family name that is a key, a key named like a "
+               "shard with no shard field", not refused_shards)
+        if refused_shards:
+            print("       accepted: %s" % "; ".join(refused_shards))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("\n%d failed" % failed)

@@ -1570,7 +1570,9 @@ def _contract_cases(tmp, expect, real):
 # --------------------------------------------------------------------------- selftest
 
 def selftest():
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end (never a glob of the temporary folder)
     tmp = tempfile.mkdtemp(prefix="plan-pipeline-selftest-")
+    made.append(tmp)
     failures = []
 
     def expect(name, cond):
@@ -2398,7 +2400,11 @@ x
     finally:
         for n in seams:
             globals()[n] = real[n]
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, "plan-pipeline")
+    left = [d for d in made if os.path.lexists(d)]
+    expect("no plan-pipeline-selftest folder is left", not left)
+    if left:
+        print("       left behind: %s" % ", ".join(left[:3]))
     print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 

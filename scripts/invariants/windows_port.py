@@ -25,13 +25,16 @@ nor cover a copy made later.
 - The Windows case table's `posixOnlyScripts` (addendum B.2, R3.4) is absent or empty: no shipped selftest leaves the Windows run whole.
 - Completeness (R3.4, Revision 4 M2): every `.py` of REQUIRED_SCRIPTS that offers `--selftest` (the string as a constant in its code, so
   `add_argument("--selftest"`, `add_argument('--selftest'` and `"--selftest" in sys.argv` alike, as check-consistency's own scan reads it) has a `windows-<stem>` key in
-  the Windows case table or an entry in its `posixOnlyScripts`, so a shipped selftest added later without a Windows key is red at its own commit.
+  the Windows case table, or a complete shard family of them (#39: keys `windows-<stem>-1` .. `windows-<stem>-N`, each with `"shard": "I/N"` for
+  one N >= 2, every one present), or an entry in its `posixOnlyScripts`, so a shipped selftest added later without a Windows key, or a shard
+  key dropped from a family, is red at its own commit.
 """
 
 import ast
 import importlib.util
 import json
 import os
+import re
 
 COPY = ("scripts", "install.sh")
 
@@ -329,10 +332,27 @@ def run(ctx):
         offers = any(isinstance(n, ast.Constant) and n.value == SELFTEST_FLAG for n in ast.walk(tree))
         if text is None:
             unread.append(name)
-        elif offers and not (isinstance(table, dict) and ("windows-" + name[:-len(".py")] in table or name in (member or {}))):
-            missing.append("scripts/%s has a selftest and no windows-%s key (nor a posixOnlyScripts entry) in %s" % (name, name[:-len(".py")], TABLE))
-    ctx.check("windows_port: every shipped .py with a selftest has a windows-<stem> key in the Windows case table (R3.4)",
+        elif offers and not (isinstance(table, dict) and (has_windows_key(table, name[:-len(".py")]) or name in (member or {}))):
+            missing.append("scripts/%s has a selftest and no windows-%s key, no complete shard family of it (nor a posixOnlyScripts entry) in %s"
+                           % (name, name[:-len(".py")], TABLE))
+    ctx.check("windows_port: every shipped .py with a selftest has a windows-<stem> key in the Windows case table (R3.4), or a complete shard family of them",
               judged and not why and isinstance(table, dict) and not missing and not unread, "\n".join(missing + ["cannot read scripts/" + n for n in unread]) or why)
+
+
+def has_windows_key(table, stem):
+    """True when the Windows case table holds `windows-<stem>`, or a complete shard family of it: keys `windows-<stem>-1` .. `windows-<stem>-N`
+    and no other `windows-<stem>-<number>`, each an object whose `shard` is `I/N` for its own I and one N >= 2."""
+    base = "windows-" + stem
+    if base in table:
+        return True
+    fam = [k for k in table if re.fullmatch(re.escape(base) + r"-[0-9]+", k)]
+    shards = [table[k].get("shard") if isinstance(table[k], dict) else None for k in fam]
+    ns = {sh.split("/", 1)[1] for sh in shards if isinstance(sh, str) and "/" in sh}
+    n = int(next(iter(ns))) if len(ns) == 1 and next(iter(ns)).isdigit() else 0
+    if n < 2:
+        return False
+    want = {"%s-%d" % (base, i): "%d/%d" % (i, n) for i in range(1, n + 1)}
+    return sorted(fam) == sorted(want) and all(table[k].get("shard") == sh for k, sh in want.items())
 
 
 def _append(rel, code):
@@ -372,6 +392,16 @@ def _table_key_removed(w):
         json.dump(table, fh, indent=1)
 
 
+def _table_shard_removed(w):
+    path = os.path.join(w, *TABLE.split("/"))
+    with open(path, encoding="utf-8") as fh:
+        table = json.load(fh)
+    last = max((k for k in table if k.startswith("windows-speckit-gate-")), key=lambda k: int(k.rsplit("-", 1)[1]))
+    del table[last]
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(table, fh, indent=1)
+
+
 def plants(ctx):
     t = "scripts/destructive-scan.py"
     return [
@@ -405,6 +435,8 @@ def plants(ctx):
                                                                                          "def selftest():\n    return glob.glob(os.path.join(d, pat))\n"), True,
          "no case-folding name pattern"),
         ("WP-16 one windows-<stem> key removed from the Windows table", _table_key_removed, True, "every shipped .py with a selftest has a windows-<stem> key"),
+        ("WP-19 the last shard key of windows-speckit-gate removed from the Windows table", _table_shard_removed, True,
+         "every shipped .py with a selftest has a windows-<stem> key"),
         ("WP-18 the inline open_no_follow changed in write-agents.py alone", _replace("scripts/write-agents.py",
                                                                                      "    if flags & ~(os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND) or not flags & os.O_WRONLY:",
                                                                                      "    if flags & ~(os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND):"),

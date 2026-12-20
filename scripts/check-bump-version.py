@@ -13,8 +13,8 @@ that it was called and exits 0, or 1 when the case wants a red gate. The list of
 the python one). A step of that form added to the gate later is stubbed too. Every throwaway tree is a git repository (`git init`, no
 commit), because the gate's first statement asks git for the common directory its self-test logs go under; every run of the script sets
 SDR_WIN_PY to a stub that answers `-3 -c "import sys"` with exit 0 and logs nothing, so the gate's Windows line is a gate line with a call
-and no real Windows Python is ever started here. The python stub prints the one key STUB_KEY when asked `--script-keys`, so the coverage
-line of the gate is called once, and it writes the gate run's directory (`.../sdr/selftest-logs/run.<random>/`) as `run.*/` in what it
+and no real Windows Python is ever started here. The python stub prints the one key STUB_KEY when asked `--coverage-keys` (what the gate's
+coverage block asks), so the coverage line of the gate is called once, and it writes the gate run's directory (`.../sdr/selftest-logs/run.<random>/`) as `run.*/` in what it
 logs and compares, so a call of one run can be turned red in another. A step that runs, unguarded, a file of another form under `$REPO_ROOT` finds no such file in the throwaway tree, and
 the green cases fail when the gate counts that failure. A step that makes no stub call here (it is behind a file test the throwaway
 tree does not satisfy, or it runs something that is not a stub): when its line ends `|| ok=1`, its own gate-line case fails (no
@@ -131,7 +131,7 @@ log = os.environ.get("BUMP_STUB_LOG")
 if log:
     with open(log, "a", encoding="utf-8") as fh:
         fh.write(name + " " + " ".join(args) + "\\n")
-if "--script-keys" in args:
+if "--coverage-keys" in args:
     print("@STUB_KEY@")
 seen, skill = os.environ.get("BUMP_STUB_SEEN"), os.environ.get("BUMP_STUB_SKILL")
 if seen and skill:
@@ -151,7 +151,7 @@ if [ -n "${BUMP_STUB_LOG:-}" ]; then printf '%s %s\\n' "$name" "$args" >> "$BUMP
 if [ "${BUMP_STUB_RED:-}" = "$name" ] && [ "${BUMP_STUB_RED_ARGS:-}" = "$args" ]; then exit 1; fi
 exit 0
 """
-STUB_KEY = "windows-stub"     # the one key the python stub prints for --script-keys (written into the stub where make_tree writes it)
+STUB_KEY = "windows-stub"     # the one key the python stub prints for --coverage-keys (written into the stub where make_tree writes it)
 WIN_PY_STUB = "win-py-stub"   # SDR_WIN_PY of every run: one fixed file under the parent, exit 0 for `-3 -c "import sys"`, no log line
 WIN_PY_TEXT = "#!/bin/sh\nexit 0\n"
 JS_STUB = """import { appendFileSync } from "node:fs";
@@ -556,7 +556,7 @@ def _cases(parent, script, failures):
     expect("--gate-only in a tree that is not a git repository is refused before the first step: exit 1, the re-run command printed, no stub called, nothing written",
            rc == 1 and RERUN in out and not called and digests(root) == before, "rc=%s called=%s\n%s" % (rc, called, out[-400:]))
     logs_dir = os.path.join(tree_root_of_green, ".git", "sdr", "selftest-logs")
-    cov = [c for c in green_calls if "--coverage" in c[1]]
+    cov = [c for c in green_calls if "--coverage" in c[1].split()]   # the --coverage <key> call, never the --coverage-keys one
     green_left = sorted(os.listdir(logs_dir)) if os.path.isdir(logs_dir) else None
     root = tree()
     rc_red, out_red, _called = run_script(root, parent, ["--gate-only"], red=True)

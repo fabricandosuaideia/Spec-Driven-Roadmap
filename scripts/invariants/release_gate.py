@@ -17,8 +17,10 @@ from `--git-common-dir` (a linked worktree's `.git` is a file), and otherwise sa
 (`native Windows Python not reachable`). scripts/windows-lane.sh names scripts/fixtures/pipeline/required-cases-windows.json, types no key of
 that table (each searched as a whole word), and refuses a tree only when `status --porcelain -- scripts/` prints something (the version files a
 bump writes are outside scripts/). The `# windows-coverage:begin/end` block (read in the raw file: its markers are comments) lies after
-`# selftest-loop:end`, its `--script-keys` assignment and its `--coverage "$wkey" --output-file "$sdrlogs/` line end `|| ok=1`, and the loop's
-run line tees each self-test's output into the gate run's own directory (`| tee "$sdrlogs/`).
+`# selftest-loop:end`, its `wkeys=` assignment asks `--coverage-keys` (never `--script-keys`: a self-test the Windows lane runs as shard keys
+ran whole in the gate's loop and is judged once, by its family, against the union of its keys) and ends `|| ok=1`, its
+`--coverage "$wkey" --output-file "$sdrlogs/` line ends `|| ok=1`, and the loop's run line tees each self-test's output into the gate run's own
+directory (`| tee "$sdrlogs/`).
 """
 
 import json
@@ -161,8 +163,8 @@ def check_coverage_block(ctx):
         if m.start() < loop.end():
             why.append("the windows-coverage block is not after # selftest-loop:end")
         body = [l.strip() for l in m.group(1).splitlines() if not l.lstrip().startswith("#")]
-        if not any("--script-keys" in l and l.startswith("wkeys=") and l.endswith("|| ok=1") for l in body):
-            why.append("the --script-keys assignment does not end || ok=1")
+        if not any("--coverage-keys" in l and "--script-keys" not in l and l.startswith("wkeys=") and l.endswith("|| ok=1") for l in body):
+            why.append("the wkeys= assignment does not ask --coverage-keys, or does not end || ok=1")
         if not any('--coverage "$wkey" --output-file "$sdrlogs/' in l and l.endswith("|| ok=1") for l in body):
             why.append('no --coverage "$wkey" --output-file "$sdrlogs/ line ending || ok=1')
         if not any('| tee "$sdrlogs/' in l and l.rstrip().endswith("|| ok=1") for l in loop.group(1).splitlines()):
@@ -279,7 +281,9 @@ def plants(ctx):
         ("a key typed as a whole word inside a quoted argument of the lane script", _lane_sub('--script-keys > /dev/null', '--script-keys "windows-kernel" > /dev/null'), True, "types no key"),
         ("the lane script refuses any dirty tree (the scripts/ pathspec removed)", _lane_sub("status --porcelain -- scripts/)", "status --porcelain)"), True, "types no key"),
         ("the windows-coverage block moved above the self-test loop", _move("# windows-coverage:begin", "# windows-coverage:end", "# selftest-loop:begin"), True, "windows-coverage block"),
-        ("the --script-keys assignment ends || true", _sub("--script-keys) || ok=1", "--script-keys) || true"), True, "windows-coverage block"),
+        ("the --coverage-keys assignment ends || true", _sub("--coverage-keys) || ok=1", "--coverage-keys) || true"), True, "windows-coverage block"),
+        ("the coverage keys asked back with --script-keys (each shard key judged alone against the whole suite's log)", _sub("--coverage-keys) ||", "--script-keys) ||"), True,
+         "windows-coverage block"),
         ("the --coverage line removed", _drop(r'--coverage "\$wkey"'), True, "windows-coverage block"),
         ("the --coverage line ends || true", _sub('--output-file "$sdrlogs/${wkey#windows-}.log" || ok=1', '--output-file "$sdrlogs/${wkey#windows-}.log" || true'), True, "windows-coverage block"),
         ("the self-test loop no longer tees into the run directory", _sub(' 2>&1 | tee "$sdrlogs/$stem.log" || ok=1', " || ok=1"), True, "windows-coverage block"),

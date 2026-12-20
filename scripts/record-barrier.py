@@ -80,7 +80,9 @@ def selftest(sdrlib):
         print(("  ok   " if cond else "  FAIL ") + name)
         if not cond:
             failures.append(name)
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end (never a glob of the temporary folder)
     repo = tempfile.mkdtemp(prefix="record-barrier-selftest-")
+    made.append(repo)
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
     try:
         def git(*a):
@@ -102,6 +104,7 @@ def selftest(sdrlib):
         # review of manager mode (R4, MINOR-1): the write went to a fixed `<record>.tmp` and followed a link planted at that name. A sentinel in a directory of its own
         # stands for "anything else on the machine": nothing may write to it.
         sentinel_dir = tempfile.mkdtemp(prefix="record-barrier-sentinel-")
+        made.append(sentinel_dir)
         try:
             sentinel = os.path.join(sentinel_dir, "victim.txt")
             with open(sentinel, "w", encoding="utf-8", newline="\n") as fh:
@@ -232,9 +235,13 @@ def selftest(sdrlib):
                     rc = main(["--root", repo, "--sha", h1])
                 expect(name, rc == 2 and "windows-case: Docs is not spelled docs; " in err.getvalue() and not os.path.lexists(record))
         finally:
-            shutil.rmtree(sentinel_dir, ignore_errors=True)
+            sdrlib.remove_tree(sentinel_dir, "record-barrier")
     finally:
-        shutil.rmtree(repo, ignore_errors=True)
+        sdrlib.remove_tree(repo, "record-barrier")
+    left = [d for d in made if os.path.lexists(d)]
+    expect("no record-barrier-selftest folder is left", not left)
+    if left:
+        print("       left behind: %s" % ", ".join(left[:3]))
     print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 

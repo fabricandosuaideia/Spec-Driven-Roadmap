@@ -3287,7 +3287,9 @@ def _selftest(only=None, quick=False):
     failures, total, killed = [], [0], [0]
     not_run, ran = set(), set()   # addendum B.1a: the cases that said they did not run (sdrlib.NOT_RUN grew), and the cases that ran
     here = os.path.abspath(__file__)
+    made = []  # every directory this selftest makes with mkdtemp at its top; none may be left at its end (never a glob of the temporary folder)
     tmp = tempfile.mkdtemp(prefix="gate-run-selftest-")
+    made.append(tmp)
 
     def expect(name, ok, detail=""):
         total[0] += 1
@@ -3437,7 +3439,10 @@ def _selftest(only=None, quick=False):
             r = subprocess.run([sys.executable, here, "--selftest-never-runs-here"], capture_output=True, text=True, encoding="utf-8")
             expect("an unknown option is exit 2 with the summary line, never a traceback", r.returncode == 2 and "gate-run:" in r.stdout and "Traceback" not in r.stderr, (r.returncode, r.stderr[-200:]))
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, NAME)
+    left = [d for d in made if os.path.lexists(d)]
+    expect("no gate-run-selftest folder is left", bool(made) and not left,
+           "left behind: %s" % ", ".join(left[:3]) if left else "no directory was recorded, though the self-test made one")
     print("\n%d cases, %d failed, planted defects killed %d" % (total[0], len(failures), killed[0]))
     sdrlib.summary(NAME, "selftest %s%s" % ("failed: " + "; ".join(failures) if failures else "%d cases ok, %d planted defects killed" % (total[0], killed[0]),
                                             sdrlib.not_run_suffix()))
