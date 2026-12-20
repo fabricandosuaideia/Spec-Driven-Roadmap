@@ -5197,9 +5197,11 @@ def patched(name, value):
 
 def wired(plants, stubs=(("stub_case", lambda: None),), only=None, quick=True, shard=None, planted=None):
     """(exit, everything printed) of selftest() with this module's PLANTS and selftest_cases replaced, and planted_module too when `planted` is
-    given; all of them restored after, and nothing leaks out."""
+    given, and MADE and TMP_CLOSED fresh, so the nested run's end case judges only its own directories; all of them restored after, and
+    nothing leaks out."""
     out = io.StringIO()
-    with patched("PLANTS", plants), patched("selftest_cases", lambda: list(stubs)), patched("planted_module", planted or planted_module):
+    with patched("PLANTS", plants), patched("selftest_cases", lambda: list(stubs)), patched("planted_module", planted or planted_module), \
+            patched("MADE", []), patched("TMP_CLOSED", [0]):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = selftest(argparse.Namespace(only=only, quick=quick, shard=shard))
     return code, out.getvalue()
@@ -5731,9 +5733,12 @@ def planted_module(old, new, index):
 def scratch_left(made, closed):
     """(ok, why) of the end case END_CASE: no directory of `made` (every one this run's Tmp, and its plants' Tmp, made) still exists, read
     by its own path (never a glob of the temporary folder, which another run may share); a run that closed `closed` Tmp blocks and recorded
-    no directory is red too (a Tmp that stopped recording would make the case pass on nothing)."""
+    no directory is red too (a Tmp that stopped recording would make the case pass on nothing). A directory found left is removed here (the
+    case stays red, the machine stays clean)."""
     left = [p for p in made if os.path.lexists(p)]
     if left:
+        for p in left:
+            sdrlib.remove_tree(p, NAME)
         return False, "%d left behind: %s" % (len(left), ", ".join(left[:3]))
     if closed and not made:
         return False, "no directory was recorded, though Tmp was used %d time(s)" % closed
@@ -5837,10 +5842,10 @@ def selftest(args):
             else:
                 if index not in picked:
                     continue
-                wanted = list(killers)   # under --shard a plant runs with EVERY killer it names, in this shard or not (item 51's rule, extended)
+                wanted = list(killers)   # under --shard a plant runs with EVERY killer it names, in this shard or not, never only those among the chosen cases
                 broken = False
                 for k in wanted:
-                    if k not in outside:
+                    if k not in outside or k not in case_table:   # a killer that is no case: plant-table has already made the shard red
                         continue
                     if k not in unplanted:
                         unplanted[k] = run_unplanted(k, case_table[k])
@@ -5857,7 +5862,7 @@ def selftest(args):
                 if broken:   # a plant "killed" by a case that fails anyway proves nothing: the shard is red, and the plant is not run
                     continue
             quiet = [k for k in wanted if k in not_run or (k in unplanted and unplanted[k][2] is not None)]
-            if len(quiet) == len(wanted):   # B.1a item 3: every named killer said it did not run: reported, neither killed nor survived
+            if len(quiet) == len(wanted):   # every named killer said it did not run: reported, neither killed nor survived
                 k0 = wanted[0]
                 facility = unplanted[k0][2] if k0 in unplanted and unplanted[k0][2] is not None else next(f for f, case in sdrlib.NOT_RUN if case == k0)
                 if not sdrlib.posix_only(facility, "planted %s" % pid):
