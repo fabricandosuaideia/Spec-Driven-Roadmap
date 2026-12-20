@@ -476,7 +476,7 @@ const scenarios = {
     const r = await run(src, { barrierGate: 'make all', barrierPending: { base: 'base0', head: 'head0' }, features: [feat('a')] }, pass())
     const roles = r.calls.map(c => c.role).join()
     const b = r.calls.find(c => c.role === 'barrier')
-    return roles.startsWith('barrier,build') && /earlier run/.test(b.prompt) && /record-barrier\.py --root \/p --sha <that commit>/.test(b.prompt) && !/--barrier-green/.test(b.prompt) && /status --porcelain/.test(b.prompt) &&
+    return roles.startsWith('barrier,build') && /earlier run/.test(b.prompt) && /record-barrier\.py --root \/p --sha <that commit>/.test(b.prompt) && !/--barrier-green/.test(b.prompt) && /status --porcelain/.test(b.prompt) && b.prompt.includes('echo "GIT-FAILED exit $rc"') &&
       (r.out || []).some(l => l.startsWith('barrier: green after earlier-run'))
   },
   'every barrier is told to record the commit it ran on, only when it exits 0': async src => {
@@ -583,9 +583,9 @@ const mutants = {
   'an owed barrier never run': ['await withMergeLock(runBarrier)\n\nawait parallel', 'await parallel'],
   'the barrier does not record itself': ['record-barrier.py --root ${P} --sha <that commit>', 'true'],
   'the record agent may paraphrase the account': [' BYTE FOR BYTE: it is JSON, so copy it unchanged, with no reformatting and no summary.', ''],
-  'the barrier runs on a dirty tree': ['if the checkout was refused, or \\`git -C ${P} status --porcelain --untracked-files=no\\`', 'if the checkout was refused, or \\`git -C ${P} status --short --untracked-files=no\\`'],
-  'the barrier is blind to an edit of a tracked file under the pipeline\'s own paths': ['\\`git -C ${P} status --porcelain --untracked-files=no\\` (an edit to any tracked file) or ', ''],
-  'the barrier counts the pipeline\'s own files as work': ['status --porcelain ${OWN_FILES_OUT}\\` (everything else) prints anything', 'status --porcelain\\` (everything else) prints anything'],
+  'the barrier runs on a dirty tree': ['if the checkout was refused, or \\`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\\`', 'if the checkout was refused, or \\`${CLEAN_WORD(`git -C ${P} status --short --untracked-files=no`)}\\`'],
+  'the barrier is blind to an edit of a tracked file under the pipeline\'s own paths': ['\\`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\\` (an edit to any tracked file) or ', ''],
+  'the barrier counts the pipeline\'s own files as work': ['status --porcelain ${OWN_FILES_OUT}`)}\\` (everything else) prints anything but CLEAN', 'status --porcelain`)}\\` (everything else) prints anything but CLEAN'],
   'a multi-lane barrier is not told to check out the main branch': ["(git checkout ${MAIN} first: the project root may be on another branch", "(the project root may be on another branch"],
   'a triage repair is merged without the post-merge command': ['${POST_MERGE}4. git branch -d triage/${cycle}.', '4. git branch -d triage/${cycle}.'],
   'a triage repair whose post-merge command failed goes on to the barrier': ["if (A.postMerge && m.postMerge !== true) return stop(", "if (false) return stop("],
@@ -613,7 +613,7 @@ const CLAUSES = [
   ['merge: the gate must be pass', 'merge', 'its gate is "pass"', { args: MERGE_ARGS }],
   ['merge: the receipt\'s command must be the pipeline\'s gate', 'merge', 'its command is the same command as the gate named in this step, not a lighter one', { args: MERGE_ARGS }],
   ['merge: the base must exist and equal main', 'merge', 'it has a base, and the base equals the output of', { args: MERGE_ARGS }],
-  ['merge: the tree must be clean and the hash equal', 'merge', 'prints nothing; and its codeHash equals the hash this command prints', { args: MERGE_ARGS }],
+  ['merge: the tree must be clean and the hash equal', 'merge', 'prints CLEAN; and its codeHash equals the hash this command prints', { args: MERGE_ARGS }],
   ['merge: all must hold, then skip', 'merge', 'If they all hold, do NOT run the gate', { args: MERGE_ARGS }],
   ['merge: the skip is written down', 'merge', 'write "gate skipped: receipt" in notes', { args: MERGE_ARGS }],
   ['merge: otherwise the receipt proves nothing', 'merge', 'or the file is missing or has no base, the receipt proves nothing', { args: MERGE_ARGS }],
@@ -821,7 +821,7 @@ Object.assign(scenarios, {
     const r = await run(src, { barrierGate: 'make all', barrierEvery: 1, features: [feat('a')] }, pass())
     const b = r.calls.find(c => c.role === 'barrier')
     return !!b && b.prompt.includes("status --porcelain -- . ':(exclude).claude' ':(exclude).specify' ':(exclude)docs' ':(exclude)specs'") &&
-      b.prompt.includes('status --porcelain --untracked-files=no` (an edit to any tracked file)')  // a tracked edit under those paths still counts
+      b.prompt.includes('status --porcelain --untracked-files=no); rc=$?;') && /status --porcelain --untracked-files=no\); rc=\$\?;[^`]* fi` \(an edit to any tracked file\)/.test(b.prompt)  // a tracked edit under those paths still counts
   },
   'the triage merger runs the post-merge command, and a repair whose command failed stops before the barrier': async src => {
     const go = async post => {
@@ -1787,7 +1787,7 @@ Object.assign(scenarios, {
   'the main gate records main only if the gate exited 0, and a dirty tree is a refusal to run': async src => {
     const mg = (await run(src, { mainGate: MG(), features: [feat('a')] }, pass(), { maxCalls: 60 })).calls[0].prompt
     return /Recording the proof is part of your task: only if the gate exited 0, run python3 \S+\/gate-facts\.py main-record/.test(mg) && /Never for a red or unfinished gate\./.test(mg) &&
-      /if the checkout was refused, or `git -C \/p status --porcelain --untracked-files=no`/.test(mg) && /run no gate and reply ok=false with exitCode -1 and that output as the failure, and name every file in that output: a gate that ran on uncommitted work proves nothing\./.test(mg) &&
+      /if the checkout was refused, or `out=\$\(git -C \/p status --porcelain --untracked-files=no\); rc=\$\?;[^`]* fi`/.test(mg) && /run no gate and reply ok=false with exitCode -1 and that output as the failure, and name every file in that output: a gate that ran on uncommitted work proves nothing\./.test(mg) &&
       mg.indexOf('git checkout main first') > 0 && /Reply with ok \(true only if the gate finished and exited 0\)/.test(mg)
   },
   'a tier A reviewer with no verdict spends no attempt and only the reviewer is asked again': async src => {
@@ -3055,6 +3055,83 @@ Object.assign(mutants, {
   '#40 the stop is read before the no-verdict check': ['if (spare(built0)) { attempt--; continue }', "if (built0 && typeof built0.stop === 'string' && built0.stop.trim()) { blocked.add(f.name); outcomes.push({ name: f.name, result: 'blocked', because: 'stopped' }); return }\n      if (spare(built0)) { attempt--; continue }"],
   '#40 every not-ready reply is read as a stop': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (built && !built.ready) {'],
   '#40 manager mode stops on an owner-only question': ["${MANAGED ? ' In manager mode one BLOCKED: is not a stop: an owner-only question from speckit-specify (W1) is decided as [stop:specify-markers] says, marked, and you go on; a constitution principle (W3) or a hook is still a stop.' : ''}", ''],
+})
+// #31 and #32: silence is not an answer. The ancestor check prints its exit and is read from that number; every clean-tree check prints CLEAN,
+// DIRTY and the paths, or GIT-FAILED and git's exit, and a GIT-FAILED is a stop.
+const ANCESTOR_SILENT = /--is-ancestor main feat\/a\\?` succeeds/
+const ANCESTOR_ERR = 'a number other than 0 and 1 means git could not answer (a wrong name, not a repository): change nothing further and stop, replying false with that printed line, never as if main were in; 1 means bring it in: '
+const SILENT_STATUS = /status --porcelain[^\n]*? prints (nothing|anything)(?! but CLEAN)/
+const CW = cmd => `out=$(${cmd}); rc=$?; if [ $rc -ne 0 ]; then echo "GIT-FAILED exit $rc"; elif [ -z "$out" ]; then echo CLEAN; else echo DIRTY; printf '%s\\n' "$out"; fi`
+const OWN_OUT = "-- . ':(exclude).claude' ':(exclude).specify' ':(exclude)docs' ':(exclude)specs'"
+Object.assign(scenarios, {
+  'the ancestor check is read from its printed exit, in the builder, the prover and the merger': async src => {
+    const r = await run(src, { features: [feat('a', 'C')] }, pass(refusedOnce))
+    const b2 = (r.calls.find(c => c.role === 'build' && c.attempt === 2) || {}).prompt || ''
+    const pr = (r.calls.find(c => c.role === 'prove') || {}).prompt || '', m = (r.calls.find(c => c.role === 'merge') || {}).prompt || ''
+    const ps = [b2, pr, m]
+    return ps.every(p => p.includes('git merge-base --is-ancestor main feat/a; echo "is-ancestor exit $?"` and read the number it prints') && p.includes(ANCESTOR_ERR) &&
+      p.includes('and read that number too: only 0 means main is in') && !ANCESTOR_SILENT.test(p)) &&
+      [b2, pr].every(p => p.includes('run `git rebase main; echo "rebase exit $?"`') && p.includes('run `git merge main; echo "merge exit $?"` (a rebase would drop those merges)')) &&
+      m.includes('1 means bring it in: run `git merge main; echo "merge exit $?"` — never `git rebase`') && !m.includes('git rebase main;')
+  },
+  'every clean-tree check prints CLEAN, DIRTY or GIT-FAILED, and a GIT-FAILED is a stop': async src => {
+    const one = await run(src, { selfMutate: { B: 2 }, ...MERGE_ARGS, barrierEvery: 1, mainGate: MG(), features: [feat('a')] }, pass(), { maxCalls: 60 })
+    const of = (role, name = 'a') => (one.calls.find(c => c.role === role && c.name === name) || {}).prompt || ''
+    const b = of('build'), m = of('merge'), bar = of('barrier', 'a'), mg = of('barrier', 'main-gate')
+    const tracked = '`' + CW('git -C /p status --porcelain --untracked-files=no') + '` (an edit to any tracked file) or `' + CW('git -C /p status --porcelain ' + OWN_OUT) + '` (everything else) prints anything but CLEAN, change nothing further, run no '
+    return !one.error && [b, m, bar, mg].every(p => p.includes('echo "GIT-FAILED exit $rc"') && !SILENT_STATUS.test(p)) &&
+      b.includes('1. Start only when `' + CW('git status --porcelain ' + OWN_OUT) + '` prints CLEAN (the pipeline\'s own files may sit uncommitted); DIRTY means commit your work first; GIT-FAILED means git could not read this tree: break nothing and say so in your notes.') &&
+      b.includes('then run `' + CW('git status --porcelain ' + OWN_OUT) + '`: DIRTY (it lists the paths) means an earlier agent left it here: run git stash push') &&
+      b.includes('the specs under specs.) GIT-FAILED means git could not read this tree: change nothing and reply ready=false with that line.') &&
+      m.includes('so a match means main has not moved since); `' + CW('git -C /p status --porcelain') + '` prints CLEAN; and its codeHash') &&
+      bar.includes('if the checkout was refused, or ' + tracked + 'barrier and reply ok=false with exitCode -1') &&
+      mg.includes('if the checkout was refused, or ' + tracked + 'gate and reply ok=false with exitCode -1')
+  },
+  'the clean word and the ancestor line, run by bash, print what the prompts say': async src => {
+    const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sdr-clean-')))
+    try {
+      const env = { ...process.env }
+      for (const k of Object.keys(env)) if (k.startsWith('GIT_CONFIG') || ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX'].includes(k)) delete env[k]
+      Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CEILING_DIRECTORIES: top, HOME: path.join(top, 'home'), TMPDIR: path.join(top, 'tmp'),
+        GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' })
+      const P = path.join(top, 'proj'), N = path.join(top, 'notrepo')
+      for (const d of ['home', 'tmp', 'proj', 'notrepo']) fs.mkdirSync(path.join(top, d), { recursive: true })
+      const sh = (cmd, cwd = top) => { const r = spawnSync('bash', ['-c', cmd], { cwd, env, encoding: 'utf8', timeout: 120000 }); return { rc: r.status, out: (r.stdout || '').trim() } }
+      // the clean word of the barrier's "everything else" check, and the ancestor line of the prover, each as its prompt gives it
+      const wordOf = async project => {
+        const r = await run(src, { project, barrierGate: 'make all', barrierEvery: 1, features: [feat('a')] }, pass())
+        const bar = (r.calls.find(c => c.role === 'barrier') || {}).prompt || ''
+        return ((bar.match(/`(out=\$\(git -C [^`]*?\(exclude\)specs'\); rc=\$\?;[^`]*? fi)`/) || [])[1]) || null
+      }
+      const ancestorOf = async mainBranch => {
+        const r = await run(src, { project: P, mainBranch, features: [feat('a')] }, pass())
+        const pr = (r.calls.find(c => c.role === 'prove') || {}).prompt || ''
+        return ((pr.match(/`(git merge-base --is-ancestor \S+ feat\/a; echo "is-ancestor exit \$\?")`/) || [])[1]) || null
+      }
+      const word = await wordOf(P), wordN = await wordOf(N), anc = await ancestorOf('main'), ancNo = await ancestorOf('nosuch')
+      if (!word || !wordN || !anc || !ancNo || word.includes(top) === false) return false
+      if (sh('git init -q -b main && echo x > a.txt && git add -A && git commit -q -m base && git checkout -q -b feat/a && echo y > b.txt && git add -A && git commit -q -m f && git checkout -q main', P).rc !== 0) return false
+      const clean = sh(word), notRepo = sh(wordN)
+      fs.writeFileSync(path.join(P, 'new.txt'), 'n\n')
+      const dirty = sh(word)
+      fs.unlinkSync(path.join(P, 'new.txt'))
+      const ancestor = sh(anc, P)
+      if (sh('echo z > c.txt && git add -A && git commit -q -m main2', P).rc !== 0) return false
+      const behind = sh(anc, P), missing = sh(ancNo, P)
+      return clean.out === 'CLEAN' && dirty.out === 'DIRTY\n?? new.txt' && notRepo.out === 'GIT-FAILED exit 128' &&
+        ancestor.out === 'is-ancestor exit 0' && behind.out === 'is-ancestor exit 1' && missing.out === 'is-ancestor exit 128'
+    } finally { fs.rmSync(top, { recursive: true, force: true }) }
+  },
+})
+Object.assign(mutants, {
+  '#31 the ancestor check reads success from silence again': ['; echo "is-ancestor exit $?"\\` and read the number it prints (the command itself prints nothing either way, so its silence answers nothing): 0 means there is nothing to do', '\\` succeeds there is nothing to do'],
+  '#31 a git error in the ancestor check reads as behind': ['a number other than 0 and 1 means git could not answer (a wrong name, not a repository): change nothing further and stop, replying false with that printed line, never as if ${MAIN} were in; ', ''],
+  '#32 a git failure prints CLEAN': ['if [ $rc -ne 0 ]; then echo "GIT-FAILED exit $rc"; elif', 'if'],
+  '#32 the builder pre-check reads silence again': ['then run \\`${CLEAN_WORD(`git status --porcelain ${OWN_FILES_OUT}`)}\\`: DIRTY (it lists the paths)', 'then, if git status --porcelain ${OWN_FILES_OUT} prints anything,'],
+  '#32 the receipt reads silence again': ['rev-parse ${MAIN} (the prover recorded the commit of ${MAIN} its tree was built on, so a match means ${MAIN} has not moved since); \\`${CLEAN_WORD(`git -C ${wt(f)} status --porcelain`)}\\` prints CLEAN', 'rev-parse ${MAIN} (the prover recorded the commit of ${MAIN} its tree was built on, so a match means ${MAIN} has not moved since); git -C ${wt(f)} status --porcelain prints nothing'],
+  '#32 the barrier reads silence again': ['\\`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\\` (an edit to any tracked file) or \\`${CLEAN_WORD(`git -C ${P} status --porcelain ${OWN_FILES_OUT}`)}\\` (everything else) prints anything but CLEAN, change nothing further, run no barrier', '\\`git -C ${P} status --porcelain --untracked-files=no\\` (an edit to any tracked file) or \\`git -C ${P} status --porcelain ${OWN_FILES_OUT}\\` (everything else) prints anything, change nothing further, run no barrier'],
+  '#32 the main gate reads silence again': ['\\`${CLEAN_WORD(`git -C ${P} status --porcelain --untracked-files=no`)}\\` (an edit to any tracked file) or \\`${CLEAN_WORD(`git -C ${P} status --porcelain ${OWN_FILES_OUT}`)}\\` (everything else) prints anything but CLEAN, change nothing further, run no gate', '\\`git -C ${P} status --porcelain --untracked-files=no\\` (an edit to any tracked file) or \\`git -C ${P} status --porcelain ${OWN_FILES_OUT}\\` (everything else) prints anything, change nothing further, run no gate'],
+  '#32 self-mutation starts on silence again': ['1. Start only when \\`${CLEAN_WORD(`git status --porcelain ${OWN_FILES_OUT}`)}\\` prints CLEAN', '1. Start only when git status --porcelain ${OWN_FILES_OUT} prints nothing'],
 })
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'

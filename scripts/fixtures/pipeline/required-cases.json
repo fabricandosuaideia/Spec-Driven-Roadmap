@@ -218,7 +218,18 @@
    "mutant caught: #40 the builder's stop is ignored",
    "mutant caught: #40 the stop is read before the no-verdict check",
    "mutant caught: #40 every not-ready reply is read as a stop",
-   "mutant caught: #40 manager mode stops on an owner-only question"
+   "mutant caught: #40 manager mode stops on an owner-only question",
+   "the ancestor check is read from its printed exit, in the builder, the prover and the merger",
+   "every clean-tree check prints CLEAN, DIRTY or GIT-FAILED, and a GIT-FAILED is a stop",
+   "the clean word and the ancestor line, run by bash, print what the prompts say",
+   "mutant caught: #31 the ancestor check reads success from silence again",
+   "mutant caught: #31 a git error in the ancestor check reads as behind",
+   "mutant caught: #32 a git failure prints CLEAN",
+   "mutant caught: #32 the builder pre-check reads silence again",
+   "mutant caught: #32 the receipt reads silence again",
+   "mutant caught: #32 the barrier reads silence again",
+   "mutant caught: #32 the main gate reads silence again",
+   "mutant caught: #32 self-mutation starts on silence again"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
