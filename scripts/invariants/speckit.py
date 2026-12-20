@@ -578,11 +578,11 @@ SECTION_PINS = {
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '253101c17c74e907b1a340811e4f2a5fee6dfbcb42f3b23d6601c1f1a4485702',
         '### 2b. One feature': 'c578b286fb9b921f32e84729420cbe2e8b30c4a2ec22209e26ea497f6d1b00f9',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
-        '## 3. The stop table': '175e96d3a69a10634778e2fc477085d3a5819b0d568727420b56bac991a72687',
+        '## 3. The stop table': 'd46ef9823e495e64bb74d25f9733efda237a3d3f9a2d9210a906349f348782f9',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
         '## 4. Tier to depth': 'afab477be7917f6a7ee9ad6920b74346acb9531a3c19d959d5c03d628416a245',
         '## 5. The tests-required clause': '2dc62be32c527906f27ce68ef6ce66fc52dbaf7652ee1d9f52c86eea30ad14a4',
-        '## 6. What this cycle does not prove, and what is not in this file': '15a178e99ab8005d870ff8e72b4c84db66733fbfb02e75270e838b556cfe5af0',
+        '## 6. What this cycle does not prove, and what is not in this file': 'c34a40ae1ff3b3f7f4c8499e47ee7ebe48334ade77db1d2871c45246ace5d73c',
     },
     'references/verifier.md': {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',

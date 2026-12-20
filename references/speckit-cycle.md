@@ -179,7 +179,7 @@ One row per human stop of Spec Kit. Option A has a person; loop, pipeline and ma
 argument of the command (the wordings below passed the spike twice each, with a baseline that showed the stop was real; they are two samples each, no
 rate is claimed). `[NEEDS CLARIFICATION` triage follows rule 8's test 1: answerable from code, configuration, an existing convention, the roadmap entry or the
 constitution is decided and recorded in `## Assumptions` as `Auto-decided: <choice> (answered by <file>)`, never as a marker; only the owner could decide it:
-do not guess, reply `ready=false` with the question as a blocker (manager mode decides and marks `Decided by the manager`).
+do not guess, reply `ready=false` with the question as a blocker (in a pipeline, in the reply's `stop` field; manager mode decides and marks `Decided by the manager`).
 
 | stop | option A (a person is present) | loop / pipeline / manager |
 |---|---|---|
@@ -275,7 +275,7 @@ It is printed by `feature-brief.py --for specify`, so it reaches `specify` and `
 ## 6. What this cycle does not prove, and what is not in this file
 
 W1 tells the builder to fill and tick `checklists/requirements.md` itself, so a self-ticked checklist is accepted by the gate, which cannot tell a ticked box from a true one.
-The control is the verifier's own execution, with the command and its output in the report (`references/verifier.md`, V2 to V5 and the honest limit of its section 6).
+The control is the verifier's own execution, with the command and its output in the report (`references/verifier.md`, V2 to V6 and the honest limit of its section 6).
 
 The code hash ignores artifacts only (a feature's markdown, checklists and receipt, the markdown under `docs/`, the constitution): every script, template, extension and skill of `.specify/` and `.claude/` is code, so a Spec Kit install or upgrade after the verification makes every verified feature `stale` on purpose, and the answer is to verify it again (`references/verifier.md`, section 4).
 
