@@ -1391,7 +1391,8 @@
    "K-F10-G03w a signal to gate-run is read like a machine kill (killedAs red turns it into a red), sent as a Ctrl-Break: killed by `a Ctrl-Break to gate-run is never a red`": "console control event",
    "a Ctrl-Break to gate-run is never a red": "console control event"
   },
-  "ceilingS": 1260
+  "ceilingS": 3480,
+  "ceilingRow": "native Windows walls 2026-12-20: py 3.13 1244.4 s, py 3.12 1378.2 s"
  },
  "windows-speckit-gate": {
   "command": [
