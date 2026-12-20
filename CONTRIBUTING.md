@@ -86,7 +86,7 @@ marker, because the console encoding has no `✗`. From WSL2 you can drive the h
 
 Native Windows, if you intend to run the scripts' Windows cases (`scripts/check-windows.py` and the `windows-*` keys of
 `scripts/fixtures/pipeline/required-cases-windows.json`; from WSL, `scripts/windows-lane.sh` runs them under the Windows
-Python): Python 3.12 and 3.13 from python.org (`py -3.12`, `py -3.13`; the lane runs both), and Git for Windows, whose `sh` runs the gate. Some cases create
+Python; the `windows-speckit-gate-*` and `windows-speckit-seed-*` keys are shards of one suite each, `--selftest --shard I/N`): Python 3.12 and 3.13 from python.org (`py -3.12`, `py -3.13`; the lane runs both), and Git for Windows, whose `sh` runs the gate. Some cases create
 symbolic links; Windows lets a normal user do that only with **Developer Mode** on, and without it those cases print `NOT RUN`
 (the table says which: `machineDependentCases` with `symlink privilege`). To turn it on, in Windows 11:
 **Settings > System > Advanced > For developers > Developer Mode** (on older builds: **Settings > Privacy & security > For developers**),

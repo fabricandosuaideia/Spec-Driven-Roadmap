@@ -6,7 +6,7 @@ it never builds anything and never runs the install.
     speckit-seed.py constitution  --root R [--check] [--json]
     speckit-seed.py pointer <feature> --root R [--json]
     speckit-seed.py pointer <feature> --root R --state [--json]
-    speckit-seed.py --selftest
+    speckit-seed.py --selftest [--only TEXT] [--quick] [--shard I/N]
 
 Exit codes: 0 done (or `unchanged`); 1 refused (one `refused: <key>: <detail>` line per reason, every reason, never only the
 first); 2 the seeder could not decide (not a git repository, a usage error, an unreadable kernel or lock). 2 is never a pass.
@@ -1144,6 +1144,18 @@ def finish_constitution(args, refused, plan, result):
 # ---------------------------------------------------------------------------
 
 
+SHARD_RE = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)", re.ASCII)   # --shard I/N: plain decimal integers, no sign, no leading zero
+SHARD_MAX = 16
+
+
+def shard_arg(text):
+    """(I, N) of `--shard I/N`: integers with 1 <= I <= N and 2 <= N <= SHARD_MAX; anything else is a usage error (exit 2)."""
+    m = SHARD_RE.fullmatch(text or "")
+    if not m or not (2 <= int(m.group(2)) <= SHARD_MAX and 1 <= int(m.group(1)) <= int(m.group(2))):
+        raise seed_cannot("usage: --shard takes I/N, integers with 1 <= I <= N and 2 <= N <= %d, not %r" % (SHARD_MAX, clean(text)))
+    return int(m.group(1)), int(m.group(2))
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise seed_cannot("usage: %s" % message)
@@ -1154,6 +1166,7 @@ def build_parser():
     ap.add_argument("--selftest", action="store_true", help="run the self-test: every case and every planted defect")
     ap.add_argument("--only", default=None, help="with --selftest: only the cases whose name contains TEXT")
     ap.add_argument("--quick", action="store_true", help="with --selftest: skip running the planted defects (the plant table is still checked)")
+    ap.add_argument("--shard", default=None, metavar="I/N", help="with --selftest (never with --only): run part I of N (2 <= N <= 16): the cases whose name hashes to I and the planted defects whose first killer is one of them, each with all its killers")
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("preflight", help="judge the install; print the pinned install command when it is missing (never runs it)")
     p.add_argument("--root", default=".")
@@ -1173,6 +1186,12 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.shard is not None:   # checked before anything runs: a shard is a fixed part of the whole self-test, never of a selection
+        if not args.selftest:
+            raise seed_cannot("usage: --shard needs --selftest (it chooses one part of the self-test)")
+        if args.only is not None:
+            raise seed_cannot("usage: --shard and --only cannot be given together (a shard is a fixed part of every case and planted defect)")
+        args.shard = shard_arg(args.shard)
     if args.selftest:
         with sdrlib.git_isolation():  # the selftest's repositories are its own, whatever the caller's GIT_* and TMPDIR are
             return selftest(args)
@@ -3881,12 +3900,6 @@ def case_a_plant_whose_killer_is_no_case_fails_the_selftest():
     got = plant_table_problems([("X-6", "w", "a", "b", ("c",)), ("X-6", "w", "a2", "b2", ("no_such_case",))], names)
     expect(got == ["planted X-6: the id is used by more than one plant", "planted X-6: killer no_such_case is no case"], "two problems of one plant are not in order: %r" % got)
 
-    def wired(plants, stubs=(("stub_case", lambda: None),), only=None):
-        out = io.StringIO()
-        with patched("PLANTS", plants), patched("selftest_cases", lambda: list(stubs)):
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-                code = selftest(argparse.Namespace(only=only, quick=True))
-        return code, out.getvalue()
     code, text = wired([("X-1", "w", "a", "b", ("no_such_case",))])
     expect(code == 1 and "  FAIL plant-table -- planted X-1: killer no_such_case is no case" in text, "selftest() did not fail on a dead killer: %d %r" % (code, text[-300:]))
     expect("selftest FAILED: 1 case(s) failed (plant-table)" in text, "the summary does not name plant-table: %r" % text[-300:])
@@ -3898,6 +3911,104 @@ def case_a_plant_whose_killer_is_no_case_fails_the_selftest():
     expect(code == 0 and "FAIL" not in text and "  ok   stub_a" in text and "stub_b" not in text, "a killer that exists but was not chosen failed the table: %d %r" % (code, text[-300:]))
     code, text = wired([("X-1", "w", "a", "b", ("stub_c",))], two, "stub_a")
     expect(code == 1 and "  FAIL plant-table -- planted X-1: killer stub_c is no case" in text, "under --only a killer that is no case passed: %d %r" % (code, text[-300:]))
+
+
+def wired(plants, stubs=(("stub_case", lambda: None),), only=None, quick=True, shard=None, planted=None):
+    """(exit, everything printed) of selftest() with this module's PLANTS and selftest_cases replaced, and planted_module too when `planted` is
+    given; all of them restored after, and nothing leaks out."""
+    out = io.StringIO()
+    with patched("PLANTS", plants), patched("selftest_cases", lambda: list(stubs)), patched("planted_module", planted or planted_module):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = selftest(argparse.Namespace(only=only, quick=quick, shard=shard))
+    return code, out.getvalue()
+
+
+def stub_pair(n=2):
+    """Two stub case names, the first in shard 1 of n and the second in shard 2, found by their hash (so the cases hold whatever it gives)."""
+    first = next("stub[%d]" % d for d in range(1000) if shard_of("stub[%d]" % d, n) == 1)
+    second = next("stub[%d]" % d for d in range(1000) if shard_of("stub[%d]" % d, n) == 2)
+    return first, second
+
+
+def case_shards_partition_the_cases_and_the_plants():
+    """#39: for N in 2..8 the N shards of the real table are a partition of its cases (their union is the whole table, no case in two), every
+    planted defect is in exactly one shard (the shard of its first killer), and every killer of a shard's planted defects is one of its cases
+    or listed as an outside killer of that defect."""
+    cases = selftest_cases()
+    whole = [n for n, _f in cases]
+    expect(len(whole) == len(set(whole)), "a case name is used twice")
+    expect(shard_of("stub", 6) == int(hashlib.sha256(b"stub").hexdigest(), 16) % 6 + 1, "the shard of a name is not its sha256 modulo N, plus 1")
+    for n in range(2, 9):
+        plans = [shard_plan(cases, PLANTS, i, n) for i in range(1, n + 1)]
+        seen = [c for chosen, _p, _o in plans for c in chosen]
+        expect(sorted(seen) == sorted(whole) and len(seen) == len(set(seen)),
+               "N=%d: the shards hold %d case names (%d distinct) of %d" % (n, len(seen), len(set(seen)), len(whole)))
+        picked = [ix for _c, p, _o in plans for ix in p]
+        expect(sorted(picked) == list(range(len(PLANTS))), "N=%d: %d plant placements for %d planted defects" % (n, len(picked), len(PLANTS)))
+        for i, (chosen, p, outside) in enumerate(plans, 1):
+            expect(all(shard_of(c, n) == i for c in chosen), "N=%d: shard %d holds a case of another shard" % (n, i))
+            for ix in p:
+                pid, killers = PLANTS[ix][0], PLANTS[ix][4]
+                expect(shard_of(killers[0], n) == i, "N=%d: planted %s is not in the shard of its first killer" % (n, pid))
+                lost = [k for k in killers if k not in chosen and pid not in outside.get(k, ())]
+                expect(not lost, "N=%d: a killer of planted %s is neither in shard %d nor an outside killer: %s" % (n, pid, i, lost))
+
+
+def case_a_sharded_run_runs_each_plant_with_all_its_killers():
+    """#39: under --shard a planted defect runs in the shard of its first killer with EVERY killer it names. One whose only killing killer sits
+    in another shard is killed in its own shard; an outside killer is first run once, unplanted, in that shard: one that fails there makes the
+    shard red (a plant "killed" by a case that fails anyway proves nothing), one that says it did not run is a killer that did not run and the
+    shard prints no line for it, and one that says so under another name makes the shard red."""
+    a, b = stub_pair()
+
+    def broken():
+        raise Fail("broken under the stub plant")
+
+    def planted(cases):
+        return lambda old, new, index: types.SimpleNamespace(selftest_cases=lambda: list(cases), run_case=run_case)
+    plants = [("X-1", "w", "a", "b", (a, b))]
+    fine = ((a, lambda: None), (b, lambda: None))
+    b_kills = planted(((a, lambda: None), (b, broken)))
+    code, text = wired(plants, fine, quick=False, shard=(1, 2), planted=b_kills)
+    lines = text.splitlines()
+    expect(code == 0 and "  planted X-1: w: killed" in lines and "  ok   " + a in lines and b not in text,
+           "a plant killed only by its outside killer was not killed in its own shard: %d %r" % (code, text[-400:]))
+    code, text = wired(plants, fine, quick=False, shard=(2, 2), planted=b_kills)
+    expect(code == 0 and "X-1" not in text and "  ok   " + b in text.splitlines(), "the plant ran outside the shard of its first killer: %d %r" % (code, text[-400:]))
+    code, text = wired(plants, ((a, lambda: None), (b, broken)), quick=False, shard=(1, 2), planted=b_kills)
+    expect(code == 1 and "  FAIL %s -- a killer of planted X-1 failed unplanted in shard 1/2: failed: broken under the stub plant" % b in text.splitlines()
+           and "planted X-1: w: killed" not in text, "an outside killer that fails unplanted did not make the shard red: %d %r" % (code, text[-400:]))
+    n0 = len(sdrlib.NOT_RUN)
+    try:
+        quiet = lambda: sdrlib.posix_only("fifo", b) or sdrlib.windows_only("fifo", b)
+        a_kills = planted(((a, broken), (b, quiet)))
+        code, text = wired(plants, ((a, lambda: None), (b, quiet)), quick=False, shard=(1, 2), planted=a_kills)
+        expect(code == 0 and "  planted X-1: w: killed" in text.splitlines() and b not in text and b not in {case for _f, case in sdrlib.NOT_RUN[n0:]},
+               "an outside killer that did not run unplanted was not read as a killer that did not run: %d %r" % (code, text[-400:]))
+        wrong = lambda: sdrlib.posix_only("fifo", "stub_another") or sdrlib.windows_only("fifo", "stub_another")
+        code, text = wired(plants, ((a, lambda: None), (b, wrong)), quick=False, shard=(1, 2), planted=a_kills)
+        expect(code == 1 and "  FAIL %s -- a killer of planted X-1 said NOT RUN wrongly unplanted in shard 1/2" % b in text.splitlines(),
+               "an outside killer that said NOT RUN under another name passed: %d %r" % (code, text[-400:]))
+    finally:
+        del sdrlib.NOT_RUN[n0:]
+
+
+def case_shard_refusals_are_exit_2():
+    """#39: --shard takes I/N with integers 1 <= I <= N and 2 <= N <= 16, only with --selftest and never with --only; anything else is could not
+    run (exit 2, one line naming the rule), before any case runs."""
+    bad = (["--selftest", "--shard", "0/6"], ["--selftest", "--shard", "7/6"], ["--selftest", "--shard", "1/1"], ["--selftest", "--shard", "1/17"],
+           ["--selftest", "--shard", "x"], ["--selftest", "--shard", "1/6/2"], ["--selftest", "--shard", "01/6"], ["--selftest", "--shard", "-1/6"],
+           ["--selftest", "--shard", "1/6", "--only", "x"], ["--selftest", "--shard", "1/6", "--only", ""], ["--shard", "1/6"])
+    for argv in bad:
+        try:
+            main(argv)
+            got = None
+        except sdrlib.SdrExit as exc:
+            got = (exc.code, exc.message)
+        expect(got is not None and got[0] == sdrlib.EXIT_CANNOT and "--shard" in got[1] and "\n" not in got[1], "%s gave %r" % (argv, got))
+    expect(shard_arg("1/2") == (1, 2) and shard_arg("6/6") == (6, 6) and shard_arg("16/16") == (16, 16), "a valid --shard was refused")
+    res = sdrlib.run(SELFTEST_FILE, ["--selftest", "--shard", "7/6"], timeout=120)
+    expect(res.rc == 2 and "--shard" in res.out + res.err and "Traceback" not in res.err, "the process gave %r %r" % (res.rc, (res.out + res.err)[-300:]))
 
 
 # ---------------------------------------------------------------------------
@@ -4100,10 +4211,56 @@ def scratch_left(made, closed):
     return True, ""
 
 
+def shard_of(name, n):
+    """The shard (1..n) of a case name: the sha256 of the name, never its index, so a case added later moves no other case between shards
+    (the Windows case table lists each shard's names)."""
+    return int(hashlib.sha256(name.encode("utf-8")).hexdigest(), 16) % n + 1
+
+
+def shard_plan(cases, plants, i, n):
+    """Shard i of n: (the names of its cases in table order, the indices of its planted defects in table order, {outside killer: [plant id]}).
+    A case belongs to shard_of(name, n); a planted defect to the shard of its FIRST killer; an outside killer is a killer of one of this
+    shard's planted defects whose own case belongs to another shard. Pure: it reads only its arguments."""
+    chosen = [name for name, _f in cases if shard_of(name, n) == i]
+    names = set(chosen)
+    picked, outside = [], {}
+    for index, (pid, _what, _old, _new, killers) in enumerate(plants):
+        if killers and shard_of(killers[0], n) == i:
+            picked.append(index)
+            for k in killers:
+                if k not in names:
+                    outside.setdefault(k, []).append(pid)
+    return chosen, picked, outside
+
+
+def run_unplanted(name, fn):
+    """(ok, why, facility, wrong) of an outside killer run once, unplanted, in this shard. Its stdout is captured, so this shard prints no line
+    for it, and every sdrlib.NOT_RUN entry it added is taken back out, so this shard's `K not run` stays its own. `facility` is the one it
+    named when it said it did not run (it is then a killer that did not run, as in the case phase); `wrong` is True when it said so under
+    another name or more than once."""
+    n0 = len(sdrlib.NOT_RUN)
+    with contextlib.redirect_stdout(io.StringIO()):
+        ok, why = run_case(fn)
+    grew = sdrlib.NOT_RUN[n0:]
+    del sdrlib.NOT_RUN[n0:]
+    if not grew:
+        return ok, why, None, False
+    if [case for _f, case in grew] != [name]:
+        return ok, why, None, True
+    if not ok:
+        return False, "a case that said it did not run went on and failed: %s" % why, None, False
+    return True, "", grew[0][0], False
+
+
 def selftest(args):
     cases = selftest_cases()
-    chosen = [(n, f) for n, f in cases if not args.only or args.only in n]
+    shard = getattr(args, "shard", None)   # (I, N) from --shard; None is the whole run, exactly as before the shards
+    plan = shard_plan(cases, PLANTS, shard[0], shard[1]) if shard else None
+    in_shard = set(plan[0]) if plan else None
+    chosen = [(n, f) for n, f in cases if (not args.only or args.only in n) and (in_shard is None or n in in_shard)]
     if not chosen:
+        if shard:
+            raise seed_cannot("shard %d/%d holds no self-test case: an empty run is not a pass" % shard)
         raise seed_cannot("no self-test case matches --only %r: an empty run is not a pass" % args.only)
     failed, n_ok = [], 0
     not_run = set()   # addendum B.1a item 1: the cases that said they did not run (sdrlib.NOT_RUN grew by their own name)
@@ -4135,19 +4292,48 @@ def selftest(args):
     if table_problems:
         failed.append("plant-table")
     names = set(n for n, _f in chosen)
+    case_table = dict(cases)
+    picked = set(plan[1]) if plan else set()
+    outside = plan[2] if plan else {}
+    unplanted = {}   # an outside killer's own run in this shard, unplanted, once per killer: name -> (ok, why, facility, wrong)
     ran = killed = 0
     survivors = []
     if not args.quick:
         for index, (pid, what, old, new, killers) in enumerate(PLANTS):
-            wanted = [k for k in killers if k in names]
-            if not wanted:
-                continue
-            if all(k in not_run for k in wanted):   # B.1a item 3: every named killer said it did not run: reported, neither killed nor survived
-                facility = next(f for f, case in sdrlib.NOT_RUN if case == wanted[0])
+            if plan is None:
+                wanted = [k for k in killers if k in names]
+                if not wanted:
+                    continue
+            else:
+                if index not in picked:
+                    continue
+                wanted = list(killers)   # under --shard a plant runs with EVERY killer it names, in this shard or not (item 51's rule, extended)
+                broken = False
+                for k in wanted:
+                    if k not in outside:
+                        continue
+                    if k not in unplanted:
+                        unplanted[k] = run_unplanted(k, case_table[k])
+                    ok_k, why_k, _facility, wrong = unplanted[k]
+                    if wrong:
+                        say("  FAIL %s -- a killer of planted %s said NOT RUN wrongly unplanted in shard %d/%d" % (k, pid, shard[0], shard[1]))
+                    elif not ok_k:
+                        say("  FAIL %s -- a killer of planted %s failed unplanted in shard %d/%d: %s" % (k, pid, shard[0], shard[1], clean(why_k, 400)))
+                    else:
+                        continue
+                    broken = True
+                    if k not in failed:
+                        failed.append(k)
+                if broken:   # a plant "killed" by a case that fails anyway proves nothing: the shard is red, and the plant is not run
+                    continue
+            quiet = [k for k in wanted if k in not_run or (k in unplanted and unplanted[k][2] is not None)]
+            if len(quiet) == len(wanted):   # B.1a item 3: every named killer said it did not run: reported, neither killed nor survived
+                k0 = wanted[0]
+                facility = unplanted[k0][2] if k0 in unplanted and unplanted[k0][2] is not None else next(f for f, case in sdrlib.NOT_RUN if case == k0)
                 if not sdrlib.posix_only(facility, "planted %s" % pid):
                     sdrlib.windows_only(facility, "planted %s" % pid)
                 continue
-            wanted = [k for k in wanted if k not in not_run]   # a plant whose killers are partly NOT RUN runs with the others only
+            wanted = [k for k in wanted if k not in quiet]   # a plant whose killers are partly NOT RUN runs with the others only
             ran += 1
             try:
                 mod = planted_module(old, new, index)
@@ -4174,11 +4360,12 @@ def selftest(args):
     say("  %s %s%s" % ("ok  " if ok else "FAIL", END_CASE, "" if ok else " -- " + clean(why, 400)))
     if not ok:
         failed.append(END_CASE)
+    head = "selftest" if plan is None else "selftest shard %d/%d" % shard
     if failed or survivors:
-        sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6]),
+        sdrlib.summary(NAME, "%s FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (head, len(failed), ", ".join(failed[:6]), len(survivors), ", ".join(survivors[:6]),
                                                                                                                  sdrlib.not_run_suffix()))
         return 1
-    sdrlib.summary(NAME, "selftest %d cases ok, %d planted defects killed%s%s" % (n_ok, killed, " (quick: the planted defects were skipped)" if args.quick else "",
+    sdrlib.summary(NAME, "%s%d cases ok, %d planted defects killed%s%s" % (head + (" " if plan is None else ": "), n_ok, killed, " (quick: the planted defects were skipped)" if args.quick else "",
                                                                                    sdrlib.not_run_suffix()))
     return 0
 

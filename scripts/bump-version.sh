@@ -337,11 +337,13 @@ release_gate() {
         python3 "$scr" --selftest 2>&1 | tee "$sdrlogs/$stem.log" || ok=1
     done
     # selftest-loop:end
-    # The Windows case table covers every case a Linux run of a shipped self-test prints: each key that --script-keys names (one per shipped
-    # self-test; none while the table holds only windows-kernel) is checked against the log the loop above just wrote.
+    # The Windows case table covers every case a Linux run of a shipped self-test prints: each key that --coverage-keys names (one per shipped
+    # self-test; none while the table holds only windows-kernel) is checked against the log the loop above just wrote. --coverage-keys, not
+    # --script-keys: a self-test the Windows lane runs as N shard keys (#39) ran here whole, once, so its N keys are named once, by their
+    # family (windows-speckit-gate), and judged together (the union of their sets) against that one log, whose name the family gives.
     # windows-coverage:begin
     local wkeys wkey
-    wkeys=$(python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" --table "$REPO_ROOT/scripts/fixtures/pipeline/required-cases-windows.json" --script-keys) || ok=1
+    wkeys=$(python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" --table "$REPO_ROOT/scripts/fixtures/pipeline/required-cases-windows.json" --coverage-keys) || ok=1
     for wkey in $wkeys; do
         python3 -B "$REPO_ROOT/scripts/fixtures/pipeline/require_cases.py" --table "$REPO_ROOT/scripts/fixtures/pipeline/required-cases-windows.json" --coverage "$wkey" --output-file "$sdrlogs/${wkey#windows-}.log" || ok=1
     done
