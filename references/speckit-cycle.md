@@ -266,8 +266,9 @@ numbers of a real project's pipeline, carried over as a starting point, not meas
 
 ## 5. The tests-required clause
 
-One sentence, the same byte for byte in `scripts/feature-brief.py` (`TESTS_REQUIRED`), in principle 5 of `references/constitution-principles.md` (installed in
-the constitution's managed region) and here:
+One sentence, the same byte for byte in `scripts/feature-brief.py` (`TESTS_REQUIRED`), in `scripts/roadmap-pipeline.js`
+(`const TESTS_REQUIRED`, the argument of the pipeline builder's Skill call 5), in principle 5 of `references/constitution-principles.md` (installed in
+the constitution's managed region) and here (`scripts/invariants/speckit.py` checks the four):
 
 ```tests-required
 Tests are required for every acceptance scenario.

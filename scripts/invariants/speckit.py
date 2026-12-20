@@ -581,7 +581,7 @@ SECTION_PINS = {
         '## 3. The stop table': 'd46ef9823e495e64bb74d25f9733efda237a3d3f9a2d9210a906349f348782f9',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
         '## 4. Tier to depth': 'afab477be7917f6a7ee9ad6920b74346acb9531a3c19d959d5c03d628416a245',
-        '## 5. The tests-required clause': '2dc62be32c527906f27ce68ef6ce66fc52dbaf7652ee1d9f52c86eea30ad14a4',
+        '## 5. The tests-required clause': '9480ceff66329eda46fe442b4121f0e70d37977b4991e15272911be7b80ad6a4',
         '## 6. What this cycle does not prove, and what is not in this file': 'c34a40ae1ff3b3f7f4c8499e47ee7ebe48334ade77db1d2871c45246ace5d73c',
     },
     'references/verifier.md': {
