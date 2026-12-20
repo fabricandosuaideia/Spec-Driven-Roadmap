@@ -879,7 +879,7 @@ Object.assign(mutants, {
   'an earlier reviewer\'s findings are claimed for a later attempt': ["${reviewRefusedAt === MAX[tier] ? ' (its findings are lastIssues in docs/roadmap-history.md)' : ''}", ' (its findings are lastIssues in docs/roadmap-history.md)'],
   'a FAIL report does not clear the reviewer\'s refusal': ['? attempt : 0  // a new report replaces the old', '? attempt : reviewRefusedAt'],
   'the triage merger reports a failure after the move as ok=false': ["from then on the repair is merged, and a failure after it", 'XXXX'],
-  'a failed triage push vanishes': ["${o.pushFailed ? ' [push failed]' : ''}${o.items", '${o.items'],
+  'a failed triage push vanishes': ["${o.pushFailed ? ' [push failed]' : ''}${o.because", '${o.because'],
   'the barrier line is told apart by name again': ["  : o.kind === 'barrier'\n", "  : o.name === 'barrier'\n"],
   'the triage line is told apart by name again': ["  : o.kind === 'triage'\n", "  : o.name === 'triage'\n"],
   'the stash line is told apart by name': ['const account = outcomes.map(o => o.stash\n', "const account = outcomes.map(o => o.name === 'stashed'\n"],
@@ -2963,6 +2963,64 @@ Object.assign(scenarios, {
 })
 Object.assign(mutants, {
   '#29 the implement-checklist stop contradicts W4 again': ['[stop:implement-checklist] answer "yes, proceed" yourself as W4 says, also when a checklist box is open, and record the override as W4 says; the gate still refuses an open box in checklists/requirements.md and only warns (checklist-review-open) for another checklist.', '[stop:implement-checklist] answer "proceed" only when no checklist box is open: the gate still refuses an open checklists/requirements.md.'],
+})
+// #46: gate-run's verdict line in a barrier's failures is dropped before the triage when a test remains, and every not-reproduced or
+// intermittent stop lists the triage's items with their kind. The triage stub classifies the list its own prompt carries: a gate-run line is
+// not-reproduced (as TRIAGE tells a real one to report a failure that is not a test), anything else the kind the scenario names.
+const VL46 = 'gate-run: RED on tree 0123456789ab (barrier, 672.633s)'
+const VL46_ONE = VL46 + '; this is the one verdict: change the tree or the gate command, nothing re-runs it'
+const failures46 = prompt => { const m = /THE FAILURES the barrier reported: (.*)\n/.exec(prompt || ''); try { return m ? JSON.parse(m[1]) : null } catch (e) { return null } }
+const run46 = (src, barriers, kindOf) => {
+  let n = 0
+  const rest = pass({ barrier: () => (n < barriers.length ? barriers[n++] : undefined), repair: () => ({ ready: true, fixed: ['t'], blockers: [] }), check: () => ({ ok: true, issues: [] }) })
+  return run(src, { managerMode: true, autonomy: 'unblock', barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b')] },
+    (role, name, att, prompt) => role !== 'triage' ? rest(role, name, att) : { items: (failures46(prompt) || []).map(t => {
+      const kind = String(t).startsWith('gate-run:') ? 'not-reproduced' : kindOf(t)
+      return { test: t, command: 'c', kind, ...(kind === 'regression' ? { feature: 'a' } : {}), evidence: '{}' }
+    }) })
+}
+const red46 = failures => ({ ok: false, exitCode: 1, failures })
+const repaired46 = async (src, verdict) => {
+  const r = await run46(src, [red46(['tests/test_x.py::test_y', verdict])], () => 'regression')
+  const tr = r.calls.filter(c => c.role === 'triage')
+  return !r.error && tr.length === 1 && !tr[0].prompt.includes('gate-run: RED on tree') && JSON.stringify(failures46(tr[0].prompt)) === '["tests/test_x.py::test_y"]' &&
+    r.calls.some(c => c.role === 'repair') && r.calls.some(c => c.role === 'check') && r.calls.some(c => c.role === 'merge' && c.name === 'triage-1') &&
+    r.calls.some(c => c.role === 'barrier' && c.name === 'after-triage-1') && line(r.out, 'b').includes('merged') &&
+    (r.out || []).some(l => l.startsWith('barrier: red after a — ') && l.includes(verdict)) &&
+    (r.out || []).includes('triage: repaired (cycle 1) — regression in a: tests/test_x.py::test_y')
+}
+Object.assign(scenarios, {
+  'a barrier red listing a test and gate-run\'s verdict line is repaired, and the triage never sees the verdict line': async src => repaired46(src, VL46),
+  'a barrier red listing a test and gate-run\'s verdict line with its one-verdict sentence is repaired': async src => repaired46(src, VL46_ONE),
+  'a barrier red listing only gate-run\'s verdict line still stops the run': async src => {
+    const r = await run46(src, [red46([VL46])], () => 'regression')
+    const tr = r.calls.filter(c => c.role === 'triage')
+    return !r.error && tr.length === 1 && tr[0].prompt.includes(VL46) && !r.calls.some(c => c.role === 'repair') && line(r.out, 'b').includes('held') &&
+      (r.out || []).some(l => /^triage: stopped \(cycle 1\) — a failure did not reproduce/.test(l))
+  },
+  'a regression beside a test the probe cannot reproduce still stops, and the stop lists both with their kind': async src => {
+    const r = await run46(src, [red46(['t1', 't2'])], t => t === 't1' ? 'regression' : 'not-reproduced')
+    return !r.error && !r.calls.some(c => c.role === 'repair') && line(r.out, 'b').includes('held') &&
+      (r.out || []).includes('triage: stopped (cycle 1) — a failure did not reproduce on either tree: t2 — regression in a: t1; not-reproduced: t2')
+  },
+  'a regression beside an intermittent test still stops, and the stop lists both with their kind': async src => {
+    const r = await run46(src, [red46(['t1', 't2'])], t => t === 't1' ? 'regression' : 'intermittent')
+    return !r.error && !r.calls.some(c => c.role === 'repair') && line(r.out, 'b').includes('held') &&
+      (r.out || []).includes('triage: stopped (cycle 1) — a failure is intermittent on the merged main branch, so no merge can be named as its cause: t2 — regression in a: t1; intermittent: t2')
+  },
+  'a verdict line in the second cycle\'s red is dropped too': async src => {
+    const r = await run46(src, [red46(['t1']), red46(['t3', VL46])], () => 'regression')
+    const tr = r.calls.filter(c => c.role === 'triage')
+    return !r.error && tr.length === 2 && JSON.stringify(failures46(tr[0].prompt)) === '["t1"]' && JSON.stringify(failures46(tr[1].prompt)) === '["t3"]' &&
+      !tr[1].prompt.includes('gate-run: RED on tree') && (r.out || []).includes('triage: repaired (cycle 2) — regression in a: t3') && line(r.out, 'b').includes('merged')
+  },
+})
+Object.assign(mutants, {
+  '#46 the verdict line reaches the triage': ['TRIAGE(merged, testsOf(failures), base, specs, cycle)', 'TRIAGE(merged, failures, base, specs, cycle)'],
+  '#46 the one-verdict sentence is not part of the verdict line': ['(?:[;,.]? *this is the one verdict: change the tree or the gate command, nothing re-runs it(?: to a pass)?\\.?)?$/', '$/'],
+  '#46 a lone verdict line is dropped too': ['return rest.length ? rest : all }', 'return rest }'],
+  '#46 the not-reproduced stop lists no items': [".filter(i => i.kind === 'not-reproduced').map(i => i.test).join(', '), cycle, { items: items.map(itemText) })", ".filter(i => i.kind === 'not-reproduced').map(i => i.test).join(', '), cycle)"],
+  '#46 the intermittent stop lists no items': [".filter(i => i.kind === 'intermittent').map(i => i.test).join(', '), cycle, { items: items.map(itemText) })", ".filter(i => i.kind === 'intermittent').map(i => i.test).join(', '), cycle)"],
 })
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'

@@ -195,7 +195,22 @@
    "mutant caught: scoped round adds mutants on the code a new test exercises again",
    "clause present — verify: a scoped round makes each new test fail once",
    "mutant caught: clause deleted — verify: a scoped round makes each new test fail once",
-   "mutant caught: scoped round never makes a new assertion fail"
+   "mutant caught: scoped round never makes a new assertion fail",
+   "the tasks step records the list in a commit of its own",
+   "mutant caught: #37 the tasks step no longer commits the list",
+   "the implement-checklist stop agrees with W4",
+   "mutant caught: #29 the implement-checklist stop contradicts W4 again",
+   "a barrier red listing a test and gate-run's verdict line is repaired, and the triage never sees the verdict line",
+   "a barrier red listing a test and gate-run's verdict line with its one-verdict sentence is repaired",
+   "a barrier red listing only gate-run's verdict line still stops the run",
+   "a regression beside a test the probe cannot reproduce still stops, and the stop lists both with their kind",
+   "a regression beside an intermittent test still stops, and the stop lists both with their kind",
+   "a verdict line in the second cycle's red is dropped too",
+   "mutant caught: #46 the verdict line reaches the triage",
+   "mutant caught: #46 the one-verdict sentence is not part of the verdict line",
+   "mutant caught: #46 a lone verdict line is dropped too",
+   "mutant caught: #46 the not-reproduced stop lists no items",
+   "mutant caught: #46 the intermittent stop lists no items"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"

@@ -587,6 +587,12 @@ if (A.barrierGate && A.barrierPending && A.barrierPending.base) {
 }
 const TRIAGE_EFFORT = EFFORT.triage || 'high'
 
+// #46: gate-run's own last line ("gate-run: RED on tree <hex> (<kind>, <s>s)") is the summary of the red, not a failing test. It is dropped from the
+// list the triage classifies when anything else remains; alone, it stays and stops the run as before. Only an item that is the WHOLE line is dropped
+// (gate-run's own "this is the one verdict" sentence may follow it), so an item that folds a test into it is kept (and, not being a test the probe can
+// run, stops the run: the safe side).
+const VERDICT_LINE = /^gate-run: (RED|GREEN) on tree [0-9a-f]{7,64}(?: \([^()\n]*\))?(?:[;,.]? *this is the one verdict: change the tree or the gate command, nothing re-runs it(?: to a pass)?\.?)?$/
+const testsOf = list => { const all = Array.isArray(list) ? list : []; const rest = all.filter(x => !(typeof x === 'string' && VERDICT_LINE.test(x.trim()))); return rest.length ? rest : all }
 // Level unblock: at most two triage cycles per red barrier. The classification is triage-probe.py's
 // (the same test run on the main branch before these merges and after them), never an agent's view;
 // anything it cannot reproduce stops the run exactly as level decide would.
@@ -594,15 +600,17 @@ const repair = async (merged, failures) => {
   const base = mergedAt[merged[0]] && mergedAt[merged[0]].before
   const specs = merged.filter(n => mergedAt[n]).map(n => `${n}:${mergedAt[n].before}:${mergedAt[n].after}`)
   const stop = (because, cycle, extra = {}) => { outcomes.push({ name: 'triage', kind: 'triage', result: 'stopped', cycle, because, ...extra }); log(`triage: stopped — ${because}`); return false }
+  // #46: one triage item as the account prints it (its kind, its feature for a regression, its test)
+  const itemText = i => `${i.kind}${i.feature ? ' in ' + i.feature : ''}: ${i.test}`
   if (!base) return stop('no base commit was recorded for these merges', 1)
   for (let cycle = 1; cycle <= 2; cycle++) {
-    const t0 = await agent(TRIAGE(merged, failures, base, specs, cycle), { phase: 'Barrier', label: `triage:${cycle}`, schema: TRIAGE_SCHEMA, effort: TRIAGE_EFFORT, ...modelFor('triage') })
+    const t0 = await agent(TRIAGE(merged, testsOf(failures), base, specs, cycle), { phase: 'Barrier', label: `triage:${cycle}`, schema: TRIAGE_SCHEMA, effort: TRIAGE_EFFORT, ...modelFor('triage') })
     countNoVerdict(t0)
     const t = noVerdict(t0) ? null : t0  // counted, and never acted on: an `infrastructure` reply is no verdict whatever else it carries
     const items = (t && t.items) || []
     if (!items.length) return stop('nothing could be classified', cycle)
-    if (items.some(i => i.kind === 'not-reproduced')) return stop('a failure did not reproduce on either tree: ' + items.filter(i => i.kind === 'not-reproduced').map(i => i.test).join(', '), cycle)
-    if (items.some(i => i.kind === 'intermittent')) return stop('a failure is intermittent on the merged main branch, so no merge can be named as its cause: ' + items.filter(i => i.kind === 'intermittent').map(i => i.test).join(', '), cycle)
+    if (items.some(i => i.kind === 'not-reproduced')) return stop('a failure did not reproduce on either tree: ' + items.filter(i => i.kind === 'not-reproduced').map(i => i.test).join(', '), cycle, { items: items.map(itemText) })
+    if (items.some(i => i.kind === 'intermittent')) return stop('a failure is intermittent on the merged main branch, so no merge can be named as its cause: ' + items.filter(i => i.kind === 'intermittent').map(i => i.test).join(', '), cycle, { items: items.map(itemText) })
     const fx0 = await agent(REPAIR(items, cycle), { phase: 'Barrier', label: `repair:${cycle}`, schema: REPAIR_SCHEMA, effort: effortFor('implement', { tier: 'A' }), ...modelFor('build') })
     countNoVerdict(fx0)
     const fx = noVerdict(fx0) ? null : fx0
@@ -899,7 +907,7 @@ const account = outcomes.map(o => o.stash
   : o.kind === 'barrier'
   ? `barrier: ${o.result} after ${o.after.join(', ')}${o.result === 'red' ? ' — ' + (o.failures || []).slice(0, 5).join('; ') : o.result === 'not-run' ? ' — ' + ((o.failures || []).slice(0, 5).join('; ') || 'the barrier returned nothing') : ''}`
   : o.kind === 'triage'
-  ? `triage: ${o.result} (cycle ${o.cycle})${o.pushFailed ? ' [push failed]' : ''}${o.items ? ' — ' + o.items.join('; ') : ''}${o.because ? ' — ' + o.because : ''}`
+  ? `triage: ${o.result} (cycle ${o.cycle})${o.pushFailed ? ' [push failed]' : ''}${o.because ? ' — ' + o.because : ''}${o.items ? ' — ' + o.items.join('; ') : ''}`
   : `${o.name}: ${o.result}${o.attempt ? ' (attempt ' + o.attempt + ')' : ''}${o.gateSkipped ? ' [gate skipped: receipt]' : ''}${o.postMergeFailed ? ' [post-merge command failed]' : ''}${o.pushFailed ? ' [push failed]' : ''}${o.configUnclean ? ' [config-guard not clean]' : ''}${o.completionUnclean ? ' [completion gate not clean]' : ''}${o.gateWarnings && o.gateWarnings.length ? ' [gate warnings: ' + o.gateWarnings.join(', ') + ']' : ''}${o.result === 'skipped' ? ' — depends on ' + o.because : o.because ? ' — ' + o.because : ''}`)
 // RECORD's reply was discarded, so a record that did not happen (main not checked out, an uncommitted change in the way) left the account
 // in nowhere: the returned lines carry no findings. Said, with what the owner would otherwise lose (review of 3.49.0).
