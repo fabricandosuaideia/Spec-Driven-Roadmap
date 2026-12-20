@@ -188,11 +188,14 @@ section against the code as the previous ones left it.
 Then run:
 
 ```
-python3 <this-skill-dir>/scripts/plan-pipeline.py --root <project-root> --manager > /dev/null
+python3 <this-skill-dir>/scripts/plan-pipeline.py --root <project-root> --manager
 ```
 
-and show the owner the one line it prints: which sections have work left, which need decomposing,
-where it will stop.
+It prints the Workflow's args (JSON) on stdout when there is something to launch, which the prompt
+below obtains again, so leave them aside (on exit 1 it prints none); show the owner what it prints on
+stderr: the summary line that begins `manager (autonomy` (which sections have work left, which need
+decomposing, where it will stop) and, when they apply, the line about a barrier owed and the line
+about features needing the owner.
 
 **Features the gate cannot decide.** The line may name features "needing the owner": a feature with a
 `specs/<name>/verification.md` the Spec Kit completion gate refuses — a real FAIL, or a PASS written in a shape the gate does not
