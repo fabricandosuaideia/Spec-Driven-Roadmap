@@ -586,7 +586,7 @@ SECTION_PINS = {
     },
     'references/verifier.md': {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',
-        '## 1. Who you are and what you must not do': '857ca94bae9b689a7b41dc72b661b3184a8182e993bff93d54b6f3da97fd6645',
+        '## 1. Who you are and what you must not do': '2183f740235a6eab86b975a8d6c7ed34934a2b4e0f76ecde1ff96a682e0e48e1',
         '## 2. Inputs': 'f973785f01518ddd52ab41fef09c36dc638d68c3bed27af5d2b1e770129774b2',
         '## 3. The procedure (do V1 to V9 in order)': 'b4f1b67ab24bbed37658cd883652ae79c261ae23b5266cc7b3ad8b07a442448f',
         '### The mutation step (V5)': '640a6492b37b581dd9409ca3a72d675942c185414fee388ffe75f87932b69fc6',
