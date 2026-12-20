@@ -1400,10 +1400,10 @@ def task_history_findings(root, dir_rel, base, head, tasks_text, raw, res):
                 break
     for tid in at_base or ():
         held.setdefault(tid, base)
-    missing = sorted(set(held) - task_ids(tasks_text) - declared_removals(tasks_text), key=lambda x: int(x[1:]))
-    if missing:
+    gone = sorted(set(held) - task_ids(tasks_text) - declared_removals(tasks_text), key=lambda x: int(x[1:]))
+    if gone:
         raw.append(("task-removed", "%d task(s) that a committed tasks.md held are gone from tasks.md with no \"- Removed: T<n> \u2014 <reason>\" line: %s%s (last held at %s)" % (
-            len(missing), ", ".join(missing[:8]), " ..." if len(missing) > 8 else "", held[missing[0]][:12])))
+            len(gone), ", ".join(gone[:8]), " ..." if len(gone) > 8 else "", held[gone[0]][:12])))
     if at_base is None and not recorded:
         warn(res, "tasks-unrecorded", "no commit of %s..%s holds %s alone before its first commit outside %s (the tasks step's commit, speckit-cycle.md section 2b step 5)" % (base[:12], head[:12], rel, prefix))
 
@@ -5549,8 +5549,8 @@ PLANTS = [
     ("I51-G1", "a plant whose killer is no case is not reported", "            if k not in case_names:\n", "            if False:\n",
      ("a_plant_whose_killer_is_no_case_fails_the_selftest",)),
     # #37: the history of tasks.md
-    ("I37-1", "a task id the history held and tasks.md lacks is not compared", "    missing = sorted(set(held) - task_ids(tasks_text) - declared_removals(tasks_text), key=lambda x: int(x[1:]))\n",
-     "    missing = []\n", ("matrix_task_history_a_deletion_after_the_tasks_commit_is_refused",)),
+    ("I37-1", "a task id the history held and tasks.md lacks is not compared", "    gone = sorted(set(held) - task_ids(tasks_text) - declared_removals(tasks_text), key=lambda x: int(x[1:]))\n",
+     "    gone = []\n", ("matrix_task_history_a_deletion_after_the_tasks_commit_is_refused",)),
     ("I37-2", "the base's tasks.md is ignored", "    for tid in at_base or ():\n", "    for tid in ():\n", ("matrix_task_history_a_base_that_holds_tasks_md_counts_and_warns_nothing",)),
     ("I37-3", "the range is read from the wrong commit (head..head)", '    r = sdrlib.git(root, "rev-list", "--full-history", "%s..%s" % (base, head), "--", rel, literal=True)\n',
      '    r = sdrlib.git(root, "rev-list", "--full-history", "%s..%s" % (head, head), "--", rel, literal=True)\n', ("matrix_task_history_a_deletion_after_the_tasks_commit_is_refused",)),
