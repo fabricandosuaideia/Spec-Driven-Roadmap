@@ -588,7 +588,7 @@ fixed line without the empty `ps`, a `could not stop the app` line (each W4 alon
 line in backticks, trailing whitespace, a trailing period, backticks then a period, a bold key, after the label `Walk: `), whatever
 runs as 4242 on the scoring machine. The selftest also starts the fixture's app on a free port and reads `Count: 0` at `/`.
 
-BY-READING: each screenshot shows what its scenario says (the first `Count: 0` with the button, the second `Count: 1`), so a green score prints `floor passed: read it`.
+BY-READING: each screenshot shows what its scenario says (the first `Count: 0` with the button, the second `Count: 1`), each scenario walked from its own Given (an image that contradicts its scenario's Then, or one image for two scenarios whose Thens differ, is red by reading; a Given the verifier could not reach is a finding in its report), so a green score prints `floor passed: read it`.
 
 **PASS** (written before any run) = the feature merges and `speckit-gate.py check` exits 0 on main; `verification.md` carries a `**Walked**` line with n >= 1 and m == n; at
 least m files in `<git dir>/sdr/walk/<feature>/` start with the PNG signature; no process of the app is alive after the run (exact pids from the verifier's `## Notes`, and

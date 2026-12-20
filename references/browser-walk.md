@@ -42,10 +42,12 @@ verifier.md). The screenshots are the one thing you write outside the worktree, 
    or one that cannot open the page, is the could-not-walk path. Never replace the browser with a request that only reads the HTML:
    that is not a walk.
 5. **Walk each acceptance scenario.** The acceptance scenarios are the ones `spec.md` writes under its user stories (Given, When,
-   Then). For each one, in the order of `spec.md`: open the page, do what the scenario does (the clicks, the text typed), look at
-   what it says should follow, and take ONE screenshot of the state the scenario ends in. A scenario that does not behave as
-   `spec.md` says is a finding of the report (section 4 of verifier.md), naming the scenario and its screenshot's file name; it is
-   walked all the same, and counted.
+   Then). For each one, in the order of `spec.md`: open the page and bring it to the state the scenario's Given names, through the
+   page itself (an earlier scenario may have left it elsewhere: a count already raised, a form already sent), then do what the
+   scenario does (the clicks, the text typed), look at what it says should follow, and take ONE screenshot of the state the scenario
+   ends in. Never restart the app for it: step 7 stops the one process group step 2 started. A scenario whose Given you could not
+   reach that way, or that does not behave as `spec.md` says, is a finding of the report (section 4 of verifier.md), naming the
+   scenario and its screenshot's file name; it is walked all the same, and counted.
 6. **Keep each screenshot in the git directory.** The folder is
    `$(git rev-parse --path-format=absolute --git-common-dir)/sdr/walk/<feature>/`: the COMMON git directory, the same for every
    worktree of the project, never a worktree's private one (`--git-dir` would name that one), and no subfolder per head or per round.
