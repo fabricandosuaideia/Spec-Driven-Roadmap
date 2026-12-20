@@ -957,7 +957,7 @@
    "install.ps1: a planted call operator of an install command is caught",
    "install.ps1: a planted iex of an install command is caught",
    "install.ps1: a fresh install prints a pointer to the seeder's preflight and none of the removed words",
-   "branch coverage: install.ps1 has the 173 conditionals the table was written for (a branch added or removed needs a scenario)",
+   "branch coverage: install.ps1 has the 174 conditionals the table was written for (a branch added or removed needs a scenario)",
    "install.ps1: --check --diff on a copy with a pipe where a payload file was returns (no hang) and says it is not a regular file",
    "install.ps1: a planted installer that diffs the pipe hangs (the case sees it: the bound is hit)",
    "install.ps1: a lock that is a file: refused, called 'file or link' (not 'folder'), the exact removal command is printed, and pasting it removes the lock (path with a space)",
@@ -1010,7 +1010,16 @@
    "branch coverage: install.ps1: python found only in WindowsApps: not run, and the warning names it is reached by a run under the sentinel stubs",
    "install.ps1: SDR_ARCHIVE_BASE=file:///C:/x passes the pattern (a drive letter, file:// only): the installer goes on and fails only at the download",
    "install.ps1: SDR_ARCHIVE_BASE=file:///C:\\x, file:///C::/x and https://C:/x are refused by the pattern (exit 1, said)",
-   "install.ps1: a planted installer with the old pattern refuses file:///C:/x (the case sees it)"
+   "install.ps1: a planted installer with the old pattern refuses file:///C:/x (the case sees it)",
+   "install.ps1: from a provider-qualified location (Microsoft.PowerShell.Core\\FileSystem::<proj>, what Set-Location to a UNC share gives on Windows) a fresh install writes into the project, lists the installed files, prints the prerequisites report and a preflight --root that is the file system path, and writes nothing in the process's own folder",
+   "install.ps1: from a provider-qualified location, -Check on an installed copy with local changes lists them and changes nothing",
+   "install.ps1: from a provider-qualified location, -Force on an installed copy with local changes lists what it replaces, then installs the current version",
+   "install.ps1: a planted installer that builds the destination from the location's PowerShell path (.Path) does not install into the project from a provider-qualified location (the case sees it)",
+   "install.ps1: a planted installer that prints the location's PowerShell path after preflight --root prints the provider-qualified text from a provider-qualified location (the case sees it)",
+   "install.ps1: Get-LocalChanges given a provider-qualified installed copy (what Resolve-Path's .Path gives for a UNC folder on Windows) names each local change by its path inside the copy",
+   "install.ps1: a planted Get-LocalChanges that measures the copy by Resolve-Path's .Path throws on a provider-qualified copy (the case sees it)",
+   "install.ps1: the Installed: listing given a provider-qualified destination names each file by its path inside the copy",
+   "install.ps1: a planted Installed: listing that measures the destination by Resolve-Path's .Path throws on a provider-qualified destination (the case sees it)"
   ],
   "needsVocabulary": [
    "install.ps1: a planted run of the package runner is caught by the sentinel",
