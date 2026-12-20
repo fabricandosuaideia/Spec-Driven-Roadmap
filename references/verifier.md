@@ -57,7 +57,9 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    skip: write `could not walk: <why>` in `## Notes` and reply FAIL, so the owner sees it.
 3. **V3 One row per requirement.** For every `FR-###` of `spec.md`, open the named test and ask: would it FAIL if the claim were false? Write one
    row of `## Criteria`. A test that cannot fail (it asserts nothing, mocks the thing under test, or only checks that a call happened) is a row
-   `Holds` = `no` with a finding naming it.
+   `Holds` = `no` with a finding naming it. A requirement about the code's shape ("the helper is shared", "one place parses the date") is held
+   only by a test that would fail if the shape were broken, such as one asserting that both callers reach the same function object; a
+   behavioural test passes on a copy too, so alone it is `Holds` = `no`. Its `Evidence` cites the definition and every call site.
 4. **V4 Two examples of your own** per cluster of requirements that neither the spec nor the tests name: the other side of a boundary, an empty
    value, a large one. Run them from a scratch script under `<R>/.scratch/`. Report any assertion looser than the criterion.
 5. **V5 The mutation step** (the next section).
