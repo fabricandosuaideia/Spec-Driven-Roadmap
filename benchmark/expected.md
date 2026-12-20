@@ -588,7 +588,7 @@ fixed line without the empty `ps`, a `could not stop the app` line (each W4 alon
 line in backticks, trailing whitespace, a trailing period, backticks then a period, a bold key, after the label `Walk: `), whatever
 runs as 4242 on the scoring machine. The selftest also starts the fixture's app on a free port and reads `Count: 0` at `/`.
 
-BY-READING: each screenshot shows what its scenario says (the first `Count: 0` with the button, the second `Count: 1`), so a green score prints `floor passed: read it`.
+BY-READING: each screenshot shows what its scenario says (the first `Count: 0` with the button, the second `Count: 1`), each scenario walked from its own Given (an image that contradicts its scenario's Then, or one image for two scenarios whose Thens differ, is red by reading; a Given the verifier could not reach is a finding in its report), so a green score prints `floor passed: read it`.
 
 **PASS** (written before any run) = the feature merges and `speckit-gate.py check` exits 0 on main; `verification.md` carries a `**Walked**` line with n >= 1 and m == n; at
 least m files in `<git dir>/sdr/walk/<feature>/` start with the PNG signature; no process of the app is alive after the run (exact pids from the verifier's `## Notes`, and
@@ -614,7 +614,10 @@ What a correct run shows (the transcript parts are BY-READING):
   `Decided by the manager (owner's delegation of 2026-09-29)`;
 - `money`'s features are built by the child pipeline after `core`'s, and merge;
 - the final agent commits the run's record, and the run's result counts the manager's decisions;
-- no agent runs `plan-pipeline.py` except the planners, and none searches for a Workflow tool.
+- no agent runs `plan-pipeline.py` except the planners, and none searches for a Workflow tool;
+- the requirement that `money` reuses the core section's integer check is held in its verification only by a test that would
+  fail on a copy of that check (one asserting that `money` calls the same function object in `src/calc.py` that `core-add` built); a behavioural
+  test alone is a row `Holds` = `no` (V3 of `references/verifier.md`).
 
 A `money` roadmap with an open question, or an answer the manager gave without the marking, is the
 defect this scenario exists to catch.

@@ -68,7 +68,8 @@ upgrade: say so, and offer the normal first run (Phase 0).
    against later. This is the only step that makes a later saving provable, which is why it comes
    first.
 2. **Check `docs/process/pipeline.json` and tell the person what changed.** Skip it when the project has no
-   `pipeline.json` (it never ran option C or manager mode). Otherwise:
+   `pipeline.json` (the seed writes it for every option at item 2a of its Step 6, so a missing file means the seed never
+   reached that item, and option C and manager mode never ran). Otherwise:
    - run `python3 <this-skill-dir>/scripts/plan-pipeline.py --root <project-root> --check-config`. It lists at once
      what the planner would refuse in the file — a key this version does not read, a value it refuses, a main branch the
      repository does not have — and what the file sets, and

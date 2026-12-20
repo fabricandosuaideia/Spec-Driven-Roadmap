@@ -295,7 +295,7 @@ respuestas, y un marcador por versión.
 Las dos son dueñas de archivos distintos y nunca chocan:
 
 - **Esta skill** es dueña de `docs/` — los roadmaps, el orden de build, el estado del backlog, su historial
-  (`docs/roadmap-history.md`) y la configuración del pipeline (`docs/process/pipeline.json`, opción C). Con
+  (`docs/roadmap-history.md`) y la configuración del pipeline (`docs/process/pipeline.json`: el gate que confirmas y los ajustes de la opción C). Con
   la opción B y sub-agentes, también escribe `.claude/agents/roadmap-*.md`.
 - **Spec Kit** es dueño de `specs/` y `.specify/`: specs, planes, tareas, informes de verificación.
 

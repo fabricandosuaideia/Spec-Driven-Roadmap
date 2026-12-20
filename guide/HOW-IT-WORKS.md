@@ -102,7 +102,7 @@ contradiction — the run stops and asks you which one is authoritative.
 | `.specify/memory/constitution.md` (managed region only) and `.specify/feature.json` | Only when Spec Kit is installed and its preflight passes, and there is something to seed — six endings, below |
 | `docs/roadmap-history.md` | Whenever the seed rewrites the Status block: the old one goes here, verbatim. A log for people; no agent is ever pointed at it |
 | `.claude/agents/roadmap-*.md` | Only if you choose option B and your session can spawn sub-agents |
-| `docs/process/pipeline.json` | Only if you choose option C (the pipeline), with the gate command you confirmed |
+| `docs/process/pipeline.json` | When the seed finds none and Spec Kit's preflight passes, or refuses only what a fresh install leaves uncommitted (it writes a guess when it finds a test runner, otherwise an empty gate you fill in; you confirm it before anything is seeded), or when you choose option C (the pipeline); its gate command is always the one you confirmed |
 | `docs/process/cost-baseline.json` | Only when you upgrade a project, or ask it to save a cost baseline |
 
 The roadmap file itself contains, per feature: an objective, what it depends on, an honest task

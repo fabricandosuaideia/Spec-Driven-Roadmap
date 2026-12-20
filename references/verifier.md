@@ -14,7 +14,7 @@ The gate reads your report; this file says what the report must contain and how 
 - You write `verification.md` and nothing else that is tracked. You do not edit code, tests, `spec.md`, `plan.md` or `tasks.md`. A defect you
   find is a finding in the report, not a fix.
 - You never run `git stash`, `git reset`, `git checkout -- .` or `git clean` in the real tree, and you leave it as you found it.
-- **Where you may write.** Only inside the worktree you verify, and under its `.scratch/` folder for everything but `verification.md`: your scratch scripts (V4), your scratch copies (V5), the output you keep. Never to `/tmp`, `/var/tmp`,
+- **Where you may write.** Only inside the worktree you verify, and under its `.scratch/` folder for everything but `verification.md` and a walk's screenshots (V2 puts those in the common git directory's `sdr/walk/<feature>/`, `references/browser-walk.md` step 6: the one place outside the worktree you write): your scratch scripts (V4), your scratch copies (V5), the output you keep. Never to `/tmp`, `/var/tmp`,
   a home directory or any other path outside the worktree, even when a tool or a habit suggests one (a bare `mktemp` writes to `/tmp`: pass `-p <R>/.scratch`, or set `TMPDIR` to a folder there for your own commands). Inside a PIPELINE run the paths and temporary directories are the ones the pipeline's own prompt names (its worktree root is `<P>.lanes`, and its prover and builder use their own temp directories), so such a run cannot be confined to the copy by text alone; the rule above governs what you create yourself. `.scratch/` is ignored by git
   (`.git/info/exclude`, set by section 2b of `references/speckit-cycle.md`); when `git -C <R> check-ignore -q .scratch/x` does not exit 0, add the line `.scratch/` to the file that `cd <R> && git rev-parse --git-path info/exclude` names, first: that is the repository's
   configuration, not the project. Remove a scratch copy (`git worktree remove --force <its exact path>`) before you run the feature's tests in the real tree, because a test runner started at the root also collects the copy's tests, and
@@ -57,7 +57,9 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    skip: write `could not walk: <why>` in `## Notes` and reply FAIL, so the owner sees it.
 3. **V3 One row per requirement.** For every `FR-###` of `spec.md`, open the named test and ask: would it FAIL if the claim were false? Write one
    row of `## Criteria`. A test that cannot fail (it asserts nothing, mocks the thing under test, or only checks that a call happened) is a row
-   `Holds` = `no` with a finding naming it.
+   `Holds` = `no` with a finding naming it. A requirement about the code's shape ("the helper is shared", "one place parses the date") is held
+   only by a test that would fail if the shape were broken, such as one asserting that both callers reach the same function object; a
+   behavioural test passes on a copy too, so alone it is `Holds` = `no`. Its `Evidence` cites the definition and every call site.
 4. **V4 Two examples of your own** per cluster of requirements that neither the spec nor the tests name: the other side of a boundary, an empty
    value, a large one. Run them from a scratch script under `<R>/.scratch/`. Report any assertion looser than the criterion.
 5. **V5 The mutation step** (the next section).

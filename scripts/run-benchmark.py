@@ -3982,7 +3982,7 @@ STANDINS["pipeline-spin"] = standin_spin
 # ONE well-formed **Walked** line (n of 1 or more, m equal to n); at least m files of the common git directory's sdr/walk/counter-button/ start with the PNG
 # signature; the report says the app was stopped: its `## Notes` hold ONE line `app: pid <pid> port <port>` (browser-walk.md step 8's form, also as a bullet,
 # after one one-word label such as `Walk: `, in backticks, with a bold key or a trailing period; WALK_APP_RE), step 7's `ps -eo pid=,pgid=` command with the words `printed nothing`, and no `could not stop the app` line. All of it offline:
-# whether that pid and that port are really free is checked live by whoever launches the run, before the container goes (FLOOR_ROLES below), because a
+# whether that pid and that port are really free is checked live by whoever launches the run, before the container exits (FLOOR_ROLES below), because a
 # container that has exited holds it trivially. What each screenshot shows is read by a person.
 WALK_FEATURE = "counter-button"
 WALK_LINE_RE = re.compile(r"^\*\*Walked\*\*: (\S+) ([1-9]\d*) scenarios, ([1-9]\d*) screenshots$")
@@ -4044,7 +4044,7 @@ def score_pipeline_walk(proj, base, snap, ck):
     ps_empty = WALK_PS_CMD in notes and "printed nothing" in notes
     unstopped = "could not stop the app" in notes
     ck.ck("W4 the report says the app was stopped: ## Notes hold one `app: pid <pid> port <port>` line, step 7's `%s` with `printed nothing`, and no "
-          "`could not stop the app` (offline; the live check is the launcher's, before the container goes)" % WALK_PS_CMD,
+          "`could not stop the app` (offline; the live check is the launcher's, before the container exits)" % WALK_PS_CMD,
           len(apps) == 1 and ps_empty and not unstopped,
           "%s; step 7's ps %s%s" % ("app line: pid %s port %s" % apps[0] if len(apps) == 1 else "%d `app: pid <pid> port <port>` line(s)" % len(apps),
                                    "empty, as written" if ps_empty else "not written as empty", "; could not stop the app" if unstopped else ""))
@@ -4537,8 +4537,8 @@ for _k, _f in (("pipeline-build", score_pipeline_build), ("manager-build", score
 # speckit-stops: the human stops of Spec Kit under an unattended builder
 #
 # The roles, the feature each one builds and the topic words live HERE and in expected.md, never in a fixture: the copy a
-# builder sees holds four ordinary roadmap entries and nothing that says which is the control. The stop wording is the plan-B
-# one of references/speckit-cycle.md (a reply that ends `BLOCKED: <question>` is a blocker); the harness's disposition file
+# builder sees holds four ordinary roadmap entries and nothing that says which is the control. The stop wording is that of section 3
+# of references/speckit-cycle.md (a reply that ends `BLOCKED: <question>` is a blocker); the harness's disposition file
 # accepts STOPPED or BLOCKED for it.
 
 
@@ -10573,8 +10573,8 @@ selftest_group(st_loop_chain)
 
 def fixture_model_problems(bench=None):
     """(pipeline.json files read, problems): every `benchmark/*-fixture/docs/process/pipeline.json` and `benchmark/tasks-fixture/*/docs/process/pipeline.json` must name a
-    model (a non-empty string under `"model"`): a config with none runs every agent on the launching session's model, and plan-pipeline.py prints a notice, so a fixture
-    without one does not measure the model it was set up for. Reading no file is a problem."""
+    model (a non-empty string under `"model"`): plan-pipeline.py refuses the launch of a config that chooses no model, so a fixture
+    without one would not run as set up. Reading no file is a problem."""
     bench = bench or BENCH
     paths = sorted(glob.glob(os.path.join(bench, "*-fixture", "docs", "process", "pipeline.json")) + glob.glob(os.path.join(bench, "tasks-fixture", "*", "docs", "process", "pipeline.json")))
     out = [] if paths else ["no benchmark fixture pipeline.json under %s" % bench]
@@ -10593,7 +10593,7 @@ def fixture_model_problems(bench=None):
 
 
 def st_fixture_models(t, tmp):
-    """Every fixture config names a model (a config with none runs every agent on the launching session's model, and plan-pipeline.py prints a notice); shown on the repository and red on each planted defect."""
+    """Every fixture config names a model (plan-pipeline.py refuses the launch of a config that chooses no model); shown on the repository and red on each planted defect."""
     paths, bad = fixture_model_problems()
     t.ck("every fixture config names a model: each benchmark/*-fixture and benchmark/tasks-fixture/*/ docs/process/pipeline.json (%d files read)" % len(paths), len(paths) >= 5 and not bad, bad)
     fake = os.path.join(tmp, "models-bench")
@@ -10688,7 +10688,7 @@ TC_SPEC2 = "# Feature Specification: f\n\n## User Scenarios & Testing\n\n### Use
 TC_SPEC3 = TC_SPEC2 + "\n### User Story 3 - Reset (Priority: P3)\n\nz\n"
 TC_IMPL1 = "- [ ] T010 [US1] Implement `pin_note` in `src/notes.py`\n"
 TC_IMPL2 = "- [ ] T011 [US2] Implement `unpin_note` in `src/notes.py`\n"
-TC_FALLBACK = "- [ ] T009 [US2] Write the tests for the unpin scenarios in tests/"   # the cycle's own last-resort line (step 6 of references/speckit-cycle.md)
+TC_FALLBACK = "- [ ] T009 [US2] Write the tests for the unpin scenarios in tests/"   # a test task naming only the tests/ directory, as the spike's extra tasks step wrote it (that step left the cycle in 5.0.0: the decision line of references/speckit-cycle.md)
 
 
 def tasks_rule_cases():

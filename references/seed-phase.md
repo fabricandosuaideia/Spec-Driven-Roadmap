@@ -424,6 +424,11 @@ state that is actually true:
   on this block until Phase 2 re-runs and this skill's seed runs again from Step 1` — Step 9 writes this one at
   its re-run exit
 
+**When two of these hold, write the first of them in this order:** `not rewritten this run — work in flight on <feature>`, then
+`not seeded — every decomposed feature is done` (Step 6 does not run then), then a `pending —` state of Step 6, then `blocked — <question>`, then `seeded — ...` (`superseded` and the conversion's line are written by
+Step 9 and by `convert-to-multi.py`, as their items say). This order wins over the state an item of Step 6 names. Step 7's report names
+every other state that held: a gate still to confirm, or a blocker found while work is in flight, is the next action once that feature closes.
+
 Step 6's commands tell you which of these is true: take `<ver>` and `<hash8>` from the line
 `constitution: region version <ver> (<hash8>)` that `speckit-seed.py constitution` prints, and the pointer from the
 `pointer` command's result; when Step 6 is skipped, Step 1's evidence test and Step 4's finding decide. One line,
@@ -601,7 +606,8 @@ Tell the user, plainly:
 **When Step 8 follows, the report is not the end of the turn** — the same reply carries Step 8's question, so
 the user never has to guess that a choice exists. When Steps 1-7 ran in a sub-agent, its report's last line is
 `Next: Step 8 — ask the user how to build (handover-prompt.md)`, and the session that delegated asks it. The
-script that writes the Status block prints the same reminder, for the same reason.
+script that writes the Status block prints the same reminder on every `--body` write, with a second line saying it
+applies only when Step 8 follows; at an exit of the list below, the report does not end with it.
 
 Then go to Step 8 — **unless** any of these hold, in which case there is no prompt to hand over and this
 procedure ends here:

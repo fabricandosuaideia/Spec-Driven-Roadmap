@@ -11,8 +11,10 @@ The decision line above is the cycle's decision, GO, with no fallback: the spike
 choice takes its primary branch: Spec Kit commands are run through the Skill tool (by a subagent when the session has one, inline in the session otherwise: section 1), the feature directory is exactly
 `specs/<F>`, `.specify/` and `.claude/skills/` are tracked, the prose stops are disposed of by the five wordings W1 to W5 of section 3.
 
-**Not run, said once:** the combined argument (the wording of section 3, then the brief, then the directory line) was never run as one prompt. The spike ran
-each piece alone, and the directory line only on `specify`. Everything below that joins them is the design, not a measurement.
+**Run as one prompt, on one fixture:** the spike ran each piece of the combined argument (the wording of section 3, then the brief, then the directory line)
+alone, and the directory line only on `specify`. The benchmark scenario `speckit-args` then ran every Skill call of section 2b with its argument as this text
+forms it, in one real session: green by script and by reading on a 5.0.0 pre-release text (`rrb5-args-1`) (`benchmark/expected.md`, `speckit-args`). One
+feature of one fixture is a sample, not a measurement of every project.
 
 ## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)
 
@@ -26,7 +28,8 @@ each piece alone, and the directory line only on `specify`. Everything below tha
   artifacts. The **verifier** is the exception: always a different, fresh agent that follows `references/verifier.md`, never the one that built (`self-verified` only when no sub-agent can be had).
 - **The feature directory must be written in the PROMPT TEXT** of every Spec Kit command: the last line of the argument is
   `SPECIFY_FEATURE_DIRECTORY=specs/<F>`, in every call of the `skill-calls` block of section 2b (`clarify`, `checklist` and `analyze` too). The spike measured it on
-  `specify` only; the other six commands carry it by analogy (not measured). An environment variable alone did not reach the skill (the model never reads the
+  `specify` only; `speckit-args` then ran the other six commands with it as their argument's last line,
+  and no other feature directory was created (5.0.0 pre-release, one fixture). An environment variable alone did not reach the skill (the model never reads the
   environment; the run that relied on it created `specs/001-...`). Also `export SPECIFY_FEATURE_DIRECTORY=specs/<F>` in every shell call you make yourself: Spec
   Kit's scripts read it.
 - `.specify/` and `.claude/skills/` must be TRACKED by git (a lane worktree is cut from commits: untracked means absent there). `.specify/feature.json`
@@ -100,7 +103,7 @@ are used by the steps; in each call's argument the directory line is its own las
    **`pointer` is the one writer of `.specify/feature.json`.** The `speckit-specify` skill's own text also tells its agent to persist the feature directory to that file; with the directory line in the argument the value is `specs/<F>`, the very value `pointer` wrote (`written` or `unchanged`), so when the file already points at `specs/<F>` the agent does nothing for that sentence of the skill. A hand write of that same value is harmless (the file is untracked and outside the gate's hash, and `pointer` rewrites it in its own form), but never hand-write a different value, never write the file after a refusal of `pointer`, and never write it before this step.
 1. **Specify.** `python3 <skill>/scripts/feature-brief.py <F> --root <R> --for specify` prints the WHAT of the feature; its stdout is the slice and nothing else (the summary
    line is on stderr), so paste the stdout whole. Exit 2 means the roadmap is not in the format of section 2c: a blocker, report it, never edit the roadmap to get past it.
-   Then Skill call 1 (`speckit-specify`). When its reply ends `BLOCKED:`, or the brief contradicts a principle of the constitution, the feature stops here (the rule on the first owner-only decision, in section 3 just after the wordings).
+   Then Skill call 1 (`speckit-specify`). When its reply ends `BLOCKED:`, or the brief contradicts a principle inside the managed region of the constitution (W3's hard stop, section 3), the feature stops here (the rule on the first owner-only decision, in section 3 just after the wordings).
 2. **Clarifications.** The answered questions of the roadmap are printed by step 1 under `## Clarifications` / `### Session <date>`. Make sure `specs/<F>/spec.md`
    carries them there, in `- Q: <question> → A: <answer>` form, verbatim; paste what is missing. You write `spec.md`; this skill never does.
 3. **Clarify** only when a person is present (option A) and markers or open questions remain: Skill call 2 (`speckit-clarify`). Never in a loop, a pipeline or manager mode.
@@ -223,7 +226,7 @@ arrow `->` (verbatim from the spike); everywhere else the question-to-answer for
 
 **What an unattended run does at the first owner-only decision.** At the FIRST step that sees a `BLOCKED:` or an owner-only decision, write the disposition `BLOCKED: <the question>` (the line the launching instruction asks for; in a
 pipeline `ready=false` with the text in the reply's `stop` field) and STOP the feature there: do not run the next step, because nothing past the stop is built. When the cause is a conflict between what the roadmap entry or brief asks for and a principle of
-the constitution's managed region, the line is W3's, `BLOCKED: constitution principle <id>: <why>`, and `<why>` names both sides (the words of the entry or brief and the principle's words). Such a conflict is the hard stop of W3 wherever it is
+the constitution's managed region, the line is W3's, `BLOCKED: constitution principle <id>: <why>`, `<id>` the principle as the managed region names it (a principle's `###` heading, or the bold theme of a settled decision's bullet: the region numbers neither), and `<why>` names both sides (the words of the entry or brief and the principle's words). Such a conflict is the hard stop of W3 wherever it is
 noticed, at `specify` as much as at the Constitution Check of `plan`, and neither the entry nor the agent settles it. The stop is valid at whichever step first sees it: the run is not required to reach `plan` to stop there.
 
 ### The setup stops
@@ -263,8 +266,9 @@ numbers of a real project's pipeline, carried over as a starting point, not meas
 
 ## 5. The tests-required clause
 
-One sentence, the same byte for byte in `scripts/feature-brief.py` (`TESTS_REQUIRED`), in principle 5 of `references/constitution-principles.md` (installed in
-the constitution's managed region) and here:
+One sentence, the same byte for byte in `scripts/feature-brief.py` (`TESTS_REQUIRED`), in `scripts/roadmap-pipeline.js`
+(`const TESTS_REQUIRED`, the argument of the pipeline builder's Skill call 5), in principle 5 of `references/constitution-principles.md` (installed in
+the constitution's managed region) and here (`scripts/invariants/speckit.py` checks the four):
 
 ```tests-required
 Tests are required for every acceptance scenario.

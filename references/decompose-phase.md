@@ -341,9 +341,13 @@ what the build reads *instead of* re-deciding, so the guess inherits its authori
 feature the answer touches. Where a theme is part settled and part waiting, one row carries both: the
 settled part as its decision, and the literal phrase ``deferred to feature `<name>``` for the rest.
 That keeps what was legitimately decided instead of throwing it away with a whole-theme deferral.
-Keep the phrase verbatim: `scripts/check-roadmap.py` matches it as a substring to classify the row,
-and the seed's Blocker gate keys off the same wording ([seed-phase.md](seed-phase.md) Step 6). A
-paraphrase leaves the row reading as a plain decision to both.
+Keep the phrase verbatim: `scripts/check-roadmap.py` classifies a row by the words its decision cell
+opens with (`deferred to feature`, `not decided`, `N/A because`), and the seed reads the ledger through
+the same function ([seed-phase.md](seed-phase.md) Step 6). A row that opens with the phrase is a
+deferral. A part-settled row opens with its settled part, so both read it as a decision, and the phrase
+travels as its words into the constitution's settled bullet, which `scripts/speckit-seed.py` ends with
+`Settled by the owner: do not re-decide.`: nothing there marks the rest as open. A paraphrase leaves even a whole-theme deferral reading as a plain decision
+to both.
 
 **An unanswered theme is written in two places, and neither of them is a decision.** It passed test 2,
 so no feature carries it — the roll-up entry *is* its carrier, and it must say what it reaches:

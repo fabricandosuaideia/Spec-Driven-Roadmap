@@ -44,7 +44,9 @@ install command; it installs nothing. Say what it said. 0b and 0c also need to k
 
 **If Spec Kit is not installed yet:** generate the roadmap anyway. Tell the user the install command preflight printed. Phases 1
 and 2 write only to `docs/`. The seed still runs and stops after its `docs/` half: it writes nothing under `.specify/`. Record
-the pending seed on the `## Status` block's `**Handoff**` line (`pending - Spec Kit not installed`), and say that re-running the
+the pending seed on the `## Status` block's `**Handoff**` line, in seed-phase.md's words (`pending — Spec Kit not installed or
+refused: <first refused: line of the preflight>`; when preflight exits 2, `pending — preflight could not run: <the line it
+printed>`), and say that re-running the
 seed afterwards completes the chain without re-running Phase 2. Do not stop the whole run.
 
 **Fix the output language.** Write generated documents in the language of the source document if one

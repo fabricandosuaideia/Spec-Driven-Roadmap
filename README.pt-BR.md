@@ -290,7 +290,7 @@ placar por versão.
 As duas são donas de arquivos diferentes e nunca colidem:
 
 - **Esta skill** é dona de `docs/` — os roadmaps, a ordem de build, o status do backlog, o histórico dele
-  (`docs/roadmap-history.md`) e a configuração da esteira (`docs/process/pipeline.json`, opção C). Com
+  (`docs/roadmap-history.md`) e a configuração da esteira (`docs/process/pipeline.json`: o gate que você confirma e os ajustes da opção C). Com
   a opção B e sub-agentes, ela também escreve `.claude/agents/roadmap-*.md`.
 - **O Spec Kit** é dono de `specs/` e `.specify/`: specs, planos, tasks, relatórios de verificação.
 

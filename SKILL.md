@@ -214,7 +214,8 @@ run the seed.
 - `.claude/agents/roadmap-builder-a.md`, `roadmap-builder.md`, `roadmap-verifier.md` — Step 10, option
   B with sub-agents only, through `scripts/write-agents.py`: the agent types a loop dispatches, with
   their effort and context budget. Never overwrites a file the user changed.
-- `docs/process/pipeline.json` — Step 10, option C only, through `scripts/plan-pipeline.py --init`: the
+- `docs/process/pipeline.json` — through `scripts/plan-pipeline.py --init`, by the seed's Step 6 item 2a when the file is
+  missing (every option: the gate is confirmed before anything is seeded) or by Step 10's option C: the
   pipeline's config. Its gate commands — per feature, and the batch barrier when the project has one —
   are confirmed by the user, never by this skill; so are manager mode's delegation and `featureStatus`,
   the user's word on a feature the completion gate cannot decide — except that manager mode at level `unblock`

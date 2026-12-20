@@ -874,9 +874,11 @@ def main(argv=None):
         # The one step a delegated seed has dropped: Steps 1-7 ran in a sub-agent,
         # its report came back, and nobody asked the user how to build. The seed's
         # write (--body) prints it; the loops' write (--last-run) does not.
+        # Step 7's exit list ends the seed with no Step 8; --body cannot tell, so the second line says when it applies.
         print(NEXT_STEP_8)
-        print("  asked by the session the user is talking to, after Step 7's report; a sub-agent that "
-              "ran this ends its report with the line above and never answers it")
+        print("  only when Step 7 goes on to Step 8 (none of the exits Step 7 of seed-phase.md lists holds): the session the user "
+              "is talking to asks it after Step 7's report, and a sub-agent that ran this ends its report with the line above "
+              "and never answers it; at an exit of Step 7's list, neither")
     return 0
 
 

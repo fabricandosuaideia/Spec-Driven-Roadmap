@@ -561,6 +561,10 @@ them for an unattended run:
    ```
 
    It writes `docs/process/pipeline.json` with a guessed gate command and `"confirmed": false`.
+   When the file already exists (the seed's Step 6 item 2a wrote it, and the person confirmed its gate), `--init` exits 1 and
+   writes nothing: read that file instead, and ask the four things below about it (its gate is confirmed already: show it, and
+   change it only on the user's word). A gate changed after the constitution was written makes it stale (`constitution-stale`):
+   plan-pipeline refuses until `speckit-seed.py constitution` is run again and the constitution committed.
    Show the user the guess and ask four things, in this order:
    - **The command every feature must pass before it merges** (`"gate"`) — typecheck, lint and the
      whole suite, unless the project runs its whole suite only at a batch barrier, in which case this
