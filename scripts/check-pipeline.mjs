@@ -3022,6 +3022,40 @@ Object.assign(mutants, {
   '#46 the not-reproduced stop lists no items': [".filter(i => i.kind === 'not-reproduced').map(i => i.test).join(', '), cycle, { items: items.map(itemText) })", ".filter(i => i.kind === 'not-reproduced').map(i => i.test).join(', '), cycle)"],
   '#46 the intermittent stop lists no items': [".filter(i => i.kind === 'intermittent').map(i => i.test).join(', '), cycle, { items: items.map(itemText) })", ".filter(i => i.kind === 'intermittent').map(i => i.test).join(', '), cycle)"],
 })
+// #40: a builder's BLOCKED: goes in its reply's `stop` field, and the feature ends there, blocked, with the question in the account; no later
+// builder is told to "finish the work" on it. A stop inside a reply that is no verdict is never read (spare() and noVerdict() read the reply first).
+const Q40 = 'is the refund policy 14 or 30 days?'
+Object.assign(scenarios, {
+  'a builder that replies with a stop ends the feature after one build, and the account names the question': async src => {
+    const r = await run(src, { features: [feat('a', 'A')] }, pass({ build: () => ({ ready: false, summary: '', blockers: ['BLOCKED: ' + Q40], stop: Q40 }) }))
+    return !r.error && roleCount(r, 'build') === 1 && !r.calls.some(c => ['prove', 'verify', 'review', 'merge'].includes(c.role)) &&
+      line(r.out, 'a') === 'a: blocked — the builder stopped on a question only the owner can answer: ' + Q40 && r.out.filter(l => l.startsWith('a:')).length === 1
+  },
+  'a stop inside a reply that is no verdict is spared, never a stop': async src => {
+    let n = 0
+    const r = await run(src, { features: [feat('a')] }, pass({ build: () => (n++ === 0 ? { infrastructure: true, ready: false, summary: '', blockers: [], stop: 'x' } : undefined) }))
+    return !r.error && roleCount(r, 'build') === 2 && line(r.out, 'a') === 'a: merged (attempt 1)'
+  },
+  'the build schema carries stop and the builder is told where a BLOCKED: line goes': async src => {
+    const r = await run(src, { features: [feat('a')] }, pass())
+    const b = r.calls.find(c => c.role === 'build')
+    return !!b && !!b.schema.properties.stop && b.schema.properties.stop.type === 'string' && JSON.stringify(b.schema.required) === '["ready","summary","blockers"]' &&
+      b.prompt.includes("in your reply's stop field") && b.prompt.includes('reply ready=false with the question in the stop field') &&
+      b.prompt.includes("(reply ready=false with W3's BLOCKED: line, naming the principle, in the stop field)") && b.prompt.includes('stop with ready=false and name it in the stop field') &&
+      b.prompt.includes('a stop of the SPEC KIT CYCLE above goes in stop, never only in blockers; leave stop out otherwise')
+  },
+  'in manager mode an owner-only question of specify is decided, not a stop': async src => {
+    const m = BUILD_OF(await run(src, { managerMode: true, features: [feat('a')] }, pass()))
+    const o = BUILD_OF(await run(src, { features: [feat('a')] }, pass()))
+    return m.includes('In manager mode one BLOCKED: is not a stop') && m.includes('a constitution principle (W3) or a hook is still a stop') && !o.includes('In manager mode one BLOCKED: is not a stop')
+  },
+})
+Object.assign(mutants, {
+  '#40 the builder\'s stop is ignored': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (false) {'],
+  '#40 the stop is read before the no-verdict check': ['if (spare(built0)) { attempt--; continue }', "if (built0 && typeof built0.stop === 'string' && built0.stop.trim()) { blocked.add(f.name); outcomes.push({ name: f.name, result: 'blocked', because: 'stopped' }); return }\n      if (spare(built0)) { attempt--; continue }"],
+  '#40 every not-ready reply is read as a stop': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (built && !built.ready) {'],
+  '#40 manager mode stops on an owner-only question': ["${MANAGED ? ' In manager mode one BLOCKED: is not a stop: an owner-only question from speckit-specify (W1) is decided as [stop:specify-markers] says, marked, and you go on; a constitution principle (W3) or a hook is still a stop.' : ''}", ''],
+})
 // The one scenario and the one mutant that need a retired name: with the local list they run like the others; without it each is a NOT RUN line.
 const RETIRED_SCENARIO = 'no prompt names a removed downstream word'
 const RETIRED_MUTANT = 'a removed downstream word is back in the common block'

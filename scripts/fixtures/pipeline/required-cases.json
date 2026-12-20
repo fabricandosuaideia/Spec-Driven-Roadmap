@@ -210,7 +210,15 @@
    "mutant caught: #46 the one-verdict sentence is not part of the verdict line",
    "mutant caught: #46 a lone verdict line is dropped too",
    "mutant caught: #46 the not-reproduced stop lists no items",
-   "mutant caught: #46 the intermittent stop lists no items"
+   "mutant caught: #46 the intermittent stop lists no items",
+   "a builder that replies with a stop ends the feature after one build, and the account names the question",
+   "a stop inside a reply that is no verdict is spared, never a stop",
+   "the build schema carries stop and the builder is told where a BLOCKED: line goes",
+   "in manager mode an owner-only question of specify is decided, not a stop",
+   "mutant caught: #40 the builder's stop is ignored",
+   "mutant caught: #40 the stop is read before the no-verdict check",
+   "mutant caught: #40 every not-ready reply is read as a stop",
+   "mutant caught: #40 manager mode stops on an owner-only question"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"

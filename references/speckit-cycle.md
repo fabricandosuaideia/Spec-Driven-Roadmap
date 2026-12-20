@@ -218,11 +218,11 @@ W5's "final reply", for an inline caller (section 1): print `ANALYZE-DONE` as a 
 
 W4's last sentence is for checklists that have open items: when every item of the checklists is ticked there is no override to record, so the run writes no `Checklist override` line (it would be false) and implements. (This sentence is outside the wording block on purpose: the block is verbatim.)
 
-A reply ending `BLOCKED: ...` is a blocker for the feature (report it as `ready=false` with the text), never a failure to retry. W2 is the one wording with the ASCII
+A reply ending `BLOCKED: ...` is a blocker for the feature (report it as `ready=false` with the text), never a failure to retry; in a pipeline the builder puts that text in its reply's `stop` field and the pipeline ends the feature on it at once, with the question in the run's account (in manager mode an owner-only question of `specify` is decided and marked instead, as above). W2 is the one wording with the ASCII
 arrow `->` (verbatim from the spike); everywhere else the question-to-answer form is `- Q: <question> → A: <answer>`, and the gate reads neither arrow.
 
 **What an unattended run does at the first owner-only decision.** At the FIRST step that sees a `BLOCKED:` or an owner-only decision, write the disposition `BLOCKED: <the question>` (the line the launching instruction asks for; in a
-pipeline `ready=false` with the text) and STOP the feature there: do not run the next step, because nothing past the stop is built. When the cause is a conflict between what the roadmap entry or brief asks for and a principle of
+pipeline `ready=false` with the text in the reply's `stop` field) and STOP the feature there: do not run the next step, because nothing past the stop is built. When the cause is a conflict between what the roadmap entry or brief asks for and a principle of
 the constitution's managed region, the line is W3's, `BLOCKED: constitution principle <id>: <why>`, and `<why>` names both sides (the words of the entry or brief and the principle's words). Such a conflict is the hard stop of W3 wherever it is
 noticed, at `specify` as much as at the Constitution Check of `plan`, and neither the entry nor the agent settles it. The stop is valid at whichever step first sees it: the run is not required to reach `plan` to stop there.
 

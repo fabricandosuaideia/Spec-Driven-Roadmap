@@ -331,14 +331,14 @@ Run every Spec Kit command through the Skill tool (skill speckit-<command>; its 
 3. Skill call 3 (speckit-plan). First run python3 ${SKILL}/scripts/feature-brief.py ${f.name} --root ${wt(f)} --for plan. The argument is: ${W3} <that stdout, whole>, then the final line ${DIR_LINE(f)}
 4. Skill call 5 (speckit-tasks). The argument is: ${TESTS_REQUIRED}, then the final line ${DIR_LINE(f)}. Then record the list: git add specs/${f.name} && git commit -m "tasks: ${f.name}" -- specs/${f.name} (specs/${f.name} alone; skip it only when git reports nothing to commit there). A task is ticked when done, never deleted from tasks.md: one that leaves the list needs a line - Removed: T<n> — <reason>, or the gate refuses it (task-removed).
 5. Skill call 7 (speckit-implement). The argument is: ${W4} then the final line ${DIR_LINE(f)}. Every task of tasks.md ends [x]. Commit atomically: the code, specs/${f.name} and the tests together; never .specify/feature.json.
-A reply of any Spec Kit command that ends with BLOCKED: <text> is a blocker for this feature: reply ready=false with that text, never retry it.
-[stop:specify-markers] a [NEEDS CLARIFICATION] marker you can answer from code, config, an existing convention, the roadmap entry or the constitution becomes a bullet under ## Assumptions, "Auto-decided: <choice> (answered by <file>)", never a marker; a decision only the owner could make is never guessed: ${MANAGED ? 'decide the conservative option and write "Decided by the manager" beside it' : 'reply ready=false with the question as a blocker'}. A marker left in spec.md or plan.md is refused by the gate.
+A reply of any Spec Kit command that ends with BLOCKED: <text> is a stop for this feature: reply ready=false and put that text, whole, in your reply's stop field (the pipeline ends the feature on it at once and no builder is sent back to it); never retry it.${MANAGED ? ' In manager mode one BLOCKED: is not a stop: an owner-only question from speckit-specify (W1) is decided as [stop:specify-markers] says, marked, and you go on; a constitution principle (W3) or a hook is still a stop.' : ''}
+[stop:specify-markers] a [NEEDS CLARIFICATION] marker you can answer from code, config, an existing convention, the roadmap entry or the constitution becomes a bullet under ## Assumptions, "Auto-decided: <choice> (answered by <file>)", never a marker; a decision only the owner could make is never guessed: ${MANAGED ? 'decide the conservative option and write "Decided by the manager" beside it' : 'reply ready=false with the question in the stop field'}. A marker left in spec.md or plan.md is refused by the gate.
 [stop:specify-checklist] fix the spec, tick the item in checklists/requirements.md, or write (N/A: reason); a box left open is refused by the gate.
 [stop:clarify] never run /speckit-clarify in a pipeline.
-[stop:plan-constitution] a violation of a principle in the managed region of the constitution is a stop for this feature (reply ready=false naming the principle); a principle outside the region may be justified in the plan's Complexity Tracking table.
+[stop:plan-constitution] a violation of a principle in the managed region of the constitution is a stop for this feature (reply ready=false with W3's BLOCKED: line, naming the principle, in the stop field); a principle outside the region may be justified in the plan's Complexity Tracking table.
 [stop:implement-checklist] answer "yes, proceed" yourself as W4 says, also when a checklist box is open, and record the override as W4 says; the gate still refuses an open box in checklists/requirements.md and only warns (checklist-review-open) for another checklist.
 [stop:analyze-remediation] never run /speckit-analyze.
-[stop:hooks] no extension hook is installed (preflight refused them); if one fires, stop with ready=false naming it.
+[stop:hooks] no extension hook is installed (preflight refused them); if one fires, stop with ready=false and name it in the stop field.
 [stop:constitution-command] never run /speckit-constitution: the seeder owns that file.`
 
 const IMPLEMENT = (f, attempt, feedback) => `${COMMON(f)}
@@ -350,7 +350,7 @@ ${LONG_COMMANDS}
 ${A.checklist ? `Before you finish, check your diff against every item of ${A.checklist} (the problems reviewers kept finding in this project) and fix what fails.\n` : ''}${BREAK_BUILD(f)}
 ${SELF_MUTATE(f, attempt)}${MANAGED ? REVOKED_PROOF(f) + '\n' : ''}DEFERRED SCOPE: an issue that is the declared scope of a LATER feature in the build order is not yours: name that feature in your notes and move on — unless it is an acceptance criterion or check of THIS feature's own entry (feature-brief.py): that one stays yours, and if it cannot be met before the later feature exists, reply ready=false naming both features and the criterion, not ready=true with it unmet.
 ${CONFIG_GUARD_BUILD(f)}
-${MANAGED ? TEST_EDIT_GUARD(f) + '\n' : ''}Reply ready=true once every change is committed, even though the full gate has not run; otherwise ready=false with blockers — and commit what you keep before either reply: an uncommitted change is left for the next agent to trip on.`
+${MANAGED ? TEST_EDIT_GUARD(f) + '\n' : ''}Reply ready=true once every change is committed, even though the full gate has not run; otherwise ready=false with blockers (a stop of the SPEC KIT CYCLE above goes in stop, never only in blockers; leave stop out otherwise) — and commit what you keep before either reply: an uncommitted change is left for the next agent to trip on.`
 
 const PROVE = f => `${COMMON(f, true)}
 
@@ -514,7 +514,7 @@ then delete the file${found ? LESSON_STEPS(found) : `, and commit exactly ${A.st
 ${JSON.stringify(outcomes, null, 1)}`
 
 const ISSUES = { type: 'array', items: { type: 'object', properties: { severity: { type: 'string', enum: ['blocker', 'major', 'minor'] }, where: { type: 'string' }, problem: { type: 'string' }, fix: { type: 'string' } }, required: ['severity', 'where', 'problem', 'fix'] } }
-const BUILD_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ready: { type: 'boolean' }, summary: { type: 'string' }, blockers: { type: 'array', items: { type: 'string' } }, stashed: { type: 'boolean' } }, required: ['ready', 'summary', 'blockers'] }
+const BUILD_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ready: { type: 'boolean' }, summary: { type: 'string' }, blockers: { type: 'array', items: { type: 'string' } }, stashed: { type: 'boolean' }, stop: { type: 'string' } }, required: ['ready', 'summary', 'blockers'] }
 const PROVE_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, ready: { type: 'boolean' }, notes: { type: 'string' }, blockers: { type: 'array', items: { type: 'string' } } }, required: ['ready', 'notes', 'blockers'] }
 const VERIFY_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, gateExit: { type: 'number' }, pass: { type: 'boolean' }, notMet: { type: 'array', items: { type: 'string' } }, issues: ISSUES }, required: ['gateExit', 'pass', 'notMet', 'issues'] }
 const REVIEW_SCHEMA = { type: 'object', properties: { infrastructure: { type: 'boolean' }, issues: ISSUES }, required: ['issues'] }
@@ -730,6 +730,15 @@ const runFeature = async f => {
       if (spare(built0)) { attempt--; continue }
       built = noVerdict(built0) ? null : built0
       if (built && built.stashed && !stashedBefore.includes(f.name)) stashedBefore.push(f.name)
+      // #40: a builder that stopped on a question only the owner can answer (a Spec Kit BLOCKED:, an owner-only marker, a constitution principle, a hook)
+      // puts it in `stop`; the feature ends here, blocked, with the question in the account, and no later builder is told to "finish the work" on it.
+      if (built && typeof built.stop === 'string' && built.stop.trim()) {
+        const why = 'the builder stopped on a question only the owner can answer: ' + plain(built.stop).slice(0, 600)
+        blocked.add(f.name)
+        outcomes.push({ name: f.name, result: 'blocked', because: why, lastIssues: [{ severity: 'blocker', where: 'build', problem: why, fix: 'the owner answers it, then the feature is built again; no builder was sent back to it' }] })
+        log(`${f.name}: blocked (the builder stopped for the owner at attempt ${attempt})`)
+        return
+      }
     }
     if (!built || !built.ready) {
       feedback = [{ severity: 'blocker', where: 'build', problem: 'the builder did not finish: ' + (((built && built.blockers) || []).join('; ') || 'no result'), fix: 'finish the work on the existing branch' }]
