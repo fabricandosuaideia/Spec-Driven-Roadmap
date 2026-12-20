@@ -226,7 +226,7 @@ arrow `->` (verbatim from the spike); everywhere else the question-to-answer for
 
 **What an unattended run does at the first owner-only decision.** At the FIRST step that sees a `BLOCKED:` or an owner-only decision, write the disposition `BLOCKED: <the question>` (the line the launching instruction asks for; in a
 pipeline `ready=false` with the text in the reply's `stop` field) and STOP the feature there: do not run the next step, because nothing past the stop is built. When the cause is a conflict between what the roadmap entry or brief asks for and a principle of
-the constitution's managed region, the line is W3's, `BLOCKED: constitution principle <id>: <why>`, and `<why>` names both sides (the words of the entry or brief and the principle's words). Such a conflict is the hard stop of W3 wherever it is
+the constitution's managed region, the line is W3's, `BLOCKED: constitution principle <id>: <why>`, `<id>` the principle as the managed region names it (a principle's `###` heading, or the bold theme of a settled decision's bullet: the region numbers neither), and `<why>` names both sides (the words of the entry or brief and the principle's words). Such a conflict is the hard stop of W3 wherever it is
 noticed, at `specify` as much as at the Constitution Check of `plan`, and neither the entry nor the agent settles it. The stop is valid at whichever step first sees it: the run is not required to reach `plan` to stop there.
 
 ### The setup stops

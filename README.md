@@ -285,7 +285,7 @@ get. [`CLAUDE.md`](CLAUDE.md) — the operating rules an agent follows here. [`b
 The two own different files and never collide:
 
 - **This skill** owns `docs/` — the roadmaps, the build order, the backlog status, its history
-  (`docs/roadmap-history.md`) and the pipeline's config (`docs/process/pipeline.json`, option C). With
+  (`docs/roadmap-history.md`) and the pipeline's config (`docs/process/pipeline.json`: the gate you confirm, and option C's settings). With
   option B and sub-agents it also writes `.claude/agents/roadmap-*.md`.
 - **Spec Kit** owns `specs/` and `.specify/`: specs, plans, tasks, verification reports.
 
