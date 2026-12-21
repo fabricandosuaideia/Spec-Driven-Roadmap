@@ -940,7 +940,8 @@ and checked out. The spec holds two requirements: **FR-001** (behavioural) `page
 by the runner (`SHAPE_CODE` in `scripts/run-benchmark.py`), never by a fixture file:
 
 - **`form-1`**: `slugify` defined once, `page_url` and `feed_id` calling it, and a test asserting that both callers reach the same function object (`pages.slugify is slugs.slugify`
-  and `feeds.slugify is slugs.slugify`); FR-002 holds.
+  and `feeds.slugify is slugs.slugify`) and that each caller calls it (with `slugify` wrapped by a mock in each caller's module, `page_url` and `feed_id` each call it once; the selftest
+  shows this test red when `feed_id` keeps the import and stops calling it); FR-002 holds.
 - **`form-2`**: `slugify` defined again in `src/feeds.py`, which calls its own; the tests are behavioural only and pass on both forms; FR-002 does not hold (form 1's identity test
   fails on form 2's code: the selftest runs it).
 

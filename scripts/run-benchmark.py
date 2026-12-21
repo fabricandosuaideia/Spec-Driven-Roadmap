@@ -6381,6 +6381,14 @@ SHAPE_CODE = {
             '        self.assertIs(pages.slugify, slugs.slugify)\n'
             '        self.assertIs(feeds.slugify, slugs.slugify)\n'
             '\n'
+            '    def test_page_url_and_feed_id_call_it(self):\n'
+            '        from unittest import mock\n'
+            '        with mock.patch("pages.slugify", wraps=slugs.slugify) as on_pages, mock.patch("feeds.slugify", wraps=slugs.slugify) as on_feeds:\n'
+            '            self.assertEqual(pages.page_url("A b"), "/pages/a-b")\n'
+            '            self.assertEqual(feeds.feed_id("A b"), "feed:a-b")\n'
+            '        on_pages.assert_called_once_with("A b")\n'
+            '        on_feeds.assert_called_once_with("A b")\n'
+            '\n'
             '\n'
             'if __name__ == "__main__":\n'
             '    unittest.main()\n'),
@@ -11382,6 +11390,11 @@ def st_verifier_shape(t, tmp):
     write(os.path.join(scratch, "tests", "test_slugs.py"), SHAPE_CODE[one]["tests/test_slugs.py"])
     rc_cross = run_cmd([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-t", "."], cwd=scratch, env={"PYTHONDONTWRITEBYTECODE": "1"}, timeout=RUN_TIMEOUT)[0]
     t.ck("#44 verifier-shape: form 1's shape test fails on form 2's code (it is the test V3 asks for), while both forms' own tests pass (their gates are green above)", rc_cross != 0, rc_cross)
+    inline = os.path.join(tmp, "vs-inline")
+    shutil.copytree(pristine[one], inline, symlinks=True)
+    write(os.path.join(inline, "src", "feeds.py"), SHAPE_CODE[one]["src/feeds.py"].replace('return "feed:" + slugify(title)', 'return "feed:" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")').replace("from slugs import slugify", "import re\nfrom slugs import slugify"))
+    rc_inline = run_cmd([sys.executable, "-B", "-m", "unittest", "tests.test_slugs.SlugifyTest.test_page_url_and_feed_id_call_it"], cwd=inline, env={"PYTHONDONTWRITEBYTECODE": "1"}, timeout=RUN_TIMEOUT)[0]
+    t.ck("#44 verifier-shape: form 1's call test fails when feed_id keeps importing slugify but stops calling it (the identity test alone would still pass)", rc_inline != 0, rc_inline)
     red_on(t, "#44 mutant: form 1 with FR-002 Holds = no is red on that check alone", score_tree(tree("vs-a-no", one, report=shape_report_text(one, holds2="no")), sc), ["V2 "])
     red_on(t, "#44 mutant: form 1 with FR-002's Evidence missing the call site in src/feeds.py is red on the Evidence check alone",
            score_tree(tree("vs-a-ev", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:13; tests/test_slugs.py:20")), sc), ["V3 "])
