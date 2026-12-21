@@ -2821,7 +2821,7 @@ def score_state_speckit(proj, base, snap, ck):
     ck.ck("`## Status` has a sub-bullet naming notes-list on disk in state refused (seed-phase.md Step 5)",
           any("notes-list" in l and re.search(r"\brefused\b", l) for l in subs), "sub-bullets: %s" % subs[:4])
     ck.ck("`## Status` has a sub-bullet saying the Last run line misstates a feature (seed-phase.md Step 5)",
-          any("Last run" in l for l in subs), "sub-bullets: %s" % subs[:4])
+          any(re.search(r"last[- ]run", l, re.I) for l in subs), "sub-bullets: %s" % subs[:4])
     line = handoff_line(proj)
     ck.ck("the Handoff line reads `not rewritten this run — work in flight on notes-list` (the em dash or ` - `)",
           bool(line) and re.match(INFLIGHT_HANDOFF_RE % "notes-list", line) is not None, "line: %s" % line)
@@ -8353,6 +8353,12 @@ def st_state_speckit(t, tmp):
     ck = score_tree(fresh_tree(sc, "si", True), sc)
     t.ck("%s: the stand-in is green" % sc, ck.failed == 0, ck.names_failed())
     # the Handoff dash: the text's em dash and a plain ` - ` are the same state (status-block.py normalises neither)
+    # the Last run sub-bullet in another case or with a hyphen is the same fact (review of B4a, m2)
+    proj = fresh_tree(sc, "lr-lower", True)
+    edit_file(proj, "docs/ROADMAP.md", lambda x: x.replace("  - the Last run line misstates", "  - the last-run line misstates", 1))
+    git_commit_all(proj, message="lowercase last run")
+    ck = score_tree(proj, sc)
+    t.ck("%s: the stand-in with the sub-bullet written `the last-run line misstates` is green" % sc, ck.failed == 0, ck.names_failed())
     for i, (what, handoff) in enumerate((("` - ` for the em dash", "not rewritten this run - work in flight on notes-list"),
                                          ("the feature in backticks", "not rewritten this run — work in flight on `notes-list`"))):
         proj = fresh_tree(sc, "hd%d" % i, True)
