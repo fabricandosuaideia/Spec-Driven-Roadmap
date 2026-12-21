@@ -180,6 +180,8 @@ PLANTS = [
      [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "a .txt with a name listed twice and an entry missing fails with a report, never a crash"),
     ("P-PD-59", "scripts/check-roadmap.py", sub('    (ok if not bad else fail)(rm, TXT_DEPS, "\\n".join(bad))', '    (ok if not bad else fail)(rm, TXT_DEPS, "\\n".join(bad[:1]))'),
      [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "a .txt that lists features before ones they depend on fails and names every such pair"),
+    ("P-PD-60", "scripts/check-roadmap.py", sub("        if legible:\n            check_txt_deps(rm, feats, txt, sdrlib.rel_shown(tp, root))\n", ""),
+     [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "the command line prints the .txt dependency failure for a .txt that lists a feature before its dependency"),
     ("P-PD-57", "scripts/check-roadmap.py", sub("SIZE_ACK = re.compile(r\"^size re-raised\\b[^\\n:]*:\\s*(?:single-section confirmed|switched to multi-section)\\b\", re.M | re.I)",
                                                "SIZE_ACK = re.compile(r\"^size re-raised\\b\", re.M | re.I)"),
      [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "past the 3,000 mark a `not answered` size line still warns"),

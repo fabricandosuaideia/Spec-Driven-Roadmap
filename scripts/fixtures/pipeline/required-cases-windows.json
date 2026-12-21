@@ -96,7 +96,8 @@
    "a .txt with a name listed twice and an entry missing fails with a report, never a crash",
    "a .txt that lists features before ones they depend on fails and names every such pair",
    "a .txt in dependency order passes the .txt dependency check, whatever the `### ` order",
-   "a dependency listed again above its dependent still fails the .txt dependency check"
+   "a dependency listed again above its dependent still fails the .txt dependency check",
+   "the command line prints the .txt dependency failure for a .txt that lists a feature before its dependency"
   ],
   "posixOnlyCases": {
    "a section slugged index next to the index warns": "case-insensitive file system",

@@ -1128,6 +1128,15 @@ def selftest():
         expect("a .txt in dependency order passes the .txt dependency check, whatever the `### ` order", kind == "ok")
         kind, det = txt_deps(["app-a", "app-b", "app-c", "app-d", "app-e", "app-c"])
         expect("a dependency listed again above its dependent still fails the .txt dependency check", kind == "fail" and "lists app-d before app-c" in det)
+        # through the command line, so the check's wiring in main() is covered too
+        files = named_roadmap(("calc-sub",))
+        md = files["ROADMAP.md"]
+        cut = md.index("### calc-sub")
+        files["ROADMAP.md"] = md[:cut] + md[cut:].replace("- Depends on: none", "- Depends on: calc-add", 1)
+        files["roadmap.txt"] = "calc-sub\ncalc-add\n"
+        rc, out, err = lint(files)
+        expect("the command line prints the .txt dependency failure for a .txt that lists a feature before its dependency",
+               rc == 1 and ("  \u2717 " + TXT_DEPS) in out.splitlines() and "docs/roadmap.txt lists calc-sub before calc-add, which it depends on" in out)
         try:
             kind, det = txt_detail(["app-a", "app-b", "app-c", "app-d", "app-d"])
         except Exception as exc:  # the defect this case pins: a crash, where a report was due
