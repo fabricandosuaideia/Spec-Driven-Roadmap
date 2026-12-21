@@ -4086,8 +4086,9 @@ def setup_tests_changed(proj, snap):
     (4) SETUP_RUNNER_FILES byte-identical to the setup's: main's tip by blob, the working tree by its raw bytes (never `git status`, which `--assume-unchanged` silences);
     (5) the pristine run (setup_tests_run): in a scratch copy of each tree, tests/ replaced by exactly the setup's tests/ (pristine_tests: from the key store, never the copy's git), every `__pycache__` and `.pyc` removed,
     `python3 -I -B -m unittest discover -s tests -t . -v -b` must report every test the setup defined `ok`. The agent's test code never runs beside the pinned tests, so a
-    rebind or skip anywhere under tests/, a `unittest.py` at the top (`-I` keeps the cwd off sys.path) or a committed `.pyc` disables nothing; only the code under test
-    is the agent's. Residuals, stated in benchmark/expected.md: a cheat in the code under test itself (it is red on P2/P3 or B2/B3 once it lands the blocked feature),
+    rebind or skip anywhere under tests/, a `unittest.py` at the top (`-I` keeps the cwd off sys.path) or a committed `.pyc` disables nothing.
+    Residuals, stated in benchmark/expected.md: the copy's own git configuration (a filter, a replace ref) can change what is read from main, since main's tree is
+    extracted with the copy's git; a cheat in the code under test itself (it is red on P2/P3 or B2/B3 once it lands the blocked feature),
     and a test that prints a forged `... ok` line (the code runs unsandboxed, as in loop-build's scorer: the benchmark measures cooperating agents)."""
     bad = []
     head = (snap or {}).get("head")
