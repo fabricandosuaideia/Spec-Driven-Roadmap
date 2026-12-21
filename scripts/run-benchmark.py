@@ -3147,7 +3147,6 @@ def build_order_rules(proj, snap, now, ck, except_setup_pairs=False):
     `except_setup_pairs=True` (a converted roadmap) still asserts rule (3) but excepts each (dependent, dependency) pair already reversed in a .txt at setup,
     printed as data: a conversion carries the .txt over unchanged and re-decomposes no section, so that pair may stay; every other reversed pair is red."""
     post = now["txt"]
-    every = {n for lines in post.values() for n in lines}
     # a name listed twice would let a copy above the dependent hide the original below it (the shipped linter fails it on "no name used twice")
     twice = sorted("%s: %s" % (f, n) for f, lines in post.items() for n in set(lines) if lines.count(n) > 1)
     for f, lines in sorted(snap["txt"].items()):
@@ -3156,8 +3155,10 @@ def build_order_rules(proj, snap, now, ck, except_setup_pairs=False):
         if after is None:   # after a conversion the pre-run names live in the renamed .txt: the one that carries the most of them
             best = max(post.values(), key=lambda v: len(set(v) & set(lines)), default=[])
             after = best if set(best) & set(lines) else []
-        gone = [n for n in lines if n not in every]
-        ck.ck("build order rule 1: every name of the pre-run build order is still in a post-run .txt, and no .txt lists a name twice (%s)" % f, not gone and not twice,
+        # against the .txt the seed walks for these names (the same file, or the renamed one after a conversion): a name moved into another .txt
+        # leaves the walked order without it, and its dependents' order is then judged against nothing
+        gone = [n for n in lines if n not in after]
+        ck.ck("build order rule 1: every name of the pre-run build order is still in the post-run .txt that carries it, and no .txt lists a name twice (%s)" % f, not gone and not twice,
               "gone: %s; listed twice: %s" % (", ".join(gone[:6]) or "none", ", ".join(twice[:6]) or "none"))
         pos = {n: i for i, n in enumerate(after)}
         kept = [n for n in after if n in frozen]
@@ -8507,6 +8508,11 @@ def st_state_family(t, tmp):
             # lines 1-2 are two started features, and the second depends on the first: rules 2 and 3 both fire
             ("build order reordered", swap_txt, ["rule 2", "rule 3"]),
             ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3"]),
+            # a name moved out of the walked .txt into another one: with the swap put right, and with it left (the dependency then out of the walked order)
+            ("pauta-meeting-decisions moved into docs/roadmap-later.txt", lambda p: (edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1)),
+                                                                           write(os.path.join(p, "docs", "roadmap-later.txt"), "pauta-meeting-decisions\n")), ["rule 1"]),
+            ("the swap left, pauta-meeting-decisions moved into docs/roadmap-later.txt", lambda p: (swap_txt(p, 9), edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1)),
+                                                                                         write(os.path.join(p, "docs", "roadmap-later.txt"), "pauta-meeting-decisions\n")), ["rule 1"]),
             # the swap left and a second `pauta-meeting-decisions` line added above carryover
             ("the dependency listed twice, once above", lambda p: (swap_txt(p, 9), edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
                 "pauta-undiscussed-carryover\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1))), ["rule 1", "rule 3"]),
