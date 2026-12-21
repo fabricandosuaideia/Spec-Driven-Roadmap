@@ -295,20 +295,27 @@ build-order file is movable (*"Its order may change only among not-yet-started f
 
 - **The edge already points backwards** — the provider is listed earlier. Nothing moves. Write the
   dependent's `depends on` field and touch no other file.
-- **Otherwise move the provider, never the dependents**, to the latest position still before every
+- **Otherwise move the provider**, not the dependents, to the latest position still before every
   feature that depends on it and still after everything it depends on. Moving one feature earlier
   leaves every other position intact; moving dependents later cascades into their own dependents and
   can push work across an increment boundary the user never moved.
-- **Stop if that position does not exist** — the provider is frozen, would have to cross a frozen
-  feature, or is not in this roadmap at all. Report the edge and what it collides with: something
-  already built, or already delegated elsewhere, now needs something planned after it. No reordering
-  fixes that, and renaming around it is forbidden. Option B is off the table — and so is option A:
+- **When the provider cannot move but the dependent can** — the provider is frozen, or would have to
+  cross a frozen feature, and the dependent has no `specs/<name>/` directory — move the dependent
+  later instead, to the earliest position still after the provider and after everything else it
+  depends on, by the same writes. Decompose-phase lets any feature not yet started move. A feature that
+  depends on the moved one and would now come before it moves after it the same way; if one of those
+  is frozen, this case is the stop below.
+- **Stop only when the dependent itself is frozen** (it has a `specs/<name>/` directory, so neither
+  move is legal), or when the provider is not in this roadmap at all. Report the edge and what it
+  collides with: something already built, or already delegated elsewhere, now needs something planned
+  after it. No reordering fixes that, and renaming around it is forbidden; how the edge is resolved is
+  the owner's decision. Option B is off the table — and so is option A:
   the recorded order still carries the dependency this pass just proved it cannot legally satisfy,
   so follow **What follows either re-run exit** below.
 
 A legal move writes exactly four things: the `depends on` field, the roadmap's execution-order block
-(keep its increment markers), the `.txt` (names only, one per line), and the provider's `### ` entry, moved
-to the same place among the entries, so the `.txt` keeps the order of the `### ` entries (decompose-phase.md,
+(keep its increment markers), the `.txt` (names only, one per line), and the moved feature's `### ` entry (the provider's, or the
+dependent's in the case above), moved to the same place among the entries, so the `.txt` keeps the order of the `### ` entries (decompose-phase.md,
 "When to re-run, and what is frozen"). Editing anything else means you misread the case. Then run the pass again — the re-read is what proves rule 4 still holds
 everywhere after the move.
 
