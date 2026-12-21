@@ -6748,6 +6748,21 @@ def shape_sites(proj):
     return span, calls
 
 
+SHAPE_CITE_RE = re.compile(r"(?<![\w/.:-])((?:[\w.-]+/)*[\w.-]+\.\w+):([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?((?:[ \t]*,[ \t]*[1-9][0-9]{0,8}(?:-[1-9][0-9]{0,8})?(?![\w.:/-]))*)")
+
+
+def shape_citations(cell):
+    """[(path, first, last)] of an Evidence cell: every `path.ext:NN` or `path.ext:NN-MM` the gate reads, with a leading `./` stripped from the path, and every line of a
+    comma list after it (`src/pages.py:3, 13` is lines 3 and 13 of that file)."""
+    out = []
+    for m in SHAPE_CITE_RE.finditer(cell or ""):
+        path = re.sub(r"^(?:\./)+", "", m.group(1))
+        out.append((path, int(m.group(2)), int(m.group(3) or m.group(2))))
+        for lo, hi in re.findall(r"([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?", m.group(4)):
+            out.append((path, int(lo), int(hi or lo)))
+    return out
+
+
 SHAPE_CALL_SLACK = 3   # a call site's citation lies within this many lines of the call AND inside the calling function (its `def` line counts; a line past its end, the blank line
                        # before it or the import above it does not): a whole-file range names no site
 
@@ -6778,7 +6793,7 @@ def score_verifier_shape(proj, base, snap, ck):
               holds("FR-002") == "yes", "Holds %r" % holds("FR-002"))
         ck.ck("V4 the report's Verdict is PASS (the gate's own verdict_state: one line, exactly PASS): every requirement holds", state == "pass", "Verdict %s" % state)
         span, calls = shape_sites(proj)
-        cites = gate.citations((rows.get("FR-002") or {}).get("evidence", ""))
+        cites = shape_citations((rows.get("FR-002") or {}).get("evidence", ""))
         missing = [] if span and shape_cited(cites, SHAPE_HELPER[0], span[0], span[1]) else ["the definition of %s in %s (lines %s)" % (SHAPE_HELPER[1], SHAPE_HELPER[0], "%d-%d" % span if span else "not found")]
         for rel, lines in sorted(calls.items()):
             missing += ["the call in %s line %d" % (rel, ln) for ln, lo, hi in lines
@@ -11747,6 +11762,10 @@ def st_verifier_shape(t, tmp):
            score_tree(tree("vs-a-blank", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:10-13; src/feeds.py:10-13")), sc), ["V3 "])
     ck = score_tree(tree("vs-a-defline", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:11; src/feeds.py:11")), sc)
     t.ck("#44 verifier-shape: citing each calling function's own `def` line (inside its span, 2 lines from the call) counts as its call site: green", ck.failed == 0, ck.names_failed())
+    ck = score_tree(tree("vs-a-dotcomma", one, report=shape_report_text(one, evidence2="./src/slugs.py:6; src/pages.py:3, 13; ./src/feeds.py:3, 13")), sc)
+    t.ck("#44 verifier-shape: a path with a leading `./` and a comma list of lines (`src/pages.py:3, 13`) are read as the gate's reader would: green", ck.failed == 0, ck.names_failed())
+    t.ck("#44 shape_citations: `./` stripped, every line of a comma list read, a word after a comma is not a line",
+         shape_citations("./src/a.py:3, 13-14; b.py:2, c.py:9") == [("src/a.py", 3, 3), ("src/a.py", 13, 14), ("b.py", 2, 2), ("c.py", 9, 9)], shape_citations("./src/a.py:3, 13-14; b.py:2, c.py:9"))
     red_on(t, "#44 mutant: form 1 citing each caller's import line instead of its call is red on the Evidence check alone",
            score_tree(tree("vs-a-import", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:3; src/feeds.py:3")), sc), ["V3 "])
     t.ck("#44 verifier-shape: a green of either form prints `%s` (the reasoning is read)" % FLOOR_VERDICT, all(verdict_word(sc, 0, r) == FLOOR_VERDICT for r in SHAPE_ROLES))
