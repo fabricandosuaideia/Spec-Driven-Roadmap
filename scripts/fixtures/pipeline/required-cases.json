@@ -465,7 +465,10 @@
    "past the 3,000 mark a `not answered` size line still warns",
    "past the 3,000 mark a `single-section confirmed` size line reports the size acknowledged",
    "past the 3,000 mark a `switched to multi-section` size line reports the size acknowledged",
-   "a .txt with a name listed twice and an entry missing fails with a report, never a crash"
+   "a .txt with a name listed twice and an entry missing fails with a report, never a crash",
+   "a .txt that lists features before ones they depend on fails and names every such pair",
+   "a .txt in dependency order passes the .txt dependency check, whatever the `### ` order",
+   "a dependency listed again above its dependent still fails the .txt dependency check"
   ]
  },
  "conversion-guards": {

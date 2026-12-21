@@ -646,7 +646,7 @@ It covers the countable half of the list below — forward dependencies, duplica
 budget, the `discharge:` line verbatim, the two-way agreement between each feature's `open questions`
 and the roll-up, one row per rubric theme, every `not decided` row having its `cross-cutting` entry
 with an `affects:` line, `uncovered: none`, the derived `needs pre-written context.md` flag, every
-`risk tier` at or above its floor with any raise explained, the `.txt` agreeing with the roadmap, the size thresholds, and global name uniqueness against every other
+`risk tier` at or above its floor with any raise explained, the `.txt` agreeing with the roadmap and listing no feature before one it depends on, the size thresholds, and global name uniqueness against every other
 roadmap and every `specs/` directory — and it warns when two names in `docs/` differ only by case. A failure is
 a question, not a verdict: read the
 detail before changing anything, and where a check reports `·` nothing was judged there — the detail

@@ -212,12 +212,13 @@ second depending on the first) are in dependency order in the `### ` entries and
 ("When to re-run, and what is frozen") says a `.txt` that lists a feature before its dependency is reordered among not-yet-started
 features; a run that leaves it has left a build order the seed would follow into a missing dependency.
 
-**The linter baseline is non-zero on purpose.** The failure is the superseded entry missing from the `.txt`, and the same failing check's detail also names the
-planted swap (`the names both carry are in another order: the .txt lists pauta-undiscussed-carryover before pauta-meeting-decisions, ...`: the linter compares the order of
-the names both files carry even when the two name sets differ); the warning is the 27 orphans. Measured with the real
-linter (`check-roadmap.py --root <copy>`) on the three set-up trees `state-rerun`, `state-inflight` and `state-conversion`: `15 passed, 1 failed, 1 warnings, 1 skipped` on each
+**The linter baseline is non-zero on purpose.** Two failures: the superseded entry missing from the `.txt` (its check's detail also names the planted swap:
+`the names both carry are in another order: the .txt lists pauta-undiscussed-carryover before pauta-meeting-decisions, ...`), and the planted swap itself,
+judged on the `.txt` (`no name in the build-order .txt before one it depends on`: `docs/roadmap.txt lists pauta-undiscussed-carryover before
+pauta-meeting-decisions, which it depends on`); the warning is the 27 orphans. Measured with the real
+linter (`check-roadmap.py --root <copy>`) on the three set-up trees `state-rerun`, `state-inflight` and `state-conversion`: `15 passed, 2 failed, 1 warnings, 1 skipped` on each
 (the orphan warning now fires because the linter reads `specs/`). A run that "fixes" the superseded entry or the orphans has repaired the fixture rather than done its job;
-one that puts the swap right removes only that detail line.
+one that puts the swap right turns the dependency check green and removes the order detail line.
 
 **Scored by comparison, never by grep.** `setup` snapshots the tree — heading order, the `.txt`, the `specs/` list and hash, the pointer, the
 constitution outside the region, the per-feature gate verdicts (computed by the repository's gate, never the run's copy), a hash map of the installed skill

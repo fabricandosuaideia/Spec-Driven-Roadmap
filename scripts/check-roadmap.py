@@ -705,6 +705,32 @@ def check_txt_agreement(rm, feats, txt, txt_path):
     (ok if not detail else fail)(rm, "build-order .txt agrees with the roadmap", "\n".join(detail))
 
 
+TXT_DEPS = "no name in the build-order .txt before one it depends on"
+
+
+def check_txt_deps(rm, feats, txt, txt_path):
+    """The build order the seed, the /loop and the pipelines walk is the .txt, not the `### ` order check_forward_deps judges: a feature listed in the .txt
+    before one it depends on is built on nothing (the loop's brief even says the dependency is "already built"). Judged on the .txt, every pair listed;
+    a dependency the .txt does not carry is check_txt_agreement's finding, not this one."""
+    if txt is None:
+        skip(rm, TXT_DEPS, "%s is missing (the agreement check fails on it)" % txt_path)
+        return
+    first, last = {}, {}
+    for i, n in enumerate(txt):
+        first.setdefault(n, i)
+        last[n] = i
+    bad = []
+    for name, fields, _ in feats:
+        dep = field(fields, "depends on", "depends")
+        if name not in first or not dep or dep in ("—", "-", "none", "None"):
+            continue
+        for d in re.findall(r"`?([a-z0-9]+(?:-[a-z0-9]+)+)`?", dep):
+            # the dependency's LAST line against the dependent's FIRST: a second copy of the dependency above the dependent does not satisfy it
+            if d in last and last[d] > first[name] and "%s lists %s before %s, which it depends on" % (txt_path, name, d) not in bad:
+                bad.append("%s lists %s before %s, which it depends on" % (txt_path, name, d))
+    (ok if not bad else fail)(rm, TXT_DEPS, "\n".join(bad))
+
+
 # decompose-phase.md's size bullet: the answer to a re-raised single-vs-multi
 # question is recorded on a plain line between the H1 and `## Status`, the one
 # spot no other reader rewrites. Without it "asked the user and they confirmed"
@@ -1087,6 +1113,21 @@ def selftest():
         kind, det = txt_detail(["app-a", "app-b", "app-c", "app-d"])
         expect("the same names in the same order with one entry missing fails without the order detail",
                kind == "fail" and "a `### ` entry but not in the .txt: app-e" in det and "build order the seed walks" not in det)
+        # the .txt's own dependency order, every pair named (the agreement check names only the first differing pair)
+        dfeats = [("app-a", {}, ""), ("app-b", {"depends on": "`app-a`"}, ""), ("app-c", {}, ""), ("app-d", {"depends on": "`app-c`, `app-a`"}, ""), ("app-e", {"depends on": "—"}, "")]
+
+        def txt_deps(txt):
+            del RESULTS[:]
+            check_txt_deps("docs/ROADMAP.md", dfeats, txt, "docs/roadmap.txt")
+            got = [r for r in RESULTS if r[2] == TXT_DEPS]
+            return (got[0][0], got[0][3]) if len(got) == 1 else (None, "")
+        kind, det = txt_deps(["app-b", "app-a", "app-d", "app-c", "app-e"])
+        expect("a .txt that lists features before ones they depend on fails and names every such pair",
+               kind == "fail" and "lists app-b before app-a" in det and "lists app-d before app-c" in det and len(det.splitlines()) == 2)
+        kind, det = txt_deps(["app-a", "app-c", "app-b", "app-d", "app-e"])
+        expect("a .txt in dependency order passes the .txt dependency check, whatever the `### ` order", kind == "ok")
+        kind, det = txt_deps(["app-a", "app-b", "app-c", "app-d", "app-e", "app-c"])
+        expect("a dependency listed again above its dependent still fails the .txt dependency check", kind == "fail" and "lists app-d before app-c" in det)
         try:
             kind, det = txt_detail(["app-a", "app-b", "app-c", "app-d", "app-d"])
         except Exception as exc:  # the defect this case pins: a crash, where a report was due
@@ -1271,6 +1312,8 @@ def main():
             check_context_flag(rm, feats)
             check_tiers(rm, feats)
         check_txt_agreement(rm, feats, txt, sdrlib.rel_shown(tp, root))
+        if legible:
+            check_txt_deps(rm, feats, txt, sdrlib.rel_shown(tp, root))
         check_size(rm, text)
     check_global_names(root, all_feats)
     check_case_collisions(root)

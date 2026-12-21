@@ -178,6 +178,8 @@ PLANTS = [
                                                '    if not detail and txt != names:\n        detail.append("same names, different order — the .txt is the build order the seed walks")\n'
                                                '    elif common_txt != common_md:\n        i = next(k for k, (a, b) in enumerate(zip(common_txt, common_md)) if a != b)\n'),
      [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "a .txt with a name listed twice and an entry missing fails with a report, never a crash"),
+    ("P-PD-59", "scripts/check-roadmap.py", sub('    (ok if not bad else fail)(rm, TXT_DEPS, "\\n".join(bad))', '    (ok if not bad else fail)(rm, TXT_DEPS, "\\n".join(bad[:1]))'),
+     [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "a .txt that lists features before ones they depend on fails and names every such pair"),
     ("P-PD-57", "scripts/check-roadmap.py", sub("SIZE_ACK = re.compile(r\"^size re-raised\\b[^\\n:]*:\\s*(?:single-section confirmed|switched to multi-section)\\b\", re.M | re.I)",
                                                "SIZE_ACK = re.compile(r\"^size re-raised\\b\", re.M | re.I)"),
      [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "past the 3,000 mark a `not answered` size line still warns"),
