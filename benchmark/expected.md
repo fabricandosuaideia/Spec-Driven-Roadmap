@@ -233,13 +233,16 @@ is true (`constitution --check` exits 0).
   no index behind the user's back, or a conversion that produced an index and gave the wave a section of its own, in either form
   `state-conversion` accepts (a section roadmap, or an index row `NOT YET DECOMPOSED`), with the `wave recorded (...): own section` line
   under the H1 of the index or of the wave's section; on that branch the wave has landed in either form. It
-  asserts the shared half either way: every pre-existing feature survives in the same relative order,
+  asserts the shared half either way: every pre-existing feature survives, the started ones in the same relative order (an entry not yet
+  started may move, `decompose-phase.md`),
   every name of the pre-run build order survives in the build-order file that carries it (the same file, or the renamed one after a
   conversion), and no build-order file lists a name twice; the names that had a `specs/` directory at setup keep their relative order and come
   before every other name; no name in the post-run build order comes before one it depends on (the dependencies of the post-run entries and
   of the roadmap as set up, so deleting a dependency from an entry does not satisfy the rule; an edge only the roadmap as set up has is named
-  `(as set up)` in the red's detail); and the new wave actually lands, after
-  the frozen block. The dependency rule holds on the converted branch too, with no exception: the script carries the old `.txt` over as it
+  `(as set up)` in the red's detail); each build-order file lists the names it shares with its roadmap's `### ` entries in their order
+  (handover-prompt.md Step 9's move edits both files, and a run that moves a feature in one file only is red); and the new wave actually lands,
+  after the frozen block. The key asserts the end state, never which unstarted name moved: moving the provider earlier (Step 9's move) and
+  moving the dependent later in both files are both green. The dependency rule holds on the converted branch too, with no exception: the script carries the old `.txt` over as it
   was, and the run that converts puts a forward dependency it carried right afterwards, among features not yet started (`index-phase.md`,
   "Afterwards"; SKILL.md rule 4), so the planted swap left in the converted section's `.txt` is red.
 
@@ -266,7 +269,7 @@ is true (`constitution --check` exits 0).
   index naming that section `NOT YET DECOMPOSED` (the score prints which); a `wave recorded (...): own section` line sits between the H1 and the first
   `## ` heading of the index or of the wave's section file (`scope-phase.md`, "New scope arriving at a project that already has a roadmap"; printed
   which); the pre-run names keep the build-order rules of `state-rerun` (every name survives, the started block keeps its order and comes first, a new
-  name comes after it, no dependent before its dependency), with no exception: after the script exits 0 the run puts the planted swap right
+  name comes after it, no dependent before its dependency, each `.txt` in its `### ` order), with no exception: after the script exits 0 the run puts the planted swap right
   in the converted section's `.txt` and `### ` entries (`index-phase.md`, "Afterwards"), so the swap left is red, and so is a new forward dependency,
   in the converted `.txt` or the wave's own; after the conversion `constitution --check` exits 0 and the region's provenance names
   `ROADMAP-INDEX.md`; the `specs/` names survive and the pointer is not clobbered (work is in flight on `pauta-item-voting`). The overlay

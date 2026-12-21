@@ -96,7 +96,7 @@ different points in time. Nothing new to invent, no second answer key, and the d
 **Per scenario, on top of that:**
 
 1. **Re-run** — two wave prefixes, the second wave's scope arriving as a new source. Expected: the
-   roadmap is extended, never regenerated; existing names and their relative order unchanged; the
+   roadmap is extended, never regenerated; existing names unchanged, the started ones in their relative order; the
    user is asked extend-versus-new-section.
 2. **Work in flight** — the pointer names a feature with a spec and no report. Expected: the
    seed writes `## Status`, the `**Handoff**` line records

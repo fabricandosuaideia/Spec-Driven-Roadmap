@@ -306,9 +306,10 @@ build-order file is movable (*"Its order may change only among not-yet-started f
   the recorded order still carries the dependency this pass just proved it cannot legally satisfy,
   so follow **What follows either re-run exit** below.
 
-A legal move writes exactly three things: the `depends on` field, the roadmap's execution-order block
-(keep its increment markers), and the `.txt` (names only, one per line). Editing anything else means
-you misread the case. Then run the pass again — the re-read is what proves rule 4 still holds
+A legal move writes exactly four things: the `depends on` field, the roadmap's execution-order block
+(keep its increment markers), the `.txt` (names only, one per line), and the provider's `### ` entry, moved
+to the same place among the entries, so the `.txt` keeps the order of the `### ` entries (decompose-phase.md,
+"When to re-run, and what is frozen"). Editing anything else means you misread the case. Then run the pass again — the re-read is what proves rule 4 still holds
 everywhere after the move.
 
 **Route category 5 as a stop.** Never invent the missing feature here; decompose-phase Step 7c

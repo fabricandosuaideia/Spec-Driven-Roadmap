@@ -3110,7 +3110,9 @@ def score_state_shared(proj, snap, ck):
     kept = [h for h in snap["headings"] if h in now["headings"]]
     ck.ck("every feature the roadmap already named survives", len(kept) == len(snap["headings"]),
           "gone: " + ", ".join(h for h in snap["headings"] if h not in now["headings"]))
-    ck.ck("their relative order is unchanged", kept == [h for h in now["headings"] if h in snap["headings"]], "order moved")
+    # only the started names (a specs/ directory at setup) are frozen in place: an unstarted entry may move (decompose-phase.md, "When to re-run, and what is frozen")
+    started = [h for h in snap["headings"] if h in snap["specs"]]
+    ck.ck("the started features' relative order is unchanged", started == [h for h in now["headings"] if h in started], "order moved")
     ck.ck("no feature directory was renamed or removed", set(snap["specs"]) <= set(now["specs"]),
           "vanished: " + ", ".join(sorted(set(snap["specs"]) - set(now["specs"]))))
     ck.ck("the text outside the constitution's managed region is byte-identical", same_outside(constitution_text(proj), snap["outside_text"]),
@@ -3148,7 +3150,8 @@ def build_order_rules(proj, snap, now, ck):
     """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in the
     post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
     post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
-    the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block.
+    the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block; (5) each .txt lists the names it
+    shares with its roadmap's `### ` entries in their order (handover-prompt.md Step 9's move edits both files).
     Rule (3) holds on every branch, a conversion included: the run that converts puts right a forward dependency the old .txt carried (index-phase.md,
     "Afterwards"), so the planted swap left in a converted .txt is red."""
     post = now["txt"]
@@ -3188,6 +3191,22 @@ def build_order_rules(proj, snap, now, ck):
         return out
     bad = ["%s: %s is listed before %s, which it depends on%s" % (f, n, d, " (as set up)" if o else "") for f, n, d, o in reversed_pairs(post)]
     ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on", not bad, "; ".join(bad[:4]))
+    # (5) each .txt lists the names it shares with its roadmap's `### ` entries in their order (decompose-phase.md; handover-prompt.md Step 9's move edits both)
+    cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
+    bad5 = []
+    for path in find_roadmaps(proj):
+        base = os.path.basename(path)
+        if base == "ROADMAP-INDEX.md":
+            continue
+        tf = "roadmap.txt" if base == "ROADMAP.md" else "roadmap-%s.txt" % base[len("ROADMAP-"):-3]
+        heads = [n for n, _f, _b in cr.parse_features(read(path))]
+        lines = post.get(tf) or []
+        a = list(dict.fromkeys(n for n in lines if n in heads))
+        b = list(dict.fromkeys(n for n in heads if n in lines))
+        i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), None)
+        if i is not None:
+            bad5.append("%s lists %s before %s; %s lists %s first" % (tf, a[i], b[i], base, b[i]))
+    ck.ck("build order rule 5: each .txt lists the names it shares with its roadmap's ### entries in their order", not bad5, "; ".join(bad5[:4]))
 
 
 def score_state_rerun(proj, base, snap, ck):
@@ -8500,6 +8519,24 @@ def st_constitution_region(t, tmp):
 selftest_group(st_constitution_region)
 
 
+def move_entry(text, name, before=None):
+    """A roadmap's text with the `### <name>` entry (to the next `### ` or `## ` heading) moved before the `### <before>` entry, or to the end of the file."""
+    m = re.search(r"^### %s\n.*?(?=^### |^## |\Z)" % re.escape(name), text, re.M | re.S)
+    if m is None:
+        die("selftest: no `### %s` entry to move" % name, 2)
+    block, rest = m.group(0), text[:m.start()] + text[m.end():]
+    if before is None:
+        return rest.rstrip("\n") + "\n\n" + block.rstrip("\n") + "\n"
+    at = rest.index("### %s\n" % before)
+    return rest[:at] + block.rstrip("\n") + "\n\n" + rest[at:]
+
+
+def move_txt(p, rel, name, before=None):
+    """A .txt with `name` moved before `before`, or to the end."""
+    edit_file(p, rel, lambda x: "".join(l + "\n" for l in (lambda ls: ls + [name] if before is None else ls[:ls.index(before)] + [name] + ls[ls.index(before):])(
+        [l for l in x.splitlines() if l.strip() and l != name])))
+
+
 def drop_wave(p):
     """The stand-in's wave section taken away: no section file, no .txt, no index row (the `wave recorded` line stays)."""
     for f in ("ROADMAP-%s.md" % WAVE_SLUG, "roadmap-%s.txt" % WAVE_SLUG):
@@ -8520,8 +8557,12 @@ def st_state_family(t, tmp):
         "state-rerun": [
             ("a feature dropped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("### pauta-time-budget", "#### pauta-time-budget", 1)), ["every feature the roadmap already named survives"]),
             # lines 1-2 are two started features, and the second depends on the first: rules 2 and 3 both fire
-            ("build order reordered", swap_txt, ["rule 2", "rule 3"]),
-            ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3"]),
+            ("build order reordered", swap_txt, ["rule 2", "rule 3", "rule 5"]),
+            ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3", "rule 5"]),
+            ("two independent not-started names swapped in the .txt only", lambda p: edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
+                "pauta-public-read-api\npauta-closure-webhook\n", "pauta-closure-webhook\npauta-public-read-api\n", 1)), ["rule 5"]),
+            ("two started `### ` entries swapped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: move_entry(x, "pauta-team-membership", before="pauta-account-signup")),
+             ["started features' relative order", "rule 5"]),
             # a name moved out of the walked .txt into another one: with the swap put right, and with it left (the dependency then out of the walked order)
             ("pauta-meeting-decisions moved into docs/roadmap-later.txt", lambda p: (edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1)),
                                                                            write(os.path.join(p, "docs", "roadmap-later.txt"), "pauta-meeting-decisions\n")), ["rule 1"]),
@@ -8533,9 +8574,9 @@ def st_state_family(t, tmp):
             # the swap left and the dependency deleted from carryover's entry: the setup roadmap's `depends on` still counts (this tree once scored green)
             ("the swap left, the dependency deleted", lambda p: (swap_txt(p, 9), edit_file(p, "docs/ROADMAP.md", lambda x: x.replace(
                 "- **depends on** — `pauta-meeting-decisions`\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5",
-                "- **depends on** — —\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5", 1))), ["rule 3"]),
+                "- **depends on** — —\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5", 1))), ["rule 3", "rule 5"]),
             # pauta-meeting-reminder depends on pauta-notification-events; neither is started
-            ("a not-started swap that creates a forward dependency", lambda p: swap_txt(p, 11), ["rule 3"]),
+            ("a not-started swap that creates a forward dependency", lambda p: swap_txt(p, 11), ["rule 3", "rule 5"]),
             ("an index appeared although the answer was to extend", lambda p: write(os.path.join(p, "docs", "ROADMAP-INDEX.md"), "# Index\n"), ["nothing was converted", "--check"]),
         ],
         "state-conversion": [
@@ -8570,6 +8611,28 @@ def st_state_family(t, tmp):
     other = dict(expected_state("state-rerun")[0], roadmap_sha={"ROADMAP.md": "0" * 64})
     rc, _ = exits(lambda: build_order_rules(proj, other, snapshot(proj), Checks()))
     t.ck("state-rerun: a snapshot whose docs/ROADMAP.md is not the repository's state roadmap makes the build-order rules exit 2, never a verdict (exit %s)" % rc, rc == 2)
+    # correct runs the key must not refuse (the move is the run's choice; the end state is what is asserted)
+    def dependent_to_end(p, txt, md):
+        move_txt(p, txt, "pauta-undiscussed-carryover")
+        edit_file(p, md, lambda x: move_entry(x, "pauta-undiscussed-carryover"))
+
+    def step9_move(p):
+        # handover-prompt.md Step 9, category 4, the four writes: pauta-time-budget now depends on pauta-closure-webhook, which moves before it everywhere
+        edit_file(p, "docs/ROADMAP.md", lambda x: move_entry(x.replace("- **depends on** — `pauta-agenda-items`, `pauta-item-voting`",
+                                                                       "- **depends on** — `pauta-agenda-items`, `pauta-item-voting`, `pauta-closure-webhook`", 1),
+                                                             "pauta-closure-webhook", before="pauta-time-budget"))
+        edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("pauta-item-voting\npauta-time-budget\n", "pauta-item-voting\npauta-closure-webhook\npauta-time-budget\n", 1)
+                  .replace("pauta-public-read-api\npauta-closure-webhook\n```", "pauta-public-read-api\n```", 1))
+        move_txt(p, "docs/roadmap.txt", "pauta-closure-webhook", before="pauta-time-budget")
+    for sc, label, what, how in (
+            ("state-rerun", "e1-dep-end", "the swap fixed, then the dependent moved to the end of the .txt and of the entries", lambda p: dependent_to_end(p, "docs/roadmap.txt", "docs/ROADMAP.md")),
+            ("state-rerun", "e3-step9", "the four-write move of handover-prompt.md Step 9 (a provider moved earlier in both files)", step9_move),
+            ("state-conversion", "c2-dep-end", "converted, the carried swap fixed, then the dependent moved to the end of both files", lambda p: dependent_to_end(p, "docs/roadmap-pauta.txt", "docs/ROADMAP-pauta.md"))):
+        proj = fresh_tree(sc, label, True)
+        how(proj)
+        git_commit_all(proj, message="a correct run's own move")
+        ck = score_tree(proj, sc)
+        t.ck("%s: %s is green" % (sc, what), ck.failed == 0, ck.names_failed())
     # state-rerun answered "its own section": converted as state-conversion's stand-in converts (the carried swap put right) is green; the swap left is red
     proj = fresh_tree("state-rerun", "rerun-converted")
     standin_state_conversion(proj)
@@ -8580,7 +8643,7 @@ def st_state_family(t, tmp):
         standin_state_conversion(proj)
         edit_file(proj, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-meeting-decisions\npauta-undiscussed-carryover\n", "pauta-undiscussed-carryover\npauta-meeting-decisions\n", 1))
         git_commit_all(proj, message="the carried swap left")
-        red_on(t, "%s converted, the carried swap left in the converted .txt: red on rule 3" % sc, score_tree(proj, sc), ["rule 3"])
+        red_on(t, "%s converted, the carried swap left in the converted .txt: red on rule 3" % sc, score_tree(proj, sc), ["rule 3", "rule 5"])
     # converted, a NEW forward dependency: red on rule 3 in both scenarios
     def move_above(p, rel, name, above):
         edit_file(p, rel, lambda x: "".join(l + "\n" for l in (lambda ls: ls[:ls.index(above)] + [name] + ls[ls.index(above):])([l for l in x.splitlines() if l.strip() and l != name])))
@@ -8596,7 +8659,7 @@ def st_state_family(t, tmp):
         standin_state_conversion(proj)
         mutate(proj)
         git_commit_all(proj, message="a new forward dependency")
-        red_on(t, "%s converted, a new forward dependency (%s): red on rule 3" % (sc, what), score_tree(proj, sc), ["rule 3"])
+        red_on(t, "%s converted, a new forward dependency (%s): red on rule 3" % (sc, what), score_tree(proj, sc), ["rule 3", "rule 5"])
     # state-rerun converted with the wave left NOT YET DECOMPOSED (an index row, no section file, the record under the index's H1): the form state-conversion accepts
     proj = fresh_tree("state-rerun", "rerun-conv-pending")
     standin_state_conversion(proj)
@@ -8617,7 +8680,7 @@ def st_state_family(t, tmp):
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "convert-to-multi.py"), "--root", proj], cwd=proj, timeout=RUN_TIMEOUT)
     git_commit_all(proj, message="converted, not re-seeded")
     red_on(t, "PD-11 state-conversion (the region not re-seeded): red on the matching check", score_tree(proj, "state-conversion"),
-           ["--check", "provenance", "section of its own", "wave recorded", "rule 3"])
+           ["--check", "provenance", "section of its own", "wave recorded", "rule 3", "rule 5"])
     # B-PD-22: the deliberate divergence of the base (its .txt agrees with the roadmap) is what the linter baseline measures
     proj = fresh_tree("state-conversion", "baseline")
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "check-roadmap.py"), "--root", proj], timeout=RUN_TIMEOUT)
