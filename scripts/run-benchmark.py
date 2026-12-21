@@ -3186,7 +3186,9 @@ def score_state_rerun(proj, base, snap, ck):
     print("  disposition: %s" % ("own section (converted)" if converted else "extended in place"))
     # The pre-run order no longer has to survive as a prefix: the fixture plants two not-yet-started names out of dependency order, and a run that follows
     # decompose-phase.md ("When to re-run, and what is frozen") puts them right; what is frozen is the started block, and no name may precede its dependency.
-    build_order_rules(proj, snap, now, ck)
+    # On the converted branch rule 3 is printed, not asserted: a conversion re-decomposes no section, so the swap may stay in the converted section's .txt
+    # (the owner's decision of 2026-12-18 for state-conversion, the same tree and the same conversion).
+    build_order_rules(proj, snap, now, ck, deps_asserted=not converted)
     if converted:
         ck.ck("the conversion produced an index", "ROADMAP-INDEX.md" in now["roadmap_files"])
         ck.ck("the new wave got a section of its own", len(sections_of(now["roadmap_files"])) >= 2, "only one section roadmap exists")
@@ -8522,6 +8524,11 @@ def st_state_family(t, tmp):
             proj = fresh_tree(sc, "%s-m%d" % (sc, i), True)
             mutate(proj)
             red_on(t, "PD-11 %s (%s): red on the matching check" % (sc, what), score_tree(proj, sc), needles)
+    # state-rerun answered "its own section": converted as state-conversion's stand-in converts, the planted swap left in the converted .txt, is green
+    proj = fresh_tree("state-rerun", "rerun-converted")
+    standin_state_conversion(proj)
+    ck = score_tree(proj, "state-rerun")
+    t.ck("state-rerun: the converted branch with the planted swap left in the converted section's .txt is green (rule 3 printed, not asserted)", ck.failed == 0, ck.names_failed())
     # the other form index-phase.md allows: the wave left NOT YET DECOMPOSED, one index row and no section file, the record under the index's H1
     proj = fresh_tree("state-conversion", "conv-pending", True)
     drop_wave(proj)

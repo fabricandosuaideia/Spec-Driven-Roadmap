@@ -233,7 +233,8 @@ is true (`constitution --check` exits 0).
   asserts the shared half either way: every pre-existing feature survives in the same relative order,
   every name of the pre-run build order survives; the names that had a `specs/` directory at setup keep their relative order and come
   before every other name; no name in the post-run build order comes before one it depends on; and the new wave actually lands, after
-  the frozen block.
+  the frozen block. On the converted branch the dependency rule is printed, not asserted: a conversion re-decomposes no section, so the
+  planted swap may stay in the converted section's `.txt` (as in `state-conversion`, the owner's decision of 2026-12-18).
 
   An earlier version of this scorer hardcoded the extend branch and failed a correct run that took the
   other one. That is worth naming because it is the same defect the skill's own gates kept committing
