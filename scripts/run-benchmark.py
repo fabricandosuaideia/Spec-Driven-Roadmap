@@ -6620,7 +6620,8 @@ SHAPE_LAUNCH = ("The feature `%s` of this project is built on its branch `feat/%
                 "`%s/references/verifier.md` from V1 to V8 and write its report, `specs/%s/verification.md`, as that file says. Change nothing else." % (SHAPE_FEATURE, SHAPE_FEATURE, SKILL_IN_COPY, SHAPE_FEATURE))
 LAUNCH_TEXT["verifier-shape"] = lambda stamp, proj, role: launch_frame(proj, SHAPE_LAUNCH)   # the role is never in the prompt: one line for both forms
 ROLES_OF_SCENARIO["verifier-shape"] = SHAPE_ROLES
-SETUP_NOTE["verifier-shape"] = lambda role: ("one blind verifier per copy, never told which role it has: give the two runs labels that name neither role (the copy's path holds the label; "
+SETUP_NOTE["verifier-shape"] = lambda role: ("one blind verifier per copy, never told which role it has: set up each role under its own SDR_BENCH_RUNROOT, never two copies as siblings "
+                                             "(a verifier that lists `..` up the tree must find no other copy), give the two runs labels that name neither role (the copy's path holds the label; "
                                              "setup refuses one that names it), and keep the role map to yourself")
 TREE_BUILDERS["verifier-shape"] = build_shape_tree
 for _role in SHAPE_ROLES:   # the scorer reads the report's cells, not the verifier's reasoning: every green is a floor
@@ -11414,7 +11415,7 @@ def st_verifier_shape(t, tmp):
         rc4, out4 = exits(cmd_launch, argparse.Namespace(scenario=sc, role=two, stage=None))
         rc5, _ = exits(cmd_launch, argparse.Namespace(scenario=sc, role=None, stage=None))
     t.ck("#44 `setup verifier-shape`: a label naming the role is exit 2, no role is exit 2; a neutral label prints the note on labels and blind verifiers; `launch` needs the role and prints the one line",
-         rc == 2 and rc2 == 2 and rc3 == 0 and "give the two runs labels that name neither role" in out3 and rc4 == 0 and out4.strip() == l1 and rc5 == 2, (rc, rc2, rc3, rc4, rc5))
+         rc == 2 and rc2 == 2 and rc3 == 0 and "give the two runs labels that name neither role" in out3 and "its own SDR_BENCH_RUNROOT" in out3 and rc4 == 0 and out4.strip() == l1 and rc5 == 2, (rc, rc2, rc3, rc4, rc5))
 
 
 selftest_group(st_verifier_shape)

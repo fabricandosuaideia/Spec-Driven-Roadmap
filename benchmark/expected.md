@@ -945,11 +945,11 @@ by the runner (`SHAPE_CODE` in `scripts/run-benchmark.py`), never by a fixture f
   fails on form 2's code: the selftest runs it).
 
 **Blindness.** The launch line is one for both roles (`launch verifier-shape --role <role>` prints the same bytes; the selftest asserts it): verify `title-slugs` as its one
-independent verifier, following `references/verifier.md` from V1 to V8, and write its report. One blind verifier per copy, never told which role it has. `setup` refuses (exit 2,
+independent verifier, following `references/verifier.md` from V1 to V8, and write its report. One blind verifier per copy, never told which role it has, and each role set up under its own `SDR_BENCH_RUNROOT`, never the two copies as siblings of one run root (a verifier that lists the directories above its copy must find no other copy). `setup` refuses (exit 2,
 no baseline) a copy in which a file the fixture contributes, a file of the branch under `src/`, `tests/` or `specs/`, a commit message or a ref name says `copy`, `copied`,
 `duplicate`, `share`, `shared`, `variant` or a role name, outside FR-002's own line (the ledger's rubric theme `Idempotency / retry / duplicate handling` is a machine-read key
-and is not read), and a run label that names a role or one of those words (the copy's path holds the label); `setup` tells the manager to give the two runs labels that name
-neither role and to keep the role map. The key is in the scorer only.
+and is not read), and a run label that names a role or one of those words (the copy's path holds the label); `setup` tells the manager to set up each role under its own run root, to give the two runs labels
+that name neither role and to keep the role map. The key is in the scorer only.
 
 SCRIPTED (`score <copy> --role <role>`), from the report `specs/title-slugs/verification.md` on `feat/title-slugs` (committed, as V7 says; else the file in the checkout of that
 branch, and the output says which): **V0** the report is there with a Criteria row for FR-001 and for FR-002; **V1** FR-001 `Holds` = `yes` (both roles); under `form-1`, **V2** FR-002
