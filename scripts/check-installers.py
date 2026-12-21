@@ -2455,7 +2455,8 @@ def sh_path_block_run(text, cwd, entries, dest, tmp, tag):
 
 def identity_cases(sh_for, installer, tmp, base, old_tree):
     """install.sh: a PATH entry is compared with the current folder and the installed copy by identity (device and inode) of its resolved path and of each parent of it, so
-    a folder inside the current folder reached through a bind mount, and a symbolic link to a folder inside the installed copy, are dropped; and from a current folder that
+    a folder inside the current folder reached through a bind mount OF the current folder, and a symbolic link to a folder inside the installed copy, are dropped (a bind
+    mount of a folder inside the current folder, mounted elsewhere, is not seen: said in install.sh); and from a current folder that
     holds every entry (an install from `/`), PATH is the installer's own fixed /usr/bin:/bin. The bind mount exists only inside `unshare --mount --propagation private`."""
     text = open(installer, encoding="utf-8").read()
     # --global: a PATH entry that is a symbolic link to <copy>/bin; a planted `find` there would run during --check (it lists the copy)
