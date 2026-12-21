@@ -371,7 +371,9 @@ BASE_CONFIG = {"confirmed": True, "gate": "pytest -q", "barrierGate": None, "mer
 
 def selftest():
     failures = []
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end (never a glob of the temporary folder)
     tmp = tempfile.mkdtemp(prefix="config-guard-selftest-")
+    made.append(tmp)
     counter = [0]
 
     def dump(doc):
@@ -694,7 +696,12 @@ def selftest():
         r = Repo(); r.edit(big)
         c, o, e = r.guard(); expect("more changed keys than the cap print the cap and say how many more", c == 1 and "and 31 more key(s)" in o and o.count("config-edited") == LINES + 1, str(o.count("config-edited")))
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, NAME)
+    left = [d for d in made if os.path.lexists(d)]
+    for d in left:  # a folder found left is removed here: the case stays red, the machine stays clean
+        sdrlib.remove_tree(d, NAME)
+    expect("no config-guard-selftest folder is left", bool(made) and not left,
+           ("left behind: %s" % ", ".join(left[:3])) if left else "no directory was recorded")
     print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 

@@ -1306,6 +1306,9 @@ def main(argv=None):
 # Self-test
 # ---------------------------------------------------------------------------
 
+MADE = []  # every directory this selftest makes with mkdtemp, recorded on the line after it; none may be left at its end (never a glob of the temporary folder)
+
+
 class Tally(object):
     def __init__(self):
         self.ok = self.failed = self.skipped = self.killed = 0
@@ -1384,6 +1387,7 @@ def symlink_privilege_missing(names):
     """addendum D.4: a symbolic-link case is machine-dependent. A symbolic link is attempted first, in a scratch directory of its own; only on
     WinError 1314 (native Windows without the symlink privilege) every name says NOT RUN and this is True."""
     probe = tempfile.mkdtemp(prefix="gate-facts-symlink-probe-")
+    MADE.append(probe)
     try:
         os.symlink(os.path.join(probe, "target"), os.path.join(probe, "link"))
         return False
@@ -1392,7 +1396,7 @@ def symlink_privilege_missing(names):
             return not_run("symlink privilege", names)
         raise
     finally:
-        shutil.rmtree(probe, ignore_errors=True)
+        sdrlib.remove_tree(probe, NAME)
 
 
 def run(argv, timeout=180, env=None):
@@ -2205,11 +2209,17 @@ def selftest():
     t.case(*tally_rule_two())  # item 3 review m2: every OS
     with kit.selftest_sandbox():
         tmp = tempfile.mkdtemp(prefix="gate-facts-selftest-")
+        MADE.append(tmp)
         kit.sandbox_case(t, tmp)
         try:
             _selftest(t, os.path.join(HERE, "fixtures", "gate-facts"), tmp)
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            sdrlib.remove_tree(tmp, NAME)
+    left = [d for d in MADE if os.path.lexists(d)]
+    for d in left:  # a folder found left is removed here: the case stays red, the machine stays clean
+        sdrlib.remove_tree(d, NAME)
+    t.case("no gate-facts-selftest folder is left", bool(MADE) and not left,
+           ("left behind: %s" % ", ".join(left[:3])) if left else "no directory was recorded")
     return t.finish()
 
 

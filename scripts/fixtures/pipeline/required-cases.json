@@ -1068,7 +1068,8 @@
    "store, main config BASE_CONFIG: absent at both refs is exit 0 and --json says storeChanged []",
    "store, main config BASE_CONFIG: a key and a store file changed keep the key summary and add the store",
    "store, main config BASE_CONFIG: --json lists storeChanged with 12 hex or null, and the verdict is refused",
-   "store, main config BASE_CONFIG: a store file that is a symbolic link at the head is exit 2"
+   "store, main config BASE_CONFIG: a store file that is a symbolic link at the head is exit 2",
+   "no config-guard-selftest folder is left"
   ]
  },
  "record-barrier": {

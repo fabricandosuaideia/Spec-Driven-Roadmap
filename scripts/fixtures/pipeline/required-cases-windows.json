@@ -211,6 +211,7 @@
    "its gray area is included",
    "its own open question is included",
    "no dimension and no contract is C",
+   "no feature-brief-selftest folder is left",
    "on exit 2 the diagnostic and the format are on stderr only: a slice's stdout is empty, a whole brief's is one summary line",
    "one slug in two roadmap files is exit 2 naming both",
    "one slug twice in one file is exit 2",
@@ -930,6 +931,7 @@
    "lanes: a killed gate is infrastructure, exit 2, no verdict about lanes",
    "main: the report and the --json object judge the load against the usable CPUs (2 here), not os.cpu_count() (12): the note names 2 and the run is noisy",
    "no --cap and no --timeout-s is exit 2 naming --timeout-s, --cap and --allow-uncapped, and the gate never ran",
+   "no bench-gate-selftest folder is left",
    "no hardware key gives no cap: exit 2, the refusal says why (not set)",
    "noisy_run: a load exactly equal to the CPU count is quiet, a hair above it is noisy",
    "noisy_run: a run whose load is unmeasured (None) is not noisy, the verdict stays `order-first`, and its row says `load unmeasured`",
@@ -1071,6 +1073,7 @@
    "every default test pattern is exercised: all 23 shapes are reported",
    "git missing from PATH is exit 2, not the 1 of 'undeclared files'",
    "no --root is a usage error",
+   "no test-edit-guard-selftest folder is left",
    "nor after the branch took main in by a merge",
    "run as a program with the defaults (--main main, --branch HEAD): exit 1 and the file named",
    "the gate script is not a test unless a pattern names it",
@@ -1139,6 +1142,7 @@
    "manager.delegation is a key like any other",
    "more changed keys than the cap print the cap and say how many more",
    "no arguments is a usage error: exit 2, never a pass",
+   "no config-guard-selftest folder is left",
    "non-ASCII prints as escapes: a console without UTF-8 cannot crash it",
    "nothing changed is exit 0, with the summary line last",
    "or repeated",
@@ -1581,8 +1585,8 @@
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {},
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 360,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 138.6 s, py 3.12 139.3 s"
  },
  "windows-speckit-gate-2": {
   "command": [
@@ -1755,8 +1759,8 @@
    "planted G-PD-149": "symlink privilege",
    "planted G-PD-150": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 1200,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 475.5 s, py 3.12 467.7 s"
  },
  "windows-speckit-gate-3": {
   "command": [
@@ -1961,8 +1965,8 @@
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {},
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2220,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 869.5 s, py 3.12 862.8 s"
  },
  "windows-speckit-gate-4": {
   "command": [
@@ -2135,8 +2139,8 @@
    "matrix_tier_main_roadmap_not_a_file_is_exit_2": "symlink privilege",
    "planted G-T-8c": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 360,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 116.0 s, py 3.12 121.9 s"
  },
  "windows-speckit-gate-5": {
   "command": [
@@ -2312,8 +2316,8 @@
    "output_is_clean": "Win32 file name: bytes that are not UTF-16"
   },
   "machineDependentCases": {},
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 720,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 268.6 s, py 3.12 266.9 s"
  },
  "windows-speckit-gate-6": {
   "command": [
@@ -2511,8 +2515,8 @@
   "machineDependentCases": {
    "matrix_38_a_symlink_named_like_an_artifact_is_code": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2640,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 1051.4 s, py 3.12 891.4 s"
  },
  "windows-speckit-seed-1": {
   "command": [
@@ -2587,8 +2591,8 @@
    "planted F5-PD-2": "symlink privilege",
    "planted F5-PD-4": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 3060,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 1211.2 s, py 3.12 1170.2 s"
  },
  "windows-speckit-seed-2": {
   "command": [
@@ -2650,8 +2654,8 @@
   "machineDependentCases": {
    "preflight_specify_is_a_link": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 240,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 95.3 s, py 3.12 94.1 s"
  },
  "windows-speckit-seed-3": {
   "command": [
@@ -2727,8 +2731,8 @@
    "planted S-PD-2": "symlink privilege",
    "preflight_pointer_shared_and_foreign": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2580,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 704.1 s, py 3.12 1022.4 s"
  },
  "windows-speckit-seed-4": {
   "command": [
@@ -2803,8 +2807,8 @@
    "planted F5-PD-16": "symlink privilege",
    "preflight_ignored_and_untracked_install_files": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 1200,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 476.3 s, py 3.12 343.5 s"
  },
  "windows-speckit-seed-5": {
   "command": [
@@ -2861,8 +2865,8 @@
    "planted S-PD-12": "symlink privilege",
    "pointer_leaves_alone_a_stale_worktree_entry_whose_path_is_a_dangling_link": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 600,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 230.9 s, py 3.12 215.4 s"
  },
  "windows-hardware-probe": {
   "command": [
@@ -2934,6 +2938,7 @@
    "hostile: memory.max holding 'nan' reads `not measured (unparseable ...)`, exit 2, no traceback and no bare NaN under --json",
    "hostile: memory.max holding '٤٠٩٦' reads `not measured (unparseable ...)`, exit 2, no traceback and no bare NaN under --json",
    "hostile: memory.max holding b'\\xff\\xfe\\x00' reads `not measured (unparseable ...)`, exit 2, no traceback and no bare NaN under --json",
+   "no hardware-probe-selftest folder is left",
    "plant held: H-A-R2F7",
    "plant held: H-A-RF10",
    "plant held: H-A-RF11",
@@ -3140,6 +3145,7 @@
    "decide: three passes per candidate are too few to recommend, however clear the gap: `not enough passes to recommend`",
    "decide: two clumps of three and four give the SAMPLE standard deviation (1.069: n - 1; the population one, 0.990, is under half the range)",
    "decide: two passes per candidate are too few to recommend, however clear the gap",
+   "no bench-workers-selftest folder is left",
    "one_run: a load of exactly the CPU count is quiet",
    "one_run: a load of nan is noisy",
    "one_run: a load of quiet is quiet",
@@ -3206,7 +3212,8 @@
    "selftest scratch: the scratch directory is in no git repository and git may not look above it (the caller's TMPDIR is not used)",
    "show: a record of the wrong shape (a list, a number, a string, a bad decision, candidates, passes or peak, not JSON) is exit 2, no traceback (a project made without a pty)",
    "show: a workers.json that is a directory is exit 2, not a regular file, no traceback, and nothing is waited for",
-   "sweep row: a signal death (-15, 143) is `killed` (code 2, not ok) with a cap and with none, even from a library that read it as a plain failure or as ok; a plain exit 1 is code 1 and an exit 0 is ok"
+   "sweep row: a signal death (-15, 143) is `killed` (code 2, not ok) with a cap and with none, even from a library that read it as a plain failure or as ok; a plain exit 1 is code 1 and an exit 0 is ok",
+   "the selftest's quiet child writes no bytecode cache"
   ],
   "posixOnlyCases": {
    "plan: --budget-min -2 is exit 2, a number above 0 and finite is required": "pty",
@@ -3399,6 +3406,7 @@
    "main-record: two concurrent writers (ran 10 and ran 8 over a record of 5), 60 times: the baseline is 10 every time, never lower (down 0, odd exits 0)",
    "main-record: while another process holds the lock a write is exit 2 (`lock ... not taken`), never made without it, no record written",
    "main-record: with no --state-dir the record goes into the git directory and the work tree stays clean",
+   "no gate-facts-selftest folder is left",
    "plant held: H-F2-RF1a",
    "plant held: H-F2-RF1d",
    "plant held: H-F2-RF1e",
@@ -3589,6 +3597,7 @@
    "docker system prune --volumes warns",
    "docker volume rm x in backticks warns",
    "git rm -r --cached in a fence warns: a declared false positive",
+   "no destructive-scan-selftest folder is left",
    "rm --no-preserve-root -rf / in a fence warns",
    "rm -rf build in plain prose does not warn",
    "rm -rf in a fence warns"
@@ -3724,7 +3733,7 @@
    "source: a path through a linked directory is refused (and its accepting case lands)": "symlink privilege",
    "source: a symlinked source file is refused (and its accepting case lands)": "symlink privilege"
   },
-  "ceilingS": 1320,
-  "ceilingRow": "native Windows walls 2026-12-07/08: py 3.13 757.9 s, py 3.12 850.6 s"
+  "ceilingS": 3300,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 1228.3 s, py 3.12 1314.1 s"
  }
 }

@@ -924,6 +924,9 @@ def cmd_read(a):
 
 # ---------------------------------------------------------------- selftest
 
+MADE = []  # every directory this selftest makes with mkdtemp, recorded on the line after it; none may be left at its end (never a glob of the temporary folder)
+
+
 class Tally:
     def __init__(self):
         self.ok = 0
@@ -968,6 +971,7 @@ def symlink_privilege_missing(name):
     """addendum D.4: a file-symlink case is machine-dependent. It attempts a symbolic link first, in a scratch directory of its own; only on
     WinError 1314 (native Windows without the symlink privilege) the case says NOT RUN through posix_only and this is True."""
     probe = tempfile.mkdtemp(prefix="hp-symlink-probe-")
+    MADE.append(probe)
     try:
         os.symlink(os.path.join(probe, "target"), os.path.join(probe, "link"))
         return False
@@ -976,7 +980,7 @@ def symlink_privilege_missing(name):
             return sdrlib.posix_only("symlink privilege", name)
         raise
     finally:
-        shutil.rmtree(probe, ignore_errors=True)
+        sdrlib.remove_tree(probe, NAME)
 
 
 def said_not_run(name):
@@ -1121,6 +1125,11 @@ def selftest():
             _selftest_body(t)
         finally:
             PLATFORM = saved
+    left = [d for d in MADE if os.path.lexists(d)]
+    for d in left:  # a folder found left is removed here: the case stays red, the machine stays clean
+        sdrlib.remove_tree(d, NAME)
+    t.case("no hardware-probe-selftest folder is left", bool(MADE) and not left,
+           ("left behind: %s" % ", ".join(left[:3])) if left else "no directory was recorded")
     return t.finish()
 
 
@@ -1134,6 +1143,7 @@ def scratch_legs():
     folder it must equal, the POSIX leg's base). The platform's temporary folder is pointed (TEMP and TMP) at a fresh directory of its own for the Windows
     leg, so it differs from /tmp on every OS (on Linux the default IS /tmp, and the old loop would pass unseen). Everything swapped is restored."""
     leg = tempfile.mkdtemp(prefix="hp-scratch-leg-")
+    MADE.append(leg)
     saved = (os.path.isdir, os.access, globals()["inside_repository"], os.environ.get("TMPDIR"), tempfile.tempdir, sdrlib.WINDOWS,
              os.environ.get("TEMP"), os.environ.get("TMP"))
 
@@ -1163,7 +1173,7 @@ def scratch_legs():
         sdrlib.WINDOWS = saved[5]
         put_env("TEMP", saved[6])
         put_env("TMP", saved[7])
-        shutil.rmtree(leg, ignore_errors=True)
+        sdrlib.remove_tree(leg, NAME)
     return win, want, posix
 
 
@@ -1177,7 +1187,7 @@ def _selftest_environment(t, base):
         chosen = scratch_base()
     finally:
         os.environ["TMPDIR"] = saved if saved is not None else base
-        shutil.rmtree(hostile, ignore_errors=True)
+        sdrlib.remove_tree(hostile, NAME)
     t.case("selftest scratch: the base ignores a TMPDIR that is inside a git repository and is itself in no repository",
            chosen == base and not inside_repository(chosen) and os.path.realpath(tempfile.gettempdir()) == base and os.environ.get("GIT_CEILING_DIRECTORIES") == base,
            "%s %s" % (chosen, base))
@@ -1187,10 +1197,11 @@ def _selftest_environment(t, base):
            "%s %s %s" % (win_got, win_want, posix_got))
     t.plant("H-W-scratch", win_got == win_want and win_got != os.path.realpath("/tmp"))
     plain = tempfile.mkdtemp(prefix="hp-ceiling-")
+    MADE.append(plain)
     try:
         git_says = sdrlib.git(plain, "rev-parse", "--git-dir").rc
     finally:
-        shutil.rmtree(plain, ignore_errors=True)
+        sdrlib.remove_tree(plain, NAME)
     t.case("selftest scratch: git run in a fresh scratch directory finds no repository above it", git_says != 0, "rc %s" % git_says)
     with fake_cpus(2, 12):
         two = parse_cpus()
@@ -1324,6 +1335,7 @@ def _selftest_body(t):
     # under --json stdout is ONE JSON object on every path, error paths included
     ok_args = ["--proc-root", p("proc-ok"), "--sys-root", p("sys-ok")]
     corrupt = tempfile.mkdtemp(prefix="hp-selftest-")
+    MADE.append(corrupt)
     with open(os.path.join(corrupt, WORKERS_RECORD), "w", encoding="utf-8", newline="\n") as f:
         f.write("{not json")
     bad_json = []
@@ -1343,7 +1355,7 @@ def _selftest_body(t):
             good = False
         bad_json.append(label if not good else None)
         t.case("--json on %s: stdout is ONE JSON object and nothing else" % label, good, repr(out) + err)
-    shutil.rmtree(corrupt, ignore_errors=True)
+    sdrlib.remove_tree(corrupt, NAME)
     t.plant("H-A-RF11", not any(bad_json), str(bad_json))
     selftest_hostile(t, p)
     selftest_records(t, p)
@@ -1352,10 +1364,11 @@ def _selftest_body(t):
 
 def selftest_hostile(t, p):
     tmp = tempfile.mkdtemp(prefix="hp-selftest-")
+    MADE.append(tmp)
     try:
         _selftest_hostile(t, p, tmp)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, NAME)
 
 
 def _selftest_hostile(t, p, tmp):
@@ -1474,6 +1487,7 @@ def _selftest_hostile(t, p, tmp):
             t.plant("H-A-R2F8", good)
     if not sdrlib.posix_only("fifo", "read_file: a FIFO that holds readable text is refused as not a regular file (OSError), never read"):  # memo 1.2: fifos
         fdir = tempfile.mkdtemp(prefix="hp-fifo-")
+        MADE.append(fdir)
         try:
             fpath = os.path.join(fdir, "meminfo")
             os.mkfifo(fpath)
@@ -1488,8 +1502,9 @@ def _selftest_hostile(t, p, tmp):
                 os.close(holder)
             t.case("read_file: a FIFO that holds readable text is refused as not a regular file (OSError), never read", isinstance(got, OSError), repr(got))
         finally:
-            shutil.rmtree(fdir, ignore_errors=True)
+            sdrlib.remove_tree(fdir, NAME)
     big = os.path.join(tempfile.mkdtemp(prefix="hp-big-"), "meminfo")
+    MADE.append(os.path.dirname(big))
     try:
         with open(big, "wb") as f:
             f.write(b"MemTotal:       1000 kB\n" + b"x" * (3 << 20))
@@ -1497,7 +1512,7 @@ def _selftest_hostile(t, p, tmp):
         t.case("read_file: a 3 MiB file is read only up to %d bytes" % READ_LIMIT, len(got) <= READ_LIMIT and got.startswith("MemTotal:"), len(got))
         t.plant("H-A-R2F7", len(got) <= READ_LIMIT)
     finally:
-        shutil.rmtree(os.path.dirname(big), ignore_errors=True)
+        sdrlib.remove_tree(os.path.dirname(big), NAME)
     saved = globals()["read_bytes"]
 
     def denied(path):
@@ -1546,10 +1561,11 @@ def _selftest_hostile(t, p, tmp):
 
 def selftest_records(t, p):
     tmp = tempfile.mkdtemp(prefix="hp-selftest-")
+    MADE.append(tmp)
     try:
         _selftest_records(t, p, tmp)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, NAME)
 
 
 def _selftest_records(t, p, tmp):
@@ -1750,10 +1766,11 @@ def _selftest_records(t, p, tmp):
 
 def selftest_propose(t, p):
     tmp = tempfile.mkdtemp(prefix="hp-selftest-")
+    MADE.append(tmp)
     try:
         _selftest_propose(t, p, tmp)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, NAME)
 
 
 def _selftest_propose(t, p, tmp):

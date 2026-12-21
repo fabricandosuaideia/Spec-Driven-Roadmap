@@ -46,7 +46,7 @@ import sys
 import tempfile
 
 # sdrlib, loaded by path: this script is older than the library and is not one of its importers (the kernel's rules for importers
-# do not apply to it); it takes the library's git isolation and nothing else.
+# do not apply to it); it takes the library's git helpers and isolation, its NOT RUN reporting and its tree remover (`remove_tree`, the self-test's cleanup).
 import importlib.util as _ilu
 sys.dont_write_bytecode = True  # the library is loaded for its helper; no .pyc beside it
 _sdrlib_spec = _ilu.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
@@ -264,7 +264,9 @@ def selftest():
         "scripts/check_gate.py": "x = 1\n",
         "app.py": "prod = 1\n",
     }
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end (never a glob of the temporary folder)
     tmp = tempfile.mkdtemp(prefix="test-edit-guard-selftest-")
+    made.append(tmp)
     counter = [0]
 
     class Repo(object):
@@ -525,7 +527,12 @@ def selftest():
         p = subprocess.run([sys.executable, "-I", me, "--root", r.dir], capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, PATH=os.devnull))
         expect("git missing from PATH is exit 2, not the 1 of 'undeclared files'", p.returncode == 2, p.stdout + p.stderr)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, "test-edit-guard")
+    left = [d for d in made if os.path.lexists(d)]
+    for d in left:  # a folder found left is removed here: the case stays red, the machine stays clean
+        sdrlib.remove_tree(d, "test-edit-guard")
+    expect("no test-edit-guard-selftest folder is left", bool(made) and not left,
+           ("left behind: %s" % ", ".join(left[:3])) if left else "no directory was recorded")
     print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
