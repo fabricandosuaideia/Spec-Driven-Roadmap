@@ -237,7 +237,8 @@ is true (`constitution --check` exits 0).
   `(as set up)` in the red's detail); and the new wave actually lands, after
   the frozen block. On the converted branch the dependency rule still holds, except for a pair already reversed in the `.txt` at setup,
   which is printed as data: a conversion re-decomposes no section, so the planted swap may stay in the converted section's `.txt`
-  (as in `state-conversion`, the owner's decision of 2026-12-18); any other dependent listed before its dependency is red.
+  (`index-phase.md`, "What does not change, and what does": a conversion carries every line of the old `.txt` over unchanged and in the same
+  order; the exception is narrowed to the pair reversed at setup, as in `state-conversion`); any other dependent listed before its dependency is red.
 
   An earlier version of this scorer hardcoded the extend branch and failed a correct run that took the
   other one. That is worth naming because it is the same defect the skill's own gates kept committing

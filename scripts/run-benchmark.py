@@ -3199,8 +3199,8 @@ def score_state_rerun(proj, base, snap, ck):
     print("  disposition: %s" % ("own section (converted)" if converted else "extended in place"))
     # The pre-run order no longer has to survive as a prefix: the fixture plants two not-yet-started names out of dependency order, and a run that follows
     # decompose-phase.md ("When to re-run, and what is frozen") puts them right; what is frozen is the started block, and no name may precede its dependency.
-    # On the converted branch rule 3 is printed, not asserted: a conversion re-decomposes no section, so the swap may stay in the converted section's .txt
-    # (the owner's decision of 2026-12-18 for state-conversion, the same tree and the same conversion).
+    # On the converted branch the pair already reversed at setup is excepted from rule 3 (printed as data): index-phase.md, "What does not change, and what
+    # does": a conversion carries every line of the old .txt over unchanged and in the same order, so the planted swap may stay in the converted section's .txt.
     build_order_rules(proj, snap, now, ck, except_setup_pairs=converted)
     if converted:
         ck.ck("the conversion produced an index", "ROADMAP-INDEX.md" in now["roadmap_files"])
