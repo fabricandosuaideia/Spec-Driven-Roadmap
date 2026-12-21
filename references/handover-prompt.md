@@ -299,14 +299,15 @@ build-order file is movable (*"Its order may change only among not-yet-started f
   feature that depends on it and still after everything it depends on. Moving one feature earlier
   leaves every other position intact; moving dependents later cascades into their own dependents and
   can push work across an increment boundary the user never moved.
-- **When the provider cannot move but the dependent can** — the provider is frozen, or would have to
-  cross a frozen feature, and the dependent has no `specs/<name>/` directory — move the dependent
-  later instead, to the earliest position still after the provider and after everything else it
+- **When that position does not exist** (the provider is frozen, would cross a frozen feature, or
+  something it depends on sits after the dependent) **and the dependent has no `specs/<name>/`
+  directory**, move the dependent later instead, to the earliest position still after the provider and after everything else it
   depends on, by the same writes. Decompose-phase lets any feature not yet started move. A feature that
   depends on the moved one and would now come before it moves after it the same way; if one of those
   is frozen, this case is the stop below.
 - **Stop only when the dependent itself is frozen** (it has a `specs/<name>/` directory, so neither
-  move is legal), or when the provider is not in this roadmap at all. Report the edge and what it
+  move is legal), when a feature the dependent's move carries with it is frozen, or when the provider
+  is not in this roadmap at all. Report the edge and what it
   collides with: something already built, or already delegated elsewhere, now needs something planned
   after it. No reordering fixes that, and renaming around it is forbidden; how the edge is resolved is
   the owner's decision. Option B is off the table — and so is option A:
