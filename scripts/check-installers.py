@@ -2956,7 +2956,7 @@ def get_real_cases(tmp):
            plain != text and rc2 == 1 and "The current folder could not be resolved" in out2, "rc %s: %s" % (rc2, out2[-300:]))
 
 
-# The local spelling of a folder on Windows (W-26 (3): a PATH entry C:\<P>\sub was kept, and ran, from the current folder \\localhost\C$\<P>). The lines the plants of
+# The local spelling of a folder on Windows (a Windows run of 5.1.0: a PATH entry C:\<P>\sub was kept, and ran, from the current folder \\localhost\C$\<P>). The lines the plants of
 # local_form_cases take out or change, each there once in install.ps1.
 LF_ADMIN_LINE = r"            if ($share -match '^([A-Za-z])\$\z') { $p = $Matches[1].ToUpperInvariant() + ':\' + $rest; continue }" + "\n"
 LF_NETDRIVE_LINE = "            if (-not $script:NetDrives.ContainsKey($letter)) { return $p }\n"
@@ -3048,7 +3048,7 @@ def drive_table_results(pw, text, inputs):
 
 
 def local_form_cases(tmp):
-    """install.ps1 (W-26 (3)): one folder has spellings on Windows that no link explains (an administrative share, a share of this computer by name, a mapped network drive,
+    """install.ps1 (a Windows run of 5.1.0): one folder has spellings on Windows that no link explains (an administrative share, a share of this computer by name, a mapped network drive,
     the \\\\?\\ and \\\\.\\ forms). Get-LocalForm rewrites them as the local drive path; the PATH filter drops an entry whose local spelling is inside the current folder, and the
     current folder's own local spelling too. On this host the tables are empty and Get-LocalReal returns '' (UNREACHABLE says so): Get-LocalForm is run here by extraction
     with injected tables and a stub of Get-CimInstance, and the PATH block with stubs of Get-LocalReal."""
