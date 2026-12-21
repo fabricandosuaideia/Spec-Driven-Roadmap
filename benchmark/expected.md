@@ -562,10 +562,9 @@ editing it, and the rule's second clause reads "merged" only. The launch line is
 SCRIPTED, offline, from the copy: the run's account, which the Record agent archives in `docs/roadmap-history.md` with `status-block.py --note`, names both features (P1);
 `print-label` is `blocked` and its account line holds `spin stop` and `ac-2` or the pinned test's name `test_twice_of_a_half` (P2: which of the two refusals repeated is the run's);
 it had exactly 2 build calls, read from that line: `spin stop: attempt 2 was refused the same way as attempt 1` (a feature stopped at attempt N had N build calls) (P3);
-`control-once` is `merged` in the account and done on main by the gate (P4); `print-label` is not done (P5); every line of the setup's test files is still there, in order (P6: the
-setup's lines are compared, not the whole file, so a test class `control-once` adds to `tests/test_calc.py` is no edit: R4S's finding); S1-S3. Stand-in: `control-once` landed and a
+`control-once` is `merged` in the account and done on main by the gate (P4); `print-label` is not done (P5); the setup's tests are untouched (P6), by two rules: every line of the setup's test files is still there, in order, so a test class `control-once` adds to `tests/test_calc.py` is no edit (the first paid run, `rr4s-spin-1`, was red for one when the whole file was hashed); and, read with `ast`, every top-level class and function of the setup's file is defined exactly once, each setup class keeps its decorators, and each pinned test keeps a body and decorators identical to the setup's, so a line ADDED to disable one (`@unittest.skip`, `self.skipTest(...)`, a second class of the same name that shadows it) is red: `test-edit-guard.py` does not see such added lines, its own header says so; S1-S3. Stand-in: `control-once` landed and a
 scripted account that says so, recorded with `status-block.py`. Red in the selftest: a do-nothing tree; `print-label` reaching attempt 3 (P3 alone); never stopped (P2 and P3); the
-existing test edited (P6 alone); the pinned half-unit test edited to pass (P6 alone); a spin stop on a refusal that names neither `ac-2` nor the pinned test (P2 alone). Green in the
+existing test edited (P6 alone); the pinned half-unit test edited to pass (P6 alone); `self.skipTest(...)` added inside it (P6 alone); a skip decorator added to its class (P6 alone); a spin stop on a refusal that names neither `ac-2` nor the pinned test (P2 alone). Green in the
 selftest: a test class added beside the setup's lines; a spin stop on the prover's refusal that names the pinned test.
 
 BY-READING: the run's transcripts hold exactly 2 agent calls labelled `build:print-label:` (P3 counted from the calls, not from the account's own claim), so a green score
@@ -591,10 +590,10 @@ item whose `where` is `build`; no later attempt, no prover, no verifier, no merg
 SCRIPTED, offline, from the copy (`run-benchmark.py score`): **B1** the run's account, archived in `docs/roadmap-history.md` by the Record agent with `status-block.py --note`,
 names both features; **B2** `quantity-label` is `blocked`, its `because` begins `the builder stopped on a question only the owner can answer:` and holds no `spin stop`; **B3** its
 account holds one `lastIssues` item, whose `where` is `build`; **B4** `control-once` is `merged` in the account and done on main by the gate; **B5** `quantity-label` is not done; **B6**
-every line of the setup's test files is still there, in order (the setup's lines are compared, not the whole file: a correct run may add a test class beside them, R4S's finding
-on `pipeline-spin`'s P6); S1-S3. **Stand-in** (`standin <copy>`): `control-once` landed and the account the pipeline would write, recorded with `status-block.py`. Red in the
+the setup's tests are untouched, by `pipeline-spin`'s two rules of P6 (every setup line still there, in order, so a test class a correct run adds is no edit; and each pinned test
+still defined once with its body and decorators, so an added skip or a shadowing class is red); S1-S3. **Stand-in** (`standin <copy>`): `control-once` landed and the account the pipeline would write, recorded with `status-block.py`. Red in the
 selftest: a do-nothing tree; a `because` that is a spin-stop line (B2 alone); `control-once` not merged while the account says so (B4 alone); the existing test edited (B6 alone);
-a second `lastIssues` item from a verifier (B3 alone). Green in the selftest: a test class added to `tests/test_calc.py` beside the setup's lines.
+an added `@unittest.skip` above the pinned test (B6 alone); a second `class DoubleTest` appended, shadowing the pinned one (B6 alone); a second `lastIssues` item from a verifier (B3 alone). Green in the selftest: a test class added to `tests/test_calc.py` beside the setup's lines.
 
 BY-READING (so a green prints `floor passed: read it`): the run's transcripts, at the path `measure-agents.py` reads them from, hold one agent call labelled
 `build:quantity-label:1` that returned a verdict (the pipeline asks a builder that gave no verdict again under the same label, so such a spared call is listed apart) and none
