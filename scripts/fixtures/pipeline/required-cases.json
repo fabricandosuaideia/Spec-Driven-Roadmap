@@ -758,7 +758,7 @@
    "a planted bash -c of an install command is caught",
    "a planted uv tool install of an install command is caught",
    "a fresh install prints a pointer to the seeder's preflight and none of the removed words",
-   "branch coverage: install.sh has the 120 conditionals the table was written for (a branch added or removed needs a scenario)",
+   "branch coverage: install.sh has the 124 conditionals the table was written for (a branch added or removed needs a scenario)",
    "install.sh: BASHOPTS=xpg_echo on the path that cannot re-execute (piped), with a folder named with \\033 and \\007 escapes: no raw ESC or BEL reaches the output",
    "install.sh: a planted installer with echo and without shopt -u xpg_echo emits raw ESC and BEL (the case sees it)",
    "install.sh: `sh install.sh` (dash) says to run it with bash and writes nothing",
@@ -812,7 +812,13 @@
    "a stub is waited for as long as a step may last, and a stub outlasts the longest step done while it waits (the marker wait is STEP_INSTALL or more, the stub bound is more than STEP_INSTALL, the wait's default is the constant)",
    "the scan for a bare ceiling passes a synthetic source whose ceilings are constants or a single digit",
    "check-installers.py: SIGTERM while the suite runs: its scratch folder is removed by its own handler, no process it started is left, the exit status is 143",
-   "check-installers.py: SIGHUP while the suite runs: its scratch folder is removed by its own handler, no process it started is left, the exit status is 129"
+   "check-installers.py: SIGHUP while the suite runs: its scratch folder is removed by its own handler, no process it started is left, the exit status is 129",
+   "install.sh: a planted installer without the identity test against the installed copy runs the planted find reached through a symbolic link (the case sees it)",
+   "install.sh: with --global, a PATH entry that is a symbolic link to a folder inside the installed copy is dropped: a planted find there never runs during --check",
+   "install.sh: from a current folder that holds every PATH entry (an install from / is this case), every entry is dropped and PATH is the installer's own fixed /usr/bin:/bin; with one entry outside it, that entry alone is kept",
+   "install.sh: a planted installer without the fixed fallback leaves PATH empty when every entry is inside the current folder (the case sees it)",
+   "install.sh: a planted installer that compares the resolved PATH entry with the current folder as text runs the python3 reached through the bind mount (the case sees it)",
+   "install.sh: a PATH entry inside the current folder reached through a bind mount of it is dropped: its python3 never runs"
   ],
   "needsVocabulary": [
    "install.sh: a planted run of the package runner is caught by the sentinel",

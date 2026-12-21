@@ -27,7 +27,7 @@
 # are a piped `curl | bash`, `bash -s`, `bash -c "$(curl ...)"`, `source install.sh` and a script bash found through PATH instead of in the current folder: there is no file to run again
 # (and `$0` is never run when it is not the file bash read: a file named `bash` in a hostile folder is not executed by `bash -c`). Those forms fall back to unsetting every exported
 # function, BASH_ENV, ENV, CDPATH, the six named PYTHON* variables and the six named LD_* ones. One limit stays: a function exported with the name `exec` would run before the clean
-# environment exists (it needs a hostile environment, which already has BASH_ENV). PATH keeps only absolute entries that are not the current folder or inside it, and not inside the installed copy.
+# environment exists (it needs a hostile environment, which already has BASH_ENV). PATH keeps only absolute entries that are not the current folder or inside it, and not inside the installed copy, by identity (device and inode) of the resolved path and of each parent of it.
 # No path, folder name, version or archive text that this installer prints itself goes out except through `shown` (printable ASCII only) or after a strict pattern check; the messages of the programs it starts (tar, cp, mkdir, curl) are NOT filtered by it (GNU tools quote odd names; BSD/macOS untested), and none is put into a command
 # string, an eval, `sh -c`, `find -exec` or `xargs`. Two installs on one folder are refused (a lock folder beside it); if an install is interrupted after the old copy was moved aside,
 # the old copy is put back (a SIGKILL cannot be trapped: then it stays at <folder>.old.<pid>, and the message of the next run names the lock).
@@ -170,8 +170,9 @@ else
 fi
 [[ "$DEST" == /* ]] || { print_error "The destination is not an absolute path ($(shown "$DEST")): HOME is relative?"; exit 1; }
 DEST_SHOWN="$(shown "$DEST")"
-# The PATH is cleaned HERE, once DEST is known: an entry survives only when it is an absolute path that is not the current folder (compared by identity, so
-# `$PWD/.`, `$PWD//`, `$PWD/sub/..` and a symbolic link to it are the same folder) and is not inside the installed copy.
+# The PATH is cleaned HERE, once DEST is known: an entry survives only when it is an absolute path that is not the current folder or inside it, and not inside the
+# installed copy, compared by identity (device and inode) of the resolved path and of each parent of it (so `$PWD/.`, `$PWD//`, `$PWD/sub/..`, a symbolic link to it and a
+# bind mount of it are the same folder; the entry's text is also compared with the installed copy's path, which may not exist yet).
 cwd_real="$(cd -P . && printf '%sx' "$PWD")"; cwd_real="${cwd_real%x}"
 safe_path=""; rest="${PATH-}:"
 while [[ -n "$rest" ]]; do
@@ -180,12 +181,25 @@ while [[ -n "$rest" ]]; do
     [[ "$entry" -ef . ]] && continue
     real="$(cd -P -- "$entry" 2>/dev/null && printf '%sx' "$PWD")" || real=""
     real="${real%x}"
-    if [[ -n "$real" && ( "$real" == "$cwd_real" || "$real" == "$cwd_real"/* ) ]]; then continue; fi   # the current folder or anything inside it, by resolved path
+    # the current folder, the installed copy, or anything inside either: the resolved path and each parent of it compared by identity (-ef: same device and inode),
+    # so a spelling no link explains (a bind mount, a second mount of the same file system) is seen too
+    if [[ -n "$real" ]]; then
+        up="$real"; drop=""
+        while [[ -n "$up" ]]; do
+            if [[ "$up" -ef "$cwd_real" ]] || [[ -e "$DEST" && "$up" -ef "$DEST" ]]; then drop=1; break; fi
+            [[ "$up" == / ]] && break
+            up="${up%/*}"; up="${up:-/}"
+        done
+        [[ -n "$drop" ]] && continue
+    fi
     [[ "$entry" == "$DEST" || "$entry" == "$DEST"/* ]] && continue
     safe_path="${safe_path:+$safe_path:}$entry"
 done
+# When no entry is left, PATH is the installer's own fixed /usr/bin:/bin (not an entry of the environment), kept even when the current folder holds it: from `/` every
+# entry is inside the current folder and is dropped (/usr/local/bin with the rest), so PATH is exactly /usr/bin:/bin; from `/usr` the entries under /usr go and any other is kept
+# alone (curl or tar found only under /usr is then missing, and said). A folder that holds the system's own programs is not a project folder; without the fallback no curl is found.
 PATH="${safe_path:-/usr/bin:/bin}"; export PATH
-unset safe_path rest entry real cwd_real
+unset safe_path rest entry real cwd_real up drop
 # The installed copy is never reached through a link, and never a plain file: --check, --force and the swap all look at what is
 # really there, and a link would show the folder it points at as "unchanged" while that folder holds a patch.
 if [[ -L "$DEST" ]]; then

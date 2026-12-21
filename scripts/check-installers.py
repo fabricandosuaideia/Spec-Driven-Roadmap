@@ -699,6 +699,15 @@ def timing_cases():
     expect("check-installers.py: a plant that puts a fixed-time stub back is found by that scan (the case sees it)", planted != src and bool(fixed_sleeps(planted)), "the scan missed the plant")
 
 
+# install.sh's identity test of a PATH entry (the resolved path and each parent of it against the current folder and the installed copy, by device and inode), the whole block
+# that holds it, and the line it replaced (the resolved path compared with the current folder as TEXT, which a bind mount escapes).
+SH_IDENTITY_TEST = 'if [[ "$up" -ef "$cwd_real" ]] || [[ -e "$DEST" && "$up" -ef "$DEST" ]]; then'
+SH_IDENTITY_BLOCK = ('    if [[ -n "$real" ]]; then\n        up="$real"; drop=""\n        while [[ -n "$up" ]]; do\n            ' + SH_IDENTITY_TEST + ' drop=1; break; fi\n'
+                     '            [[ "$up" == / ]] && break\n            up="${up%/*}"; up="${up:-/}"\n        done\n        [[ -n "$drop" ]] && continue\n    fi\n')
+SH_TEXT_COMPARISON = '    if [[ -n "$real" && ( "$real" == "$cwd_real" || "$real" == "$cwd_real"/* ) ]]; then continue; fi   # the current folder or anything inside it, by resolved path\n'
+SH_DEST_TEXT_LINE = '    [[ "$entry" == "$DEST" || "$entry" == "$DEST"/* ]] && continue\n'
+
+
 def path_subfolder_cases(kind, cmd_for, installer, tmp, base, old_tree):
     """A PATH entry that is a SUBFOLDER of the current folder, or inside the installed copy, is dropped: a planted python3 (cwd) and a planted `find` (inside the copy) never run."""
     label = "install.sh" if kind == "sh" else "install.ps1"
@@ -713,8 +722,7 @@ def path_subfolder_cases(kind, cmd_for, installer, tmp, base, old_tree):
     r = run(cmd_for(installer), proj, base, extra_env=env)
     expect("%s: a PATH entry that is an absolute path to a SUBFOLDER of the current folder is dropped: its python3 never runs" % label, not os.path.exists(marker) and r.returncode == 0 and "WARNING python3: not found" in r.stdout, (r.stdout + r.stderr)[-300:])
     if kind == "sh":
-        old = '    if [[ -n "$real" && ( "$real" == "$cwd_real" || "$real" == "$cwd_real"/* ) ]]; then continue; fi'
-        mut = mutant(tmp, "sh-nosub.sh", text, old, "    :")
+        mut = mutant(tmp, "sh-nosub.sh", text, SH_IDENTITY_BLOCK, "    :\n")
         mut = mutant(tmp, "sh-nosub2.sh", open(mut, encoding="utf-8").read(), '    [[ "$entry" -ef . ]] && continue\n', "")
     else:
         old = "if ($r -and $cwdReal -and ($r -eq $cwdReal -or $r.StartsWith($cwdReal + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))) { return $false }"
@@ -744,7 +752,8 @@ def path_subfolder_cases(kind, cmd_for, installer, tmp, base, old_tree):
     run(cmd_for(installer) + [gflag, flag], proj3, base, extra_env=env)
     expect("%s: a PATH entry inside the installed copy is dropped: a planted %s there never runs during %s" % (label, prog, flag), not os.path.exists(marker2))
     if kind == "sh":
-        mut = mutant(tmp, "sh-nodest.sh", text, '    [[ "$entry" == "$DEST" || "$entry" == "$DEST"/* ]] && continue\n', "")
+        mut = mutant(tmp, "sh-nodest-a.sh", text, SH_DEST_TEXT_LINE, "")  # the text test of the copy and its identity test both go: either one alone drops the entry
+        mut = mutant(tmp, "sh-nodest.sh", open(mut, encoding="utf-8").read(), SH_IDENTITY_TEST, 'if [[ "$up" -ef "$cwd_real" ]]; then')
     else:
         mut = mutant(tmp, "ps-nodest.ps1", text, "    -not ($f -eq $Dest.TrimEnd('\\', '/') -or $f.StartsWith($Dest.TrimEnd('\\', '/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))", "    $true")
     run(cmd_for(mut) + [gflag, flag], proj3, base, record=False, extra_env=env)
@@ -1379,7 +1388,7 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
 # Conditionals of each installer (a line that starts with if/elif/elseif/case/switch/while/for/foreach/try/catch, and every line with && or ||
 # / -and / -or that is not a comment or printed text): a change of the count means a branch was added or removed, and the table above
 # (and the scenarios behind it) has to be looked at again. Not a proof that every branch is in the table: the tripwire for the day one is not.
-CONDITIONALS = {"install.sh": 120, "install.ps1": 201}
+CONDITIONALS = {"install.sh": 124, "install.ps1": 201}
 UNREACHABLE = (  # branches no run can reach, with the reason (the coverage check names them, so they are never mistaken for covered ones)
     ("install.ps1: the unreadable-folder branches (could not be read completely, could not be verified, the previous copy could not be removed)", "the snap-packaged PowerShell of this host cannot start as another user, so the case is skipped and said so; install.sh's three are reached"),
     ("install.ps1: could not move the old copy aside / could not put the new one in place; install.sh the same", "needs a failing rename on a writable parent: no portable way to make one in this suite (not run)"),
@@ -2403,7 +2412,7 @@ def path_identity_cases(kind, cmd_for, installer, tmp, base):
                not os.path.exists(marker) and r.returncode == 0 and "WARNING python3: not found" in r.stdout, (r.stdout + r.stderr)[-300:])
     if kind == "sh":
         plant = mutant(tmp, "sh-strpath-a.sh", text, '''    [[ "$entry" -ef . ]] && continue\n''', '''    [[ "$entry" != "$PWD" ]] || continue\n''')
-        plant = mutant(tmp, "sh-strpath.sh", open(plant, encoding="utf-8").read(), '    if [[ -n "$real" && ( "$real" == "$cwd_real" || "$real" == "$cwd_real"/* ) ]]; then continue; fi', "    :")
+        plant = mutant(tmp, "sh-strpath.sh", open(plant, encoding="utf-8").read(), SH_IDENTITY_BLOCK, "    :\n")  # no resolved comparison at all: the entry is compared as a string only
         proj = os.path.join(tmp, "sh-pid-plant")
         os.makedirs(proj)
         marker = os.path.join(tmp, "sh-pid-plant-marker")
@@ -2424,6 +2433,111 @@ def path_identity_cases(kind, cmd_for, installer, tmp, base):
         env["PATH"] = os.pathsep.join([proj + "/.", env["PATH"]])
         run(cmd_for(plant), proj, base, record=False, extra_env=env)
         expect("install.ps1: a planted installer that compares the PATH entry as a string runs the planted specify (the case sees it)", os.path.exists(marker))
+
+
+SH_PATH_BLOCK = re.compile(r'^cwd_real="\$\(cd -P \. .*?^unset safe_path[^\n]*\n', re.S | re.M)
+SH_FALLBACK = 'PATH="${safe_path:-/usr/bin:/bin}"; export PATH'
+
+
+def sh_path_block_run(text, cwd, entries, dest, tmp, tag):
+    """install.sh's PATH block (from cwd_real to its unset line), run alone by bash in `cwd` with PATH `entries` and DEST `dest`: (exit code, the PATH it left, or None).
+    The block uses only bash builtins; nothing outside the scratch area is named."""
+    m = SH_PATH_BLOCK.search(text)
+    if not m:
+        return None, None
+    script = os.path.join(tmp, "sh-pathblock-%s.sh" % tag)
+    with open(script, "w", encoding="utf-8") as fh:
+        fh.write('DEST="$SDR_DEST"; PATH="$SDR_ENTRIES"\n' + m.group(0) + "printf 'PATH=%s\\n' \"$PATH\"\n")
+    r = run_group([shutil.which("bash"), script], cwd=cwd, env={"SDR_DEST": dest, "SDR_ENTRIES": entries, "HOME": tmp}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=STEP_SMALL)
+    found = re.search(r"^PATH=(.*)$", r.stdout, re.M)
+    return r.returncode, found.group(1) if found else None
+
+
+def identity_cases(sh_for, installer, tmp, base, old_tree):
+    """install.sh: a PATH entry is compared with the current folder and the installed copy by identity (device and inode) of its resolved path and of each parent of it, so
+    a folder inside the current folder reached through a bind mount, and a symbolic link to a folder inside the installed copy, are dropped; and from a current folder that
+    holds every entry (an install from `/`), PATH is the installer's own fixed /usr/bin:/bin. The bind mount exists only inside `unshare --mount --propagation private`."""
+    text = open(installer, encoding="utf-8").read()
+    # --global: a PATH entry that is a symbolic link to <copy>/bin; a planted `find` there would run during --check (it lists the copy)
+    for tag, path in (("idlink", installer), ("idlink-plant", None)):
+        if path is None:
+            name = "install.sh: a planted installer without the identity test against the installed copy runs the planted find reached through a symbolic link (the case sees it)"
+            if text.count(SH_IDENTITY_TEST) != 1:
+                expect(name, False, "the identity test is in install.sh %d times (the plant needs it once)" % text.count(SH_IDENTITY_TEST))
+                continue
+            path = os.path.join(tmp, "sh-idlink-plant.sh")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text.replace(SH_IDENTITY_TEST, 'if [[ "$up" -ef "$cwd_real" ]]; then', 1))
+        proj = os.path.join(tmp, "sh-%s-proj" % tag)
+        os.makedirs(proj)
+        env, _s = scenario_env(tag, uv=False, shell="sh")
+        dest = installed_copy(env["HOME"], old_tree)
+        os.makedirs(os.path.join(dest, "bin"))
+        marker = os.path.join(tmp, "sh-%s-marker" % tag)
+        write_stub(os.path.join(dest, "bin", "find"), 'echo ran >> "%s"\nexec "%s" "$@"\n' % (marker, system_program("find")))
+        link = os.path.join(tmp, "sh-%s-link" % tag)
+        os.symlink(os.path.join(dest, "bin"), link)
+        env["PATH"] = os.pathsep.join([link, env["PATH"]])
+        r = run(sh_for(path) + ["--global", "--check"], proj, base, extra_env=env, record=path == installer)
+        if path == installer:
+            expect("install.sh: with --global, a PATH entry that is a symbolic link to a folder inside the installed copy is dropped: a planted find there never runs during --check",
+                   r.returncode == 0 and "nothing was changed" in r.stdout and not os.path.exists(marker), "rc %s marker %s\n%s" % (r.returncode, os.path.exists(marker), (r.stdout + r.stderr)[-300:]))
+        else:
+            expect(name, os.path.exists(marker), "rc %s\n%s" % (r.returncode, (r.stdout + r.stderr)[-300:]))
+    # a current folder that holds every PATH entry (what an install from `/` is; built here in the scratch area): every entry goes and PATH is the fixed fallback
+    root = os.path.join(tmp, "sh-holds-all")
+    entries = [os.path.join(root, d) for d in ("usr/local/bin", "usr/bin", "bin")]
+    outside = os.path.join(tmp, "sh-holds-all-outside")
+    for d in entries + [outside]:
+        os.makedirs(d)
+    nodest = os.path.join(tmp, "sh-holds-all-nodest", ".claude", "skills", "x")
+    rc1, kept1 = sh_path_block_run(text, root, os.pathsep.join(entries), nodest, tmp, "holds")
+    rc2, kept2 = sh_path_block_run(text, root, os.pathsep.join(entries + [outside]), nodest, tmp, "holds-outside")
+    expect("install.sh: from a current folder that holds every PATH entry (an install from / is this case), every entry is dropped and PATH is the installer's own fixed /usr/bin:/bin; with one entry outside it, that entry alone is kept",
+           rc1 == 0 and kept1 == "/usr/bin:/bin" and rc2 == 0 and kept2 == outside, "rc %s PATH %r | rc %s PATH %r" % (rc1, kept1, rc2, kept2))
+    name = "install.sh: a planted installer without the fixed fallback leaves PATH empty when every entry is inside the current folder (the case sees it)"
+    if text.count(SH_FALLBACK) != 1:
+        expect(name, False, "the fallback line is in install.sh %d times (the plant needs it once)" % text.count(SH_FALLBACK))
+    else:
+        rc3, kept3 = sh_path_block_run(text.replace(SH_FALLBACK, 'PATH="$safe_path"; export PATH', 1), root, os.pathsep.join(entries), nodest, tmp, "holds-plant")
+        expect(name, kept3 == "", "rc %s PATH %r" % (rc3, kept3))
+    # a bind mount of the current folder: root only, and only where `unshare --mount` really works (probed first)
+    unshare, mount, bash = shutil.which("unshare"), shutil.which("mount"), shutil.which("bash")
+    if os.geteuid() != 0 or not unshare or not mount:
+        print("  --   not root or no unshare: the bind-mount case was NOT run. This is not a pass for it.")
+        return
+    pa, pb = os.path.join(tmp, "sh-bind-probe-a"), os.path.join(tmp, "sh-bind-probe-b")
+    os.makedirs(pa)
+    os.makedirs(pb)
+    probe = run_group([unshare, "--mount", "--propagation", "private", mount, "--bind", pa, pb], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=STEP_SMALL)
+    if probe.returncode != 0:
+        print("  --   unshare --mount could not start here (%s): the bind-mount case was NOT run. This is not a pass for it." % ((probe.stderr or probe.stdout).strip().split("\n") or [""])[0][:120])
+        return
+    script = '"%s" --bind "$1" "$2" && [ "$2/sub/python3" -ef "$1/sub/python3" ] && : > "$4" && cd "$1" && exec "%s" "$3"' % (mount, bash)
+    for tag, plant in (("bind", False), ("bind-plant", True)):
+        name = ("install.sh: a planted installer that compares the resolved PATH entry with the current folder as text runs the python3 reached through the bind mount (the case sees it)" if plant
+                else "install.sh: a PATH entry inside the current folder reached through a bind mount of it is dropped: its python3 never runs")
+        path = installer
+        if plant:
+            if text.count(SH_IDENTITY_BLOCK) != 1:
+                expect(name, False, "the identity block is in install.sh %d times (the plant needs it once)" % text.count(SH_IDENTITY_BLOCK))
+                continue
+            path = os.path.join(tmp, "sh-bind-plant.sh")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text.replace(SH_IDENTITY_BLOCK, SH_TEXT_COMPARISON, 1))
+        proj, other = os.path.join(tmp, "sh-%s-proj" % tag), os.path.join(tmp, "sh-%s-other" % tag)
+        os.makedirs(os.path.join(proj, "sub"))
+        os.makedirs(other)
+        marker, proof = os.path.join(tmp, "sh-%s-marker" % tag), os.path.join(tmp, "sh-%s-proof" % tag)
+        write_stub(os.path.join(proj, "sub", "python3"), 'echo ran >> "%s"\nexit 0\n' % marker)
+        env, _s = scenario_env(tag, specify=False, uv=False, py="none", shell="sh")
+        env["PATH"] = os.pathsep.join([os.path.join(other, "sub"), env["PATH"]])
+        r = run([unshare, "--mount", "--propagation", "private", bash, "-c", script, "x", proj, other, path, proof], proj, base, extra_env=env, record=not plant)
+        if plant:
+            expect(name, os.path.exists(proof) and os.path.exists(marker), "proof %s marker %s rc %s\n%s" % (os.path.exists(proof), os.path.exists(marker), r.returncode, (r.stdout + r.stderr)[-300:]))
+        else:
+            expect(name, os.path.exists(proof) and r.returncode == 0 and "WARNING python3: not found" in r.stdout and not os.path.exists(marker),
+                   "proof %s marker %s rc %s\n%s" % (os.path.exists(proof), os.path.exists(marker), r.returncode, (r.stdout + r.stderr)[-300:]))
 
 
 def special_file_cases(kind, cmd, flag, tmp, base, old_tree):
@@ -3517,6 +3631,7 @@ def suite(hold=None):
         newline_cases("sh", sh, sh_flags, tmp, base, old_tree)
         env_cases("sh", sh_for, sh_installer, tmp, base)
         path_identity_cases("sh", sh_for, sh_installer, tmp, base)
+        identity_cases(sh_for, sh_installer, tmp, base, old_tree)
         special_file_cases("sh", sh, sh_flags, tmp, base, old_tree)
         unreadable_cases("sh", sh, sh_flags, tmp, base, old_tree)
         archive_target_cases("sh", sh, tmp, new_tree)
