@@ -1,2 +1,2 @@
-spin-impossible
+print-label
 control-once
