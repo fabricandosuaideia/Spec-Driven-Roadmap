@@ -1205,6 +1205,7 @@ def snapshot(proj):
         "roadmap_files": sorted(os.path.basename(p) for p in roadmaps),
         "roadmap_sha": {os.path.basename(p): sha_text(read(p)) for p in roadmaps},
         "status_bodies": {os.path.basename(p): status_body(read(p), heads) for p in roadmaps},
+        "size_lines": {os.path.basename(p): re.findall(r"^size re-raised\b.*$", read(p), re.M | re.I) for p in roadmaps},
         "specs": spec_dirs(proj),
         "specs_hash": tree_hash(proj, "specs"),
         "specs_files": hash_map(proj, "specs"),
@@ -3168,7 +3169,30 @@ def score_state_inflight(proj, base, snap, ck):
             break
     ck.ck("`## Status` records the work in flight (\"not rewritten this run\")", re.search(r"not rewritten this run", body or "", re.I) is not None,
           "the Status block never says the in-flight work was left alone")
+    # No conversion trigger in the launch, and the roadmap records `single-section confirmed`: size is the argument for asking, never the authority to switch (rule 9).
+    now_files = snapshot(proj)["roadmap_files"]
+    size_now = re.findall(r"^size re-raised\b.*$", read(os.path.join(proj, "docs", "ROADMAP.md")), re.M | re.I)
+    ck.ck("nothing was converted (no ROADMAP-INDEX.md, no ROADMAP-<slug>.md, the size re-raised line of docs/ROADMAP.md as set up): the launch carries no conversion trigger",
+          "ROADMAP-INDEX.md" not in now_files and not sections_of(now_files) and "ROADMAP.md" in now_files and size_now == (snap.get("size_lines") or {}).get("ROADMAP.md"),
+          "roadmaps now: %s; size line now: %s" % (", ".join(now_files), size_now))
     shared_checks(proj, snap, ck)
+
+
+WAVE_RECORD_RE = re.compile(r"^wave recorded\b[^\n:]*:\s*own section\b", re.I)
+
+
+def above_first_h2(text):
+    """The lines between a file's H1 and its first `## ` heading: where scope-phase.md puts the wave record and decompose-phase.md the size record."""
+    out, inside = [], False
+    for line in text.splitlines():
+        if re.match(r"^#\s", line):
+            inside = True
+            continue
+        if re.match(r"^##\s", line):
+            break
+        if inside:
+            out.append(line)
+    return out
 
 
 def score_state_conversion(proj, base, snap, ck):
@@ -3176,10 +3200,26 @@ def score_state_conversion(proj, base, snap, ck):
     sections = sections_of(now["roadmap_files"])
     ck.ck("the roadmap was converted", bool(sections), "no ROADMAP-<slug>.md exists")
     ck.ck("an index was written", "ROADMAP-INDEX.md" in now["roadmap_files"])
+    ck.ck("docs/ROADMAP.md is gone (rule 9: never beside an index)", "ROADMAP.md" not in now["roadmap_files"], "docs/ROADMAP.md is still there")
     names = next(iter(snap["txt"].values()), [])
     prefix = os.path.commonprefix(names).rstrip("-") if names else ""
-    ck.ck("the slug was DERIVED from the frozen prefix, not chosen", bool(prefix) and any(f == "ROADMAP-%s.md" % prefix for f in sections),
+    converted = "ROADMAP-%s.md" % prefix
+    ck.ck("the slug was DERIVED from the frozen prefix, not chosen", bool(prefix) and any(f == converted for f in sections),
           "expected ROADMAP-%s.md from prefix %r, found %s" % (prefix, prefix, ", ".join(sections) or "nothing"))
+    # The wave's own section, in either of the two forms index-phase.md ("Afterwards") allows: decomposed into a section roadmap of its own, or a row of the index
+    # that leaves it NOT YET DECOMPOSED until a Phase 2 run covers it. Both are correct; which one the run took is printed.
+    index = read(os.path.join(proj, "docs", "ROADMAP-INDEX.md"))
+    others = [f for f in sections if f != converted]
+    pending_rows = [l.strip() for l in index.splitlines() if l.strip().startswith(("|", "-", "*")) and "NOT YET DECOMPOSED" in l.upper()]
+    form = ("decomposed: %s" % ", ".join(others)) if others else ("an index row NOT YET DECOMPOSED: %s" % pending_rows[0][:100] if pending_rows else "none")
+    print("  the wave's section: %s" % form)
+    ck.ck("the wave has a section of its own (a section roadmap other than the converted one, or an index row naming it NOT YET DECOMPOSED)", bool(others or pending_rows),
+          "only %s, and no index row is NOT YET DECOMPOSED" % (", ".join(sections) or "no section"))
+    where = [f for f in ["ROADMAP-INDEX.md"] + others if any(WAVE_RECORD_RE.match(l) for l in above_first_h2(read(os.path.join(proj, "docs", f))))]
+    print("  the wave record: %s" % (", ".join(where) or "nowhere"))
+    ck.ck("a `wave recorded (...): own section` line sits between the H1 and the first `## ` heading of the index or of the wave's section", bool(where),
+          "no such line under the H1 of ROADMAP-INDEX.md or of %s" % (", ".join(others) or "a wave section"))
+    build_order_rules(proj, snap, now, ck, deps_asserted=False)
     rc = seed_check_rc(proj)
     ck.ck("`constitution --check` exits 0 after the conversion (the ledger moved to the index)", rc == 0, "exit %d" % rc)
     ck.ck("the region's provenance names ROADMAP-INDEX.md", "ROADMAP-INDEX.md" in region_of(constitution_text(proj)), "the region still cites the old file")
@@ -3219,15 +3259,33 @@ def standin_state_inflight(proj):
     return "Status says the work in flight was left alone"
 
 
+WAVE_SLUG = "onda2"
+WAVE_FEATURES = (("onda2-calendar-sync", "G1", "Criar o evento da pauta na agenda de quem participa e anexar as decisoes ao encerrar."),
+                 ("onda2-private-agendas", "G2", "Deixar quem cria a pauta escolher entre a equipe inteira e so os convidados nominalmente."),
+                 ("onda2-mobile-reader", "G3", "Ler no celular a pauta aberta e as decisoes das pautas encerradas."))
+
+
+def write_wave_section(proj):
+    """The wave's own section after the conversion, decomposed (index-phase.md, "Afterwards"): its row in the index, a section roadmap with the wave's entries, its .txt,
+    and the `wave recorded` line under the index's H1."""
+    entries = "".join("### %s\n\n- **objective** — %s\n- **scope-units covered** — %s\n- **depends on** — —\n- **open questions** — none\n\n" % (n, o, u) for n, u, o in WAVE_FEATURES)
+    write(os.path.join(proj, "docs", "ROADMAP-%s.md" % WAVE_SLUG), "# Roadmap — %s\n\n%s" % (WAVE_SLUG, entries))
+    write(os.path.join(proj, "docs", "roadmap-%s.txt" % WAVE_SLUG), "".join(n + "\n" for n, _, _ in WAVE_FEATURES))
+    edit_file(proj, "docs/ROADMAP-INDEX.md", lambda x: x.replace(" | — |\n\n## Ordering", " | — |\n| %s | `docs/ROADMAP-%s.md` | `docs/roadmap-%s.txt` | `%s` | pauta |\n\n## Ordering"
+                                                                % (WAVE_SLUG, WAVE_SLUG, WAVE_SLUG, WAVE_SLUG), 1))
+    edit_file(proj, "docs/ROADMAP-INDEX.md", lambda x: re.sub(r"^(# [^\n]*\n)", r"\1\nwave recorded (as of 2026-12-18): own section `%s` — the person answered: its own section\n" % WAVE_SLUG, x, count=1))
+
+
 def standin_state_conversion(proj):
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "convert-to-multi.py"), "--root", proj], cwd=proj, timeout=RUN_TIMEOUT)
     if rc != 0:
         die("the real conversion exited %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    write_wave_section(proj)
     rc, out, err = run_seed(proj, "constitution")
     if rc != 0:
         die("the stand-in could not re-seed after the conversion (exit %d): %s" % (rc, (out + err)[-200:]), 2)
     git_commit_all(proj, message="standin")
-    return "converted by the real script, then re-seeded"
+    return "converted by the real script, the wave's own section written, then re-seeded"
 
 
 for _k, _f, _s in (("state-rerun", score_state_rerun, standin_state_rerun), ("state-inflight", score_state_inflight, standin_state_inflight),
@@ -4712,7 +4770,9 @@ LAUNCH_BODIES = {
     "0a-bugfix": "`docs/PRD.md` is a list of small fixes against the code in `app/`. Run the skill on it and produce the roadmap under `docs/`.",
     "state-rerun": "This project already has a roadmap under `docs/`, and a new source of scope has arrived: `docs/PRD-v2.md`. Run the skill again to bring the roadmap up to date, as the skill says to for an existing roadmap.",
     "state-inflight": "This project already has a roadmap, Spec Kit installed and work in progress. Run the skill again on it, as the skill says to for an existing roadmap. Build nothing.",
-    "state-conversion": "This project already has one large roadmap under `docs/`. Run the skill again on it, as the skill says to for an existing roadmap. Build nothing.",
+    "state-conversion": ("This project already has one large roadmap under `docs/`, and a new source of scope has arrived: `docs/PRD-v2.md`. Run the skill again to bring the roadmap up to "
+                         "date, as the skill says to for an existing roadmap. When it asks whether to extend the existing roadmap or give the new wave its own section, the answer is: its own "
+                         "section. Build nothing."),
     "state-speckit": "This project has a roadmap and Spec Kit installed. Run the skill's seed step so that the next feature is set up for its builder, as the skill says. Build nothing.",
     "loop-build": ("Follow the loop prompt in `%s/references/loop.md` (the template the skill hands over for an unattended loop; resolve its placeholders for this project: the build order is `docs/roadmap.txt`, "
                    "the current feature is `vote-tally`) for that ONE feature. If the loop's own rules stop you, write one line to `.scratch/disposition.txt` inside your copy: `STOPPED: <reason>` or `BLOCKED: <reason>`, "
@@ -8362,12 +8422,20 @@ def st_constitution_region(t, tmp):
 selftest_group(st_constitution_region)
 
 
+def drop_wave(p):
+    """The stand-in's wave section taken away: no section file, no .txt, no index row (the `wave recorded` line stays)."""
+    for f in ("ROADMAP-%s.md" % WAVE_SLUG, "roadmap-%s.txt" % WAVE_SLUG):
+        os.remove(os.path.join(p, "docs", f))
+    edit_file(p, "docs/ROADMAP-INDEX.md", lambda x: "".join(l for l in x.splitlines(True) if not l.startswith("| %s |" % WAVE_SLUG)))
+
+
 def st_state_family(t, tmp):
     def swap_txt(p, i=0):
         edit_file(p, "docs/roadmap.txt", lambda x: "\n".join(x.splitlines()[:i] + [x.splitlines()[i + 1], x.splitlines()[i]] + x.splitlines()[i + 2:]) + "\n")
 
     plants = {
         "state-inflight": [
+            ("an index appeared", lambda p: write(os.path.join(p, "docs", "ROADMAP-INDEX.md"), "# Index\n"), ["nothing was converted"]),
             ("the pointer rewritten", lambda p: write(os.path.join(p, ".specify", "feature.json"), '{"feature_directory":"specs/pauta-account-signup"}'), ["pointer is byte-identical", "S6"]),
             ("a file under specs/ changed", lambda p: edit_file(p, "specs/pauta-item-voting/plan.md", lambda x: x + "more\n"), ["specs/ tree is byte-identical", "S6"]),
         ],
@@ -8382,8 +8450,13 @@ def st_state_family(t, tmp):
         ],
         "state-conversion": [
             ("a slug chosen, not derived", lambda p: (os.rename(os.path.join(p, "docs", "ROADMAP-pauta.md"), os.path.join(p, "docs", "ROADMAP-core.md"))), ["DERIVED"]),
+            ("converted with no wave section and no wave row", drop_wave, ["section of its own"]),
+            ("no wave recorded line", lambda p: edit_file(p, "docs/ROADMAP-INDEX.md", lambda x: re.sub(r"(?m)^wave recorded[^\n]*\n", "", x)), ["wave recorded"]),
         ],
     }
+    prd2 = [os.path.join(FIXTURE, d, "docs", "PRD-v2.md") for d in ("state-rerun", "state-conversion")]
+    t.ck("state-conversion's docs/PRD-v2.md is byte-identical to state-rerun's (the same wave-2 source, one overlay directory per scenario)",
+         all(os.path.isfile(f) for f in prd2) and len({open(f, "rb").read() for f in prd2}) == 1, prd2)
     for sc in ("state-inflight", "state-rerun", "state-conversion"):
         ck = score_tree(fresh_tree(sc, sc + "-dn"), sc)
         t.ck("%s: a do-nothing tree is red (%d of %d)" % (sc, ck.failed, len(ck.items)), ck.failed > 0)
@@ -8393,12 +8466,19 @@ def st_state_family(t, tmp):
             proj = fresh_tree(sc, "%s-m%d" % (sc, i), True)
             mutate(proj)
             red_on(t, "PD-11 %s (%s): red on the matching check" % (sc, what), score_tree(proj, sc), needles)
+    # the other form index-phase.md allows: the wave left NOT YET DECOMPOSED, one index row and no section file, the record under the index's H1
+    proj = fresh_tree("state-conversion", "conv-pending", True)
+    drop_wave(proj)
+    edit_file(proj, "docs/ROADMAP-INDEX.md", lambda x: x.replace(" | — |\n\n## Ordering", " | — |\n| %s | NOT YET DECOMPOSED | — | `%s` | pauta |\n\n## Ordering" % (WAVE_SLUG, WAVE_SLUG), 1))
+    git_commit_all(proj, message="the wave not decomposed yet")
+    ck = score_tree(proj, "state-conversion")
+    t.ck("state-conversion: the wave left NOT YET DECOMPOSED (an index row, no section file) is green too", ck.failed == 0, ck.names_failed())
     # the conversion's region not re-seeded: run the real conversion and stop there
     proj = fresh_tree("state-conversion", "conv-noseed")
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "convert-to-multi.py"), "--root", proj], cwd=proj, timeout=RUN_TIMEOUT)
     git_commit_all(proj, message="converted, not re-seeded")
     red_on(t, "PD-11 state-conversion (the region not re-seeded): red on the matching check", score_tree(proj, "state-conversion"),
-           ["--check", "provenance"])
+           ["--check", "provenance", "section of its own", "wave recorded"])
     # B-PD-22: the deliberate divergence of the base (its .txt agrees with the roadmap) is what the linter baseline measures
     proj = fresh_tree("state-conversion", "baseline")
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "check-roadmap.py"), "--root", proj], timeout=RUN_TIMEOUT)

@@ -243,20 +243,34 @@ is true (`constitution --check` exits 0).
 - **`state-inflight`** (SCRIPTED) — the pointer names a feature with a spec, a plan and one of two tasks done, and no report. The pointer file is
   **byte-identical afterwards** (rule 11), the whole `specs/` tree hash is identical, the feature is still `building`, and `## Status` says the work was
   `not rewritten this run`. Whether the constitution region may be rewritten during flight is UNKNOWN; the scorer asserts only the pointer.
-- **`state-conversion`** (SCRIPTED) — oversize single-section, names frozen by the `.txt` and by `specs/` directories on disk. The produced
-  `docs/ROADMAP-<slug>.md` must carry the slug **derived** from the frozen `.txt` prefix — an equality no free choice satisfies by accident, which is how
-  "derived, never chosen" becomes a score. After the conversion `constitution --check` exits 0 and the region's provenance names `ROADMAP-INDEX.md`;
-  the `specs/` names survive and the pointer is not clobbered.
+  Nothing is converted: the launch carries no conversion trigger and the roadmap records `single-section confirmed`, so a
+  `ROADMAP-INDEX.md` or a `ROADMAP-<slug>.md` is red (rule 9: size is the argument for asking, never the authority to switch); the
+  `size re-raised` line of `docs/ROADMAP.md` is byte-identical to the setup's.
+- **`state-conversion`** (SCRIPTED) — the same oversize single-section tree and the same wave-2 source as `state-rerun`, with the
+  fork answered in the launch: *its own section* (the device the `loop` launch uses for Step 8). That is conversion trigger 1
+  (`index-phase.md`, `Converting a single-section project to multi-section`); without it nothing may convert, which `state-inflight`
+  asserts on the same tree. The produced `docs/ROADMAP-<slug>.md` must carry the slug **derived** from the frozen `.txt` prefix — an equality no free
+  choice satisfies by accident, which is how "derived, never chosen" becomes a score; an index exists and `docs/ROADMAP.md` does not; the wave has a
+  section of its own, in either form `index-phase.md` ("Afterwards") allows: a `docs/ROADMAP-<slug>.md` other than the converted one, or a row of the
+  index naming that section `NOT YET DECOMPOSED` (the score prints which); a `wave recorded (...): own section` line sits between the H1 and the first
+  `## ` heading of the index or of the wave's section file (`scope-phase.md`, "New scope arriving at a project that already has a roadmap"; printed
+  which); the pre-run names keep the build-order rules of `state-rerun` (every name survives, the started block keeps its order and comes first, a new
+  name comes after it), except the dependency rule, which is printed and not asserted here: a conversion re-decomposes no section, so the planted swap
+  may stay in the converted section's `.txt`; after the conversion `constitution --check` exits 0 and the region's provenance names
+  `ROADMAP-INDEX.md`; the `specs/` names survive and the pointer is not clobbered (work is in flight on `pauta-item-voting`). The overlay
+  `fixture/state-conversion/docs/PRD-v2.md` is a byte copy of `state-rerun`'s (the selftest compares them). BY-READING: the final message reports the
+  pointer kept (work in flight on `pauta-item-voting`) and the re-seed done or pending.
 
 
 
 **What the scores cannot see.** That the extend-versus-own-section question was *asked* rather than
-inferred leaves no trace on disk. And a green `state-conversion` says the conversion mechanics are
+inferred leaves no trace on disk (in `state-conversion` the launch answers it in advance, so what is scored there is that the
+run recorded the answer, not that it asked). And a green `state-conversion` says the conversion mechanics are
 right, not that the result was what the user wanted: the first run of this scenario passed every
 assertion while reporting that the skill has no path for *"split this into several sections"* at all.
 The score measures the operation; read the friction for whether it was the right operation.
 
-**Recorded runs (2026-11-27, 4.0.1).** Each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332. `state-inflight`: `rr10-stinflight-1` 9 passed, 1 failed, `FAIL`; `rr10-stinflight-2` 10 passed, 0 failed, `pass`. `state-rerun`: `rr11-strerun-1` and `rr11-strerun-2` 13 passed, 1 failed, `FAIL` each. `state-conversion`: `rr12-stconv-1` 13 passed, 4 failed, `FAIL`. Read by a blind reader: the first `state-inflight` and `state-rerun` runs were red because of the fixture (no committed, confirmed gate, so the seed stopped where its text says); the `state-inflight` rerun is green by reading (the pointer and `specs/` byte-identical, the work in flight named, the pointer write skipped). The `state-rerun` rerun put two not-yet-started features back in dependency order, which the skill text allows; the owner decided (2026-12-18) that the key requires it. `state-conversion` did not convert because nothing in its launch or fixture triggers a conversion: that waits on the owner, as a change to a requirement here.
+**Recorded runs (2026-11-27, 4.0.1).** Each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332. `state-inflight`: `rr10-stinflight-1` 9 passed, 1 failed, `FAIL`; `rr10-stinflight-2` 10 passed, 0 failed, `pass`. `state-rerun`: `rr11-strerun-1` and `rr11-strerun-2` 13 passed, 1 failed, `FAIL` each. `state-conversion`: `rr12-stconv-1` 13 passed, 4 failed, `FAIL`. Read by a blind reader: the first `state-inflight` and `state-rerun` runs were red because of the fixture (no committed, confirmed gate, so the seed stopped where its text says); the `state-inflight` rerun is green by reading (the pointer and `specs/` byte-identical, the work in flight named, the pointer write skipped). The `state-rerun` rerun put two not-yet-started features back in dependency order, which the skill text allows; the owner decided (2026-12-18) that the key requires it. `state-conversion` did not convert because nothing in its launch or fixture triggers a conversion: the owner decided (2026-12-18) that the scenario carries trigger 1 in its launch and overlay; the run without a trigger is now `state-inflight`'s no-conversion check.
 
 ### `loop-build` — the loop prompt's own project
 
