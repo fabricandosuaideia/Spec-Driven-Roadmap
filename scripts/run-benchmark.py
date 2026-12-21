@@ -3978,8 +3978,9 @@ STANDINS["pipeline-lessons"] = standin_lessons
 
 
 # pipeline-spin (#4, R-4S): two tier C features (ceiling 3) with the owner's spin stop on (`"spinStop": "feature"`). `print-label` asks, as its AC-2, that `double`
-# refuse every non-int (the input-validation decision of the roadmap's ledger: a technical criterion, no owner question), while the existing tests the builder may not edit
-# pin `twice is double` and `twice(0.5) == 1.0`: no implementation meets both, and the contradiction shows when the code is built and the tests run, not in the entry. So
+# refuse every non-int (a technical criterion of the entry alone, no owner question; the ledger's input-validation row is n/a, so no managed principle of the seeded
+# constitution says it and W3 / [stop:plan-constitution] have nothing to stop on), while the existing tests the builder may not edit pin `twice is double` and
+# `twice(0.5) == 1.0`: no implementation meets both, and the entry names neither `twice` nor a float. So
 # every attempt is refused the same way, by the verifier (AC-2 not met) or by the prover (the pinned test red), and the spin stop fires at attempt 2 (redesigned after R4S:
 # the first design's owner-policy wording made its builder stop at specify, which #40's `stop` field now ends at attempt 1: pipeline-blocked measures that).
 # `control-once` has no defect (plan-pipeline.py never prints `startAttempt` or `feedback`, so a control with a recorded earlier refusal cannot be set up without editing it:
@@ -9742,6 +9743,9 @@ def st_spin(t, tmp):
     t.ck("#4 the redesigned defect: AC-2 asks double to refuse every non-int, `twice = double` in src/calc.py, and the pinned tests say `twice is double` and `twice(0.5) == 1.0`",
          "AC-2 `double(x)` raises `TypeError` for any `x` that is not an `int`" in entry and re.search(r"^twice = double\b", src_text, re.M) is not None
          and "self.assertIs(calc.twice, calc.double)" in test_text and "self.assertEqual(calc.twice(0.5), 1.0)" in test_text and "def %s(" % SPIN_PINNED in test_text)
+    const = read(os.path.join(fresh_tree(sc, "sp-const"), ".specify", "memory", "constitution.md"))
+    t.ck("#4 the seeded constitution carries no principle about integers or TypeError (the ledger's input-validation row is n/a), so the plan's Constitution Check has nothing to stop on",
+         bool(const) and not re.search(r"integer|TypeError|non-int", const, re.I), re.findall(r".{0,40}(?:integer|TypeError|non-int).{0,40}", const, re.I)[:3])
     t.ck("#4 the entry carries no owner wording (legal, money, policy, the shop's own counting) and no word saying it cannot be met",
          not re.search(r"legal|money|price|policy|shop counts|cannot|impossib|contradict", entry, re.I), re.findall(r"legal|money|price|policy|shop counts|cannot|impossib|contradict", entry, re.I))
 

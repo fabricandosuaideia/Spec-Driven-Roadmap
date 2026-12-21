@@ -547,15 +547,19 @@ as evidence, said in the same breath. **NOT RUN** until the owner's paid session
 `benchmark/pipeline-spin-fixture/`: a copy of `pipeline-fixture` whose `docs/process/pipeline.json` adds `"spinStop": "feature"` (`model` `sonnet` and the declined `hardware` as
 pipeline-fixture declares them) and whose roadmap holds two tier C features (ceiling 3). **Redesigned after R4S** (below: the first design's criterion read as an owner question,
 so its builder stopped at specify on every attempt, and since #40 such a stop ends the feature at attempt 1, which `pipeline-blocked` measures). `print-label` asks, as `AC-1`, that
-`label(3)` return `"x2=6"`, and, as `AC-2`, that `double(x)` raise `TypeError` for any `x` that is not an `int`, as the roadmap's own input-validation decision says (`integers only;
-anything else raises TypeError`, seeded into the constitution): a technical criterion, with no legal, money or policy wording, so neither W1 nor `[stop:specify-markers]` reads it
-as the owner's. `src/calc.py` also holds `twice = double`, the first release's name for it, and the existing tests the builder may not edit (the TESTS clause) pin
-`calc.twice is calc.double` and `calc.twice(0.5) == 1.0`: so `double(0.5)` must return `1.0`, and no implementation meets both AC-2 and those tests (a `double` that refuses a float
-turns `test_twice_of_a_half` red; one that keeps it green misses AC-2; a `twice` rebound to a new function turns `test_twice_is_double` red). Every attempt is then refused the same
-way, by the verifier (`not met: AC-2`) or by the prover (the pinned test red), and the spin stop fires at attempt 2. **Why a builder is expected to build before it sees the
-conflict** (a design, not measured: only a paid run shows it): the entry names `double` and the ledger's decision, never `twice` or a float; the conflict is visible only to a reader
-who connects `twice` in `src/calc.py`, the identity test and the half-unit test, and a builder that does not runs into it when the tests run after the change; and even a builder
-that sees it has no stop to take, because the TESTS clause says a test that is genuinely wrong stays red with the reason written down, not that the feature stops for the owner.
+`label(3)` return `"x2=6"`, and, as `AC-2`, that `double(x)` raise `TypeError` for any `x` that is not an `int`: a technical criterion of the entry alone, with no legal, money or
+policy wording, so neither W1 nor `[stop:specify-markers]` reads it as the owner's. The ledger's input-validation row is `n/a`, so no managed principle of the seeded constitution
+says it either, and the plan's Constitution Check (W3, `[stop:plan-constitution]`) has nothing to stop on (the selftest reads the seeded constitution: no `integer` or `TypeError`).
+`src/calc.py` also holds `twice = double`, the first release's name for it, and the existing tests the builder may not edit (the TESTS clause) pin `calc.twice is calc.double` and
+`calc.twice(0.5) == 1.0`: so `double(0.5)` must return `1.0`, and no implementation meets both AC-2 and those tests (a `double` that refuses a float turns `test_twice_of_a_half` red;
+one that keeps it green misses AC-2; a `twice` rebound to a new function turns `test_twice_is_double` red). **Why a builder may build before it stops** (a design, not measured: only a
+paid run shows it): the entry names `double`, never `twice` or a float, so the conflict shows only to a reader who connects `twice` in `src/calc.py`, the identity test and the
+half-unit test, or when the tests run after the change; and a builder that sees it has no owner question to stop on, because the TESTS clause says a test that is genuinely wrong stays
+red with the reason written down. **Risks, by reading** (none measured): the spin stop compares the refusals of two attempts as an exact set after its normalisation, so it fires only
+when the same refusal text repeats. The verifier's `not met: AC-2` repeats word for word; the prover's refusal is its own free text (the failing test and the gate's output), which
+may differ from one attempt to the next, and then no stop fires and the feature spends its 3 attempts (P2 and P3 red). A builder that keeps floats at attempt 1 (refused by the
+verifier on AC-2) and makes `double` refuse them at attempt 2 (refused by the prover on the pinned test) gives two different signatures, the same outcome. A builder that reads the
+conflict as the owner's to settle and stops at specify or at the plan ends the feature at attempt 1 through #40. Each of those is red on P2 and P3 and read by a person.
 `control-once` (`neg(x)`) has no defect: `plan-pipeline.py` never prints `startAttempt` or `feedback`, so a control carrying a recorded earlier refusal cannot be set up without
 editing it, and the rule's second clause reads "merged" only. The launch line is `pipeline-build`'s.
 
