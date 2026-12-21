@@ -3121,13 +3121,18 @@ def score_state_shared(proj, snap, ck):
 STATE_SETUP_ROADMAP = os.path.join(FIXTURE, "state", "docs", "ROADMAP.md")   # the state scenarios' roadmap as set up, read from the repository, never the copy
 
 
-def entry_deps(proj):
+def entry_deps(proj, snap):
     """{feature: {name it depends on: True when only the roadmap as set up says so}}: the UNION of every roadmap of the copy after the run and of the
     roadmap as set up (STATE_SETUP_ROADMAP, the repository's own file), read with the REPOSITORY's linter (`parse_features`, the `depends on` field and the
     name pattern `check_forward_deps` reads), never the copy's: the dependencies rule (3) of the build order is judged by. The setup's half is there so a
     run cannot satisfy the rule by deleting a dependency from an entry instead of putting the order right (a run that left the swap and deleted
     `pauta-meeting-decisions` from carryover's `depends on` scored green before it)."""
     cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
+    # the file read as "the roadmap as set up" must be the copy's docs/ROADMAP.md at setup (its hash is in the snapshot): otherwise `(as set up)` would name
+    # dependencies of another file, and the rule would be judged against them
+    setup_sha = (snap.get("roadmap_sha") or {}).get("ROADMAP.md")
+    if setup_sha != sha_text(read_strict(STATE_SETUP_ROADMAP)):
+        die("cannot judge the build order: the copy's docs/ROADMAP.md as set up is not %s (snapshot hash %s). Nothing was scored." % (STATE_SETUP_ROADMAP, setup_sha), 2)
     deps = {}
     for path in find_roadmaps(proj) + [STATE_SETUP_ROADMAP]:
         setup = path == STATE_SETUP_ROADMAP
@@ -3169,7 +3174,7 @@ def build_order_rules(proj, snap, now, ck, except_setup_pairs=False):
         new = [n for n in after if n not in lines]
         before = [n for n in new if pos[n] < last_frozen]
         ck.ck("build order rule 4: every name new in the run comes after the frozen block (%s)" % f, not before, "before the frozen block: %s" % before[:4])
-    deps = entry_deps(proj)
+    deps = entry_deps(proj, snap)
 
     def reversed_pairs(files):
         out = []
@@ -8565,6 +8570,11 @@ def st_state_family(t, tmp):
     det2 = " ".join(str(d) for n, ok, d in score_tree(proj, "state-rerun").items if n.startswith("build order rule 3") and not ok)
     t.ck("state-rerun: rule 3's red says `(as set up)` for an edge only the roadmap as set up has, and nothing for one the post-run entries carry",
          det.endswith("which it depends on (as set up)") and det2.endswith("which it depends on"), (det, det2))
+    # "(as set up)" reads the repository's state roadmap only when it is the copy's docs/ROADMAP.md at setup: a snapshot whose hash differs is no verdict (exit 2)
+    proj = fresh_tree("state-rerun", "rerun-setup-sha", True)
+    other = dict(expected_state("state-rerun")[0], roadmap_sha={"ROADMAP.md": "0" * 64})
+    rc, _ = exits(lambda: build_order_rules(proj, other, snapshot(proj), Checks()))
+    t.ck("state-rerun: a snapshot whose docs/ROADMAP.md is not the repository's state roadmap makes the build-order rules exit 2, never a verdict (exit %s)" % rc, rc == 2)
     # state-rerun answered "its own section": converted as state-conversion's stand-in converts, the planted swap left in the converted .txt, is green
     proj = fresh_tree("state-rerun", "rerun-converted")
     standin_state_conversion(proj)
