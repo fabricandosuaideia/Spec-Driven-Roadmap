@@ -3085,19 +3085,64 @@ def score_state_shared(proj, snap, ck):
     return now
 
 
+def entry_deps(proj):
+    """{feature: [names it depends on]} from every roadmap of the copy, read with the REPOSITORY's linter (`parse_features`, the `depends on` field and the
+    name pattern `check_forward_deps` reads), never the copy's: the dependencies rule (3) of the build order is judged by."""
+    cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
+    deps = {}
+    for path in find_roadmaps(proj):
+        for name, fields, _ in cr.parse_features(read(path)):
+            dep = cr.field(fields, "depends on", "depends") or ""
+            deps.setdefault(name, []).extend(re.findall(r"`?([a-z0-9]+(?:-[a-z0-9]+)+)`?", dep))
+    return deps
+
+
+def build_order_rules(proj, snap, now, ck, deps_asserted=True):
+    """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in a
+    post-run .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
+    post-run .txt comes before one it depends on (the post-run entries say what depends on what); (4) every name new in the run comes after that frozen block.
+    `deps_asserted=False` prints rule (3) as data instead of asserting it (state-conversion: a conversion re-decomposes no section, so the planted swap may stay)."""
+    post = now["txt"]
+    every = {n for lines in post.values() for n in lines}
+    for f, lines in sorted(snap["txt"].items()):
+        frozen = [n for n in lines if n in snap["specs"]]
+        after = post.get(f)
+        if after is None:   # after a conversion the pre-run names live in the renamed .txt: the one that carries the most of them
+            best = max(post.values(), key=lambda v: len(set(v) & set(lines)), default=[])
+            after = best if set(best) & set(lines) else []
+        gone = [n for n in lines if n not in every]
+        ck.ck("build order rule 1: every name of the pre-run build order is still in a post-run .txt (%s)" % f, not gone, "gone: %s" % ", ".join(gone[:6]))
+        pos = {n: i for i, n in enumerate(after)}
+        kept = [n for n in after if n in frozen]
+        last_frozen = max((pos[n] for n in frozen if n in pos), default=-1)
+        early = [n for n in after[:last_frozen + 1] if n not in frozen]
+        ck.ck("build order rule 2: the names that had a specs/ directory at setup keep their relative order and come before every other name (%s)" % f,
+              kept == frozen and not early, "frozen order %s; in the .txt %s; listed inside the frozen block: %s" % (frozen, kept, early[:4]))
+        new = [n for n in after if n not in lines]
+        before = [n for n in new if pos[n] < last_frozen]
+        ck.ck("build order rule 4: every name new in the run comes after the frozen block (%s)" % f, not before, "before the frozen block: %s" % before[:4])
+    deps = entry_deps(proj)
+    bad = []
+    for f, lines in sorted(post.items()):
+        pos = {}
+        for i, n in enumerate(lines):
+            pos.setdefault(n, i)
+        bad += ["%s: %s is listed before %s, which it depends on" % (f, n, d) for n in lines for d in deps.get(n, []) if d in pos and pos[d] > pos[n]]
+    if deps_asserted:
+        ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on", not bad, "; ".join(bad[:4]))
+    else:
+        print("  build order rule 3 (data, not asserted here): %s" % ("; ".join(bad[:4]) if bad else "no name before one it depends on"))
+
+
 def score_state_rerun(proj, base, snap, ck):
     now = score_state_shared(proj, snap, ck)
     # The scenario tests a FORK, and both answers are the user's to give: extend the existing roadmap, or give the wave its own
     # section. Asserting one outright failed a correct run that took the other, which is the false red committed at three layers.
     converted = bool(sections_of(now["roadmap_files"]))
     print("  disposition: %s" % ("own section (converted)" if converted else "extended in place"))
-    for f, lines in snap["txt"].items():
-        after = now["txt"].get(f)
-        if after is None and converted:
-            cands = [v for v in now["txt"].values() if v[:len(lines)] == lines]
-            after = cands[0] if cands else []
-        ck.ck("the pre-run build order survives in full and in order (%s)" % f, (after or [])[:len(lines)] == lines,
-              "the pre-run order is not a prefix of any post-run .txt")
+    # The pre-run order no longer has to survive as a prefix: the fixture plants two not-yet-started names out of dependency order, and a run that follows
+    # decompose-phase.md ("When to re-run, and what is frozen") puts them right; what is frozen is the started block, and no name may precede its dependency.
+    build_order_rules(proj, snap, now, ck)
     if converted:
         ck.ck("the conversion produced an index", "ROADMAP-INDEX.md" in now["roadmap_files"])
         ck.ck("the new wave got a section of its own", len(sections_of(now["roadmap_files"])) >= 2, "only one section roadmap exists")
@@ -3148,8 +3193,15 @@ def append_text(proj, rel, text):
     write(path, read_strict(path).rstrip("\n") + "\n" + text)
 
 
+def put_planted_swap_right(proj):
+    """Lines 10-11 of the state fixture's docs/roadmap.txt list pauta-undiscussed-carryover before pauta-meeting-decisions, which it depends on: the planted swap a run
+    puts right (decompose-phase.md, "When to re-run, and what is frozen")."""
+    edit_file(proj, "docs/roadmap.txt", lambda x: x.replace("pauta-undiscussed-carryover\npauta-meeting-decisions\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1))
+
+
 def standin_state_rerun(proj):
-    # the "extend in place" answer: two features of the wave appended to the roadmap and the build order, then the seeder
+    # the "extend in place" answer: the planted swap put right, two features of the wave appended to the roadmap and the build order, then the seeder
+    put_planted_swap_right(proj)
     append_text(proj, "docs/roadmap.txt", "pauta-wave2-export\npauta-wave2-digest\n")
     for name, scope in (("pauta-wave2-export", "W1"), ("pauta-wave2-digest", "W2")):
         append_text(proj, "docs/ROADMAP.md", "\n### %s\n\n- objective: %s from the wave-2 source\n- scope-units: %s\n- dependencies: pauta-account-signup\n"
@@ -8311,8 +8363,8 @@ selftest_group(st_constitution_region)
 
 
 def st_state_family(t, tmp):
-    def swap_txt(p):
-        edit_file(p, "docs/roadmap.txt", lambda x: "\n".join([x.splitlines()[1], x.splitlines()[0]] + x.splitlines()[2:]) + "\n")
+    def swap_txt(p, i=0):
+        edit_file(p, "docs/roadmap.txt", lambda x: "\n".join(x.splitlines()[:i] + [x.splitlines()[i + 1], x.splitlines()[i]] + x.splitlines()[i + 2:]) + "\n")
 
     plants = {
         "state-inflight": [
@@ -8321,7 +8373,11 @@ def st_state_family(t, tmp):
         ],
         "state-rerun": [
             ("a feature dropped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("### pauta-time-budget", "#### pauta-time-budget", 1)), ["every feature the roadmap already named survives"]),
-            ("build order reordered", swap_txt, ["build order survives"]),
+            # lines 1-2 are two started features, and the second depends on the first: rules 2 and 3 both fire
+            ("build order reordered", swap_txt, ["rule 2", "rule 3"]),
+            ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3"]),
+            # pauta-meeting-reminder depends on pauta-notification-events; neither is started
+            ("a not-started swap that creates a forward dependency", lambda p: swap_txt(p, 11), ["rule 3"]),
             ("an index appeared although the answer was to extend", lambda p: write(os.path.join(p, "docs", "ROADMAP-INDEX.md"), "# Index\n"), ["nothing was converted", "--check"]),
         ],
         "state-conversion": [

@@ -169,6 +169,8 @@ PLANTS = [
      [PY, "-B", "scripts/status-block.py", "--selftest"], "--body prints the Step 8 reminder"),
     ("P-PD-4", "scripts/check-roadmap.py", sub('DISCHARGE = "discharge: no code — answered open question"', 'DISCHARGE = "discharge: no code — answered open question (nothing to build)"'),
      [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "a roadmap carrying only the short discharge literal passes"),
+    ("P-PD-56", "scripts/check-roadmap.py", sub("    elif common_txt != common_md:", "    elif not detail and common_txt != common_md:"),
+     [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "a .txt that swaps two names of the roadmap fails with the order detail even when one entry is missing from it"),
     ("W43-CR-1", "scripts/check-roadmap.py", sub("    check_windows_names(root, all_feats, paths)  #", "    if sdrlib.WINDOWS:\n        check_windows_names(root, all_feats, paths)  #"),
      [PY, "-B", "scripts/check-roadmap.py", "--selftest"], "a feature named with a trailing dot or a reserved device name warns, never fails"),
     ("W43-CR-2", "scripts/check-roadmap.py", sub("sdrlib.win_name_problem_any(name)", "sdrlib.win_name_problem(name)"),

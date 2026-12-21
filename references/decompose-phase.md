@@ -622,7 +622,10 @@ directory. Those names **and their relative order are frozen**:
 - New scope appends after the frozen block.
 - A feature that turned out obsolete is marked superseded in place, with a note; never deleted, never
   renamed.
-- The `.txt` is append-mostly: reordering it only among not-yet-started features is fine.
+- The `.txt` is append-mostly. Its order may change only among not-yet-started features, and must, when it lists a feature before
+  one it depends on: the seed walks the `.txt`, so that order would hand a builder a feature whose dependency does not exist yet.
+  Keep it in the same order as the `### ` entries (`check-roadmap.py` compares the two), never move a feature that has a
+  `specs/<name>/` directory, and say in the run's report which names moved and why.
 
 ## Sanity checks
 

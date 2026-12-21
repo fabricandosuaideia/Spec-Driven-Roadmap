@@ -459,7 +459,9 @@
    "a feature named with a trailing dot or a reserved device name warns, never fails",
    "sdrlib.remove_tree makes a read-only file writable and removes the whole tree",
    "a tree sdrlib.remove_tree cannot remove is named on stderr, never silent",
-   "no check-roadmap-selftest folder is left"
+   "no check-roadmap-selftest folder is left",
+   "a .txt that swaps two names of the roadmap fails with the order detail even when one entry is missing from it",
+   "the same names in the same order with one entry missing fails without the order detail"
   ]
  },
  "conversion-guards": {

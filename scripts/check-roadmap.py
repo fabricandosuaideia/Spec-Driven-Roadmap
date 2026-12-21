@@ -689,8 +689,16 @@ def check_txt_agreement(rm, feats, txt, txt_path):
         detail.append("in the .txt but not a `### ` entry: " + ", ".join(only_txt))
     if only_md:
         detail.append("a `### ` entry but not in the .txt: " + ", ".join(only_md))
+    # The names both files carry keep one order even when the two sets differ: a superseded entry missing from the .txt (or a name only one of
+    # them has) must not mask a swap, because the .txt is what the seed walks and a feature listed before its dependency is built on nothing.
+    common_txt = [n for n in txt if n in names]
+    common_md = [n for n in names if n in txt]
     if not detail and txt != names:
         detail.append("same names, different order — the .txt is the build order the seed walks")
+    elif common_txt != common_md:
+        i = next(k for k, (a, b) in enumerate(zip(common_txt, common_md)) if a != b)
+        detail.append("the names both carry are in another order: the .txt lists %s before %s, the `### ` entries list %s first — "
+                      "the .txt is the build order the seed walks" % (common_txt[i], common_md[i], common_md[i]))
     (ok if not detail else fail)(rm, "build-order .txt agrees with the roadmap", "\n".join(detail))
 
 
@@ -1056,6 +1064,23 @@ def selftest():
                        "- Depends on: none", "- Size: Small", "- Task estimate: 1", "- Implicit dimensions present: none", "- External contract consumed: none",
                        "- Open questions: none", "- Needs pre-written context.md: no", "- Risk tier: C"]
             return {"ROADMAP.md": "\n".join(md) + "\n", "roadmap.txt": "".join(f + "\n" for f in feats)}
+        # the build order the seed walks: a swap of two names both files carry is named even when the two name sets differ
+        T = "build-order .txt agrees with the roadmap"
+        feats5 = [(n, {}, "") for n in ("app-a", "app-b", "app-c", "app-d", "app-e")]
+
+        def txt_detail(txt):
+            del RESULTS[:]
+            check_txt_agreement("docs/ROADMAP.md", feats5, txt, "docs/roadmap.txt")
+            got = [r for r in RESULTS if r[2] == T]
+            return (got[0][0], got[0][3]) if len(got) == 1 else (None, "")
+        kind, det = txt_detail(["app-a", "app-c", "app-b", "app-d"])
+        expect("a .txt that swaps two names of the roadmap fails with the order detail even when one entry is missing from it",
+               kind == "fail" and "a `### ` entry but not in the .txt: app-e" in det and "the .txt lists app-c before app-b" in det
+               and "the .txt is the build order the seed walks" in det)
+        kind, det = txt_detail(["app-a", "app-b", "app-c", "app-d"])
+        expect("the same names in the same order with one entry missing fails without the order detail",
+               kind == "fail" and "a `### ` entry but not in the .txt: app-e" in det and "build order the seed walks" not in det)
+        del RESULTS[:]
         odd = ("x.", "nul", "nul.tar.gz")
         name = "a feature named with a trailing dot or a reserved device name warns, never fails"  # every system (#43)
         rc_with, out_with, _e = lint(named_roadmap(odd))
