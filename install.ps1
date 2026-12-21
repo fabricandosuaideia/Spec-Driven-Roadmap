@@ -28,7 +28,7 @@
     `command -v` prints (a PATH entry written in 8.3 form or reached through a link can escape that test). The Python test and this check run from a new empty folder
     of the installer's temporary folder, with NoDefaultCurrentDirectoryInExePath=1, so a cmd.exe shim (pyenv-win's) never runs a program of the project folder. It reads no Spec Kit pin, runs no `specify` and prints no install command: the seeder's preflight does, and the person runs it.
     Nothing is run from the folder you are in: PATH entries that are not absolute paths, the current folder and anything inside it, and anything inside the installed copy are dropped from PATH
-    before any program is looked up (by resolved path), and the six named PYTHON* variables (PYTHONPATH, PYTHONSTARTUP, PYTHONHOME, PYTHONUSERBASE, PYTHONINSPECT, PYTHONWARNINGS) are removed. Start it with `powershell -NoProfile -File install.ps1` (the script relaunches nothing;
+    before any program is looked up (by resolved path and, on Windows, by local spelling: a share or a mapped drive of the same folder; a `subst` drive is not covered), and the six named PYTHON* variables (PYTHONPATH, PYTHONSTARTUP, PYTHONHOME, PYTHONUSERBASE, PYTHONINSPECT, PYTHONWARNINGS) are removed. Start it with `powershell -NoProfile -File install.ps1` (the script relaunches nothing;
     -NoProfile keeps your profile, which is also code, out of it; PowerShell has no exported functions to clear). No path, folder name, version or archive text is printed except through
     Get-Shown (printable ASCII only) or after a strict pattern, and none is put into a command string, Invoke-Expression or a script block. A folder ABOVE the installed copy that is a symbolic link is refused for a project install; with -Global ~\.claude and ~\.claude\skills may be links only when they lead
     inside $HOME. Get-Shown replaces each UTF-16 unit that is not printable ASCII with one `?` (install.sh replaces each BYTE: the same text shows more `?` there for a non-ASCII
@@ -188,7 +188,57 @@ $DestShown = Get-Shown $Dest
 # ProviderPath, the file system path of any PowerShell drive (P:\sub, proj:\sub) or provider-qualified location (Microsoft.PowerShell.Core\FileSystem::\\server\share, what
 # Set-Location to a share gives); for any other caller a drive name of two letters or more, or a `::`, is turned into its file system path here (a one-letter name is a
 # Windows drive letter to .NET). A path that cannot be resolved is $null, and the guard FAILS CLOSED on it: a PATH entry
-# that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer.
+# that cannot be resolved is dropped, and a current folder that cannot be resolved stops the installer. A spelling of the same folder that no link explains (a share, a mapped
+# network drive, a \\?\ form) is not seen by Get-Real: Get-LocalForm below rewrites it as the local drive path, and the PATH filter compares that too.
+# ONE folder can have several spellings on Windows that no link explains: an administrative share of this computer (\\localhost\C$\p, \\<this computer>\C$\p,
+# \\127.0.0.1\C$\p), a share this computer offers (\\<host>\<share>\...), a mapped network drive (Z:\ for \\<host>\C$\p) and the \\?\ and \\.\ forms (\\?\C:\p,
+# \\?\UNC\<host>\C$\p). Get-LocalForm rewrites such a path as a local drive path (text only; Get-Real then resolves it). The host name is never read: a share named
+# C$ (or named like a share of this computer) of ANY host is read as this computer's, which can only drop more from PATH (a current folder on another computer's share
+# keeps working; when its local form happens to exist here, \\otherpc\C$\ being C:\, PATH entries inside that local folder are dropped too, which can only make the
+# prerequisite report say a program is missing). It returns $null, and the guard FAILS CLOSED, for a network drive whose share is not known, for any drive letter when
+# this computer's drives could not be listed, and after 8 rewrites (a drive mapped to a share of itself). NOT covered: a drive made by `subst`, which no cmdlet maps back
+# to its folder. The drive tables are read once, on Windows only, before the current folder is resolved: Get-PSDrive (the DisplayRoot of a network drive) and
+# [IO.DriveInfo] (which letters are network drives). This computer's list of shares (the CIM class Win32_Share) is read only when a path names a share that is not an
+# administrative one, once; when it cannot be read, such a share is taken as not a share of this computer (one warning line says so) and the install goes on. None of
+# them runs a program.
+$NetDrives = @{}
+$DrivesRead = $true
+$LocalShares = $null
+if (($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows) {
+    $netShown = @{}
+    try {
+        foreach ($d in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) { if ($d.Name -match '^[A-Za-z]\z' -and [string]$d.DisplayRoot -match '^\\\\[^\\]') { $netShown[$d.Name.ToUpperInvariant()] = [string]$d.DisplayRoot } }
+        foreach ($v in @([IO.DriveInfo]::GetDrives())) { if ([string]$v.DriveType -eq 'Network') { $letter = $v.Name.Substring(0, 1).ToUpperInvariant(); $NetDrives[$letter] = $netShown[$letter] } }
+    } catch { $DrivesRead = $false }
+}
+function Get-LocalForm {
+    param([string]$p)
+    for ($n = 0; $n -lt 8; $n++) {
+        $p = $p -replace '^(?:[\\/]{2}[?.][\\/]|\\\?\?\\)(?=[A-Za-z]:)', '' -replace '^(?:[\\/]{2}[?.]|\\\?\?)[\\/]UNC[\\/]', '\\'
+        if ($p -match '^([A-Za-z]):(?:[\\/](.*))?\z') {
+            $letter = $Matches[1].ToUpperInvariant(); $rest = [string]$Matches[2]
+            if (-not $script:DrivesRead) { return $null }
+            if (-not $script:NetDrives.ContainsKey($letter)) { return $p }
+            if (-not $script:NetDrives[$letter]) { return $null }
+            $p = $script:NetDrives[$letter].TrimEnd('\', '/') + '\' + $rest
+            continue
+        }
+        if ($p -match '^[\\/]{2}[^\\/]+[\\/]([^\\/]+)(?:[\\/](.*))?\z') {
+            $share = $Matches[1]; $rest = [string]$Matches[2]
+            if ($share -match '^([A-Za-z])\$\z') { $p = $Matches[1].ToUpperInvariant() + ':\' + $rest; continue }
+            if ($null -eq $script:LocalShares) {
+                $script:LocalShares = @{}
+                try { foreach ($s in @(Get-CimInstance -ClassName Win32_Share -ErrorAction Stop)) { if ([string]$s.Path -match '^[A-Za-z]:\\') { $script:LocalShares[[string]$s.Name] = [string]$s.Path } } }
+                catch { $script:LocalShares = @{}; Write-Host '  WARNING the list of shares of this computer could not be read: a folder reached through a share of this computer by its name is not recognised as the local folder it is, and a program there may stay on PATH.' }
+            }
+            if (-not $script:LocalShares.ContainsKey($share)) { return $p }
+            $p = $script:LocalShares[$share].TrimEnd('\') + '\' + $rest
+            continue
+        }
+        return $p
+    }
+    return $null
+}
 function Get-Real {
     param([string]$p, $left)
     if ($null -eq $left) { $left = [ref]16 }
@@ -232,11 +282,31 @@ function Get-Real {
         return $null
     } catch { return $null }
 }
+# The local spelling of a path, resolved (Get-Real of Get-LocalForm of the path, or of its Get-Real result) when it differs from both; '' when there is none (POSIX,
+# a local path, or a local form that does not exist here: a share of another computer); $null when it cannot be known (the guard fails closed on it).
+function Get-LocalReal {
+    param([string]$p, [string]$r)
+    if (-not (($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows)) { return '' }
+    try {
+        foreach ($q in @($p, $r)) {
+            if (-not $q) { continue }
+            $l = Get-LocalForm ([IO.Path]::GetFullPath($q))
+            if ($null -eq $l) { return $null }
+            if ($l -ne $q) { $m = Get-Real $l; if ($m) { return $m } }
+        }
+        return ''
+    } catch { return $null }
+}
+# $a is the folder $c or inside it (both resolved; case-insensitive, as Windows compares names).
+function Test-Within { param([string]$a, [string]$c) return [bool]($a -and $c -and ($a -eq $c -or $a.StartsWith($c + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))) }
 # A current location that is not a folder (Env:, HKCU:, Cert: ...) cannot be a PATH entry: $cwdReal stays $null and the comparison below is skipped.
 $cwdReal = $null
+$cwdLocal = ''
 if ((Get-Location).Provider.Name -eq 'FileSystem') {
     $cwdReal = Get-Real (Get-Location).ProviderPath
     if (-not $cwdReal) { Write-Fail 'The current folder could not be resolved (a link this PowerShell cannot follow?), so nothing from it can be kept off PATH - aborting.'; exit 1 }
+    $cwdLocal = Get-LocalReal (Get-Location).ProviderPath $cwdReal
+    if ($null -eq $cwdLocal) { Write-Fail 'The current folder is on a network drive or share whose folder on this computer could not be read (or the drives of this computer could not be listed), so nothing from it can be kept off PATH - aborting.'; exit 1 }
 }
 $env:PATH = (@($env:PATH -split [IO.Path]::PathSeparator | Where-Object {
     $e = $_
@@ -244,6 +314,9 @@ $env:PATH = (@($env:PATH -split [IO.Path]::PathSeparator | Where-Object {
     $r = Get-Real $e
     if (-not $r) { return $false }
     if ($r -and $cwdReal -and ($r -eq $cwdReal -or $r.StartsWith($cwdReal + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))) { return $false }
+    $rl = Get-LocalReal $e $r
+    if ($null -eq $rl) { return $false }
+    if ((Test-Within $rl $cwdReal) -or (Test-Within $r $cwdLocal) -or (Test-Within $rl $cwdLocal)) { return $false }
     $f = [IO.Path]::GetFullPath($e).TrimEnd('\', '/')
     -not ($f -eq $Dest.TrimEnd('\', '/') -or $f.StartsWith($Dest.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))
 }) -join [IO.Path]::PathSeparator)
