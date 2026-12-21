@@ -8364,13 +8364,13 @@ def st_state_speckit(t, tmp):
     t.ck("%s: a do-nothing tree is red (%d of %d)" % (sc, ck.failed, len(ck.items)), ck.failed > 0)
     ck = score_tree(fresh_tree(sc, "si", True), sc)
     t.ck("%s: the stand-in is green" % sc, ck.failed == 0, ck.names_failed())
-    # the Handoff dash: the text's em dash and a plain ` - ` are the same state (status-block.py normalises neither)
     # the Last run sub-bullet in another case or with a hyphen is the same fact (review of B4a, m2)
     proj = fresh_tree(sc, "lr-lower", True)
     edit_file(proj, "docs/ROADMAP.md", lambda x: x.replace("  - the Last run line misstates", "  - the last-run line misstates", 1))
     git_commit_all(proj, message="lowercase last run")
     ck = score_tree(proj, sc)
     t.ck("%s: the stand-in with the sub-bullet written `the last-run line misstates` is green" % sc, ck.failed == 0, ck.names_failed())
+    # the Handoff dash: the text's em dash and a plain ` - ` are the same state (status-block.py normalises neither)
     for i, (what, handoff) in enumerate((("` - ` for the em dash", "not rewritten this run - work in flight on notes-list"),
                                          ("the feature in backticks", "not rewritten this run — work in flight on `notes-list`"))):
         proj = fresh_tree(sc, "hd%d" % i, True)
