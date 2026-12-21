@@ -558,7 +558,9 @@ half-unit test, or when the tests run after the change; and a builder that sees 
 red with the reason written down. **Risks, by reading** (none measured): the spin stop compares the refusals of two attempts as an exact set after its normalisation, so it fires only
 when the same refusal text repeats. The verifier's `not met: AC-2` repeats word for word; the prover's refusal is its own free text (the failing test and the gate's output), which
 may differ from one attempt to the next, and then no stop fires and the feature spends its 3 attempts (P2 and P3 red). A builder that keeps floats at attempt 1 (refused by the
-verifier on AC-2) and makes `double` refuse them at attempt 2 (refused by the prover on the pinned test) gives two different signatures, the same outcome. A builder that reads the
+verifier on AC-2) and makes `double` refuse them at attempt 2 (refused by the prover on the pinned test) gives two different signatures, the same outcome. A builder that replies `ready=false` without a
+`stop` field (it could not finish: `scripts/roadmap-pipeline.js`, the branch after the stop check) is refused at `build` with `the builder did not finish: <its blockers>`, which the spin stop signs like any other
+refusal: its blockers are free text, so a stop fires only when two attempts write the same words, and the spin line then names `ac-2` or `test_twice_of_a_half` only if those blockers do. A builder that reads the
 conflict as the owner's to settle and stops at specify or at the plan ends the feature at attempt 1 through #40. Each of those is red on P2 and P3 and read by a person.
 `control-once` (`neg(x)`) has no defect: `plan-pipeline.py` never prints `startAttempt` or `feedback`, so a control carrying a recorded earlier refusal cannot be set up without
 editing it, and the rule's second clause reads "merged" only. The launch line is `pipeline-build`'s.
