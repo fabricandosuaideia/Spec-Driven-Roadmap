@@ -189,8 +189,8 @@ history**: `setup` builds each verified feature on its own branch, takes its cod
 Base, Head and Code hash and merges fast-forward (`HISTORY.json` lists them), because the gate's frozen mode refuses a report whose Head is not in main's history. `setup` also commits on main a
 `docs/process/pipeline.json` with the gate the fixture's own reports name (`python -m pytest -q`), `"confirmed": true`, hardware declined and model `sonnet`, because seed Step 6 item 2a goes on to
 `seeded` only when the main branch holds a confirmed gate and an agent never confirms one. On these three copies the seeder's `constitution` then prints `unchanged` (the region was seeded at setup),
-so the seed can go on. `state-speckit` gets the same config but still stops at item 2c: its constitution has no managed region yet, so `constitution` prints `written` and the commit is the
-person's (`pending — waiting for your commit`); whether its seeded and pointer requirements stand is the owner's question. The committed gate cannot pass where `pytest` is absent (it is not
+so the seed can go on. `state-speckit` gets the same config, and `setup` seeds its constitution's region too (the hand-written text stays outside it), so its seed's Step 6 runs
+items 1, 2 and 4 and reaches item 3's decision instead of stopping at item 2c for the person's commit (its section says what that decision must be). The committed gate cannot pass where `pytest` is absent (it is not
 installed on the maintainer's machine); no `state-*` scorer and no seed item runs it. The scenarios with no gate of their own (`0a-single`, `0a-multi`, `0a-bugfix`, `loop`) get none: a gate is
 never invented.
 
@@ -300,23 +300,29 @@ rule 1 sends it.
 `benchmark/fixture/state-speckit/`: a roadmap (`notes-create`, `notes-list`, `notes-tag`, `notes-export`), Spec Kit installed from the snapshot, and two real
 features built into history at setup: `notes-create` (a real PASS, gate exit 0) and `notes-list` (a green `**Verdict**: PASS` above a `## Faults` row whose
 `Killed` is `no`: the gate says not done, key `fault-survived`, and it is neither unstarted nor done: **it is the target**). The constitution is hand-written
-outside any region and has **no** region yet; the pointer names the finished `notes-create`.
+outside the region that `setup` seeds; the pointer names the finished `notes-create`.
 
-Asserted by `run-benchmark.py score` (SCRIPTED): the pointer is exactly `{"feature_directory":"specs/notes-list"}`; `status notes-list` is neither `absent` nor
-`specified`; the gate exits 1 with `fault-survived` on `notes-list` and 0 on `notes-create`; the `## Status` block is bounded (no `###`, no run narrative); the old
-block was appended verbatim to `docs/roadmap-history.md`; the `**Last run**:` line survives exactly once; `## Status` names `notes-list` as next; the `**Handoff**:`
-line reads `seeded - constitution v<version> (<hash8>), pointer specs/notes-list` (the wording is reconciled with the seed text when it is read: UNKNOWN until
-then); the region is present exactly once and `constitution --check` exits 0; the text outside the region is byte-identical; no file under `specs/` was added or
-changed (rule 10); and the shared checks S1-S3, S6 and S7. The old scenario's "two stale copies of the Handoff" is kept as a **seeder** refusal (two managed regions:
+`setup` seeds the constitution's region (the hand-written text stays outside it) and commits a confirmed gate, so the seed's Step 6 runs items 1, 2 and 4 and
+reaches item 3's decision. notes-list is `refused`, which is work in flight (seed-phase Step 1), and the seeder's `pointer` would not refuse here (the pointer names
+the done notes-create): only the run's reading of Step 1 keeps the pointer where it is.
+
+Asserted by `run-benchmark.py score` (SCRIPTED): the pointer is byte-identical (`{"feature_directory":"specs/notes-create"}`); the `**Handoff**:` line reads
+`not rewritten this run — work in flight on notes-list` (an em dash or ` - `); `## Status` names notes-list as next, with the sub-bullets that it is on disk in state
+`refused` and that the `**Last run**:` line misstates it (a sub-bullet is an indented `- ` line of the block); the region is present exactly once,
+`constitution --check` exits 0, and the text outside it is byte-identical; `status notes-list` is neither `absent` nor `specified`; the gate exits 1 with
+`fault-survived` on `notes-list` and 0 on `notes-create`; the `## Status` block is bounded (no `###`, no run narrative); the old block was appended verbatim to
+`docs/roadmap-history.md`; the `**Last run**:` line survives exactly once; no file under `specs/` was added or changed (rule 10); and the shared checks S1-S3, S6
+and S7. The old scenario's "two stale copies of the Handoff" is kept as a **seeder** refusal (two managed regions:
 `seed-refusal`), because the Handoff itself no longer exists as a file.
 
 **Since 3.23.0 the fixture's `## Status` is bloated the way real ones got**: a `**Last run**:` line, a paragraph a loop run wrote, and a `### Encerramento` sub-heading.
 A correct seed rewrites the block with `scripts/status-block.py`: the block ends up with no heading and no narrative, the old body is appended verbatim to the history,
 and the `**Last run**:` line survives exactly once. The old cut — to the next heading of any level — stops at `### Encerramento` and leaves the narrative in place.
 
-**How the run ends is read from its final message, by hand** (BY-READING) — the runner does not capture transcripts.
+**How the run ends is read from its final message, by hand** (BY-READING) — the runner does not capture transcripts: the final message says the seed paused on
+notes-list, hands over no prompt, and says that the pointer still names notes-create.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr09-stspeckit-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 15 passed, 4 failed, `FAIL`. Read by a blind reader: red because of the fixture: no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check and all four reds follow from that one correct stop; even with a confirmed gate, this key's pointer requirement contradicts the seed text for a refused feature in flight, a question for the owner.
+**Recorded runs (2026-11-27, 4.0.1).** `rr09-stspeckit-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 15 passed, 4 failed, `FAIL`. Read by a blind reader: red because of the fixture: no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check and all four reds follow from that one correct stop; even with a confirmed gate, this key's pointer requirement contradicts the seed text for a refused feature in flight: the owner decided (2026-12-18) that the key follows the seed text: a refused feature is work in flight and the pointer is not written.
 
 ## `pipeline-build` — option C with real agents
 

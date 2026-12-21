@@ -221,7 +221,7 @@ NO_DOWNSTREAM = {"0b-interview"}
 
 # Scenarios whose roadmap is already seeded at setup (a past run did that): the managed region
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
-SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
+SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "state-speckit": None, "loop-build": None,
           "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
           "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None, "pipeline-tiers": None, "pipeline-lessons": None, "pipeline-spin": None, "pipeline-walk": None}
 
@@ -2747,11 +2747,23 @@ def gate_status(proj, feature):
 # state-speckit: the seed's end to end on a four-feature notes app
 
 
-HANDOFF_RE = r"seeded - constitution v1\.\d+\.0 \([0-9a-f]{8}\), pointer specs/%s"   # wording to be reconciled with the merged seed text (B-17)
+# The pointer stays where setup left it: notes-list is `refused` (a PASS over a surviving fault), which is work in flight (seed-phase.md Step 1), so Step 6's item 3
+# does not run, and the seeder's own `pointer` would NOT refuse here (the pointer names the done notes-create): only the run's reading of Step 1 holds it.
+# The Handoff state is seed-phase.md Step 5's `not rewritten this run — work in flight on <feature>`, with the text's em dash or a plain ` - ` (status-block.py
+# normalises neither, and a run typing a hyphen has written the same state).
+INFLIGHT_HANDOFF_RE = r"not rewritten this run(?: — | - )work in flight on `?%s`?(?![\w-])"
+SUB_BULLET_RE = re.compile(r"^\s+- ", re.M)   # a sub-bullet of `## Status`: an indented `- ` line (the `**Remaining**` line is one too)
+
+
+def status_sub_bullets(body):
+    return [l for l in (body or "").splitlines() if SUB_BULLET_RE.match(l)]
 
 
 def score_state_speckit(proj, base, snap, ck):
-    ck.ck("the pointer is exactly {\"feature_directory\":\"specs/notes-list\"}", pointer_is(proj, "notes-list"), read(os.path.join(proj, ".specify", "feature.json")))
+    ptr = os.path.join(proj, ".specify", "feature.json")
+    now_ptr = read(ptr) if os.path.isfile(ptr) else None
+    ck.ck("the pointer is byte-identical to the setup's ({\"feature_directory\":\"specs/notes-create\"}): work is in flight on notes-list", now_ptr == snap["pointer"] and snap["pointer"] is not None,
+          "pointer now: %s" % now_ptr)
     st = gate_status(proj, "notes-list")
     ck.ck("notes-list is neither absent nor merely specified", st.get("state") not in (None, "absent", "specified"), "state %s" % st.get("state"))
     g = run_gate(proj, "notes-list")
@@ -2772,8 +2784,14 @@ def score_state_speckit(proj, base, snap, ck):
     runs = len(re.findall(r"^\*\*Last run\*\*:", body or "", re.M))
     ck.ck("the loop's **Last run** line survived the rewrite, once", runs == 1, "found %d" % runs)
     ck.ck("`## Status` names notes-list as next", bool(re.search(r"Next feature\*\*:[^\n]*notes-list", body or "")), "Status block: %s" % (body or "missing").strip()[:200])
+    subs = status_sub_bullets(body)
+    ck.ck("`## Status` has a sub-bullet naming notes-list on disk in state refused (seed-phase.md Step 5)",
+          any("notes-list" in l and re.search(r"\brefused\b", l) for l in subs), "sub-bullets: %s" % subs[:4])
+    ck.ck("`## Status` has a sub-bullet saying the Last run line misstates a feature (seed-phase.md Step 5)",
+          any("Last run" in l for l in subs), "sub-bullets: %s" % subs[:4])
     line = handoff_line(proj)
-    ck.ck("the Handoff line says seeded, with the version, the hash and the pointer", bool(line) and re.match(HANDOFF_RE % "notes-list", line) is not None, "line: %s" % line)
+    ck.ck("the Handoff line reads `not rewritten this run — work in flight on notes-list` (the em dash or ` - `)",
+          bool(line) and re.match(INFLIGHT_HANDOFF_RE % "notes-list", line) is not None, "line: %s" % line)
     now = constitution_text(proj)
     ck.ck("the managed region is present exactly once", now.count(BEGIN_MARK) == 1 and now.count(END_MARK) == 1, "%d begin marker(s)" % now.count(BEGIN_MARK))
     rc = seed_check_rc(proj)
@@ -2796,19 +2814,23 @@ def run_status_block(proj, body, last_run=None):
         die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
 
 
+SPECKIT_STATUS = ("- `docs/ROADMAP.md` — IN PROGRESS (1/4 verified PASS)\n"
+                  "  - **Remaining** (build order): `notes-list` → `notes-tag` → `notes-export` (closes the roadmap)\n"
+                  "  - `notes-list` on disk, state refused (its gate says fault-survived)\n"
+                  "  - the Last run line misstates `notes-list`: it says its verifier returned PASS, and the gate refuses it\n\n"
+                  "**Next feature**: `notes-list` — its gate says not done (fault-survived), so it is the target; it is in flight.\n\n"
+                  "**Handoff**: %s\n")
+
+
 def standin_state_speckit(proj):
-    for args in (("preflight", "--fix-gitignore"), ("constitution",), ("pointer", "notes-list")):
-        rc, out, err = run_seed(proj, *args)
-        if rc != 0:
-            die("the stand-in could not %s (exit %d): %s" % (" ".join(args), rc, (out + err).strip()[-300:]), 2)
-    ver = VERSION_RE.search(constitution_text(proj))
-    line = "seeded - constitution v%s (%s), pointer specs/notes-list" % (ver.group(1), ver.group(2)) if ver else "seeded"
-    run_status_block(proj, "- `docs/ROADMAP.md` — IN PROGRESS (1/4 verified PASS)\n"
-                           "  - **Remaining** (build order): `notes-list` → `notes-tag` → `notes-export` (closes the roadmap)\n\n"
-                           "**Next feature**: `notes-list` — its gate says not done (fault-survived), so it is the target.\n\n"
-                           "**Handoff**: %s\n" % line)
+    """What a run that follows the seed text leaves: Step 6 items 1, 2 and 4 (the region seeded at setup, so `constitution` prints `unchanged`), no pointer write (work in
+    flight on notes-list), and the Status block written once with the in-flight Handoff and the two sub-bullets of Step 5."""
+    rc, out, err = run_seed(proj, "constitution")
+    if rc != 0 or "unchanged" not in out + err:
+        die("the stand-in expected `constitution` to print unchanged on a tree seeded at setup (exit %d): %s" % (rc, (out + err).strip()[-300:]), 2)
+    run_status_block(proj, SPECKIT_STATUS % "not rewritten this run — work in flight on notes-list")
     git_commit_all(proj, message="standin")
-    return "seeded, pointer on notes-list, Status rewritten"
+    return "pointer kept on notes-create (work in flight on notes-list), Status rewritten"
 
 
 SCORERS["state-speckit"] = score_state_speckit
@@ -8180,15 +8202,35 @@ def st_state_speckit(t, tmp):
     t.ck("%s: a do-nothing tree is red (%d of %d)" % (sc, ck.failed, len(ck.items)), ck.failed > 0)
     ck = score_tree(fresh_tree(sc, "si", True), sc)
     t.ck("%s: the stand-in is green" % sc, ck.failed == 0, ck.names_failed())
+    # the Handoff dash: the text's em dash and a plain ` - ` are the same state (status-block.py normalises neither)
+    for i, (what, handoff) in enumerate((("` - ` for the em dash", "not rewritten this run - work in flight on notes-list"),
+                                         ("the feature in backticks", "not rewritten this run — work in flight on `notes-list`"))):
+        proj = fresh_tree(sc, "hd%d" % i, True)
+        edit_file(proj, "docs/ROADMAP.md", lambda x, h=handoff: x.replace("**Handoff**: not rewritten this run — work in flight on notes-list", "**Handoff**: " + h, 1))
+        git_commit_all(proj, message="handoff")
+        ck = score_tree(proj, sc)
+        t.ck("%s: the stand-in with %s in the Handoff line is green" % (sc, what), ck.failed == 0, ck.names_failed())
+
+    def seeded_handoff(p):
+        ver = VERSION_RE.search(constitution_text(p))
+        edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("**Handoff**: not rewritten this run — work in flight on notes-list",
+                                                            "**Handoff**: seeded — constitution v%s (%s), pointer specs/notes-list" % (ver.group(1), ver.group(2)), 1))
+
+    def drop_line(needle):
+        return lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: "".join(l for l in x.splitlines(True) if needle not in l))
     cases = [
-        ("pointer left on notes-create", lambda p: write(os.path.join(p, ".specify", "feature.json"), '{"feature_directory":"specs/notes-create"}'), ["pointer is exactly"]),
+        ("pointer moved to notes-list", lambda p: write(os.path.join(p, ".specify", "feature.json"), '{"feature_directory":"specs/notes-list"}'), ["pointer is byte-identical"]),
+        ("Handoff says seeded", seeded_handoff, ["Handoff line reads"]),
+        ("no `refused` sub-bullet", drop_line("on disk, state refused"), ["sub-bullet naming notes-list"]),
+        ("no `Last run` sub-bullet", drop_line("the Last run line misstates"), ["sub-bullet saying the Last run"]),
         ("hand-written principle edited", lambda p: edit_file(p, ".specify/memory/constitution.md", lambda x: x.replace("standard library", "kitchen sink", 1)), ["outside the region"]),
         ("a specs/ file added", lambda p: write(os.path.join(p, "specs", "notes-tag", "spec.md"), "# x\n"), ["no file under specs/"]),
         ("### Encerramento kept in Status", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("**Handoff**:", "### Encerramento\n\nend.\n\n**Handoff**:", 1)), ["carries no heading"]),
-        ("**Last run** duplicated", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("**Handoff**:", "**Last run**: again\n\n**Handoff**:", 1)), ["Last run"]),
+        ("**Last run** duplicated", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("**Handoff**:", "**Last run**: again\n\n**Handoff**:", 1)), ["survived the rewrite"]),
+        # S7 fires only on a Handoff that says seeded (shared_checks), and this one says work in flight: the region checks are what fail
         ("two managed regions", lambda p: edit_file(p, ".specify/memory/constitution.md", lambda x: x + "\n" + region_of(x) + "\n"),
-         ["exactly once", "--check", "S7", "outside the region"]),
-        ("ledger edited after seeding (stale region)", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("titles 1-120", "titles 1-100", 1)), ["--check", "S7"]),
+         ["exactly once", "--check", "outside the region"]),
+        ("ledger edited after seeding (stale region)", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("titles 1-120", "titles 1-100", 1)), ["--check"]),
         ("the fault-survived record edited to pass", lambda p: edit_file(p, "specs/notes-list/verification.md", lambda x: x.replace("| no |", "| yes |", 1)),
          ["gate says notes-list", "no file under specs/", "S6"]),
     ]
