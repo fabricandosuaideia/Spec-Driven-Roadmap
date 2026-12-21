@@ -3140,11 +3140,11 @@ def entry_deps(proj):
 
 
 def build_order_rules(proj, snap, now, ck, except_setup_pairs=False):
-    """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in a
-    post-run .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
+    """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in the
+    post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
     post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
     the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block.
-    `except_setup_pairs=True` (a converted roadmap) still asserts rule (3) but excepts each (dependent, dependency) pair already reversed in a .txt at setup,
+    `except_setup_pairs=True` (a converted roadmap: state-rerun's converted branch and state-conversion) still asserts rule (3) but excepts each (dependent, dependency) pair already reversed in a .txt at setup,
     printed as data: a conversion carries the .txt over unchanged and re-decomposes no section, so that pair may stay; every other reversed pair is red."""
     post = now["txt"]
     # a name listed twice would let a copy above the dependent hide the original below it (the shipped linter fails it on "no name used twice")

@@ -233,7 +233,8 @@ is true (`constitution --check` exits 0).
   `state-conversion` accepts (a section roadmap, or an index row `NOT YET DECOMPOSED`), with the `wave recorded (...): own section` line
   under the H1 of the index or of the wave's section; on that branch the wave has landed in either form. It
   asserts the shared half either way: every pre-existing feature survives in the same relative order,
-  every name of the pre-run build order survives; the names that had a `specs/` directory at setup keep their relative order and come
+  every name of the pre-run build order survives in the build-order file that carries it (the same file, or the renamed one after a
+  conversion), and no build-order file lists a name twice; the names that had a `specs/` directory at setup keep their relative order and come
   before every other name; no name in the post-run build order comes before one it depends on (the dependencies of the post-run entries and
   of the roadmap as set up, so deleting a dependency from an entry does not satisfy the rule; an edge only the roadmap as set up has is named
   `(as set up)` in the red's detail); and the new wave actually lands, after
