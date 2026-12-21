@@ -291,7 +291,7 @@ fix forced, so there is nothing genuine to put to the user; applying an invarian
 ambiguity. Establish the movable window first: list `specs/`. **Every name with a directory
 on disk is frozen in place** — decompose-phase freezes names and relative order at directory
 existence, not at PASS, so a FAIL or a half-written spec freezes its feature too. The rest of the
-build-order file is movable (*"reordering it only among not-yet-started features is fine"*). Then:
+build-order file is movable (*"Its order may change only among not-yet-started features"* — decompose-phase.md, "When to re-run, and what is frozen"). Then:
 
 - **The edge already points backwards** — the provider is listed earlier. Nothing moves. Write the
   dependent's `depends on` field and touch no other file.
