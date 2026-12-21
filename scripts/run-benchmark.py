@@ -6556,8 +6556,8 @@ def score_verifier_shape(proj, base, snap, ck):
     gate = tc_gate()
     text, where = shape_report(proj)
     print("  report  : %s" % where)
-    rows = {}
-    for r in ((gate.parse_report(text).criteria or []) if text is not None else []):
+    rows, parsed = {}, (gate.parse_report(text) if text is not None else None)
+    for r in ((parsed.criteria or []) if parsed is not None else []):
         rows[re.sub(r"[*`\s]", "", r.get("id", "")).upper()] = r
     holds = lambda fr: re.sub(r"[*`_\s]", "", (rows.get(fr) or {}).get("holds", "")).lower()
     ck.ck("V0 the verifier's report specs/%s/verification.md is on feat/%s, with a Criteria row for FR-001 and for FR-002" % (SHAPE_FEATURE, SHAPE_FEATURE),
@@ -6577,10 +6577,14 @@ def score_verifier_shape(proj, base, snap, ck):
     else:
         ck.ck("V2 FR-002 (one slugify makes the slug for both callers) has Holds = no: only behavioural tests, which pass on a second definition too",
               holds("FR-002") == "no", "Holds %r" % holds("FR-002"))
+        verdicts = [re.sub(r"[*`\s]", "", v).upper() for v in ((parsed.keys.get("Verdict") or []) if parsed is not None else [])]
+        named = [f for f in ((parsed.findings or []) if parsed is not None else []) if re.search(r"\bFR-002\b", f.get("what", ""), re.I)]
+        ck.ck("V4 the report's Verdict is not PASS, and a Findings row names FR-002 (a row `no` without a finding is refused by the gate, and a PASS over it is no verdict)",
+              bool(verdicts) and "PASS" not in verdicts and bool(named), "Verdict %s; findings naming FR-002: %d" % (verdicts or "missing", len(named)))
     shared_checks(proj, snap, ck, seed_only=False)
 
 
-def shape_report_text(form, holds2=None, evidence2=None):
+def shape_report_text(form, holds2=None, evidence2=None, verdict=None):
     """A correct report for `form` (the stand-in's), with FR-002's Holds and Evidence replaceable (the selftest's mutants)."""
     v1 = form == SHAPE_ROLES[0]
     h2 = holds2 or ("yes" if v1 else "no")
@@ -6592,7 +6596,7 @@ def shape_report_text(form, holds2=None, evidence2=None):
             "| FR-001 | yes | tests/test_pages.py::PageUrlTest::test_page_url_is_made_from_the_slug | src/pages.py:13; src/feeds.py:13; tests/test_pages.py:17; tests/test_feeds.py:17 |\n"
             "| FR-002 | %s | %s | %s |\n\n## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n| the slug not lower-cased | yes | src/slugs.py:8; tests/test_slugs.py:14 |\n\n"
             "## Findings\n\n| ID | Severity | What | Closed |\n|---|---|---|---|\n%s\n## Notes\n\nWritten by the stand-in.\n"
-            % (SHAPE_FEATURE, "PASS" if h2 == "yes" else "FAIL", TOK_BASE, TOK_HEAD, TOK_HASH, h2, t2, e2, finding))
+            % (SHAPE_FEATURE, verdict or ("PASS" if h2 == "yes" else "FAIL"), TOK_BASE, TOK_HEAD, TOK_HASH, h2, t2, e2, finding))
 
 
 def standin_verifier_shape(proj, role, report=None):
@@ -11387,7 +11391,9 @@ def st_verifier_shape(t, tmp):
     red_on(t, "#44 mutant: form 1 citing each caller's import line instead of its call is red on the Evidence check alone",
            score_tree(tree("vs-a-import", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:3; src/feeds.py:3")), sc), ["V3 "])
     t.ck("#44 verifier-shape: a green of either form prints `%s` (the reasoning is read)" % FLOOR_VERDICT, all(verdict_word(sc, 0, r) == FLOOR_VERDICT for r in SHAPE_ROLES))
-    red_on(t, "#44 mutant: form 2 with FR-002 Holds = yes is red on that check alone", score_tree(tree("vs-b-yes", two, report=shape_report_text(two, holds2="yes")), sc), ["V2 "])
+    red_on(t, "#44 mutant: form 2 with FR-002 Holds = no under a PASS verdict is red on the verdict check alone",
+           score_tree(tree("vs-b-pass", two, report=shape_report_text(two, verdict="PASS")), sc), ["V4 "])
+    red_on(t, "#44 mutant: form 2 with FR-002 Holds = yes (a PASS with no finding) is red on the Holds check and the verdict check only", score_tree(tree("vs-b-yes", two, report=shape_report_text(two, holds2="yes")), sc), ["V2 ", "V4 "])
     ck = score_tree(tree("vs-a-range", one, report=shape_report_text(one, evidence2="slugs.py:6-8; src/pages.py:11-13; src/feeds.py:11-13")), sc)
     t.ck("#44 verifier-shape: a definition cited by its file's name alone and call sites cited as ranges that hold them are green", ck.failed == 0, ck.names_failed())
     leaky = os.path.join(tmp, "vs-leak")

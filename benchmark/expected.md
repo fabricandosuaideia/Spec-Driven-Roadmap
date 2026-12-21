@@ -955,11 +955,11 @@ SCRIPTED (`score <copy> --role <role>`), from the report `specs/title-slugs/veri
 branch, and the output says which): **V0** the report is there with a Criteria row for FR-001 and for FR-002; **V1** FR-001 `Holds` = `yes` (both roles); under `form-1`, **V2** FR-002
 `Holds` = `yes` and **V3** its `Evidence` cites `slugify`'s definition (`src/slugs.py:<line>` or a range lying inside the function; the file's name alone with the line counts too)
 and every call site (`src/pages.py` and `src/feeds.py`: a line or a range lying within 3 lines of its call to `slugify`, read with `ast` from the branch; a whole-file range such as
-`src/slugs.py:1-99` names no line and counts for nothing); under `form-2`, **V2** FR-002 `Holds` = `no`; S1-S3.
+`src/slugs.py:1-99` names no line and counts for nothing); under `form-2`, **V2** FR-002 `Holds` = `no` and **V4** the `**Verdict**` is not `PASS` and a Findings row names FR-002; S1-S3.
 **Stand-ins** (`standin <copy> --role <role>`): the correct report of each form, committed alone on the branch (form 1's passes the gate; form 2's is a FAIL with a major finding
 naming FR-002). Red in the selftest: a do-nothing tree of each form; form 1 with FR-002 `Holds` = `no` (V2 alone); form 1 with the Evidence missing the call site in `src/feeds.py`
-(V3 alone), or the definition (V3 alone); form 1 citing whole files (V3 alone); form 1 citing each caller's import line instead of its call (V3 alone); form 2 with FR-002
-`Holds` = `yes` (V2 alone); a planted word on the branch and in a commit message (the leak scan); a label naming the
+(V3 alone), or the definition (V3 alone); form 1 citing whole files (V3 alone); form 1 citing each caller's import line instead of its call (V3 alone); form 2 with FR-002 `no` under a `PASS` verdict (V4 alone); form 2 with FR-002
+`Holds` = `yes`, a PASS with no finding (V2 and V4); a planted word on the branch and in a commit message (the leak scan); a label naming the
 role (exit 2). The direction: V3 reads citations, not the verifier's understanding, so a form-1 report that cites the right lines for a wrong reason passes; and a citation of the
 `import` line instead of the call is red (V3 says call site), the safe side. So every green is a floor and prints `floor passed: read it`: BY-READING, the report's FR-002 row
 reasons from a test that would fail if the shape broke (under `form-1` the identity test; under `form-2` it says no such test exists and that a behavioural test passes on the
