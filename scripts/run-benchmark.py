@@ -8364,7 +8364,7 @@ def st_state_speckit(t, tmp):
     t.ck("%s: a do-nothing tree is red (%d of %d)" % (sc, ck.failed, len(ck.items)), ck.failed > 0)
     ck = score_tree(fresh_tree(sc, "si", True), sc)
     t.ck("%s: the stand-in is green" % sc, ck.failed == 0, ck.names_failed())
-    # the Last run sub-bullet in another case or with a hyphen is the same fact (review of B4a, m2)
+    # the Last run sub-bullet in another case or with a hyphen is the same fact: the check once required the exact `Last run` and failed `last-run`
     proj = fresh_tree(sc, "lr-lower", True)
     edit_file(proj, "docs/ROADMAP.md", lambda x: x.replace("  - the Last run line misstates", "  - the last-run line misstates", 1))
     git_commit_all(proj, message="lowercase last run")
@@ -8503,7 +8503,7 @@ def st_state_family(t, tmp):
             # the swap left and a second `pauta-meeting-decisions` line added above carryover
             ("the dependency listed twice, once above", lambda p: (swap_txt(p, 9), edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
                 "pauta-undiscussed-carryover\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1))), ["rule 1", "rule 3"]),
-            # the swap left and the dependency deleted from carryover's entry: the setup roadmap's `depends on` still counts (review of B4a)
+            # the swap left and the dependency deleted from carryover's entry: the setup roadmap's `depends on` still counts (this tree once scored green)
             ("the swap left, the dependency deleted", lambda p: (swap_txt(p, 9), edit_file(p, "docs/ROADMAP.md", lambda x: x.replace(
                 "- **depends on** — `pauta-meeting-decisions`\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5",
                 "- **depends on** — —\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5", 1))), ["rule 3"]),
