@@ -1050,7 +1050,12 @@
    "install.ps1: when this computer's drives cannot be listed (Get-PSDrive throws, the Windows test replaced here), one warning line says so and a drive path is taken as itself: Z:\\sub stays, an administrative share is still rewritten, the install goes on",
    "install.ps1: a planted table read that says nothing when the drives cannot be listed prints no warning (the case sees it)",
    "install.ps1: a planted Get-LocalForm that fails closed on a network drive whose share is not known gives nothing for it (the case sees it)",
-   "install.ps1: a planted Get-LocalForm without the bound of 8 rewrites returns a path for a drive mapped to a share of itself (the case sees it)"
+   "install.ps1: a planted Get-LocalForm without the bound of 8 rewrites returns a path for a drive mapped to a share of itself (the case sees it)",
+   "install.ps1: on Windows paths (run here with the platform parts written out), from the current folder C:\\P every other spelling of C:\\P\\sub is dropped (an administrative share by address, \\\\?\\, \\\\?\\UNC\\, a mapped drive, a share of this computer by name) and C:\\Q is kept",
+   "install.ps1: on Windows paths, from the current folder \\\\localhost\\C$\\P the entry C:\\P\\sub is dropped (the current folder's own local spelling, from Get-LocalReal) and C:\\Q is kept",
+   "install.ps1: on Windows paths, from the current folder \\\\localhost\\C$\\P the entry Z:\\sub (Z: mapped to \\\\localhost\\C$\\P) is dropped by comparing the two local spellings, and C:\\Q is kept",
+   "install.ps1: a planted Get-LocalReal without its rewrite-and-resolve step keeps C:\\P\\sub from the current folder \\\\localhost\\C$\\P (the case sees it)",
+   "install.ps1: a planted filter that does not compare the entry's local spelling with the current folder's keeps Z:\\sub from \\\\localhost\\C$\\P (the case sees it)"
   ],
   "needsVocabulary": [
    "install.ps1: a planted run of the package runner is caught by the sentinel",

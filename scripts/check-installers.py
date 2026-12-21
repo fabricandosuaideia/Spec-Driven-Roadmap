@@ -3001,6 +3001,40 @@ def local_form_results(pw, text, inputs, tables, stub=""):
     return got, r.stdout + r.stderr
 
 
+# Windows paths on this host: the filter and Get-LocalReal are run with their platform parts written out (the Windows test as $true, GetFullPath as the path itself,
+# `\` and `;` as the separators, a rooted path as a drive or a UNC one) and a Get-Real that knows a fixed set of Windows folders, each its own resolved path.
+LF_CORE_LINE = "            if ($l -ne $q) { $m = Get-Real $l; if ($m) { return $m } }\n"
+LF_THIRD_TEST = "(Test-Within $r $cwdLocal) -or (Test-Within $rl $cwdLocal))"
+LF_WIN_FOLDERS = ("C:\\P", "C:\\P\\sub", "C:\\Q", "\\\\localhost\\C$\\P", "\\\\localhost\\C$\\P\\sub", "\\\\127.0.0.1\\C$\\P\\sub", "\\\\?\\C:\\P\\sub", "\\\\?\\UNC\\localhost\\C$\\P\\sub",
+                  "Z:\\sub", "\\\\host\\sdrp\\sub")
+LF_WIN_SUBS = (("(Get-Location).ProviderPath", "$FakeCwd"), ("[IO.Path]::DirectorySeparatorChar", "'\\'"), ("[IO.Path]::PathSeparator", "';'"), ("[IO.Path]::GetFullPath($e)", "$e"),
+               ("[IO.Path]::IsPathRooted($e)", "($e -match '^([A-Za-z]:|\\\\\\\\)')"))
+
+
+def win_block_run(pw, text, cwd, entries):
+    """install.ps1's Get-LocalForm, Get-LocalReal, Test-Within and PATH block, with their platform parts written out for Windows (LF_WIN_SUBS, the Windows test of
+    Get-LocalReal as $true and its GetFullPath as the path itself), a Get-Real that knows LF_WIN_FOLDERS, Z: mapped to \\\\localhost\\C$\\P and a share sdrp of this computer
+    (C:\\P), run from the Windows current folder `cwd` with the `;`-separated PATH `entries`: (exit code, the PATH it left, or None). (None, None) when a part is not there."""
+    fns = [re.search(r"function %s \{.*?\n\}\n" % n, text, re.S) for n in ("Get-LocalForm", "Get-LocalReal")] + [re.search(r"^function Test-Within \{[^\n]*\n", text, re.M)]
+    blk = PATH_BLOCK.search(text)
+    if not all(fns) or not blk or LF_WINDOWS_TEST not in fns[1].group(0) or "[IO.Path]::GetFullPath($q)" not in fns[1].group(0) or any(o not in blk.group(0) for o, _n in LF_WIN_SUBS[:4]):
+        return None, None
+    lr = fns[1].group(0).replace(LF_WINDOWS_TEST, "($true)", 1).replace("[IO.Path]::GetFullPath($q)", "$q", 1)
+    tw = fns[2].group(0).replace("[IO.Path]::DirectorySeparatorChar", "'\\'")
+    block = blk.group(0)
+    for o, n in LF_WIN_SUBS:
+        block = block.replace(o, n)
+    script = ("$NetDrives = @{'Z' = '\\\\localhost\\C$\\P'}\n$LocalShares = $null\n$NoRootSaid = $false\n"
+              "function Get-CimInstance { [pscustomobject]@{ Name = 'sdrp'; Path = 'C:\\P' } }\n"
+              "$Known = @{}\nforeach ($x in @(%s)) { $Known[$x] = $x }\n" % ", ".join(ps_lit(f) for f in LF_WIN_FOLDERS) +
+              "function Get-Real { param([string]$p) $k = $p.TrimEnd('\\'); if ($Known.ContainsKey($k)) { return $Known[$k] }; return $null }\n"
+              "function Write-Fail { param($m) Write-Host \"ERROR $m\" }\n$Dest = 'C:\\nowhere\\.claude\\skills\\x'\n" +
+              fns[0].group(0) + lr + tw + "$FakeCwd = %s\n$env:PATH = %s\n" % (ps_lit(cwd), ps_lit(entries)) + block + "'PATH=' + $env:PATH\n")
+    r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=STATE["tmp"])
+    m = re.search(r"^PATH=(.*)$", r.stdout, re.M)
+    return r.returncode, (m.group(1) if m else None)
+
+
 def drive_table_results(pw, text, inputs):
     """Like local_form_results, but the drive tables are install.ps1's own block, run with its Windows test replaced by `$true` and a Get-PSDrive that throws (drives that
     cannot be listed); the last item is ('#drives', the count of network drives left). None when `text` holds no table block or no Get-LocalForm."""
@@ -3103,6 +3137,22 @@ def local_form_cases(tmp):
             continue
         rc, out = path_block_run(pw, planted, cwd, entries, local_real=stub)
         expect(name, seen(out), "rc %s: %s" % (rc, out[-300:]))
+    # the filter on Windows paths (win_block_run): every comparison of the local spelling, Get-LocalReal's own rewrite-and-resolve step included, each with a plant
+    every = ";".join(("\\\\127.0.0.1\\C$\\P\\sub", "\\\\?\\C:\\P\\sub", "\\\\?\\UNC\\localhost\\C$\\P\\sub", "Z:\\sub", "\\\\host\\sdrp\\sub", "C:\\Q"))
+    for name, cwd_w, entries_w in (
+            ("install.ps1: on Windows paths (run here with the platform parts written out), from the current folder C:\\P every other spelling of C:\\P\\sub is dropped (an administrative share by address, \\\\?\\, \\\\?\\UNC\\, a mapped drive, a share of this computer by name) and C:\\Q is kept", "C:\\P", every),
+            ("install.ps1: on Windows paths, from the current folder \\\\localhost\\C$\\P the entry C:\\P\\sub is dropped (the current folder's own local spelling, from Get-LocalReal) and C:\\Q is kept", "\\\\localhost\\C$\\P", "C:\\P\\sub;C:\\Q"),
+            ("install.ps1: on Windows paths, from the current folder \\\\localhost\\C$\\P the entry Z:\\sub (Z: mapped to \\\\localhost\\C$\\P) is dropped by comparing the two local spellings, and C:\\Q is kept", "\\\\localhost\\C$\\P", "Z:\\sub;C:\\Q")):
+        rc, left = win_block_run(pw, text, cwd_w, entries_w)
+        expect(name, rc == 0 and left == "C:\\Q", "rc %s PATH %r" % (rc, left))
+    for name, old, new, cwd_w, entries_w in (
+            ("install.ps1: a planted Get-LocalReal without its rewrite-and-resolve step keeps C:\\P\\sub from the current folder \\\\localhost\\C$\\P (the case sees it)", LF_CORE_LINE, "", "\\\\localhost\\C$\\P", "C:\\P\\sub;C:\\Q"),
+            ("install.ps1: a planted filter that does not compare the entry's local spelling with the current folder's keeps Z:\\sub from \\\\localhost\\C$\\P (the case sees it)", LF_THIRD_TEST, "(Test-Within $r $cwdLocal))", "\\\\localhost\\C$\\P", "Z:\\sub;C:\\Q")):
+        if text.count(old) != 1:
+            expect(name, False, "the anchor %r is in install.ps1 %d times (the plant needs it once)" % (old.strip()[:60], text.count(old)))
+            continue
+        rc, left = win_block_run(pw, text.replace(old, new, 1), cwd_w, entries_w)
+        expect(name, rc == 0 and left is not None and left != "C:\\Q" and left.split(";")[0] == entries_w.split(";")[0], "rc %s PATH %r" % (rc, left))
     # on POSIX the real Get-LocalReal gives no other spelling: the current folder and every entry are compared by Get-Real alone, as before
     fn = re.search(r"function Get-Real \{.*?\n\}\n", text, re.S).group(0)
     folders = [os.path.join(tmp, "lf-posix-a"), os.path.join(tmp, "lf-posix-b")]
