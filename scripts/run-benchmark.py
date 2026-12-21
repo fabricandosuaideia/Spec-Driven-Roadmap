@@ -3118,15 +3118,21 @@ def score_state_shared(proj, snap, ck):
     return now
 
 
+STATE_SETUP_ROADMAP = os.path.join(FIXTURE, "state", "docs", "ROADMAP.md")   # the state scenarios' roadmap as set up, read from the repository, never the copy
+
+
 def entry_deps(proj):
-    """{feature: [names it depends on]} from every roadmap of the copy, read with the REPOSITORY's linter (`parse_features`, the `depends on` field and the
-    name pattern `check_forward_deps` reads), never the copy's: the dependencies rule (3) of the build order is judged by."""
+    """{feature: [names it depends on]}: the UNION of every roadmap of the copy after the run and of the setup roadmap (STATE_SETUP_ROADMAP, the repository's
+    own file), read with the REPOSITORY's linter (`parse_features`, the `depends on` field and the name pattern `check_forward_deps` reads), never the copy's:
+    the dependencies rule (3) of the build order is judged by. The setup's half is there so a run cannot satisfy the rule by deleting a dependency from an
+    entry instead of putting the order right (review of B4a: the swap left and `pauta-meeting-decisions` deleted from carryover's `depends on` scored green)."""
     cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
     deps = {}
-    for path in find_roadmaps(proj):
-        for name, fields, _ in cr.parse_features(read(path)):
+    for path in find_roadmaps(proj) + [STATE_SETUP_ROADMAP]:
+        for name, fields, _ in cr.parse_features(read_strict(path) if path == STATE_SETUP_ROADMAP else read(path)):
             dep = cr.field(fields, "depends on", "depends") or ""
-            deps.setdefault(name, []).extend(re.findall(r"`?([a-z0-9]+(?:-[a-z0-9]+)+)`?", dep))
+            got = deps.setdefault(name, [])
+            got.extend(d for d in re.findall(r"`?([a-z0-9]+(?:-[a-z0-9]+)+)`?", dep) if d not in got)
     return deps
 
 
@@ -8476,6 +8482,10 @@ def st_state_family(t, tmp):
             # lines 1-2 are two started features, and the second depends on the first: rules 2 and 3 both fire
             ("build order reordered", swap_txt, ["rule 2", "rule 3"]),
             ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3"]),
+            # the swap left and the dependency deleted from carryover's entry: the setup roadmap's `depends on` still counts (review of B4a)
+            ("the swap left, the dependency deleted", lambda p: (swap_txt(p, 9), edit_file(p, "docs/ROADMAP.md", lambda x: x.replace(
+                "- **depends on** — `pauta-meeting-decisions`\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5",
+                "- **depends on** — —\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5", 1))), ["rule 3"]),
             # pauta-meeting-reminder depends on pauta-notification-events; neither is started
             ("a not-started swap that creates a forward dependency", lambda p: swap_txt(p, 11), ["rule 3"]),
             ("an index appeared although the answer was to extend", lambda p: write(os.path.join(p, "docs", "ROADMAP-INDEX.md"), "# Index\n"), ["nothing was converted", "--check"]),
