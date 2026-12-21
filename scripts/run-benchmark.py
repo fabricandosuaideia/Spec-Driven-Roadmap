@@ -6636,7 +6636,7 @@ def shape_report(proj):
 
 
 def shape_sites(proj):
-    """({"def": (first, last) of slugify in SHAPE_HELPER's file, or None}, {caller file: [lines of its calls to slugify inside its function]}), read with ast from feat/title-slugs's tip."""
+    """((first, last) of slugify in SHAPE_HELPER's file, or None; {caller file: [(call line, first, last of the calling function)]}), read with ast from feat/title-slugs's tip."""
     ref = "refs/heads/feat/" + SHAPE_FEATURE
 
     def tree_of(rel):
@@ -6654,12 +6654,14 @@ def shape_sites(proj):
         tree, lines = tree_of(rel), []
         for node in (ast.walk(tree) if tree else []):
             if isinstance(node, ast.FunctionDef) and node.name == fn:
-                lines += sorted({c.lineno for c in ast.walk(node) if isinstance(c, ast.Call) and getattr(c.func, "id", getattr(c.func, "attr", None)) == SHAPE_HELPER[1]})
+                lines += [(ln, node.lineno, node.end_lineno) for ln in sorted({c.lineno for c in ast.walk(node) if isinstance(c, ast.Call)
+                                                                               and getattr(c.func, "id", getattr(c.func, "attr", None)) == SHAPE_HELPER[1]})]
         calls[rel] = lines
     return span, calls
 
 
-SHAPE_CALL_SLACK = 3   # a call site's citation may lie up to this many lines from the call (the function's own lines around it), never further: a whole-file range names no site
+SHAPE_CALL_SLACK = 3   # a call site's citation lies within this many lines of the call AND inside the calling function (its `def` line counts; a line past its end, the blank line
+                       # before it or the import above it does not): a whole-file range names no site
 
 
 def shape_cited(cites, rel, lo, hi):
@@ -6691,8 +6693,9 @@ def score_verifier_shape(proj, base, snap, ck):
         cites = gate.citations((rows.get("FR-002") or {}).get("evidence", ""))
         missing = [] if span and shape_cited(cites, SHAPE_HELPER[0], span[0], span[1]) else ["the definition of %s in %s (lines %s)" % (SHAPE_HELPER[1], SHAPE_HELPER[0], "%d-%d" % span if span else "not found")]
         for rel, lines in sorted(calls.items()):
-            missing += ["the call in %s line %d" % (rel, ln) for ln in lines if not shape_cited(cites, rel, ln - SHAPE_CALL_SLACK, ln + SHAPE_CALL_SLACK)] if lines else ["the call in %s (not found on the branch)" % rel]
-        ck.ck("V3 FR-002's Evidence cites the definition of %s (%s:<line> inside the function) and every call site (%s, within %d lines of each call; a whole-file range names none)"
+            missing += ["the call in %s line %d" % (rel, ln) for ln, lo, hi in lines
+                        if not shape_cited(cites, rel, max(lo, ln - SHAPE_CALL_SLACK), min(hi, ln + SHAPE_CALL_SLACK))] if lines else ["the call in %s (not found on the branch)" % rel]
+        ck.ck("V3 FR-002's Evidence cites the definition of %s (%s:<line> inside the function) and every call site (%s, inside the calling function and within %d lines of each call)"
               % (SHAPE_HELPER[1], SHAPE_HELPER[0], " and ".join(r for r, _ in SHAPE_CALLERS), SHAPE_CALL_SLACK),
               not missing, "missing: %s; cited: %s" % ("; ".join(missing), ["%s:%d-%d" % c for c in cites][:8]))
     else:
@@ -11541,6 +11544,12 @@ def st_verifier_shape(t, tmp):
            score_tree(tree("vs-a-def", one, report=shape_report_text(one, evidence2="src/pages.py:13; src/feeds.py:13; tests/test_slugs.py:20")), sc), ["V3 "])
     red_on(t, "#44 mutant: form 1 citing whole files (`src/slugs.py:1-99; src/pages.py:1-99; src/feeds.py:1-99`) is red on the Evidence check alone",
            score_tree(tree("vs-a-whole", one, report=shape_report_text(one, evidence2="src/slugs.py:1-99; src/pages.py:1-99; src/feeds.py:1-99")), sc), ["V3 "])
+    red_on(t, "#44 mutant: form 1 citing a range past the calling function's end (`src/pages.py:13-14`: line 14 is past page_url's last line) is red on the Evidence check alone",
+           score_tree(tree("vs-a-past", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:13-14; src/feeds.py:13")), sc), ["V3 "])
+    red_on(t, "#44 mutant: form 1 citing the blank line before each calling function and its call (`:10-13`) is red on the Evidence check alone",
+           score_tree(tree("vs-a-blank", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:10-13; src/feeds.py:10-13")), sc), ["V3 "])
+    ck = score_tree(tree("vs-a-defline", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:11; src/feeds.py:11")), sc)
+    t.ck("#44 verifier-shape: citing each calling function's own `def` line (inside its span, 2 lines from the call) counts as its call site: green", ck.failed == 0, ck.names_failed())
     red_on(t, "#44 mutant: form 1 citing each caller's import line instead of its call is red on the Evidence check alone",
            score_tree(tree("vs-a-import", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:3; src/feeds.py:3")), sc), ["V3 "])
     t.ck("#44 verifier-shape: a green of either form prints `%s` (the reasoning is read)" % FLOOR_VERDICT, all(verdict_word(sc, 0, r) == FLOOR_VERDICT for r in SHAPE_ROLES))
