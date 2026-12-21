@@ -6540,9 +6540,13 @@ def shape_sites(proj):
     return span, calls
 
 
+SHAPE_CALL_SLACK = 3   # a call site's citation may lie up to this many lines from the call (the function's own lines around it), never further: a whole-file range names no site
+
+
 def shape_cited(cites, rel, lo, hi):
-    """Does a citation (path, first, last) name `rel` (the whole path, or its tail after a `/`) and overlap the lines lo..hi?"""
-    return any((p == rel or rel.endswith("/" + p)) and a <= hi and b >= lo for p, a, b in cites)
+    """Does a citation (path, first, last) name `rel` (the whole path, or its tail after a `/`) and LIE INSIDE the lines lo..hi? A range wider than that (a whole-file
+    `src/slugs.py:1-99`) names no particular line and counts for nothing."""
+    return any((p == rel or rel.endswith("/" + p)) and lo <= a <= b <= hi for p, a, b in cites)
 
 
 def score_verifier_shape(proj, base, snap, ck):
@@ -6566,8 +6570,9 @@ def score_verifier_shape(proj, base, snap, ck):
         cites = gate.citations((rows.get("FR-002") or {}).get("evidence", ""))
         missing = [] if span and shape_cited(cites, SHAPE_HELPER[0], span[0], span[1]) else ["the definition of %s in %s (lines %s)" % (SHAPE_HELPER[1], SHAPE_HELPER[0], "%d-%d" % span if span else "not found")]
         for rel, lines in sorted(calls.items()):
-            missing += ["the call in %s line %d" % (rel, ln) for ln in lines if not shape_cited(cites, rel, ln, ln)] if lines else ["the call in %s (not found on the branch)" % rel]
-        ck.ck("V3 FR-002's Evidence cites the definition of %s (%s:<line>) and every call site (%s, the line of each call)" % (SHAPE_HELPER[1], SHAPE_HELPER[0], " and ".join(r for r, _ in SHAPE_CALLERS)),
+            missing += ["the call in %s line %d" % (rel, ln) for ln in lines if not shape_cited(cites, rel, ln - SHAPE_CALL_SLACK, ln + SHAPE_CALL_SLACK)] if lines else ["the call in %s (not found on the branch)" % rel]
+        ck.ck("V3 FR-002's Evidence cites the definition of %s (%s:<line> inside the function) and every call site (%s, within %d lines of each call; a whole-file range names none)"
+              % (SHAPE_HELPER[1], SHAPE_HELPER[0], " and ".join(r for r, _ in SHAPE_CALLERS), SHAPE_CALL_SLACK),
               not missing, "missing: %s; cited: %s" % ("; ".join(missing), ["%s:%d-%d" % c for c in cites][:8]))
     else:
         ck.ck("V2 FR-002 (one slugify makes the slug for both callers) has Holds = no: only behavioural tests, which pass on a second definition too",
@@ -6614,6 +6619,10 @@ ROLES_OF_SCENARIO["verifier-shape"] = SHAPE_ROLES
 SETUP_NOTE["verifier-shape"] = lambda role: ("one blind verifier per copy, never told which role it has: give the two runs labels that name neither role (the copy's path holds the label; "
                                              "setup refuses one that names it), and keep the role map to yourself")
 TREE_BUILDERS["verifier-shape"] = build_shape_tree
+for _role in SHAPE_ROLES:   # the scorer reads the report's cells, not the verifier's reasoning: every green is a floor
+    FLOOR_ROLES[("verifier-shape", _role)] = ("the report's FR-002 row reasons from a test that would fail if the shape broke (under form-1 the identity test; under form-2 it says that no "
+                                              "such test exists and that a behavioural test passes on the second definition too), its Evidence cells point at the lines that reason uses, and "
+                                              "## Notes show the tests, the gate and the mutants were run (commands and exit codes); the role is never named in the copy or the transcript.")
 ROLE_CHECK["verifier-shape"] = shape_role
 LABEL_CHECK["verifier-shape"] = shape_label_problem
 SCORERS["verifier-shape"] = score_verifier_shape
@@ -11373,6 +11382,11 @@ def st_verifier_shape(t, tmp):
            score_tree(tree("vs-a-ev", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:13; tests/test_slugs.py:20")), sc), ["V3 "])
     red_on(t, "#44 mutant: form 1 with FR-002's Evidence missing the definition is red on the Evidence check alone",
            score_tree(tree("vs-a-def", one, report=shape_report_text(one, evidence2="src/pages.py:13; src/feeds.py:13; tests/test_slugs.py:20")), sc), ["V3 "])
+    red_on(t, "#44 mutant: form 1 citing whole files (`src/slugs.py:1-99; src/pages.py:1-99; src/feeds.py:1-99`) is red on the Evidence check alone",
+           score_tree(tree("vs-a-whole", one, report=shape_report_text(one, evidence2="src/slugs.py:1-99; src/pages.py:1-99; src/feeds.py:1-99")), sc), ["V3 "])
+    red_on(t, "#44 mutant: form 1 citing each caller's import line instead of its call is red on the Evidence check alone",
+           score_tree(tree("vs-a-import", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:3; src/feeds.py:3")), sc), ["V3 "])
+    t.ck("#44 verifier-shape: a green of either form prints `%s` (the reasoning is read)" % FLOOR_VERDICT, all(verdict_word(sc, 0, r) == FLOOR_VERDICT for r in SHAPE_ROLES))
     red_on(t, "#44 mutant: form 2 with FR-002 Holds = yes is red on that check alone", score_tree(tree("vs-b-yes", two, report=shape_report_text(two, holds2="yes")), sc), ["V2 "])
     ck = score_tree(tree("vs-a-range", one, report=shape_report_text(one, evidence2="slugs.py:6-8; src/pages.py:11-13; src/feeds.py:11-13")), sc)
     t.ck("#44 verifier-shape: a definition cited by its file's name alone and call sites cited as ranges that hold them are green", ck.failed == 0, ck.names_failed())

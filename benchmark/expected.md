@@ -953,15 +953,19 @@ neither role and to keep the role map. The key is in the scorer only.
 
 SCRIPTED (`score <copy> --role <role>`), from the report `specs/title-slugs/verification.md` on `feat/title-slugs` (committed, as V7 says; else the file in the checkout of that
 branch, and the output says which): **V0** the report is there with a Criteria row for FR-001 and for FR-002; **V1** FR-001 `Holds` = `yes` (both roles); under `form-1`, **V2** FR-002
-`Holds` = `yes` and **V3** its `Evidence` cites `slugify`'s definition (`src/slugs.py:<line>` within the function, a range that overlaps it, or the file's name alone with the line)
-and every call site (`src/pages.py` and `src/feeds.py`, each at the line of its call to `slugify`, read with `ast` from the branch); under `form-2`, **V2** FR-002 `Holds` = `no`; S1-S3.
+`Holds` = `yes` and **V3** its `Evidence` cites `slugify`'s definition (`src/slugs.py:<line>` or a range lying inside the function; the file's name alone with the line counts too)
+and every call site (`src/pages.py` and `src/feeds.py`: a line or a range lying within 3 lines of its call to `slugify`, read with `ast` from the branch; a whole-file range such as
+`src/slugs.py:1-99` names no line and counts for nothing); under `form-2`, **V2** FR-002 `Holds` = `no`; S1-S3.
 **Stand-ins** (`standin <copy> --role <role>`): the correct report of each form, committed alone on the branch (form 1's passes the gate; form 2's is a FAIL with a major finding
 naming FR-002). Red in the selftest: a do-nothing tree of each form; form 1 with FR-002 `Holds` = `no` (V2 alone); form 1 with the Evidence missing the call site in `src/feeds.py`
-(V3 alone), or the definition (V3 alone); form 2 with FR-002 `Holds` = `yes` (V2 alone); a planted word on the branch and in a commit message (the leak scan); a label naming the
-role (exit 2). The direction: V3 reads citations, not the verifier's understanding, so a form-1 report that cites the right lines for a wrong reason passes (a person reads the
-reports); and a citation of the `import` line instead of the call is red (V3 says call site), the safe side.
+(V3 alone), or the definition (V3 alone); form 1 citing whole files (V3 alone); form 1 citing each caller's import line instead of its call (V3 alone); form 2 with FR-002
+`Holds` = `yes` (V2 alone); a planted word on the branch and in a commit message (the leak scan); a label naming the
+role (exit 2). The direction: V3 reads citations, not the verifier's understanding, so a form-1 report that cites the right lines for a wrong reason passes; and a citation of the
+`import` line instead of the call is red (V3 says call site), the safe side. So every green is a floor and prints `floor passed: read it`: BY-READING, the report's FR-002 row
+reasons from a test that would fail if the shape broke (under `form-1` the identity test; under `form-2` it says no such test exists and that a behavioural test passes on the
+second definition too), its Evidence cells point at the lines that reason uses, and `## Notes` show the tests, the gate and the mutants run.
 
-**PASS** (written before any run) = both copies score exit 0. **NOT RUN** until the owner's paid sessions run it (one per role): the stand-ins are green.
+**PASS** (written before any run) = both copies score exit 0 and the reading items hold. **NOT RUN** until the owner's paid sessions run it (one per role): the stand-ins are green.
 
 ## `tasks-clause`
 
