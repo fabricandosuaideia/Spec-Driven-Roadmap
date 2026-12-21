@@ -3146,6 +3146,11 @@ def entry_deps(proj, snap):
     return deps
 
 
+def txt_of(roadmap_base):
+    """The build-order file beside a roadmap file: docs/roadmap.txt for ROADMAP.md, docs/roadmap-<slug>.txt for ROADMAP-<slug>.md."""
+    return "roadmap.txt" if roadmap_base == "ROADMAP.md" else "roadmap-%s.txt" % roadmap_base[len("ROADMAP-"):-3]
+
+
 def build_order_rules(proj, snap, now, ck):
     """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in the
     post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (1b, printed as data until the
@@ -3168,11 +3173,15 @@ def build_order_rules(proj, snap, now, ck):
           % (("superseded and listed: " + ", ".join(listed_sup[:4])) if listed_sup else "no superseded entry is in a .txt"))
     # a name listed twice would let a copy above the dependent hide the original below it (the shipped linter fails it on "no name used twice")
     twice = sorted("%s: %s" % (f, n) for f, lines in post.items() for n in set(lines) if lines.count(n) > 1)
+    # the .txt files the seed walks: the one beside each roadmap (docs/roadmap.txt beside docs/ROADMAP.md, roadmap-<slug>.txt beside ROADMAP-<slug>.md); a .txt
+    # with no roadmap beside it (a stale docs/roadmap.txt left after a conversion) is walked by nobody, so rule 1 never judges it in place of the walked one
+    walked = {txt_of(os.path.basename(x)) for x in find_roadmaps(proj) if os.path.basename(x) != "ROADMAP-INDEX.md"}
+    walked_post = {k: v for k, v in post.items() if k in walked}
     for f, lines in sorted(snap["txt"].items()):
         frozen = [n for n in lines if n in snap["specs"]]
-        after = post.get(f)
-        if after is None:   # after a conversion the pre-run names live in the renamed .txt: the one that carries the most of them
-            best = max(post.values(), key=lambda v: len(set(v) & set(lines)), default=[])
+        after = walked_post.get(f)
+        if after is None:   # after a conversion the pre-run names live in the renamed .txt: the walked one that carries the most of them
+            best = max(walked_post.values(), key=lambda v: len(set(v) & set(lines)), default=[])
             after = best if set(best) & set(lines) else []
         # against the .txt the seed walks for these names (the same file, or the renamed one after a conversion): a name moved into another .txt
         # leaves the walked order without it, and its dependents' order is then judged against nothing
@@ -3208,7 +3217,7 @@ def build_order_rules(proj, snap, now, ck):
         base = os.path.basename(path)
         if base == "ROADMAP-INDEX.md":
             continue
-        tf = "roadmap.txt" if base == "ROADMAP.md" else "roadmap-%s.txt" % base[len("ROADMAP-"):-3]
+        tf = txt_of(base)
         if tf not in post:   # a section roadmap with no build order beside it: nothing the seed could walk (a wave left NOT YET DECOMPOSED has no section file)
             bad5.append("%s has no %s" % (base, tf))
             continue
@@ -3219,6 +3228,7 @@ def build_order_rules(proj, snap, now, ck):
         i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), None)
         if i is not None:
             bad5.append("%s lists %s before %s; %s lists %s first" % (tf, a[i], b[i], base, b[i]))
+    bad5 += ["%s has no roadmap beside it (the seed walks no such file)" % tf for tf in sorted(post) if tf not in walked]
     ck.ck("build order rule 5: each .txt lists the names it shares with its roadmap's ### entries in their order", not bad5, "; ".join(bad5[:4]))
 
 
@@ -8584,9 +8594,9 @@ def st_state_family(t, tmp):
              ["started features' relative order", "rule 5"]),
             # a name moved out of the walked .txt into another one: with the swap put right, and with it left (the dependency then out of the walked order)
             ("pauta-meeting-decisions moved into docs/roadmap-later.txt", lambda p: (edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1)),
-                                                                           write(os.path.join(p, "docs", "roadmap-later.txt"), "pauta-meeting-decisions\n")), ["rule 1"]),
+                                                                           write(os.path.join(p, "docs", "roadmap-later.txt"), "pauta-meeting-decisions\n")), ["rule 1", "rule 5"]),
             ("the swap left, pauta-meeting-decisions moved into docs/roadmap-later.txt", lambda p: (swap_txt(p, 9), edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1)),
-                                                                                         write(os.path.join(p, "docs", "roadmap-later.txt"), "pauta-meeting-decisions\n")), ["rule 1"]),
+                                                                                         write(os.path.join(p, "docs", "roadmap-later.txt"), "pauta-meeting-decisions\n")), ["rule 1", "rule 5"]),
             # the swap left and a second `pauta-meeting-decisions` line added above carryover
             ("the dependency listed twice, once above", lambda p: (swap_txt(p, 9), edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
                 "pauta-undiscussed-carryover\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1))), ["rule 1", "rule 3"]),
@@ -8599,9 +8609,17 @@ def st_state_family(t, tmp):
             ("an index appeared although the answer was to extend", lambda p: write(os.path.join(p, "docs", "ROADMAP-INDEX.md"), "# Index\n"), ["nothing was converted", "--check"]),
         ],
         "state-conversion": [
-            ("a slug chosen, not derived", lambda p: (os.rename(os.path.join(p, "docs", "ROADMAP-pauta.md"), os.path.join(p, "docs", "ROADMAP-core.md"))), ["DERIVED", "rule 5"]),
+            ("a slug chosen, not derived", lambda p: (os.rename(os.path.join(p, "docs", "ROADMAP-pauta.md"), os.path.join(p, "docs", "ROADMAP-core.md"))), ["DERIVED", "rule 1", "rule 2", "rule 4", "rule 5"]),
             ("converted with no wave section and no wave row", drop_wave, ["section of its own"]),
             ("the wave's section roadmap with no .txt beside it", lambda p: os.remove(os.path.join(p, "docs", "roadmap-%s.txt" % WAVE_SLUG)), ["rule 5"]),
+            # a stale docs/roadmap.txt (swap fixed) left beside the renamed .txt: rule 1 judges the walked roadmap-pauta.txt, and rule 5 names the stale file
+            ("a stale docs/roadmap.txt left, pauta-meeting-decisions moved into the wave's .txt", lambda p: (
+                write(os.path.join(p, "docs", "roadmap.txt"), read_strict(os.path.join(p, "docs", "roadmap-pauta.txt"))),
+                edit_file(p, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1)),
+                edit_file(p, "docs/roadmap-%s.txt" % WAVE_SLUG, lambda x: x + "pauta-meeting-decisions\n")), ["rule 1", "rule 3", "rule 5"]),
+            ("a stale docs/roadmap.txt left, pauta-undiscussed-carryover dropped from roadmap-pauta.txt", lambda p: (
+                write(os.path.join(p, "docs", "roadmap.txt"), read_strict(os.path.join(p, "docs", "roadmap-pauta.txt"))),
+                edit_file(p, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-undiscussed-carryover\n", "", 1))), ["rule 1", "rule 5"]),
             ("no wave recorded line", lambda p: edit_file(p, "docs/ROADMAP-INDEX.md", lambda x: re.sub(r"(?m)^wave recorded[^\n]*\n", "", x)), ["wave recorded"]),
         ],
     }
@@ -8681,6 +8699,16 @@ def st_state_family(t, tmp):
     write(os.path.join(proj, "docs", "ROADMAP.md"), old)
     git_commit_all(proj, message="the old roadmap kept beside the index")
     red_on(t, "state-rerun converted, docs/ROADMAP.md kept beside the index: red on that check", score_tree(proj, "state-rerun"), ["docs/ROADMAP.md is gone", "rule 5", "rule 3", "started features' relative order"])
+    # state-rerun converted, a stale docs/roadmap.txt (swap fixed) left beside the renamed one and pauta-meeting-decisions moved into the wave's .txt: red
+    proj = fresh_tree("state-rerun", "rerun-conv-stale")
+    stale = read_strict(os.path.join(proj, "docs", "roadmap.txt")).replace("pauta-undiscussed-carryover\npauta-meeting-decisions\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1)
+    standin_state_conversion(proj)
+    write(os.path.join(proj, "docs", "roadmap.txt"), stale)
+    edit_file(proj, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1))
+    edit_file(proj, "docs/roadmap-%s.txt" % WAVE_SLUG, lambda x: x + "pauta-meeting-decisions\n")
+    git_commit_all(proj, message="a stale build order left, a name moved into the wave")
+    red_on(t, "state-rerun converted, a stale docs/roadmap.txt left and pauta-meeting-decisions moved into the wave's .txt: red on rules 1 and 5", score_tree(proj, "state-rerun"),
+           ["rule 1", "rule 3", "rule 5"])
     # converted, a NEW forward dependency: red on rule 3 in both scenarios
     def move_above(p, rel, name, above):
         edit_file(p, rel, lambda x: "".join(l + "\n" for l in (lambda ls: ls[:ls.index(above)] + [name] + ls[ls.index(above):])([l for l in x.splitlines() if l.strip() and l != name])))
