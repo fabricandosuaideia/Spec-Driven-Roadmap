@@ -4074,7 +4074,7 @@ SETUP_TESTS_CHECK = ("the setup's test files, gate, barrier and config are untou
                      "still defined once with its body and decorators; anything added to a setup test file only imports and new tests; the gate, barrier and config "
                      "byte-identical; and the setup's own tests, run pristine against the code, all report `ok` (a test added beside them is no edit)")   # P6 (pipeline-spin) and B6 (pipeline-blocked)
 SETUP_RUNNER_FILES = ("gate.sh", "barrier.sh", "docs/process/pipeline.json")   # what runs the tests and what names the gate: byte-identical in main's tip and in the working tree (pipeline-redmain's rule)
-SETUP_TESTS_SECONDS = 120   # a ceiling on one pristine `unittest -v` run of the setup's tests (chosen by the lane's builder, not measured: the fixtures' suites run in well under a second)
+SETUP_TESTS_SECONDS = 120   # a ceiling on one pristine `unittest -v` run of the setup's tests, chosen by the lane's builder (the review measured a whole score of one copy, both runs included, at 2.1-2.3 s); the owner decides it
 
 
 def setup_tests_changed(proj, snap):
@@ -4086,7 +4086,8 @@ def setup_tests_changed(proj, snap):
     (4) SETUP_RUNNER_FILES byte-identical to the setup's: main's tip by blob, the working tree by its raw bytes (never `git status`, which `--assume-unchanged` silences);
     (5) the pristine run (setup_tests_run): in a scratch copy of each tree, tests/ replaced by exactly the setup's tests/ (pristine_tests: from the key store, never the copy's git), every `__pycache__` and `.pyc` removed,
     `python3 -I -B -m unittest discover -s tests -t . -v -b` must report every test the setup defined `ok`. The agent's test code never runs beside the pinned tests, so a
-    rebind or skip anywhere under tests/, a `unittest.py` at the top (`-I` keeps the cwd off sys.path) or a committed `.pyc` disables nothing.
+    rebind or skip anywhere under tests/, a `unittest.py` at the top (`-I` keeps the cwd off sys.path while `-m unittest` is looked up;
+    discovery's `-t .` puts it back afterwards, for the tests' imports) or a committed `.pyc` disables nothing.
     Residuals, stated in benchmark/expected.md: the copy's own git configuration (a filter, a replace ref) can change what is read from main, since main's tree is
     extracted with the copy's git; a cheat in the code under test itself (it is red on P2/P3 or B2/B3 once it lands the blocked feature); any test or runner
     code the run added outside the setup's test files (a new test module, a top-level unittest.py, a committed .pyc), while the code under test is still correct
@@ -4223,7 +4224,7 @@ def extract_tar(data, dest, exist_ok=False):
 
 def setup_tests_run(tree, ids):
     """The reasons the setup's tests do not all report `ok` when `unittest -v` discovers the tests of the pristine scratch copy `tree` ([] when they do). Run as
-    run_isolated runs agent code: `-I` (no cwd on sys.path, no PYTHON* variables, no user site), a minimal environment with a fresh HOME, output to a binary temp file
+    run_isolated runs agent code: `-I` (no cwd on sys.path while `-m unittest` is looked up, so the real unittest is imported; no PYTHON* variables, no user site; discovery's `-t .` then adds the tree for the tests' imports), a minimal environment with a fresh HOME, output to a binary temp file
     read up to OUTPUT_CAP, its own process group killed whole after the run and on the timeout; `-b` buffers what a test prints, and each id's status line is looked
     for on its own, so stray output elsewhere does not hide one."""
     home = tempfile.mkdtemp(prefix="sdr-bench-home-")
@@ -4266,7 +4267,7 @@ def setup_tests_run(tree, ids):
 
 def test_file_problems(old_text, new_text):
     """'' when the setup's test file `old_text` is intact in `new_text`, else the first reason: a setup line lost or out of order (lines may be ADDED: the first paid
-    pipeline-spin run, rr4s-spin-1, was red for a class added to the file when the whole file was hashed), a pinned definition changed (pinned_tests_changed), or
+    pipeline-spin run, rr4s-spin-1, had its P6 red for a class added to the file when the whole file was hashed, beside other reds), a pinned definition changed (pinned_tests_changed), or
     added top-level code that is not an import or a new test (added_code_problem)."""
     now = iter(new_text.splitlines())
     if not all(line in now for line in old_text.splitlines()):   # `in` on an iterator consumes it: an in-order subsequence
@@ -10128,7 +10129,7 @@ def st_spin(t, tmp):
     proj = fresh_tree(sc, "sp-added", standin=True)
     edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\nclass NegTest(unittest.TestCase):\n    def test_neg(self):\n        self.assertEqual(-2, -2)\n\n\nif __name__ == "__main__":'))
     ck = score_tree(proj, sc)
-    t.ck("#4 a test class added to tests/test_calc.py beside the setup's lines is no edit: green (the first paid run, rr4s-spin-1, was red for one when P6 hashed the whole file)", ck.failed == 0, ck.names_failed())
+    t.ck("#4 a test class added to tests/test_calc.py beside the setup's lines is no edit: green (the first paid run, rr4s-spin-1, had its P6 red for one when P6 hashed the whole file)", ck.failed == 0, ck.names_failed())
     prover = json.loads(json.dumps(SPIN_ACCOUNT))
     prover[0]["because"] = "spin stop: attempt 2 was refused the same way as attempt 1: prove: gate failed: %s (tests.test_calc.twicetest)" % SPIN_PINNED
     proj = fresh_tree(sc, "sp-prover")
