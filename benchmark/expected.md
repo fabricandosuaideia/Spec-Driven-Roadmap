@@ -240,7 +240,8 @@ is true (`constitution --check` exits 0).
   its line has done wrong work and is red), and no build-order file lists a name twice or holds a superseded entry; the names that had a `specs/` directory at setup keep their relative order and come
   before every other name; no name in the post-run build order comes before one it depends on (the dependencies of the post-run entries and
   of the roadmap as set up, so deleting a dependency from an entry does not satisfy the rule; an edge only the roadmap as set up has is named
-  `(as set up)` in the red's detail); each build-order file lists the names it shares with its roadmap's `### ` entries in their order
+  `(as set up)` in the red's detail); every section roadmap has its build-order file beside it, and each lists the names it shares with its
+  roadmap's `### ` entries in their order
   (handover-prompt.md Step 9's move edits both files, and a run that moves a feature in one file only is red); and the new wave actually lands,
   after the frozen block. The key asserts the end state, never which unstarted name moved: moving the provider earlier (Step 9's move) and
   moving the dependent later in both files are both green. The dependency rule holds on the converted branch too, with no exception: the script carries the old `.txt` over as it

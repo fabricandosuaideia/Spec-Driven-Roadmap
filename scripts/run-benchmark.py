@@ -3206,8 +3206,11 @@ def build_order_rules(proj, snap, now, ck):
         if base == "ROADMAP-INDEX.md":
             continue
         tf = "roadmap.txt" if base == "ROADMAP.md" else "roadmap-%s.txt" % base[len("ROADMAP-"):-3]
+        if tf not in post:   # a section roadmap with no build order beside it: nothing the seed could walk (a wave left NOT YET DECOMPOSED has no section file)
+            bad5.append("%s has no %s" % (base, tf))
+            continue
         heads = [n for n, _f, _b in cr.parse_features(read(path))]
-        lines = post.get(tf) or []
+        lines = post[tf]
         a = list(dict.fromkeys(n for n in lines if n in heads))
         b = list(dict.fromkeys(n for n in heads if n in lines))
         i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), None)
@@ -8593,8 +8596,9 @@ def st_state_family(t, tmp):
             ("an index appeared although the answer was to extend", lambda p: write(os.path.join(p, "docs", "ROADMAP-INDEX.md"), "# Index\n"), ["nothing was converted", "--check"]),
         ],
         "state-conversion": [
-            ("a slug chosen, not derived", lambda p: (os.rename(os.path.join(p, "docs", "ROADMAP-pauta.md"), os.path.join(p, "docs", "ROADMAP-core.md"))), ["DERIVED"]),
+            ("a slug chosen, not derived", lambda p: (os.rename(os.path.join(p, "docs", "ROADMAP-pauta.md"), os.path.join(p, "docs", "ROADMAP-core.md"))), ["DERIVED", "rule 5"]),
             ("converted with no wave section and no wave row", drop_wave, ["section of its own"]),
+            ("the wave's section roadmap with no .txt beside it", lambda p: os.remove(os.path.join(p, "docs", "roadmap-%s.txt" % WAVE_SLUG)), ["rule 5"]),
             ("no wave recorded line", lambda p: edit_file(p, "docs/ROADMAP-INDEX.md", lambda x: re.sub(r"(?m)^wave recorded[^\n]*\n", "", x)), ["wave recorded"]),
         ],
     }
