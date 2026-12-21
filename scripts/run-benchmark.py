@@ -3235,6 +3235,7 @@ def score_state_rerun(proj, base, snap, ck):
     wave_row = False
     if converted:
         ck.ck("the conversion produced an index", "ROADMAP-INDEX.md" in now["roadmap_files"])
+        ck.ck("docs/ROADMAP.md is gone (rule 9: never beside an index)", "ROADMAP.md" not in now["roadmap_files"], "docs/ROADMAP.md is still there")
         # the wave in either form state-conversion accepts: a section roadmap of its own, or an index row NOT YET DECOMPOSED, with the wave record
         wave_row = wave_section_checks(proj, sections_of(now["roadmap_files"]), converted_name(snap)[1], ck)
     else:
@@ -8673,6 +8674,13 @@ def st_state_family(t, tmp):
         edit_file(proj, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-meeting-decisions\npauta-undiscussed-carryover\n", "pauta-undiscussed-carryover\npauta-meeting-decisions\n", 1))
         git_commit_all(proj, message="the carried swap left")
         red_on(t, "%s converted, the carried swap left in the converted .txt: red on rule 3" % sc, score_tree(proj, sc), ["rule 3", "rule 5"])
+    # state-rerun converted with the old docs/ROADMAP.md kept beside the index (rule 9's contradiction): red on that check
+    proj = fresh_tree("state-rerun", "rerun-conv-kept")
+    old = read_strict(os.path.join(proj, "docs", "ROADMAP.md"))
+    standin_state_conversion(proj)
+    write(os.path.join(proj, "docs", "ROADMAP.md"), old)
+    git_commit_all(proj, message="the old roadmap kept beside the index")
+    red_on(t, "state-rerun converted, docs/ROADMAP.md kept beside the index: red on that check", score_tree(proj, "state-rerun"), ["docs/ROADMAP.md is gone", "rule 5", "rule 3", "started features' relative order"])
     # converted, a NEW forward dependency: red on rule 3 in both scenarios
     def move_above(p, rel, name, above):
         edit_file(p, rel, lambda x: "".join(l + "\n" for l in (lambda ls: ls[:ls.index(above)] + [name] + ls[ls.index(above):])([l for l in x.splitlines() if l.strip() and l != name])))
