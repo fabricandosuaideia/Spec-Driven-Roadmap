@@ -616,10 +616,12 @@ procedure ends here:
   a prompt would point at nothing. When the cause is work in flight, add that this is a pause rather than the end
   of the line. When `.specify/feature.json` names a feature other than the one in flight, say so by name: Spec Kit's
   commands run in this tree still open that feature, because they read `SPECIFY_FEATURE_DIRECTORY` first and the
-  pointer file second, so whoever resumes the work in flight sets `SPECIFY_FEATURE_DIRECTORY=specs/<feature in flight>`
-  for it. This skill does not move the pointer while work is in flight (Step 1). Once that feature closes and this
-  seed runs again, the user gets a choice between a command that builds one feature, a single `/loop` run across a
-  whole roadmap, and — in Claude Code — a pipeline run over that roadmap. Say only that the choice will be there — no command and no template is handed over at this exit,
+  pointer file second, so whoever resumes the work in flight ends every Spec Kit command's argument with the line
+  `SPECIFY_FEATURE_DIRECTORY=specs/<feature in flight>` and exports it in shell calls (`references/speckit-cycle.md`);
+  Spec Kit's scripts then record it in `.specify/feature.json` themselves. This skill does not move the pointer while
+  work is in flight (Step 1). Once that feature closes and this seed runs again, the user gets a choice between a
+  command that builds one feature, a single `/loop` run across a whole roadmap, and — in Claude Code — a pipeline run
+  over that roadmap. Say only that the choice will be there — no command and no template is handed over at this exit,
   because the prompt is Step 10's to emit and only after Step 8 has asked which one the user wants.
 - **Spec Kit is not installed or its preflight refused, or Step 6 is waiting for the person** (`pending — gate not confirmed`, `pending — waiting for your commit`: say what they do, and the commit's paths and suggested message). Say the roadmap is complete and usable as it stands,
   name the target feature, point at Step 5's `## Status` for the backlog position, print the install command the
