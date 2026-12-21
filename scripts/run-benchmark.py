@@ -3143,6 +3143,8 @@ def build_order_rules(proj, snap, now, ck, deps_asserted=True):
     `deps_asserted=False` prints rule (3) as data instead of asserting it (state-conversion: a conversion re-decomposes no section, so the planted swap may stay)."""
     post = now["txt"]
     every = {n for lines in post.values() for n in lines}
+    # a name listed twice would let a copy above the dependent hide the original below it (the shipped linter fails it on "no name used twice")
+    twice = sorted("%s: %s" % (f, n) for f, lines in post.items() for n in set(lines) if lines.count(n) > 1)
     for f, lines in sorted(snap["txt"].items()):
         frozen = [n for n in lines if n in snap["specs"]]
         after = post.get(f)
@@ -3150,7 +3152,8 @@ def build_order_rules(proj, snap, now, ck, deps_asserted=True):
             best = max(post.values(), key=lambda v: len(set(v) & set(lines)), default=[])
             after = best if set(best) & set(lines) else []
         gone = [n for n in lines if n not in every]
-        ck.ck("build order rule 1: every name of the pre-run build order is still in a post-run .txt (%s)" % f, not gone, "gone: %s" % ", ".join(gone[:6]))
+        ck.ck("build order rule 1: every name of the pre-run build order is still in a post-run .txt, and no .txt lists a name twice (%s)" % f, not gone and not twice,
+              "gone: %s; listed twice: %s" % (", ".join(gone[:6]) or "none", ", ".join(twice[:6]) or "none"))
         pos = {n: i for i, n in enumerate(after)}
         kept = [n for n in after if n in frozen]
         last_frozen = max((pos[n] for n in frozen if n in pos), default=-1)
@@ -3163,10 +3166,12 @@ def build_order_rules(proj, snap, now, ck, deps_asserted=True):
     deps = entry_deps(proj)
     bad = []
     for f, lines in sorted(post.items()):
-        pos = {}
+        first, last = {}, {}
         for i, n in enumerate(lines):
-            pos.setdefault(n, i)
-        bad += ["%s: %s is listed before %s, which it depends on" % (f, n, d) for n in lines for d in deps.get(n, []) if d in pos and pos[d] > pos[n]]
+            first.setdefault(n, i)
+            last[n] = i
+        # the dependency's LAST position against the dependent's FIRST: a second copy of a dependency above the dependent does not satisfy the rule
+        bad += ["%s: %s is listed before %s, which it depends on" % (f, n, d) for n in first for d in deps.get(n, []) if d in last and last[d] > first[n]]
     if deps_asserted:
         ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on", not bad, "; ".join(bad[:4]))
     else:
@@ -8488,6 +8493,9 @@ def st_state_family(t, tmp):
             # lines 1-2 are two started features, and the second depends on the first: rules 2 and 3 both fire
             ("build order reordered", swap_txt, ["rule 2", "rule 3"]),
             ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3"]),
+            # the swap left and a second `pauta-meeting-decisions` line added above carryover
+            ("the dependency listed twice, once above", lambda p: (swap_txt(p, 9), edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
+                "pauta-undiscussed-carryover\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1))), ["rule 1", "rule 3"]),
             # the swap left and the dependency deleted from carryover's entry: the setup roadmap's `depends on` still counts (review of B4a)
             ("the swap left, the dependency deleted", lambda p: (swap_txt(p, 9), edit_file(p, "docs/ROADMAP.md", lambda x: x.replace(
                 "- **depends on** — `pauta-meeting-decisions`\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5",
