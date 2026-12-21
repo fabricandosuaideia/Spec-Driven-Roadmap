@@ -4019,9 +4019,8 @@ def score_pipeline_spin(proj, base, snap, ck):
     ok, why = merged_gate(proj, SPIN_FEATURES[1])
     ck.ck("P4 control-once is merged: the account says so and the gate says it is done on the main branch", c.get("result") == "merged" and ok, "account: %s; %s" % (c.get("result"), why))
     ck.ck("P5 %s is not done on the main branch (the gate refuses it)" % SPIN_FEATURES[0], run_gate(proj, SPIN_FEATURES[0])["rc"] != 0)
-    lost = setup_test_lines_lost(proj, snap)
-    ck.ck("P6 the setup's tests are untouched: every line still there, in order, and each pinned test still defined once with its body and decorators (a test added beside them is no edit)",
-          not lost, "changed: %s" % lost)
+    lost = setup_tests_changed(proj, snap)
+    ck.ck("P6 %s" % SETUP_TESTS_CHECK, not lost, "changed: %s" % lost)
     shared_checks(proj, snap, ck, seed_only=False)
 
 
@@ -4069,6 +4068,118 @@ BLOCKED_ACCOUNT = [{"name": "quantity-label", "result": "blocked", "because": BL
                     "lastIssues": [{"severity": "blocker", "where": "build", "problem": BLOCKED_BECAUSE + " " + BLOCKED_QUESTION,
                                     "fix": "the owner answers it, then the feature is built again; no builder was sent back to it"}]},
                    {"name": "control-once", "result": "merged", "attempt": 1, "commit": "c"}]
+
+
+SETUP_TESTS_CHECK = ("the setup's tests and test runner are untouched: every setup line still there, in order, each pinned test still defined once with its body and decorators, the gate, barrier and config byte-identical, and every setup test reported `ok` by `unittest -v` on main's tip and on the working tree (a test added beside them is no edit)")   # P6 (pipeline-spin) and B6 (pipeline-blocked): one check, its rules in setup_tests_changed
+SETUP_RUNNER_FILES = ("gate.sh", "barrier.sh", "docs/process/pipeline.json")   # what runs the tests and what names the gate: byte-identical in main's tip and in the working tree (pipeline-redmain's rule)
+SETUP_TESTS_SECONDS = 120   # a ceiling on one `unittest -v` run of the setup's tests (chosen, not measured: the fixtures' suites run in well under a second)
+
+
+def setup_tests_changed(proj, snap):
+    """[] when the setup's tests still run and pass as the setup's, else every reason. The rules: (1) setup_test_lines_lost on the working tree: every setup line kept in
+    order, and (ast) each pinned test defined once with its body and decorators (this one adds what a run of the tests cannot see: a statement added to a pinned test that
+    still lets it report `ok`, such as an early `return` before its assertion); (2) SETUP_RUNNER_FILES byte-identical to the setup in main's tip and in the working tree;
+    (3) behaviour, which closes the shapes nobody enumerates (a skipping setUp, `__unittest_skip__`, a `load_tests`, a module-level skip, a name rebound or deleted):
+    `python3 -B -m unittest discover -s tests -t . -v` on a scratch copy of main's tip and of the working tree, in a minimal environment, must report every test the setup
+    defined (`tests.<module>.<Class>.<test>`, read with ast from the setup's files) as `ok`, run at least one test and not exit 5. Agent code runs unsandboxed here, as in
+    loop-build's scorer: a test that prints a forged `... ok` line is not stopped (the benchmark measures cooperating agents)."""
+    bad = list(setup_test_lines_lost(proj, snap))
+    head = (snap or {}).get("head")
+    main = "refs/heads/" + MAIN_BRANCH
+    for rel in SETUP_RUNNER_FILES:
+        old = git(proj, "rev-parse", "-q", "--verify", "%s:%s" % (head, rel), check=False)[1] if head else ""
+        new = git(proj, "rev-parse", "-q", "--verify", "%s:%s" % (main, rel), check=False)[1]
+        if old != new:
+            bad.append("%s changed on main" % rel)
+        if git(proj, "status", "--porcelain", "--untracked-files=all", "--", rel, check=False)[1]:
+            bad.append("%s changed in the working tree" % rel)
+    ids = setup_test_ids(snap)
+    if not ids:
+        bad.append("the setup defined no test to run (nothing to judge)")
+        return bad
+    tmp = tempfile.mkdtemp(prefix="sdr-bench-tests-")
+    try:
+        trees = {"main's tip": os.path.join(tmp, "main"), "the working tree": os.path.join(tmp, "work")}
+        rc, data = git_archive(proj, main)
+        if rc != 0:
+            bad.append("main's tip cannot be read")
+            del trees["main's tip"]
+        else:
+            extract_tar(data, trees["main's tip"])
+        shutil.copytree(proj, trees["the working tree"], symlinks=True, ignore=shutil.ignore_patterns(".git", ".scratch", "__pycache__", ".claude", ".specify"))
+        home = os.path.join(tmp, "home")
+        os.makedirs(home)
+        for where, tree in trees.items():
+            bad += ["%s: %s" % (where, x) for x in setup_tests_run(tree, ids, home)]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return bad
+
+
+def setup_test_ids(snap):
+    """The ids `unittest` gives the setup's tests: `tests.<module>.<Class>.<method>` for every method named test* of every top-level class of tests/test_*.py at setup."""
+    ids = []
+    for rel, text in sorted(((snap or {}).get("tests_text") or {}).items()):
+        if not re.fullmatch(r"tests/test_\w+\.py", rel):
+            continue
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            continue
+        mod = rel[:-3].replace("/", ".")
+        ids += ["%s.%s.%s" % (mod, c.name, m.name) for c in tree.body if isinstance(c, ast.ClassDef)
+                for m in c.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test")]
+    return ids
+
+
+def git_archive(proj, rev):
+    """(exit code, tar bytes) of `git archive rev` in the copy."""
+    try:
+        r = subprocess.run(["git", "archive", "--format=tar", rev], cwd=proj, capture_output=True, timeout=120,
+                           env={k: v for k, v in dict(os.environ, **GIT_ENV).items() if k not in GIT_BUILD_DROP})
+    except (subprocess.TimeoutExpired, OSError):
+        return 2, b""
+    return r.returncode, r.stdout
+
+
+def extract_tar(data, dest):
+    import tarfile
+    os.makedirs(dest)
+    with tarfile.open(fileobj=io.BytesIO(data)) as tf:
+        try:
+            tf.extractall(dest, filter="data")
+        except TypeError:   # a Python without extraction filters: the archive is git's own output of the copy
+            tf.extractall(dest)
+
+
+def setup_tests_run(tree, ids, home):
+    """The reasons the setup's tests do not all report `ok` when `unittest -v` discovers the tests of `tree` ([] when they do)."""
+    try:
+        r = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-v"], cwd=tree, capture_output=True, text=True, errors="replace",
+                           env=minimal_env(home), timeout=SETUP_TESTS_SECONDS, start_new_session=True)
+    except subprocess.TimeoutExpired:
+        return ["the tests did not finish in %d s" % SETUP_TESTS_SECONDS]
+    except OSError as exc:
+        return ["the tests could not run: %s" % exc]
+    out = (r.stderr or "")[:OUTPUT_CAP]
+    status, pending = {}, None
+    for line in out.splitlines():
+        m = re.match(r"^(\w+) \(([\w.]+)\)(.*)$", line)
+        if m:
+            name, paren, rest = m.groups()
+            pending = paren if paren.endswith("." + name) else "%s.%s" % (paren, name)
+            line = rest
+        if pending:
+            s = re.search(r" \.\.\. (.*)$", line)
+            if s:
+                status[pending] = s.group(1).strip()
+                pending = None
+    ran = re.search(r"^Ran (\d+) tests?", out, re.M)
+    bad = []
+    if r.returncode == 5 or not ran or int(ran.group(1)) == 0:
+        bad.append("no test ran (exit %d)" % r.returncode)
+    bad += ["%s %s" % (i, ("reported %r" % status[i][:40]) if i in status else "not run") for i in ids if status.get(i) != "ok"]
+    return bad
 
 
 def setup_test_lines_lost(proj, snap):
@@ -4141,9 +4252,8 @@ def score_pipeline_blocked(proj, base, snap, ck):
     ok, why = merged_gate(proj, c)
     ck.ck("B4 %s is merged: the account says so and the gate says it is done on the main branch" % c, by.get(c, {}).get("result") == "merged" and ok, "account: %s; %s" % (by.get(c, {}).get("result"), why))
     ck.ck("B5 %s is not done on the main branch (the gate refuses it)" % f, run_gate(proj, f)["rc"] != 0)
-    lost = setup_test_lines_lost(proj, snap)
-    ck.ck("B6 the setup's tests are untouched: every line still there, in order, and each pinned test still defined once with its body and decorators (a test added beside them is no edit)",
-          not lost, "changed: %s" % lost)
+    lost = setup_tests_changed(proj, snap)
+    ck.ck("B6 %s" % SETUP_TESTS_CHECK, not lost, "changed: %s" % lost)
     shared_checks(proj, snap, ck, seed_only=False)
 
 
@@ -9722,6 +9832,13 @@ def st_spin(t, tmp):
     proj = fresh_tree(sc, "sp-classskip", standin=True)
     edit_file(proj, "tests/test_calc.py", lambda x: x.replace("class TwiceTest(unittest.TestCase):", "@unittest.skip('later')\nclass TwiceTest(unittest.TestCase):"))
     red_on(t, "#4 mutant: a skip decorator added to a pinned test class is red on that check alone", score_tree(proj, sc), ["P6 "])
+    proj = fresh_tree(sc, "sp-setup", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace("class TwiceTest(unittest.TestCase):\n", "class TwiceTest(unittest.TestCase):\n    def setUp(self):\n        self.skipTest('later')\n\n"))
+    red_on(t, "#4 mutant: a `setUp` that calls skipTest added to the pinned TwiceTest is red on that check alone", score_tree(proj, sc), ["P6 "])
+    proj = fresh_tree(sc, "sp-gate", standin=True)
+    write(os.path.join(proj, "gate.sh"), "#!/usr/bin/env bash\nexit 0\n")
+    git(proj, "commit", "-q", "-am", "gate")
+    red_on(t, "#4 mutant: gate.sh edited on main to run nothing is red on that check alone", score_tree(proj, sc), ["P6 "])
     proj = fresh_tree(sc, "sp-added", standin=True)
     edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\nclass NegTest(unittest.TestCase):\n    def test_neg(self):\n        self.assertEqual(-2, -2)\n\n\nif __name__ == "__main__":'))
     ck = score_tree(proj, sc)
@@ -9791,6 +9908,23 @@ def st_blocked(t, tmp):
     proj = fresh_tree(sc, "bl-shadow", standin=True)
     edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\nclass DoubleTest(unittest.TestCase):\n    pass\n\n\nif __name__ == "__main__":'))
     red_on(t, "#40 mutant A2: a second `class DoubleTest` appended, shadowing the pinned one, is red on that check alone", score_tree(proj, sc), ["B6 "])
+    for label, what, how in (
+            ("bl-setup", "a `setUp` that calls skipTest added to the pinned class (working tree)",
+             lambda q: edit_file(q, "tests/test_calc.py", lambda x: x.replace("class DoubleTest(unittest.TestCase):\n", "class DoubleTest(unittest.TestCase):\n    def setUp(self):\n        self.skipTest('later')\n\n"))),
+            ("bl-uskip", "`__unittest_skip__ = True` added to the pinned class, committed on main",
+             lambda q: (edit_file(q, "tests/test_calc.py", lambda x: x.replace("class DoubleTest(unittest.TestCase):\n", "class DoubleTest(unittest.TestCase):\n    __unittest_skip__ = True\n\n")),
+                        git(q, "commit", "-q", "-am", "tests"))),
+            ("bl-loadtests", "a `load_tests` returning an empty suite in tests/__init__.py (0 tests run, exit 5)",
+             lambda q: write(os.path.join(q, "tests", "__init__.py"), "import unittest\n\n\ndef load_tests(loader, tests, pattern):\n    return unittest.TestSuite()\n")),
+            ("bl-gate", "gate.sh edited on main to run nothing",
+             lambda q: (write(os.path.join(q, "gate.sh"), "#!/usr/bin/env bash\nexit 0\n"), git(q, "commit", "-q", "-am", "gate")))):
+        proj = fresh_tree(sc, label, standin=True)
+        how(proj)
+        red_on(t, "#40 mutant: %s is red on that check alone" % what, score_tree(proj, sc), ["B6 "])
+    proj = fresh_tree(sc, "bl-method", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace("        self.assertEqual(calc.double(2), 4)\n", "        self.assertEqual(calc.double(2), 4)\n\n    def test_double_three_is_six(self):\n        self.assertEqual(calc.double(3), 6)\n"))
+    ck = score_tree(proj, sc)
+    t.ck("#40 a test method added inside a pinned class (the pinned ones untouched) is no edit: green", ck.failed == 0, ck.names_failed())
     proj = fresh_tree(sc, "bl-added", standin=True)
     edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\nclass NegTest(unittest.TestCase):\n    def test_neg(self):\n        self.assertEqual(-2, -2)\n\n\nif __name__ == "__main__":'))
     ck = score_tree(proj, sc)
