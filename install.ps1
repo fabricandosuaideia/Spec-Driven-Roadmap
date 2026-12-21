@@ -195,21 +195,21 @@ $DestShown = Get-Shown $Dest
 # \\?\UNC\<host>\C$\p). Get-LocalForm rewrites such a path as a local drive path (text only; Get-Real then resolves it). The host name is never read: a share named
 # C$ (or named like a share of this computer) of ANY host is read as this computer's, which can only drop more from PATH (a current folder on another computer's share
 # keeps working; when its local form happens to exist here, \\otherpc\C$\ being C:\, PATH entries inside that local folder are dropped too, which can only make the
-# prerequisite report say a program is missing). It returns $null, and the guard FAILS CLOSED, for a network drive whose share is not known, for any drive letter when
-# this computer's drives could not be listed, and after 8 rewrites (a drive mapped to a share of itself). NOT covered: a drive made by `subst`, which no cmdlet maps back
-# to its folder. The drive tables are read once, on Windows only, before the current folder is resolved: Get-PSDrive (the DisplayRoot of a network drive) and
-# [IO.DriveInfo] (which letters are network drives). This computer's list of shares (the CIM class Win32_Share) is read only when a path names a share that is not an
-# administrative one, once; when it cannot be read, such a share is taken as not a share of this computer (one warning line says so) and the install goes on. None of
-# them runs a program.
+# prerequisite report say a program is missing). It returns $null, and the guard FAILS CLOSED (the entry is dropped, a current folder stops the installer), only after
+# 8 rewrites (a drive mapped to a share of itself). A read that fails never stops the install: one warning line says so and the path is taken as itself (unchanged)
+# when this computer's drives could not be listed, for a network drive whose share is not known (no DisplayRoot), and for a share name when this computer's list of
+# shares could not be read. NOT covered: a drive made by `subst`, which no cmdlet maps back to its folder. The drive tables are read once, on Windows only, before the
+# current folder is resolved: Get-PSDrive (the DisplayRoot of a network drive) and [IO.DriveInfo] (which letters are network drives). This computer's list of shares
+# (the CIM class Win32_Share) is read only when a path names a share that is not an administrative one, once. None of them runs a program.
 $NetDrives = @{}
-$DrivesRead = $true
 $LocalShares = $null
+$NoRootSaid = $false
 if (($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows) {
     $netShown = @{}
     try {
         foreach ($d in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) { if ($d.Name -match '^[A-Za-z]\z' -and [string]$d.DisplayRoot -match '^\\\\[^\\]') { $netShown[$d.Name.ToUpperInvariant()] = [string]$d.DisplayRoot } }
         foreach ($v in @([IO.DriveInfo]::GetDrives())) { if ([string]$v.DriveType -eq 'Network') { $letter = $v.Name.Substring(0, 1).ToUpperInvariant(); $NetDrives[$letter] = $netShown[$letter] } }
-    } catch { $DrivesRead = $false }
+    } catch { $NetDrives = @{}; Write-Host '  WARNING the drives of this computer could not be listed: a mapped network drive is taken as itself, so a folder reached through it is not recognised as the local folder it may be, and a program there may stay on PATH.' }
 }
 function Get-LocalForm {
     param([string]$p)
@@ -217,9 +217,11 @@ function Get-LocalForm {
         $p = $p -replace '^(?:[\\/]{2}[?.][\\/]|\\\?\?\\)(?=[A-Za-z]:)', '' -replace '^(?:[\\/]{2}[?.]|\\\?\?)[\\/]UNC[\\/]', '\\'
         if ($p -match '^([A-Za-z]):(?:[\\/](.*))?\z') {
             $letter = $Matches[1].ToUpperInvariant(); $rest = [string]$Matches[2]
-            if (-not $script:DrivesRead) { return $null }
             if (-not $script:NetDrives.ContainsKey($letter)) { return $p }
-            if (-not $script:NetDrives[$letter]) { return $null }
+            if (-not $script:NetDrives[$letter]) {
+                if (-not $script:NoRootSaid) { $script:NoRootSaid = $true; Write-Host '  WARNING a network drive whose share is not known (no DisplayRoot) is taken as itself: a folder reached through it is not recognised as the local folder it may be, and a program there may stay on PATH.' }
+                return $p
+            }
             $p = $script:NetDrives[$letter].TrimEnd('\', '/') + '\' + $rest
             continue
         }
@@ -306,7 +308,7 @@ if ((Get-Location).Provider.Name -eq 'FileSystem') {
     $cwdReal = Get-Real (Get-Location).ProviderPath
     if (-not $cwdReal) { Write-Fail 'The current folder could not be resolved (a link this PowerShell cannot follow?), so nothing from it can be kept off PATH - aborting.'; exit 1 }
     $cwdLocal = Get-LocalReal (Get-Location).ProviderPath $cwdReal
-    if ($null -eq $cwdLocal) { Write-Fail 'The current folder is on a network drive or share whose folder on this computer could not be read (or the drives of this computer could not be listed), so nothing from it can be kept off PATH - aborting.'; exit 1 }
+    if ($null -eq $cwdLocal) { Write-Fail 'The local folder of the current folder could not be worked out (a network drive mapped to a share of itself, or a path this PowerShell cannot take apart), so nothing from it can be kept off PATH - aborting.'; exit 1 }
 }
 $env:PATH = (@($env:PATH -split [IO.Path]::PathSeparator | Where-Object {
     $e = $_

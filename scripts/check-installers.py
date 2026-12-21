@@ -1397,8 +1397,8 @@ UNREACHABLE = (  # branches no run can reach, with the reason (the coverage chec
     ("install.ps1: Get-Real's Windows lookup of each part (its folder listed with the part as the pattern; not exactly one entry, or a wildcard character in the part: nothing; Windows PowerShell 5.1's listing expands an 8.3 short name, whether PowerShell 7's does is not measured)", "Windows only: on PowerShell on Linux a part is looked up by Join-Path and Get-Item; reached by a native Windows run (a junction above a PATH entry, an 8.3 parent under both PowerShells), by hand, not by this suite"),
     ("install.ps1: the python3-in-Git-Bash check (the version; not found; in WindowsApps, not run; no answer in time; too old; could not run; not checked; a .python-version in the project or a parent, which the python-version scenario creates; one above the folder the check ran in, which no scenario creates)",
      "Windows only: on PowerShell 7 on Linux $onWindows is false, so the check is skipped and git, Git's timeout.exe and bash.exe are never called (git keeps its sentinel stub); reached by a native Windows run of install.ps1, not by this suite"),
-    ("install.ps1: the local spelling on Windows (Get-PSDrive's DisplayRoot of a network drive, [IO.DriveInfo]'s network letters and the catch when the drives cannot be listed, Get-LocalReal's Windows branch, the read of CIM Win32_Share and its warning, and a current folder on a network drive or share whose local folder cannot be read: refused)",
-     "Windows only: on PowerShell 7 on Linux the tables stay empty and Get-LocalReal returns ''; Get-LocalForm (its read of Win32_Share through a stub of Get-CimInstance) and the filter are run here by extraction with injected tables and stubs (local_form_cases); reached by the by-hand Windows step of this change"),
+    ("install.ps1: the local spelling on Windows (Get-PSDrive's DisplayRoot of a network drive, [IO.DriveInfo]'s network letters, the drive tables' warning when they cannot be listed, Get-LocalReal's Windows branch, the read of CIM Win32_Share and its warning, and a current folder whose local folder cannot be worked out: refused)",
+     "Windows only: on PowerShell 7 on Linux the tables stay empty and Get-LocalReal returns ''; Get-LocalForm (its read of Win32_Share through a stub of Get-CimInstance), the drive tables (their Windows test replaced, Get-PSDrive a stub that throws) and the filter are run here by extraction with injected tables and stubs (local_form_cases); reached by the by-hand Windows step of this change"),
     ("install.sh / install.ps1: a local change, no terminal: refused", "the guard before it already refuses an existing install without a terminal and without --force/--check, so this one is reached only when the terminal opens once and not the second time"),
 )
 
@@ -2810,7 +2810,7 @@ def local_form_prelude(text):
     """The local-spelling part of `text` the PATH block calls: the tables as install.ps1 starts them (empty: on POSIX they are never read) and Get-LocalForm, Get-LocalReal and
     Test-Within extracted from it ('' for a function `text` does not hold, so a planted copy without one says so through the case that runs it)."""
     fns = [re.search(r"function %s \{.*?\n\}\n" % n, text, re.S) for n in ("Get-LocalForm", "Get-LocalReal")] + [re.search(r"^function Test-Within \{[^\n]*\n", text, re.M)]
-    return "$NetDrives = @{}\n$DrivesRead = $true\n$LocalShares = $null\n" + "".join(m.group(0) for m in fns if m)
+    return "$NetDrives = @{}\n$LocalShares = $null\n$NoRootSaid = $false\n" + "".join(m.group(0) for m in fns if m)
 
 
 def path_block_run(pw, text, cwd, path, location=None, prelude="", local_real=None):
@@ -2960,20 +2960,26 @@ def get_real_cases(tmp):
 # local_form_cases take out or change, each there once in install.ps1.
 LF_ADMIN_LINE = r"            if ($share -match '^([A-Za-z])\$\z') { $p = $Matches[1].ToUpperInvariant() + ':\' + $rest; continue }" + "\n"
 LF_NETDRIVE_LINE = "            if (-not $script:NetDrives.ContainsKey($letter)) { return $p }\n"
-LF_UNKNOWN_SHARE = "if (-not $script:NetDrives[$letter]) { return $null }"
+LF_UNKNOWN_SHARE = "if (-not $script:NetDrives[$letter]) {"
+LF_LOOP_END = "    return $null\n}\nfunction Get-Real {"
+LF_DRIVES_CATCH = "    } catch { $NetDrives = @{}; Write-Host '  WARNING the drives of this computer could not be listed"
+LF_WINDOWS_TEST = "(($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows)"
+LF_DRIVE_TABLES = re.compile(r"^\$NetDrives = @\{\}\n.*?^\}\n", re.S | re.M)
 LF_SHARES_UNREADABLE = "catch { $script:LocalShares = @{}; "
 LF_SHARES_ONCE = "if ($null -eq $script:LocalShares) {"
 LF_LOOP_LINE = "    for ($n = 0; $n -lt 8; $n++) {\n"
 LF_FILTER_LINE = "    if ((Test-Within $rl $cwdReal) -or (Test-Within $r $cwdLocal) -or (Test-Within $rl $cwdLocal)) { return $false }\n"
 LF_NULL_LINE = "    if ($null -eq $rl) { return $false }\n"
 LF_CWD_ABORT = re.compile(r"\n *if \(\$null -eq \$cwdLocal\) \{[^\n]*\n")
-LF_CWD_MESSAGE = "The current folder is on a network drive or share whose folder on this computer could not be read"
+LF_CWD_MESSAGE = "The local folder of the current folder could not be worked out"
+LF_NO_ROOT_WARNING = "WARNING a network drive whose share is not known (no DisplayRoot) is taken as itself"
+LF_DRIVES_WARNING = "WARNING the drives of this computer could not be listed"
 LF_SHARES_WARNING = "WARNING the list of shares of this computer could not be read"
 # The tables a case gives Get-LocalForm: Z: mapped to the administrative share of C:\P, Y: a network drive whose share is not known, L: mapped to a share of itself; the
 # share `proj` of this computer is C:\P. Get-CimInstance is a stub that counts its calls (and throws, for a list that cannot be read): no CIM is read on this host.
-LF_TABLES = "$NetDrives = @{'Z' = %s; 'Y' = $null; 'L' = %s}\n$DrivesRead = $true\n$LocalShares = @{'proj' = %s}\n" % ("'\\\\localhost\\C$\\P'", "'\\\\h\\L$'", "'C:\\P'")
-LF_NO_DRIVES = "$NetDrives = @{}\n$DrivesRead = $false\n$LocalShares = @{}\n"
-LF_LAZY = "$NetDrives = @{}\n$DrivesRead = $true\n$LocalShares = $null\n$cim = 0\n"
+LF_TABLES = "$NetDrives = @{'Z' = %s; 'Y' = $null; 'L' = %s}\n$LocalShares = @{'proj' = %s}\n$NoRootSaid = $false\n" % ("'\\\\localhost\\C$\\P'", "'\\\\h\\L$'", "'C:\\P'")
+LF_LAZY = "$NetDrives = @{}\n$LocalShares = $null\n$NoRootSaid = $false\n$cim = 0\n"
+LF_PSDRIVE_THROWS = "function Get-PSDrive { throw 'the drives cannot be listed here' }\n"
 LF_CIM_UNREADABLE = "function Get-CimInstance { $script:cim++; throw 'the list of shares cannot be read here' }\n"
 LF_CIM_READABLE = "function Get-CimInstance { $script:cim++; [pscustomobject]@{ Name = 'Proj'; Path = 'C:\\P' }; [pscustomobject]@{ Name = 'net'; Path = '\\\\x\\y' } }\n"
 # The stubs of Get-LocalReal for the PATH block (Get-Real is the harness's identity there): an entry whose local spelling is inside the current folder, one whose local
@@ -2995,6 +3001,18 @@ def local_form_results(pw, text, inputs, tables, stub=""):
     return got, r.stdout + r.stderr
 
 
+def drive_table_results(pw, text, inputs):
+    """Like local_form_results, but the drive tables are install.ps1's own block, run with its Windows test replaced by `$true` and a Get-PSDrive that throws (drives that
+    cannot be listed); the last item is ('#drives', the count of network drives left). None when `text` holds no table block or no Get-LocalForm."""
+    blk, fn = LF_DRIVE_TABLES.search(text), re.search(r"function Get-LocalForm \{.*?\n\}\n", text, re.S)
+    if not blk or not fn or LF_WINDOWS_TEST not in blk.group(0):
+        return None, ""
+    script = LF_PSDRIVE_THROWS + blk.group(0).replace(LF_WINDOWS_TEST, "($true)", 1) + fn.group(0) + "".join("'LF' + %s + \"`t\" + [string](Get-LocalForm %s)\n" % (ps_lit(x), ps_lit(x)) for x in inputs)
+    script += "'LF#drives' + \"`t\" + [string]$NetDrives.Count\n"
+    r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=STATE["tmp"])
+    return [tuple(ln[2:].split("\t", 1)) for ln in r.stdout.splitlines() if ln.startswith("LF") and "\t" in ln], r.stdout + r.stderr
+
+
 def local_form_cases(tmp):
     """install.ps1 (W-26 (3)): one folder has spellings on Windows that no link explains (an administrative share, a share of this computer by name, a mapped network drive,
     the \\\\?\\ and \\\\.\\ forms). Get-LocalForm rewrites them as the local drive path; the PATH filter drops an entry whose local spelling is inside the current folder, and the
@@ -3009,11 +3027,21 @@ def local_form_cases(tmp):
     got, out = local_form_results(pw, text, [x for x, _w in rewrites], LF_TABLES)
     expect("install.ps1: Get-LocalForm writes an administrative share of any host, the \\\\?\\, \\\\.\\ and \\??\\ forms, a mapped network drive and a share of this computer by name as the local drive path, and leaves a local path and another computer's share unchanged",
            got == rewrites, "got %s\n%s" % (got, out[-300:]))
-    closed = [("Y:\\x", ""), ("L:\\x", "")]
-    got1, out1 = local_form_results(pw, text, [x for x, _w in closed], LF_TABLES)
-    got2, out2 = local_form_results(pw, text, ["C:\\x", "Z:\\sub"], LF_NO_DRIVES)
-    expect("install.ps1: Get-LocalForm fails closed: a network drive whose share is not known, a drive mapped to a share of itself, and any drive letter when this computer's drives could not be listed give nothing",
-           got1 == closed and got2 == [("C:\\x", ""), ("Z:\\sub", "")], "got %s %s\n%s" % (got1, got2, (out1 + out2)[-300:]))
+    got, out = local_form_results(pw, text, ["L:\\x"], LF_TABLES)
+    expect("install.ps1: Get-LocalForm fails closed after 8 rewrites: a drive mapped to a share of itself gives nothing", got == [("L:\\x", "")], "got %s\n%s" % (got, out[-300:]))
+    # a read that fails never stops the install: a network drive with no DisplayRoot, and drives that cannot be listed, are each said once and taken as themselves
+    got, out = local_form_results(pw, text, ["Y:\\x", "Y:\\y"], LF_TABLES)
+    expect("install.ps1: a network drive whose share is not known (no DisplayRoot) is taken as itself and said once: Y:\\x and Y:\\y stay as they are, the install goes on",
+           got == [("Y:\\x", "Y:\\x"), ("Y:\\y", "Y:\\y")] and out.count(LF_NO_ROOT_WARNING) == 1, "got %s\n%s" % (got, out[-300:]))
+    got, out = drive_table_results(pw, text, ["Z:\\sub", "\\\\h\\C$\\x"])
+    expect("install.ps1: when this computer's drives cannot be listed (Get-PSDrive throws, the Windows test replaced here), one warning line says so and a drive path is taken as itself: Z:\\sub stays, an administrative share is still rewritten, the install goes on",
+           got == [("Z:\\sub", "Z:\\sub"), ("\\\\h\\C$\\x", "C:\\x"), ("#drives", "0")] and out.count(LF_DRIVES_WARNING) == 1, "got %s\n%s" % (got, out[-300:]))
+    name = "install.ps1: a planted table read that says nothing when the drives cannot be listed prints no warning (the case sees it)"
+    if text.count(LF_DRIVES_CATCH) != 1:
+        expect(name, False, "the catch of the drive tables is in install.ps1 %d times (the plant needs it once)" % text.count(LF_DRIVES_CATCH))
+    else:
+        got, out = drive_table_results(pw, text.replace(LF_DRIVES_CATCH, "    } catch { $NetDrives = @{}; Write-Host '", 1), ["Z:\\sub"])
+        expect(name, got == [("Z:\\sub", "Z:\\sub"), ("#drives", "0")] and LF_DRIVES_WARNING not in out, "got %s\n%s" % (got, out[-300:]))
     # this computer's list of shares: read only for a share that is not an administrative one, once; unreadable, a share name is taken as another computer's and said once
     seq = ["C:\\P\\sub", "\\\\h\\C$\\x", None, "\\\\h\\proj\\sub", "\\\\h\\proj\\sub", None]
     want_unread = [("C:\\P\\sub", "C:\\P\\sub"), ("\\\\h\\C$\\x", "C:\\x"), ("#cim", "0"), ("\\\\h\\proj\\sub", "\\\\h\\proj\\sub"), ("\\\\h\\proj\\sub", "\\\\h\\proj\\sub"), ("#cim", "1")]
@@ -3030,8 +3058,10 @@ def local_form_cases(tmp):
              ["\\\\localhost\\C$\\P\\sub"], LF_TABLES, "", lambda g: g == [("\\\\localhost\\C$\\P\\sub", "\\\\localhost\\C$\\P\\sub")]),
             ("install.ps1: a planted Get-LocalForm that ignores network drives leaves Z:\\sub unchanged (the case sees it)", LF_NETDRIVE_LINE, "            return $p\n",
              ["Z:\\sub"], LF_TABLES, "", lambda g: g == [("Z:\\sub", "Z:\\sub")]),
-            ("install.ps1: a planted Get-LocalForm that keeps a network drive whose share is not known returns it (the case sees it)", LF_UNKNOWN_SHARE, LF_UNKNOWN_SHARE.replace("return $null", "return $p"),
-             ["Y:\\x"], LF_TABLES, "", lambda g: len(g) == 1 and g[0][1] != ""),
+            ("install.ps1: a planted Get-LocalForm that fails closed on a network drive whose share is not known gives nothing for it (the case sees it)", LF_UNKNOWN_SHARE, LF_UNKNOWN_SHARE + " return $null",
+             ["Y:\\x"], LF_TABLES, "", lambda g: g == [("Y:\\x", "")]),
+            ("install.ps1: a planted Get-LocalForm without the bound of 8 rewrites returns a path for a drive mapped to a share of itself (the case sees it)", LF_LOOP_END, LF_LOOP_END.replace("return $null", "return $p"),
+             ["L:\\x"], LF_TABLES, "", lambda g: len(g) == 1 and g[0][1] != ""),
             ("install.ps1: a planted Get-LocalForm that fails closed when this computer's list of shares cannot be read gives nothing for a share name (the case sees it)", LF_SHARES_UNREADABLE, "catch { return $null; ",
              ["\\\\h\\proj\\sub"], LF_LAZY, LF_CIM_UNREADABLE, lambda g: g == [("\\\\h\\proj\\sub", "")]),
             ("install.ps1: a planted Get-LocalForm that reads the list of shares every time reads it twice for two share names (the case sees it)", LF_SHARES_ONCE, "if ($true) {",
