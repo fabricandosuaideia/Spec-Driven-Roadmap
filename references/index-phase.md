@@ -335,9 +335,10 @@ the rollback restores, and the rollback then refuses it). The script carries the
 rule 4 (no forward dependencies) holds for the converted section, which is the one the next build walks. Run
 `python3 <skill-dir>/scripts/check-roadmap.py --root <project-root>`: its check `no name in the build-order .txt
 before one it depends on` lists every pair. Put each right among features with no `specs/<name>/` directory only, by
-the move handover-prompt.md Step 9 gives category 4 (the provider earlier, never the dependents), moving the feature's
-line in `docs/roadmap-<slug>.txt` and its `### ` entry in `docs/ROADMAP-<slug>.md` together (decompose-phase.md, "When
-to re-run, and what is frozen"); run the linter again, and say in the report which names moved and why. The script
+the move handover-prompt.md Step 9 gives category 4 (the provider earlier, never the dependents), with the four writes
+that move makes, together: the `depends on` field (here it already names the edge, so it stays as it is), the section's
+execution-order block in `docs/ROADMAP-<slug>.md`, the feature's line in `docs/roadmap-<slug>.txt`, and its `### ` entry
+in `docs/ROADMAP-<slug>.md` (decompose-phase.md, "When to re-run, and what is frozen"); run the linter again, and say in the report which names moved and why. The script
 hashed those two files, so a later `--rollback` needs `--force`, as after any other edit here. **When a feature with
 a `specs/<name>/` directory is involved**, no move is legal: the conversion stands, the seed below still runs (the
 region cites a renamed file), and no prompt is handed over; after that seed, rewrite its `**Handoff**` line to the
