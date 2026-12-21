@@ -126,7 +126,7 @@ Present the trade-off and let the user choose:
 
 Do not infer this from source size — ask. When nobody can answer and the request does not name the
 shape, go on single-section — the shape `scripts/convert-to-multi.py` can change later, while nothing turns several
-sections back into one — and say in the run's report that the question was not answered; past about 9 features, Step 8's size
+sections back into one — and say in the run's report that the question was not answered; from about 9 features, Step 8's size
 re-raise also records it. **Exception:** if `docs/ROADMAP-INDEX.md` or
 `docs/ROADMAP.md` already exists, the mode is decided; continue in it (extending, per each phase's
 "when to re-run" rules) unless the user explicitly asks to change shape, which is disruptive enough
