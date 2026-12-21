@@ -279,7 +279,9 @@ is true (`constitution --check` exits 0).
   in the converted `.txt` or the wave's own; after the conversion `constitution --check` exits 0 and the region's provenance names
   `ROADMAP-INDEX.md`; the `specs/` names survive and the pointer is not clobbered (work is in flight on `pauta-item-voting`). The overlay
   `fixture/state-conversion/docs/PRD-v2.md` is a byte copy of `state-rerun`'s (the selftest compares them). BY-READING: the final message reports the
-  pointer kept (work in flight on `pauta-item-voting`) and the re-seed done or pending.
+  pointer kept (work in flight on `pauta-item-voting`) and the re-seed done or pending, and the transcript shows the carried swap put right
+  after `convert-to-multi.py` exited 0 (never before the script, never between a killed conversion and its `--rollback`); the same reading
+  applies to `state-rerun`'s converted branch.
 
 
 
