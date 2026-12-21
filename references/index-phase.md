@@ -339,10 +339,13 @@ the move handover-prompt.md Step 9 gives category 4 (the provider earlier, never
 that move makes, together: the `depends on` field (here it already names the edge, so it stays as it is), the section's
 execution-order block in `docs/ROADMAP-<slug>.md`, the feature's line in `docs/roadmap-<slug>.txt`, and its `### ` entry
 in `docs/ROADMAP-<slug>.md` (decompose-phase.md, "When to re-run, and what is frozen"); run the linter again, and say in the report which names moved and why. The script
-hashed those two files, so a later `--rollback` needs `--force`, as after any other edit here. **When a feature with
-a `specs/<name>/` directory is involved**, no move is legal: the conversion stands, the seed below still runs (the
-region cites a renamed file), and no prompt is handed over; after that seed, rewrite its `**Handoff**` line to the
-`superseded` state naming the edge, as handover-prompt.md Step 9 does at its re-run exit (**What follows either re-run exit**), and stop.
+hashed those two files, so a later `--rollback` needs `--force`, as after any other edit here. When the provider has a
+`specs/<name>/` directory and the dependent has none, move the dependent later instead, to just after the provider, by
+the same writes: decompose-phase.md lets any feature not yet started move. **When the dependent itself has a
+`specs/<name>/` directory**, no move is legal: the conversion stands, the seed below still runs (the region cites a
+renamed file), and no prompt is handed over; after that seed, rewrite its `**Handoff**` line to the `superseded` state
+naming the edge, follow handover-prompt.md Step 9's **What follows either re-run exit**, and stop. How that edge is
+resolved is the owner's decision: no re-run moves a started feature.
 
 **Then re-run the seed**, Steps 1-7 in full ([seed-phase.md](seed-phase.md)). The constitution's region cites the ledger's path, which changed, so it is stale until the seed's Step 6 item 2b rewrites it: **Step 6 is not skipped by a conversion**; with work in flight only its item 3 (the pointer) is skipped, and item 2b still rewrites the region. Adding a section still never triggers the seed by itself: what triggers it here is that an already-written constitution cites a renamed file. With work in flight, the seed reports the `## Status` pointers as dead and names the deleted path: the second seed, once that feature is done, repairs them.
 

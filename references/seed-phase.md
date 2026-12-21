@@ -421,12 +421,15 @@ state that is actually true:
 - `not seeded — every decomposed feature is done`
 - `blocked — <question>` — seeded, but the target's blocker (Step 6, item 4) must be answered first
 - `superseded — decomposition invalidated this run (<category-5 gap on X | category-4 collision on Y>); do not act
-  on this block until Phase 2 re-runs and this skill's seed runs again from Step 1` — Step 9 writes this one at
-  its re-run exit
+  on this block until <the remedy>` — Step 9 writes this one at its re-run exit, and index-phase.md's conversion writes it
+  when a forward dependency the old build order carried has a started dependent (`Converting a single-section project to
+  multi-section`, `Afterwards`). The remedy for a category-5 gap is `Phase 2 re-runs and this skill's seed runs again from
+  Step 1`; for a category-4 collision it is `the owner decides how the edge is resolved, then this skill's seed runs again
+  from Step 1`: no re-run moves a started feature
 
 **When two of these hold, write the first of them in this order:** `not rewritten this run — work in flight on <feature>`, then
-`not seeded — every decomposed feature is done` (Step 6 does not run then), then a `pending —` state of Step 6, then `blocked — <question>`, then `seeded — ...` (`superseded` and the conversion's line are written by
-Step 9 and by `convert-to-multi.py`, as their items say). This order wins over the state an item of Step 6 names. Step 7's report names
+`not seeded — every decomposed feature is done` (Step 6 does not run then), then a `pending —` state of Step 6, then `blocked — <question>`, then `seeded — ...` (`superseded` is written by
+Step 9 and by index-phase.md's conversion collision exit, and the conversion's line by `convert-to-multi.py`, as their items say). This order wins over the state an item of Step 6 names. Step 7's report names
 every other state that held: a gate still to confirm, or a blocker found while work is in flight, is the next action once that feature closes.
 
 Step 6's commands tell you which of these is true: take `<ver>` and `<hash8>` from the line

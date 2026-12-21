@@ -318,18 +318,21 @@ append one clause to its `## Open Questions` entry naming the capability that ha
 option B off the table and follow **What follows either re-run exit** below. The answer is not lost:
 that answered entry is what the re-run reads instead of putting the same question to the user twice.
 
-**What follows either re-run exit.** Two paths reach here: a category-5 stop, and a category-4
-collision no legal move repairs. Hand over no prompt — not option B, and not option A: the target
+**What follows either re-run exit.** Three paths reach here: a category-5 stop, a category-4
+collision no legal move repairs, and the same collision met after a conversion to several sections (index-phase.md,
+"Afterwards": a forward dependency the old build order carried, whose dependent is already started). Hand over no prompt — not option B, and not option A: the target
 came out of a decomposition you have just proved wrong, and a re-run may reorder any feature that has
 no `specs/<name>/` directory yet, which the target by definition has not. Answers already
 written back stay on disk; they are correct and the re-run extends around them. Say explicitly that
 the `## Status` block written in Step 5 and the seed written in Step 6 describe the pre-answer decomposition
-and must not be acted on until Phase 2 re-runs and this seed runs again from Step 1 — Step 1's
+and must not be acted on until the remedy below is done and this seed runs again from Step 1 — Step 1's
 evidence test is what makes that second run safe.
 
 Make it durable before stopping — a warning that lives only in chat dies with the session (Step 5).
 Rewrite the `**Handoff**` line of the `## Status` block to its `superseded` state, naming the cause and
-`re-run Phase 2 for <ROADMAP-PATH>, then re-run this skill's seed`. Then stop.
+the remedy: for a category-5 gap, `re-run Phase 2 for <ROADMAP-PATH>, then re-run this skill's seed`; for a category-4
+collision, `the owner decides how the edge is resolved, then re-run this skill's seed` — no re-run moves a started
+feature, so a Phase 2 re-run alone cannot repair it. Then stop.
 
 **Cap it at three passes.** If a third pass still produces a new question or a category-4 move, stop
 and say so plainly: a set of answers that keeps generating more work is evidence the scope is not
