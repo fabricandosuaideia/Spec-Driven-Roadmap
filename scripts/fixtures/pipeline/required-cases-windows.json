@@ -92,7 +92,8 @@
    "the same names in the same order with one entry missing fails without the order detail",
    "past the 3,000 mark a `not answered` size line still warns",
    "past the 3,000 mark a `single-section confirmed` size line reports the size acknowledged",
-   "past the 3,000 mark a `switched to multi-section` size line reports the size acknowledged"
+   "past the 3,000 mark a `switched to multi-section` size line reports the size acknowledged",
+   "a .txt with a name listed twice and an entry missing fails with a report, never a crash"
   ],
   "posixOnlyCases": {
    "a section slugged index next to the index warns": "case-insensitive file system",

@@ -691,14 +691,17 @@ def check_txt_agreement(rm, feats, txt, txt_path):
         detail.append("a `### ` entry but not in the .txt: " + ", ".join(only_md))
     # The names both files carry keep one order even when the two sets differ: a superseded entry missing from the .txt (or a name only one of
     # them has) must not mask a swap, because the .txt is what the seed walks and a feature listed before its dependency is built on nothing.
-    common_txt = [n for n in txt if n in names]
-    common_md = [n for n in names if n in txt]
+    # Each name once (a name listed twice is check_duplicate_names' finding, not an order): two lists that differ only in length would otherwise
+    # leave no first differing pair to name.
+    common_txt = list(dict.fromkeys(n for n in txt if n in names))
+    common_md = list(dict.fromkeys(n for n in names if n in txt))
     if not detail and txt != names:
         detail.append("same names, different order — the .txt is the build order the seed walks")
     elif common_txt != common_md:
-        i = next(k for k, (a, b) in enumerate(zip(common_txt, common_md)) if a != b)
-        detail.append("the names both carry are in another order: the .txt lists %s before %s, the `### ` entries list %s first — "
-                      "the .txt is the build order the seed walks" % (common_txt[i], common_md[i], common_md[i]))
+        i = next((k for k, (a, b) in enumerate(zip(common_txt, common_md)) if a != b), None)
+        if i is not None:
+            detail.append("the names both carry are in another order: the .txt lists %s before %s, the `### ` entries list %s first — "
+                          "the .txt is the build order the seed walks" % (common_txt[i], common_md[i], common_md[i]))
     (ok if not detail else fail)(rm, "build-order .txt agrees with the roadmap", "\n".join(detail))
 
 
@@ -1083,6 +1086,12 @@ def selftest():
                and "the .txt is the build order the seed walks" in det)
         kind, det = txt_detail(["app-a", "app-b", "app-c", "app-d"])
         expect("the same names in the same order with one entry missing fails without the order detail",
+               kind == "fail" and "a `### ` entry but not in the .txt: app-e" in det and "build order the seed walks" not in det)
+        try:
+            kind, det = txt_detail(["app-a", "app-b", "app-c", "app-d", "app-d"])
+        except Exception as exc:  # the defect this case pins: a crash, where a report was due
+            kind, det = None, "%s: %s" % (type(exc).__name__, exc)
+        expect("a .txt with a name listed twice and an entry missing fails with a report, never a crash",
                kind == "fail" and "a `### ` entry but not in the .txt: app-e" in det and "build order the seed walks" not in det)
         del RESULTS[:]
         # the size record: only a confirmed or switched answer acknowledges the size; `not answered` keeps the warning (#26)
