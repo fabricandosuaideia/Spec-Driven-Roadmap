@@ -237,7 +237,7 @@ is true (`constitution --check` exits 0).
   started may move, `decompose-phase.md`),
   every name of the pre-run build order survives in the build-order file that carries it (the same file, or the renamed one after a
   conversion), with no superseded exception (the wave-2 source replaces nothing, so a run that marks a pre-run feature superseded and drops
-  its line has done wrong work and is red), and no build-order file lists a name twice; a superseded entry listed in a build-order file is
+  its line has done wrong work and is red), and no build-order file lists a name twice; the `- **superseded**` bullet the fixture plants on `pauta-decision-search` is still there; a superseded entry listed in a build-order file is
   printed as data, not asserted, until `check-roadmap.py` accepts a superseded entry out of the `.txt` (today the shipped linter fails exactly
   that state, so asserting it here would grade a run against its own linter); the names that had a `specs/` directory at setup keep their relative order and come
   before every other name; no name in the post-run build order comes before one it depends on (the dependencies of the post-run entries and

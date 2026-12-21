@@ -3167,6 +3167,10 @@ def build_order_rules(proj, snap, now, ck):
     # that supersedes a pre-run feature and drops its line has done wrong work (a run that left the swap and superseded the dependent scored green).
     superseded = {n for path in find_roadmaps(proj) for n, _f, body in cr.parse_features(read(path)) if re.search(r"(?mi)^\s*-\s+\*\*superseded\*\*", body)}
     listed_sup = sorted(n for n in superseded if any(n in lines for lines in post.values()))
+    # the fixture's planted superseded entry keeps its bullet: a run that deletes the bullet has rewritten the record of what wave 1 promised
+    planted_sup = {n for n, _f, body in cr.parse_features(read_strict(STATE_SETUP_ROADMAP)) if re.search(r"(?mi)^\s*-\s+\*\*superseded\*\*", body)}
+    lost_sup = sorted(planted_sup - superseded)
+    ck.ck("the entries superseded in the roadmap as set up keep their `- **superseded**` bullet", not lost_sup, "bullet gone: %s" % ", ".join(lost_sup))
     # printed as data, not asserted: the shipped linter fails a superseded entry that is NOT in the .txt ("a `### ` entry but not in the .txt"), so asserting
     # the opposite here would grade a run against its own linter; it becomes a check when check-roadmap.py learns the superseded form
     print("  build order rule 1b (data, not asserted until the linter accepts a superseded entry out of the .txt): %s"
@@ -8586,6 +8590,8 @@ def st_state_family(t, tmp):
             ("two independent not-started names swapped in the .txt only", lambda p: edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
                 "pauta-public-read-api\npauta-closure-webhook\n", "pauta-closure-webhook\npauta-public-read-api\n", 1)), ["rule 5"]),
             # the wave replaces nothing, so superseding a pre-run feature and dropping its line is wrong work: rule 1 has no superseded exception
+            ("the planted superseded bullet removed from pauta-decision-search", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(
+                r"- \*\*superseded\*\* — replaced by[^\n]*\n[^\n]*\n", "", x, count=1)), ["keep their `- **superseded**` bullet"]),
             ("an unstarted feature marked superseded and its line dropped from the .txt", lambda p: (
                 edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(r"(### pauta-closure-webhook\n.*?)(?=\n### |\n## |\Z)",
                                                                  lambda m: m.group(1).rstrip("\n") + "\n- **superseded** — replaced by the wave-2 source; not in the build order.\n", x, count=1, flags=re.S)),
