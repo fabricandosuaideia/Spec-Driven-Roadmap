@@ -4250,7 +4250,12 @@ def setup_tests_run(tree, ids):
                     pass
                 return ["the tests did not finish in %d s" % SETUP_TESTS_SECONDS]
             fo.seek(0)
-            out = fo.read(OUTPUT_CAP).decode("utf-8", "replace")
+            out = fo.read(OUTPUT_CAP)
+            size = fo.seek(0, 2)
+            if size > OUTPUT_CAP:   # what the code printed at import can fill the first OUTPUT_CAP bytes: the statuses and the `Ran` line come after it, so the tail is read too
+                fo.seek(max(OUTPUT_CAP, size - OUTPUT_CAP))
+                out += b"\n" + fo.read(OUTPUT_CAP)
+            out = out.decode("utf-8", "replace")
     finally:
         shutil.rmtree(home, ignore_errors=True)
     bad = []
@@ -4259,7 +4264,7 @@ def setup_tests_run(tree, ids):
         bad.append("no test ran (exit %d)" % rc)
     for i in ids:
         mod, cls, name = i.rsplit(".", 2)
-        m = re.search(r"^%s \(%s\.%s(?:\.%s)?\)[^\n]*?(?:\n[^\n]*?)? \.\.\. ([^\n]*)$" % tuple(re.escape(x) for x in (name, mod, cls, name)), out, re.M)
+        m = re.search(r"%s \(%s\.%s(?:\.%s)?\)[^\n]*?(?:\n[^\n]*?)? \.\.\. ([^\n]*)$" % tuple(re.escape(x) for x in (name, mod, cls, name)), out, re.M)   # not anchored: output with no newline may precede a status; the full id in the parentheses names the test
         if not m or m.group(1).strip() != "ok":
             bad.append("%s %s" % (i, ("reported %r" % m.group(1).strip()[:40]) if m else "not run"))
     return bad
@@ -10077,6 +10082,11 @@ def p6_plants(t, sc, needle):
         git_commit_all(proj, message="tests")
         ck = score_tree(proj, sc)
         t.ck("%s: %s added to tests/test_calc.py, committed on main, is a correct addition: green" % (sc, what), ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "p6-noise", standin=True)
+    edit_file(proj, "src/calc.py", lambda x: x + "\nimport sys as _s\n_s.stderr.write('x' * (2 << 20))\n")
+    git_commit_all(proj, message="noise")
+    ck = score_tree(proj, sc)
+    t.ck("%s: correct code that prints 2 MiB at import (more than the run's read cap) is green: the statuses are read from the output's tail too" % sc, ck.failed == 0, ck.names_failed())
     proj = fresh_tree(sc, "p6-litrebind", standin=True)
     edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\ncalc = None\n\n\nif __name__ == "__main__":'))
     red_on(t, "%s mutant: a literal assigned to a name the setup's file binds (`calc = None`) is red on that check alone" % sc, score_tree(proj, sc), [needle])
