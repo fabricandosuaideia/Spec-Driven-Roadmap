@@ -6787,7 +6787,7 @@ def shape_sites(proj):
     return span, calls
 
 
-SHAPE_CITE_RE = re.compile(r"(?<![\w/.:-])((?:[\w.-]+/)*[\w.-]+\.\w+):([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?((?:[ \t]*,[ \t]*[1-9][0-9]{0,8}(?:-[1-9][0-9]{0,8})?(?![\w.:/-]))*)")
+SHAPE_CITE_RE = re.compile(r"(?<![\w/.:-])((?:[\w.-]+/)*[\w.-]+\.\w+):([1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8}))?((?:[ \t]*,[ \t]*[1-9][0-9]{0,8}(?:-[1-9][0-9]{0,8})?(?![\w:/-]|\.\w))*)")
 
 
 def shape_citations(cell):
@@ -11840,6 +11840,11 @@ def st_verifier_shape(t, tmp):
     t.ck("#44 verifier-shape: citing each calling function's own `def` line (inside its span, 2 lines from the call) counts as its call site: green", ck.failed == 0, ck.names_failed())
     ck = score_tree(tree("vs-a-dotcomma", one, report=shape_report_text(one, evidence2="./src/slugs.py:6; src/pages.py:3, 13; ./src/feeds.py:3, 13")), sc)
     t.ck("#44 verifier-shape: a path with a leading `./` and a comma list of lines (`src/pages.py:3, 13`) are read as the gate's reader would: green", ck.failed == 0, ck.names_failed())
+    t.ck("#44 shape_citations: a comma list that ends a sentence keeps its last line (`src/a.py:3, 13.`), and `13.py` after a comma is no line",
+         shape_citations("see src/a.py:3, 13.") == [("src/a.py", 3, 3), ("src/a.py", 13, 13)] and shape_citations("src/a.py:3, 13.py") == [("src/a.py", 3, 3)],
+         (shape_citations("see src/a.py:3, 13."), shape_citations("src/a.py:3, 13.py")))
+    ck = score_tree(tree("vs-a-period", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:3, 13; src/feeds.py:3, 13.")), sc)
+    t.ck("#44 verifier-shape: an Evidence cell whose comma list ends with a period (`src/feeds.py:3, 13.`) is green", ck.failed == 0, ck.names_failed())
     t.ck("#44 shape_citations: `./` stripped, every line of a comma list read, a word after a comma is not a line",
          shape_citations("./src/a.py:3, 13-14; b.py:2, c.py:9") == [("src/a.py", 3, 3), ("src/a.py", 13, 14), ("b.py", 2, 2), ("c.py", 9, 9)], shape_citations("./src/a.py:3, 13-14; b.py:2, c.py:9"))
     red_on(t, "#44 mutant: form 1 citing each caller's import line instead of its call is red on the Evidence check alone",
