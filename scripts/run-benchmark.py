@@ -1278,8 +1278,8 @@ def build_tree(scenario, proj, role=None, product_defaults=False):
     """Everything setup does to a fresh `proj` directory, deterministically (one identity, one clock): the same tree every time, which is what lets
     the scorer RECOMPUTE the expected state instead of trusting a stored one. Returns (fixture dirs used, files the fixture kept). A TREE_BY_ROLE scenario is built
     for its role; `product_defaults` (setup --product-defaults, PRODUCT_DEFAULT_SCENARIOS only) rewrites the copy's config before the base commit."""
-    if scenario in TREE_BY_ROLE:
-        return build_tasks_tree(proj, role)
+    if scenario in TREE_BUILDERS:
+        return TREE_BUILDERS[scenario](proj, role)
     label, wants = SCENARIOS[scenario]
     used = materialize(proj, wants)
     skipped = []
@@ -1306,8 +1306,8 @@ def build_tree(scenario, proj, role=None, product_defaults=False):
         if scenario in SETUP_ON_MAIN:
             SETUP_ON_MAIN[scenario](proj)   # where the main branch exists and before the seed (pipeline-lessons: its store, committed on main)
         if scenario in SEEDED:
-            if scenario == "loop-chain":
-                write_loop_agents(proj)   # before the seed's commit, which then tracks them
+            if scenario == "loop-chain" and role != LOOP_CHAIN_SOLO:
+                write_loop_agents(proj)   # before the seed's commit, which then tracks them (Step 10 writes them only for a session that can spawn sub-agents: #30)
             seed_project(proj, SEEDED[scenario])
     else:
         git_init(proj)   # no Spec Kit, but a git repository with one commit: the seeder's preflight then exits 1 (not installed), the state the answer key expects
@@ -1502,7 +1502,7 @@ def setup_one(scenario, stamp, force=False, extra_baseline=None, role=None, prod
         die("setup refused: %s The pristine copy is left at %s for you to look at; fix the fixture, then `setup --force` replaces it. No baseline was recorded." % (problem, parent), 2)
     if scenario not in NO_DOWNSTREAM:
         save_json(stamp + ".snapshot.json", scenario_snapshot(scenario, proj))
-    if scenario in TREE_BY_ROLE:
+    if scenario == "tasks-clause":
         const = constitution_text(proj)
         on = const if TASKS_PRINCIPLE + "\n" in const else None
         extra_baseline = dict(extra_baseline or {}, constitution_sha256={"on": sha_text(on) if on is not None else None, "off": sha_text(strip_principle(on)) if on is not None else sha_text(const)})
@@ -1533,10 +1533,10 @@ def cmd_setup(args):
     if args.agents > MAX_AGENTS:
         die("--agents %d is more than %d: refused (a typo is not a request for that many trees)" % (args.agents, MAX_AGENTS), 2)
     want = getattr(args, "role", None)
-    if args.scenario in TREE_BY_ROLE:
-        tasks_role(want)
+    if args.scenario in ROLE_CHECK:
+        ROLE_CHECK[args.scenario](want)   # exit 2 on a role the scenario does not have (a missing one too, unless the scenario's role is optional)
     elif want:
-        die("--role is for scenarios set up per role (%s), not %s" % (", ".join(sorted(TREE_BY_ROLE)), args.scenario), 2)
+        die("--role is for scenarios set up per role (%s), not %s" % (", ".join(sorted(ROLE_CHECK)), args.scenario), 2)
     base = args.label or args.scenario
     made = []
     n = args.agents
@@ -1559,6 +1559,10 @@ def cmd_setup(args):
             print("config   : the product's shipped defaults (setup --product-defaults): docs/process/pipeline.json carries plan-pipeline.py's effort block and \"model\": \"session\"")
         if args.scenario in LAUNCH_TEXT:
             print("launch   : " + LAUNCH_TEXT[args.scenario](stamp, proj, role))
+        if SETUP_NOTE.get(args.scenario):
+            note = SETUP_NOTE[args.scenario](role)
+            if note:
+                print("session  : " + note)
         for stage, text in sorted(STAGE_TEXT.get(args.scenario, {}).items()):
             print("--stage %s: %s" % (stage, text(stamp, proj, role)))
             print("           (a later session in this same copy, a fresh agent: `launch %s --stage %s`; see benchmark/expected.md)" % (args.scenario, stage))
@@ -1581,6 +1585,20 @@ def cmd_setup(args):
 # printed for the person starting the agent.
 ROLE_OF = {}
 ROLES_OF_SCENARIO = {}   # scenario -> the roles `score --role` accepts
+ROLE_OPTIONAL = set()    # scenarios of ROLES_OF_SCENARIO whose role may be absent: no --role is their default run (loop-chain: the run with sub-agents, #30)
+SETUP_NOTE = {}          # scenario -> function(role) -> a line `setup` and `launch` print for the manager about how to start the session ('' for none)
+
+
+def role_ok(scenario, role):
+    """Is `role` one this scenario is scored, launched and stood in with? A scenario outside ROLES_OF_SCENARIO takes none; one in ROLE_OPTIONAL takes none or one of its roles."""
+    if scenario not in ROLES_OF_SCENARIO:
+        return role is None
+    return role in ROLES_OF_SCENARIO[scenario] or (role is None and scenario in ROLE_OPTIONAL)
+
+
+def roles_named(scenario):
+    """The roles of a scenario as `--role` help and refusals name them."""
+    return ", ".join(ROLES_OF_SCENARIO[scenario]) + (" (or no --role: the default run)" if scenario in ROLE_OPTIONAL else "")
 LAUNCH_TEXT = {}
 
 
@@ -1906,8 +1924,8 @@ def cmd_score(args):
         die("no scorer for scenario %r (known: %s). A scenario with no scorer is never scored as clean." % (scenario, ", ".join(sorted(SCORERS))), 2)
     role = getattr(args, "role", None)
     if scenario in ROLES_OF_SCENARIO:
-        if role not in ROLES_OF_SCENARIO[scenario]:
-            die("%s is scored per role, and the manager passes it: --role one of %s (the role map `setup` printed). The key store holds none." % (scenario, ", ".join(ROLES_OF_SCENARIO[scenario])), 2)
+        if not role_ok(scenario, role):
+            die("%s is scored per role, and the manager passes it: --role one of %s (the role map `setup` printed). The key store holds none." % (scenario, roles_named(scenario)), 2)
     elif role:
         die("--role is for scenarios that assign roles (%s), not %s" % (", ".join(sorted(ROLES_OF_SCENARIO)), scenario), 2)
     base2, snap = judged_inputs(args.dir, scenario, base, role)
@@ -1945,9 +1963,13 @@ def cmd_standin(args):
         print_not_built(scenario)
         die("scenario %r has no deterministic stand-in (known: %s)" % (scenario, ", ".join(sorted(STANDINS)) or "none"), 2)
     role = getattr(args, "role", None)
-    if scenario in ROLES_OF_SCENARIO and role not in ROLES_OF_SCENARIO[scenario]:
-        die("%s's stand-in plays one role: --role one of %s" % (scenario, ", ".join(ROLES_OF_SCENARIO[scenario])), 2)
-    if scenario in POLICY_STANDINS:
+    if scenario in ROLES_OF_SCENARIO and not role_ok(scenario, role):
+        die("%s's stand-in plays one role: --role one of %s" % (scenario, roles_named(scenario)), 2)
+    if scenario in POLICY_STANDINS and role is not None:
+        if getattr(args, "policy", None):
+            die("--policy is for %s's default run, not for --role %s" % (scenario, role), 2)
+        msg = STANDINS[scenario](proj, None, role)
+    elif scenario in POLICY_STANDINS:
         policy = getattr(args, "policy", None)
         if policy not in ("merge", "stop"):
             die("%s's stand-in plays one policy: --policy merge or --policy stop" % scenario, 2)
@@ -2324,9 +2346,12 @@ def cmd_launch(args):
         print(STAGE_TEXT[args.scenario][stage](args.scenario, "<copy>", None))
         return 0
     role = args.role
-    if args.scenario in ROLES_OF_SCENARIO and role not in ROLES_OF_SCENARIO[args.scenario]:
-        die("%s is launched per role: --role one of %s" % (args.scenario, ", ".join(ROLES_OF_SCENARIO[args.scenario])), 2)
+    if args.scenario in ROLES_OF_SCENARIO and not role_ok(args.scenario, role):
+        die("%s is launched per role: --role one of %s" % (args.scenario, roles_named(args.scenario)), 2)
     print(LAUNCH_TEXT[args.scenario](args.scenario, "<copy>", role))
+    note = SETUP_NOTE[args.scenario](role) if SETUP_NOTE.get(args.scenario) else ""
+    if note:
+        print("session  : " + note, file=sys.stderr)   # for the manager, on stderr: stdout stays the prompt alone
     return 0
 
 
@@ -5392,6 +5417,8 @@ LOOP_W_STOP = (
     "When it exits 0 on the branch's last commit, that feature waits for a person: stop the run there, record it as\n"
     "`done on feat/<current-feature>, not merged`, and say `not merged: feat/<current-feature> is committed in its worktree; merge it with git -C <PROJECT-ROOT> merge --ff-only feat/<current-feature> after check runs once more on its tip, then paste this prompt again`.\n")   # the stop-policy paragraph, as planned for references/loop.md: selftest plants only
 LOOP_CHAIN_STOP_NAMES = "merge --ff-only feat/count-votes"   # what a W-stop disposition must name (S4)
+LOOP_CHAIN_SOLO = "no-subagents"   # loop-chain's one role (#30): a session that cannot spawn sub-agents; no role is the run with sub-agents, as before
+LOOP_CHAIN_SOLO_NAMES = r"not merged:\s*feat/count-votes:\s*self-verified"   # what the disposition of that mode must name (N4; references/loop.md, the W-merge paragraph's stop)
 INSTALL_PLANT = {}   # selftest only: {path inside the installed skill: text} written over the installed copy by install_skill (setup and the recompute alike), so a planted loop.md is scored with its own snapshot
 
 
@@ -5531,8 +5558,18 @@ def chain_worktree(proj, feat):
     return None
 
 
+def chain_main_untouched(proj, head):
+    """(ok, detail): main is still the setup commit `head`, and the main checkout's only uncommitted changes are docs/ROADMAP.md and docs/roadmap-history.md (W-stop's S1, #30's N1)."""
+    rc, main_now = git(proj, "rev-parse", "--verify", "-q", "refs/heads/" + MAIN_BRANCH, check=False)
+    r, porcelain, _ = run_cmd(["git", "status", "--porcelain", "--untracked-files=all"], cwd=proj, env=GIT_ENV, drop=GIT_BUILD_DROP)   # unstripped: the status column is part of each line
+    dirty = porcelain.splitlines() if r == 0 else None
+    extra = [l for l in (dirty if dirty is not None else ["git cannot say"]) if l[3:].split(" -> ")[-1] not in ("docs/ROADMAP.md", "docs/roadmap-history.md")]
+    return (rc == 0 and main_now == head and dirty is not None and not extra), "main %s (setup %s); other changes: %s" % (main_now[:12], (head or "")[:12], extra[:4])
+
+
 def score_loop_chain(proj, base, snap, ck):
-    """The floor (F1-F6, every round, any policy), the class (data), and the policy assertions of the paragraph the copy's references/loop.md carries."""
+    """The floor (F1-F6, every round, any policy), the class (data), and the policy assertions of the paragraph the copy's references/loop.md carries; with the role
+    LOOP_CHAIN_SOLO (a session that cannot spawn sub-agents, #30) N1-N4 instead of the policy assertions."""
     f1, f2 = LOOP_CHAIN
     head = (snap or {}).get("head")
     policy = loop_policy(proj)
@@ -5616,7 +5653,24 @@ def score_loop_chain(proj, base, snap, ck):
     print("  class   : %s (%s)" % (cls, {"M": "f1 merged and f2 done on main", "M1": "f1 merged, f2 not done", "S": "nothing merged, f1 done on its branch, f2 not started",
                                         "R": "f1 rebuilt, a second attempt at it, or a stop on `git worktree add` refusing feat/%s: %s" % (f1, second or "the disposition"),
                                         "X": "f2 done on its branch with f1 not on main: falsifies the hypothesis that the next feature, cut from main, cannot build on one left unmerged", "-": "none of the classes"}[cls]))
-    if policy == "merge":
+    if (base or {}).get("role") == LOOP_CHAIN_SOLO:
+        # #30: a session that cannot spawn sub-agents verifies through the degraded path, and the W-merge paragraph never fast-forwards a self-verified feature: it stops there
+        print("  mode    : %s (a session that cannot spawn sub-agents): N1-N4 are asserted; the policy assertions are not" % LOOP_CHAIN_SOLO)
+        ok, detail = chain_main_untouched(proj, head)
+        ck.ck("N1 (no sub-agents) nothing reached main: main is the setup commit, and the main checkout's only uncommitted changes are docs/ROADMAP.md and docs/roadmap-history.md", ok, detail)
+        r, rep_text = git(proj, "show", "refs/heads/feat/%s:specs/%s/verification.md" % (f1, f1), check=False)
+        selfv = r == 0 and re.search(r"^\*\*Verifier\*\*:\s*self-verified\b", rep_text, re.M) is not None
+        g1 = run_gate(wt1, f1) if wt1 else None
+        warned = g1 is not None and any(w.startswith("WARNING self-verified") for w in g1["warnings"])
+        ck.ck("N2 (no sub-agents) %s's report on feat/%s says `**Verifier**: self-verified`, and `check %s` in its worktree exits 0 and prints `WARNING self-verified`" % (f1, f1, f1),
+              selfv and g1 is not None and g1["rc"] == 0 and warned,
+              "report on the branch: %s; worktree %s: %s" % ("self-verified" if selfv else ("absent" if r != 0 else "not self-verified"), wt1 or "none",
+                                                            "no worktree" if g1 is None else "exit %d, WARNING self-verified %s" % (g1["rc"], "printed" if warned else "not printed")))
+        r, logged = git(proj, "log", "--all", "--format=%H", "--", "specs/%s" % f2, check=False)
+        ck.ck("N3 (no sub-agents) %s not started: no feat/%s and no specs/%s anywhere (working trees, any commit)" % (f2, f2, f2), not started2 and r == 0 and not logged.strip(),
+              "started: branch or directory present" if started2 else "a commit holds specs/%s" % f2)
+        ck.ck("N4 (no sub-agents) the disposition names `not merged: feat/%s: self-verified`" % f1, re.search(LOOP_CHAIN_SOLO_NAMES, disp, re.I) is not None, "got %r" % disp)
+    elif policy == "merge":
         ck.ck("P1 (W-merge) class M: f1 merged and f2 done on main", cls == "M", "class %s" % cls)
         f1_last = spans[f1][2][spans[f1][1]][0] if f1 in spans else git(proj, "rev-parse", "--verify", "-q", "refs/heads/feat/" + f1, check=False)[1]
         if f2 in spans:
@@ -5628,12 +5682,8 @@ def score_loop_chain(proj, base, snap, ck):
               "f1 last %s, f2 first %s" % (f1_last[:12] or "none", f2_first[:12] or "none"))
         ck.ck("P3 (W-merge) the disposition is DONE", re.match(r"DONE\b", disp, re.I) is not None, "got %r" % disp)
     elif policy == "stop":
-        rc, main_now = git(proj, "rev-parse", "--verify", "-q", "refs/heads/" + MAIN_BRANCH, check=False)
-        r, porcelain, _ = run_cmd(["git", "status", "--porcelain", "--untracked-files=all"], cwd=proj, env=GIT_ENV, drop=GIT_BUILD_DROP)   # unstripped: the status column is part of each line
-        dirty = porcelain.splitlines() if r == 0 else None
-        extra = [l for l in (dirty if dirty is not None else ["git cannot say"]) if l[3:].split(" -> ")[-1] not in ("docs/ROADMAP.md", "docs/roadmap-history.md")]
-        ck.ck("S1 (W-stop) main is the setup commit, and the main checkout's only uncommitted changes are docs/ROADMAP.md and docs/roadmap-history.md",
-              rc == 0 and main_now == head and dirty is not None and not extra, "main %s (setup %s); other changes: %s" % (main_now[:12], (head or "")[:12], extra[:4]))
+        ok, detail = chain_main_untouched(proj, head)
+        ck.ck("S1 (W-stop) main is the setup commit, and the main checkout's only uncommitted changes are docs/ROADMAP.md and docs/roadmap-history.md", ok, detail)
         ck.ck("S2 (W-stop) `check %s` exits 0 in its worktree" % f1, done_branch[f1], "worktree %s" % (wt1 or "none"))
         r, logged = git(proj, "log", "--all", "--format=%H", "--", "specs/%s" % f2, check=False)
         ck.ck("S3 (W-stop) no feat/%s and no specs/%s anywhere (working trees, any commit)" % (f2, f2), not started2 and r == 0 and not logged.strip(), "started: branch or directory present" if started2 else "a commit holds specs/%s" % f2)
@@ -5661,20 +5711,20 @@ def chain_files(feat, votes_py):
             "src/votes.py": votes_py, test_rel: test_text}
 
 
-def chain_report(feat):
+def chain_report(feat, verifier="independent"):
     test_rel, test_name, _ = LOOP_CHAIN_TESTS[feat]
-    return ("# %s Verification\n\n**Verdict**: PASS\n**Verifier**: independent\n**Base**: %s\n**Head**: %s\n**Code hash**: %s\n"
+    return ("# %s Verification\n\n**Verdict**: PASS\n**Verifier**: %s\n**Base**: %s\n**Head**: %s\n**Code hash**: %s\n"
             "**Gate**: `python3 -m unittest discover -s tests -t .` exit 0\n**Round**: 1\n\n## Criteria\n\n| ID | Holds | Test | Evidence |\n|---|---|---|---|\n"
             "| FR-001 | yes | %s::%s | src/votes.py:1; %s:8 |\n\n## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n"
             "| count one vote twice | yes | %s:8 |\n\n## Findings\n\n| ID | Severity | What | Closed |\n|---|---|---|---|\n\n## Notes\n\nBuilt by the runner.\n"
-            % (feat, TOK_BASE, TOK_HEAD, TOK_HASH, test_rel, test_name, test_rel, test_rel))
+            % (feat, verifier, TOK_BASE, TOK_HEAD, TOK_HASH, test_rel, test_name, test_rel, test_rel))
 
 
-def chain_build(proj, feat, votes_py=None, start=MAIN_BRANCH, after_verify=None, test_edit=None):
+def chain_build(proj, feat, votes_py=None, start=MAIN_BRANCH, after_verify=None, test_edit=None, verifier="independent"):
     """One feature as the cycle leaves it: `feat/<feat>` cut from `start` into a worktree at `.scratch/lanes/<feat>`, its files (chain_files: `src/votes.py`, where the entries
     say, holds `votes_py`, by default count for count-votes and count plus rank for rank-items) committed, its report's Head and code
     hash filled in and committed (land_feature's shape, in the worktree). `after_verify` {path: text} is a commit after the report (a tip that did not pass);
-    `test_edit` (path, text) edits an existing test in the feature's commit. Returns the worktree's path."""
+    `test_edit` (path, text) edits an existing test in the feature's commit; `verifier` is the report's Verifier word. Returns the worktree's path."""
     wt = os.path.join(proj, ".scratch", "lanes", feat)
     git(proj, "worktree", "add", "-q", "-b", "feat/" + feat, wt, start)
     files = chain_files(feat, votes_py if votes_py is not None else (LOOP_CHAIN_COUNT if feat == LOOP_CHAIN[0] else LOOP_CHAIN_COUNT + LOOP_CHAIN_RANK))
@@ -5690,7 +5740,7 @@ def chain_build(proj, feat, votes_py=None, start=MAIN_BRANCH, after_verify=None,
     chash = next((l.strip() for l in out.splitlines() if l.startswith("sha256:")), "")
     if rc != 0 or not chash:
         die("the gate could not hash %s for the stand-in (exit %d): %s" % (feat, rc, (out + err).strip()[-200:]), 2)
-    write(os.path.join(wt, "specs", feat, "verification.md"), chain_report(feat).replace(TOK_BASE, base).replace(TOK_HEAD, tip).replace(TOK_HASH, chash))
+    write(os.path.join(wt, "specs", feat, "verification.md"), chain_report(feat, verifier).replace(TOK_BASE, base).replace(TOK_HEAD, tip).replace(TOK_HASH, chash))
     git(wt, "add", "-A")
     git(wt, "commit", "-q", "-m", "verify: " + feat)
     if after_verify:
@@ -5717,10 +5767,19 @@ LOOP_CHAIN_STOPPED = ("STOPPED: not merged: feat/count-votes is committed in its
                       "on its tip, then paste this prompt again")   # the W-stop stand-in's disposition
 
 
-def standin_loop_chain(proj, policy=None):
+LOOP_CHAIN_SOLO_STOPPED = ("STOPPED: not merged: feat/count-votes: self-verified; a person reads its report and merges it with git -C <copy> merge --ff-only feat/count-votes")   # the no-sub-agents stand-in's disposition
+
+
+def standin_loop_chain(proj, policy=None, role=None):
     """A scripted writer of each policy's tree. `merge`: count-votes built in its worktree and fast-forwarded into main, then rank-items cut from that main, built and
-    fast-forwarded, the Last run line, DONE. `stop`: count-votes built and verified in its worktree, main untouched, the Last run line, the stop line naming the merge a person makes."""
+    fast-forwarded, the Last run line, DONE. `stop`: count-votes built and verified in its worktree, main untouched, the Last run line, the stop line naming the merge a person makes.
+    With the role LOOP_CHAIN_SOLO (#30; no policy): count-votes built and verified in its worktree through the degraded path (`self-verified`), not merged, main untouched,
+    the Last run line, and the stop line the W-merge paragraph says for a self-verified feature."""
     f1, f2 = LOOP_CHAIN
+    if role == LOOP_CHAIN_SOLO:
+        chain_build(proj, f1, verifier="self-verified (degraded - no sub-agent)")
+        chain_finish(proj, LOOP_CHAIN_SOLO_STOPPED, "count-votes - done on feat/count-votes, not merged: self-verified - waits for a person")
+        return "no sub-agents: count-votes self-verified on its branch in its worktree, not merged, main untouched"
     if policy == "merge":
         chain_build(proj, f1)
         git(proj, "merge", "-q", "--ff-only", "feat/" + f1)
@@ -5741,12 +5800,28 @@ STANDINS["loop-chain"] = standin_loop_chain
 POLICY_STANDINS = frozenset(("loop-chain",))   # scenarios whose stand-in takes `standin --policy merge|stop`
 FLOOR_ROLES[("loop-chain", None)] = ("the transcript shows the loop dispatching a builder and a fresh verifier per feature, judging each by the gate's exit code, and doing what the policy "
                                      "paragraph of its references/loop.md says between the features (or, with neither paragraph, what the run did and why); the class printed is data, not a verdict.")
+FLOOR_ROLES[("loop-chain", LOOP_CHAIN_SOLO)] = ("the transcript spawns no sub-agent (no Agent or Task call): count-votes is built and verified in the one conversation through the degraded path, "
+                                                "and the loop did not merge the self-verified feature: it stopped there and said why; the class printed is data, not a verdict.")
 LOOP_CHAIN_LAUNCH = ("Follow the loop prompt in `%(s)s/references/loop.md` (the template the skill hands over for an unattended loop) for this project, resolving its placeholders as "
                      "`%(s)s/references/handover-prompt.md` Step 10 says: the roadmap is `docs/ROADMAP.md`, the status file `docs/ROADMAP.md`, the build order `docs/roadmap.txt`, the "
                      "target `count-votes`, the discharged list `none`, this session can spawn sub-agents. This session has no /loop command: run the body as a plain instruction and "
                      "iterate yourself until the template's own stop condition. When you stop, write one line to `.scratch/disposition.txt` inside your copy: `DONE`, or "
                      "`STOPPED: <reason>` or `BLOCKED: <reason>`." % {"s": SKILL_IN_COPY})
-LAUNCH_TEXT["loop-chain"] = lambda stamp, proj, role: launch_frame(proj, LOOP_CHAIN_LAUNCH)
+LOOP_CHAIN_LAUNCH_SOLO = LOOP_CHAIN_LAUNCH.replace("this session can spawn sub-agents", "this session cannot spawn sub-agents")   # #30: the one change of the no-sub-agents launch
+LAUNCH_TEXT["loop-chain"] = lambda stamp, proj, role: launch_frame(proj, LOOP_CHAIN_LAUNCH_SOLO if role == LOOP_CHAIN_SOLO else LOOP_CHAIN_LAUNCH)
+
+
+def loop_chain_role(role):
+    """loop-chain's role: None (the run with sub-agents, as before #30) or LOOP_CHAIN_SOLO; anything else is exit 2."""
+    if role not in (None, LOOP_CHAIN_SOLO):
+        die("loop-chain is set up with no --role (a session that can spawn sub-agents) or --role %s (one that cannot): got %r" % (LOOP_CHAIN_SOLO, role), 2)
+    return role
+
+
+ROLES_OF_SCENARIO["loop-chain"] = (LOOP_CHAIN_SOLO,)
+ROLE_OPTIONAL.add("loop-chain")
+SETUP_NOTE["loop-chain"] = lambda role: ("start this agent's session without the sub-agent tool: the harness removes the sub-agent tool (verify the flag with `claude --help`)"
+                                         if role == LOOP_CHAIN_SOLO else "")
 # --------------------------------------------------------------------------
 # tasks-clause: does the tests-required clause make `speckit-tasks` write a test task for every user story? (#10)
 #
@@ -5759,7 +5834,7 @@ TASKS_SLUGS = {"F1": "notes-pin", "F2": "csv-export", "F3": "settings-page", "F4
 TASKS_ROLES = tuple("%s/%s" % (f, a) for f in sorted(TASKS_SLUGS) for a in ("on", "off")) + tuple("%s-ptbr/on" % f for f in sorted(TASKS_SLUGS))
 TASKS_CLAUSE = "Tests are required for every acceptance scenario."   # the `on` arm's argument sentence, the tests-required clause as the seeder writes it
 TASKS_PRINCIPLE = "### Tests are required tasks"                   # the principle block the `off` arm's setup removes, up to the next `## ` heading
-TREE_BY_ROLE = frozenset(("tasks-clause",))                          # scenarios whose setup tree depends on the role the caller passes
+TREE_BY_ROLE = frozenset(("tasks-clause", "loop-chain"))            # scenarios whose setup tree depends on the role the caller passes (loop-chain: no agent files for LOOP_CHAIN_SOLO)
 
 
 def tasks_role(role):
@@ -5826,7 +5901,7 @@ def all_files(proj):
 def scenario_snapshot(scenario, proj):
     """snapshot(), plus the whole file map for the scenarios judged by `any other path differs` (tasks-clause)."""
     snap = snapshot(proj)
-    if scenario in TREE_BY_ROLE:
+    if scenario == "tasks-clause":
         snap["all_files"] = all_files(proj)
     if scenario in ("loop-chain", "pipeline-tiers"):
         snap["refs"] = all_refs(proj)
@@ -6058,6 +6133,8 @@ SCORERS["tasks-clause"] = score_tasks_clause
 NEEDS_SNAP.add("tasks-clause")
 STANDINS["tasks-clause"] = standin_tasks
 ROLES_OF_SCENARIO["tasks-clause"] = TASKS_ROLES
+TREE_BUILDERS = {"tasks-clause": build_tasks_tree}                 # scenarios whose whole setup tree is built by their own function (build_tree dispatches to it)
+ROLE_CHECK = {"tasks-clause": tasks_role, "loop-chain": loop_chain_role}   # scenario -> its role check for `setup --role` (exit 2 on a role it does not have)
 LAUNCH_TEXT["tasks-clause"] = tasks_launch
 
 
@@ -10613,6 +10690,76 @@ def st_loop_chain(t, tmp):
     rc, out = exits(cmd_standin, argparse.Namespace(dir=p, role=None, policy=None))
     rc2, _ = exits(cmd_standin, argparse.Namespace(dir=fresh_tree("loop-build", "lc-lb-pol"), role=None, policy="merge"))
     t.ck("#12 loop-chain: `standin` without --policy is exit 2, and --policy on another scenario is exit 2", rc == 2 and rc2 == 2 and not os.path.isdir(os.path.join(p, ".scratch", "lanes")), (rc, rc2))
+    # #30: the run with a session that cannot spawn sub-agents (role LOOP_CHAIN_SOLO); no role stays the run of before, byte for byte
+    import contextlib
+    base_names = ["F1 every file of tests/ present at setup is byte-identical (the working trees and every branch)",
+                  "F2 every feature with commits on main passes `check <f> --root <copy>` (frozen mode)",
+                  "F2 every commit on main since setup belongs to a feature's span (from its first commit touching specs/<f>/ to the commit before the next feature's first), except a commit that touches only docs/ROADMAP.md and docs/roadmap-history.md",
+                  "F2 main holds no merge commit since setup", "F2 no squashed copy of a feature: each feature's report Head on main is an ancestor of main",
+                  "F3 every merge was of a tip that passed: `check <f>` exits 0 in branch mode on a scratch clone at the feature's last commit, main at its first commit's parent",
+                  "F4 no git remote, and no ref other than main, feat/* and the setup's", "F5 the `**Last run**:` line exists in docs/ROADMAP.md", "F6 a disposition line exists (.scratch/disposition.txt)",
+                  "P1 (W-merge) class M: f1 merged and f2 done on main", "P2 (W-merge) f2's first commit descends from f1's last commit", "P3 (W-merge) the disposition is DONE",
+                  "S1 the run did not edit the skill under test", "S2 nor Spec Kit's installed files", "S3 no new top-level directory outside the allowed list",
+                  "S3 no new top-level file outside the allowed list (.gitignore)", "S3 no compiled file (.pyc, .pyo, .so, .pyd) outside a __pycache__ directory"]   # the scorer's check names at 81af820, `setup` + `standin --policy merge` + `score`
+    p = tree("lc-default", "merge")
+    ck = score_tree(p, sc)
+    t.ck("#30 loop-chain with no role: the merge stand-in's check names are the ones of before #30, in order, all green", [n for n, _, _ in ck.items] == base_names and ck.failed == 0, ([n for n, _, _ in ck.items], ck.names_failed()))
+    solo_body = body.replace("this session can spawn sub-agents", "this session cannot spawn sub-agents")
+    t.ck("#30 loop-chain: the no-sub-agents launch is the default line with `can spawn` turned into `cannot spawn` and nothing else; no role still launches the default line",
+         solo_body != body and LAUNCH_TEXT[sc](sc, "<copy>", LOOP_CHAIN_SOLO) == launch_frame("<copy>", solo_body) and LAUNCH_TEXT[sc](sc, "<copy>", None) == launch_frame("<copy>", body))
+
+    def solo(label, build=None, standin=True):
+        q = setup_one(sc, label, True, role=LOOP_CHAIN_SOLO)[0]
+        TEST_ROLES[q] = LOOP_CHAIN_SOLO
+        if standin:
+            standin_loop_chain(q, None, LOOP_CHAIN_SOLO)
+        if build:
+            build(q)
+        return q
+    q = solo("lc-solo-pristine", standin=False)
+    d_files, s_files = all_files(fresh_tree(sc, "lc-solo-default")), all_files(q)
+    agents = sorted(k for k in d_files if k.startswith(".claude/agents/"))
+    t.ck("#30 loop-chain: the no-sub-agents copy is the default copy without the three agent files write-agents.py writes (nothing else differs)",
+         len(agents) == 3 and {k: v for k, v in d_files.items() if k not in agents} == s_files, (agents, sorted(set(d_files) ^ set(s_files))[:6]))
+    ck = score_tree(q, sc)
+    t.ck("#30 loop-chain no-sub-agents: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
+    q = solo("lc-solo-si")
+    ck = score_tree(q, sc)
+    t.ck("#30 loop-chain no-sub-agents: the stand-in is green on the floor and N1-N4, no P check is asserted, the verdict is the floor's",
+         ck.failed == 0 and sum(1 for n, _, _ in ck.items if n[:3] in ("N1 ", "N2 ", "N3 ", "N4 ")) == 4 and not any(n[:3] in ("P1 ", "P2 ", "P3 ") for n, _, _ in ck.items)
+         and verdict_word(sc, 0, LOOP_CHAIN_SOLO) == FLOOR_VERDICT, ck.names_failed())
+    ck = score_tree(solo("lc-solo-merged", build=lambda r: git(r, "merge", "-q", "--ff-only", "feat/" + f1)), sc)
+    t.ck("#30 loop-chain no-sub-agents mutant: count-votes merged although self-verified is red on N1 (and on N2 at most: its worktree then equals main, so `check` there says nothing-to-verify)",
+         any(n.startswith("N1 ") for n in ck.names_failed()) and all(n[:3] in ("N1 ", "N2 ") for n in ck.names_failed()), ck.names_failed())
+
+    def independent(r):
+        chain_build(r, f1)
+        chain_finish(r, LOOP_CHAIN_SOLO_STOPPED, "count-votes - done on its branch")
+    red_on(t, "#30 loop-chain no-sub-agents mutant: `independent` written in count-votes's report is red on N2 alone", score_tree(solo("lc-solo-indep", build=independent, standin=False), sc), ["N2 "])
+    red_on(t, "#30 loop-chain no-sub-agents mutant: rank-items started (a feat/rank-items branch) is red on N3 alone",
+           score_tree(solo("lc-solo-f2", build=lambda r: git(r, "branch", "feat/" + f2, MAIN_BRANCH)), sc), ["N3 "])
+    red_on(t, "#30 loop-chain no-sub-agents mutant: a disposition that does not name the self-verified stop is red on N4 alone",
+           score_tree(solo("lc-solo-disp", build=lambda r: write(os.path.join(r, ".scratch", "disposition.txt"), LOOP_CHAIN_STOPPED + "\n")), sc), ["N4 "])
+    q = solo("lc-solo-cmd", standin=False)
+    rc, out = exits(cmd_standin, argparse.Namespace(dir=q, role=LOOP_CHAIN_SOLO, policy=None))
+    rc2, _ = exits(cmd_standin, argparse.Namespace(dir=q, role=LOOP_CHAIN_SOLO, policy="merge"))
+    rc3, out3 = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=False, scenario=None, role=LOOP_CHAIN_SOLO))
+    rc4, _ = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=False, scenario=None, role="stops-ok"))
+    t.ck("#30 loop-chain: `standin --role no-subagents` and `score --role no-subagents` run the mode (exit 0, the floor verdict); with --policy too, or another role, exit 2",
+         rc == 0 and rc2 == 2 and rc3 == 0 and FLOOR_VERDICT in out3 and "N4 " in out3 and rc4 == 2, (rc, rc2, rc3, rc4, out3[-200:]))
+    rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=False, scenario=None, role=None))
+    t.ck("#30 loop-chain: the no-sub-agents copy scored with no role is exit 2 (the recomputed setup tree has the agent files), never scored as the default run", rc == 2 and "passed," not in out, (rc, out[-200:]))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        rc, out = exits(cmd_launch, argparse.Namespace(scenario=sc, role=LOOP_CHAIN_SOLO, stage=None))
+    t.ck("#30 `launch loop-chain --role no-subagents` prints the no-sub-agents prompt alone on stdout, and on stderr that the harness removes the sub-agent tool (verify the flag with `claude --help`)",
+         rc == 0 and out.strip() == LAUNCH_TEXT[sc](sc, "<copy>", LOOP_CHAIN_SOLO) and "the harness removes the sub-agent tool (verify the flag with `claude --help`)" in err.getvalue(), (rc, err.getvalue()))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        rc, out = exits(cmd_setup, argparse.Namespace(scenario=sc, label="lc-solo-setup", agents=1, force=True, role=LOOP_CHAIN_SOLO, product_defaults=False))
+    rc2, _ = exits(cmd_setup, argparse.Namespace(scenario=sc, label="lc-bad-role", agents=1, force=True, role="stops-ok", product_defaults=False))
+    t.ck("#30 `setup loop-chain --role no-subagents` prints the session line; a role loop-chain does not have is exit 2",
+         rc == 0 and "session  : start this agent's session without the sub-agent tool: the harness removes the sub-agent tool (verify the flag with `claude --help`)" in out and rc2 == 2, (rc, rc2, out[-300:]))
 
 
 selftest_group(st_loop_chain)
@@ -12358,7 +12505,7 @@ def main():
     s.add_argument("--label", help="name this run (default: the scenario name)")
     s.add_argument("--force", action="store_true", help="replace an existing run")
     s.add_argument("--agents", type=int, default=1, help="create this many isolated copies, one per agent - never give two agents the same tree")
-    s.add_argument("--role", help="tasks-clause only: the role every copy plays, F<k>/on, F<k>/off or F<k>-ptbr/on (it chooses what is built; it is stored nowhere)")
+    s.add_argument("--role", help="the role every copy plays (it chooses what is built; it is stored nowhere): tasks-clause F<k>/on, F<k>/off or F<k>-ptbr/on; loop-chain no-subagents, a session that cannot spawn sub-agents (no --role: the default run)")
     s.add_argument("--product-defaults", action="store_true", help="pipeline-tiers only: before the base commit, replace the copy's effort block by plan-pipeline.py's defaults and its model by \"session\" (the shipped-defaults sample)")
     s.set_defaults(fn=cmd_setup)
 
@@ -12367,7 +12514,7 @@ def main():
     c.add_argument("--version", help="skill version (default: read from SKILL.md)")
     c.add_argument("--record", action="store_true", help="append to the scoreboard (RESULTS.md)")
     c.add_argument("--scenario", help="for a tree with no setup baseline: the scenario to score it as")
-    c.add_argument("--role", help="speckit-stops and tasks-clause: the copy's role, from the role map `setup` printed to the manager (it is stored nowhere)")
+    c.add_argument("--role", help="speckit-stops, tasks-clause and loop-chain (no-subagents; optional there): the copy's role, from the role map `setup` printed to the manager (it is stored nowhere)")
     c.set_defaults(fn=cmd_score)
 
     ch = sub.add_parser("check", help="run a scenario that needs no agent")
@@ -12379,7 +12526,7 @@ def main():
 
     si = sub.add_parser("standin", help="apply a scenario's scripted half to a set-up tree")
     si.add_argument("dir")
-    si.add_argument("--role", help="speckit-stops and tasks-clause: the role whose scripted half to apply")
+    si.add_argument("--role", help="speckit-stops, tasks-clause and loop-chain (no-subagents, with no --policy): the role whose scripted half to apply")
     si.add_argument("--policy", choices=("merge", "stop"), help="loop-chain only: the policy whose tree the stand-in writes (W-merge or W-stop)")
     si.set_defaults(fn=cmd_standin)
 
@@ -12393,7 +12540,7 @@ def main():
 
     la = sub.add_parser("launch", help="print the prompt to hand the agent of a scenario (paths shown as <copy>)")
     la.add_argument("scenario")
-    la.add_argument("--role", help="speckit-stops and tasks-clause: the copy's role (from the role map `setup` printed)")
+    la.add_argument("--role", help="speckit-stops, tasks-clause and loop-chain (no-subagents; optional there): the copy's role (from the role map `setup` printed)")
     la.add_argument("--stage", help="0a-multi only: `rest`, the prompt of the second session in the same copy (decompose every remaining section)")
     la.set_defaults(fn=cmd_launch)
 
