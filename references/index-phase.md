@@ -335,15 +335,15 @@ the rollback restores, and the rollback then refuses it). The script carries the
 rule 4 (no forward dependencies) holds for the converted section, which is the one the next build walks. Run
 `python3 <skill-dir>/scripts/check-roadmap.py --root <project-root>`: its check `no name in the build-order .txt
 before one it depends on` lists every pair. Put each right among features with no `specs/<name>/` directory only, by
-the move handover-prompt.md Step 9 gives category 4 (the provider earlier; the dependent later when the provider is started), with the four writes
+the move handover-prompt.md Step 9 gives category 4 (the provider earlier; the dependent later when that position does not exist), with the four writes
 that move makes, together: the `depends on` field (here it already names the edge, so it stays as it is), the section's
 execution-order block in `docs/ROADMAP-<slug>.md`, the feature's line in `docs/roadmap-<slug>.txt`, and its `### ` entry
 in `docs/ROADMAP-<slug>.md` (decompose-phase.md, "When to re-run, and what is frozen"); run the linter again, and say in the report which names moved and why. The script
 hashed those two files, so a later `--rollback` needs `--force`, as after any other edit here. When the provider-earlier position does
 not exist (the provider has a `specs/<name>/` directory, would cross one, or something it depends on sits after the
 dependent) and the dependent has no `specs/<name>/` directory, move the dependent later instead, to the earliest position still after the provider and after
-everything else it depends on, by the same writes (handover-prompt.md Step 9 says what moves with it): decompose-phase.md lets any feature not yet started move. **When the dependent itself has a
-`specs/<name>/` directory**, no move is legal: the conversion stands, the seed below still runs (the region cites a
+everything else it depends on, by the same writes (handover-prompt.md Step 9 says what moves with it): decompose-phase.md lets any feature not yet started move. **When the dependent itself, or a feature
+its move carries with it, has a `specs/<name>/` directory**, no move is legal: the conversion stands, the seed below still runs (the region cites a
 renamed file), and no prompt is handed over; after that seed, rewrite its `**Handoff**` line to the `superseded` state
 naming the edge, follow handover-prompt.md Step 9's **What follows either re-run exit**, and stop. How that edge is
 resolved is the owner's decision: no re-run moves a started feature.
