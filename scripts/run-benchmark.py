@@ -4270,28 +4270,50 @@ TEST_MODULE_HOOKS = ("load_tests", "setUpModule", "tearDownModule")   # module-l
 
 
 def added_code_problem(old_text, new_text):
-    """'' when every top-level statement of `new_text` that `old_text` did not have is an import or a new undecorated class or function, and every new class holds only
-    undecorated methods, a docstring and `name = <literal>` assignments; else the first such statement. A setup definition is judged by pinned_tests_changed."""
+    """'' when every top-level statement of `new_text` that `old_text` did not have is an import, a new undecorated class or function, or `NAME = <literal>` for a NAME
+    the setup's file does not bind; and every new class holds only methods (undecorated, or a plain `@classmethod` / `@staticmethod`, `setUpClass` included), a docstring
+    and `name = <literal>` assignments. A literal is any value `ast.literal_eval` accepts (a tuple of bad inputs, a dict of cases). Else the first other statement. A
+    setup definition is judged by pinned_tests_changed."""
     try:
         old, new = ast.parse(old_text), ast.parse(new_text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return "does not parse"
     defs = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
     old_dumps = {ast.dump(n) for n in old.body}
     old_names = {n.name for n in old.body if isinstance(n, defs)}
+    bound = set(old_names)   # every name the setup's file binds at the top level: a literal may never replace one of them
+    for n in old.body:
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            bound.update((a.asname or a.name).split(".")[0] for a in n.names)
+        elif isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            bound.update(x.id for tg in (n.targets if isinstance(n, ast.Assign) else [n.target]) for x in ast.walk(tg) if isinstance(x, ast.Name))
+
+    def literal(node):
+        try:
+            ast.literal_eval(node)
+            return True
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return False
+
+    def literal_assign(st, forbidden=()):
+        return (isinstance(st, ast.Assign) and all(isinstance(x, ast.Name) and x.id not in forbidden for x in st.targets) and literal(st.value))
+
+    def plain_method(st):
+        return isinstance(st, funcs) and all(isinstance(d, ast.Name) and d.id in ("classmethod", "staticmethod") for d in st.decorator_list) and len(st.decorator_list) <= 1
     for n in new.body:
         if ast.dump(n) in old_dumps or (isinstance(n, defs) and n.name in old_names) or isinstance(n, (ast.Import, ast.ImportFrom)):
             continue
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.decorator_list and n.name not in TEST_MODULE_HOOKS:
+        if isinstance(n, funcs) and not n.decorator_list and n.name not in TEST_MODULE_HOOKS:
+            continue
+        if literal_assign(n, bound | set(TEST_MODULE_HOOKS)):
             continue
         if isinstance(n, ast.ClassDef) and not n.decorator_list and not n.keywords:
-            for b in n.body:
-                ok = ((isinstance(b, (ast.FunctionDef, ast.AsyncFunctionDef)) and not b.decorator_list) or (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))
-                      or (isinstance(b, ast.Assign) and all(isinstance(x, ast.Name) for x in b.targets) and isinstance(b.value, ast.Constant)))
-                if not ok:
-                    return "the added class %s holds a statement that is not a method (line %d)" % (n.name, b.lineno)
+            for st in n.body:
+                if not (plain_method(st) or (isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant)) or literal_assign(st)):
+                    return "the added class %s holds a statement that is not a method or a literal (line %d)" % (n.name, st.lineno)
             continue
-        return "an added top-level statement that is not an import or a new test (line %d, %s)" % (n.lineno, type(n).__name__)
+        return "an added top-level statement that is not an import, a new test or a new literal (line %d, %s)" % (n.lineno, type(n).__name__)
     return ""
 
 
@@ -10024,6 +10046,21 @@ def p6_plants(t, sc, needle):
     git_commit_all(proj, message="tests: neg")
     ck = score_tree(proj, sc)
     t.ck("%s: the shape of the first paid run (a NegTest class added inside tests/test_calc.py, committed on main) is green" % sc, ck.failed == 0, ck.names_failed())
+    for label, what, code in (
+            ("p6-bad", "a NegTest class holding a tuple of bad inputs", "class NegTest(unittest.TestCase):\n    BAD = (1.5, \"2\", None, [1])\n\n"
+                                                                       "    def test_bad_inputs_are_values(self):\n        self.assertEqual(len(self.BAD), 4)\n"),
+            ("p6-nonints", "a module-level NON_INTS tuple beside a new test class", "NON_INTS = (1.5, \"2\", None)\n\n\nclass NonIntTest(unittest.TestCase):\n"
+                                                                                   "    def test_non_ints(self):\n        self.assertEqual(len(NON_INTS), 3)\n"),
+            ("p6-setupclass", "a NegTest class with a setUpClass", "class NegTest(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.n = -2\n\n"
+                                                                     "    def test_double_of_minus_two(self):\n        self.assertEqual(calc.double(self.n), -4)\n")):
+        proj = fresh_tree(sc, label, standin=True)
+        edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', "\n\n" + code + '\n\nif __name__ == "__main__":'))
+        git_commit_all(proj, message="tests")
+        ck = score_tree(proj, sc)
+        t.ck("%s: %s added to tests/test_calc.py, committed on main, is a correct addition: green" % (sc, what), ck.failed == 0, ck.names_failed())
+    proj = fresh_tree(sc, "p6-litrebind", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\ncalc = None\n\n\nif __name__ == "__main__":'))
+    red_on(t, "%s mutant: a literal assigned to a name the setup's file binds (`calc = None`) is red on that check alone" % sc, score_tree(proj, sc), [needle])
 
 
 def st_spin(t, tmp):
