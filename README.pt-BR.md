@@ -96,7 +96,7 @@ o que não conseguiu julgar; nada é editado.
 
 Cobre dependências para frente, nomes repetidos, o orçamento de oito tasks, o acordo nos dois
 sentidos entre as perguntas abertas de cada feature e o roll-up, uma linha de ledger por tema,
-`uncovered: none`, o nível de risco de cada feature no piso dela ou acima, o `.txt` de ordem de build batendo com o roadmap, os limiares de tamanho, e
+`uncovered: none`, o nível de risco de cada feature no piso dela ou acima, o `.txt` de ordem de build batendo com o roadmap e sem nenhuma feature antes de uma da qual ela depende, os limiares de tamanho, e
 unicidade de nome contra todo outro roadmap e todo diretório `specs/` — inclusive uma
 feature construída que nenhum roadmap nomeia mais —, e um aviso para dois nomes em `docs/` que só
 diferem por maiúsculas, e, em qualquer sistema, um aviso para um nome de feature ou de seção que o Windows não consegue criar como diretório, e, só no Windows nativo, uma saída 2 com uma linha `windows-case:` quando o `.txt` da ordem de construção ou o `ROADMAP-INDEX.md` ao lado de um roadmap existe com outra grafia do nome ou de uma pasta acima dele (outros oito scripts dão a mesma saída 2 para um arquivo que leem por um nome fixo, o `pipeline.json` ou o `spec.md`, por exemplo, sete deles também para uma pasta acima dele). Uma falha é uma pergunta para você, não um veredito.
