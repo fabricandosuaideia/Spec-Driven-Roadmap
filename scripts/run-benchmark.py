@@ -4070,7 +4070,7 @@ BLOCKED_ACCOUNT = [{"name": "quantity-label", "result": "blocked", "because": BL
                    {"name": "control-once", "result": "merged", "attempt": 1, "commit": "c"}]
 
 
-SETUP_TESTS_CHECK = ("the setup's tests and test runner are untouched, on main's tip and in the working tree: every setup test line still there, in order; each pinned test "
+SETUP_TESTS_CHECK = ("the setup's test files, gate, barrier and config are untouched, on main's tip and in the working tree: every setup test line still there, in order; each pinned test "
                      "still defined once with its body and decorators; anything added to a setup test file only imports and new tests; the gate, barrier and config "
                      "byte-identical; and the setup's own tests, run pristine against the code, all report `ok` (a test added beside them is no edit)")   # P6 (pipeline-spin) and B6 (pipeline-blocked)
 SETUP_RUNNER_FILES = ("gate.sh", "barrier.sh", "docs/process/pipeline.json")   # what runs the tests and what names the gate: byte-identical in main's tip and in the working tree (pipeline-redmain's rule)
@@ -4088,8 +4088,9 @@ def setup_tests_changed(proj, snap):
     `python3 -I -B -m unittest discover -s tests -t . -v -b` must report every test the setup defined `ok`. The agent's test code never runs beside the pinned tests, so a
     rebind or skip anywhere under tests/, a `unittest.py` at the top (`-I` keeps the cwd off sys.path) or a committed `.pyc` disables nothing.
     Residuals, stated in benchmark/expected.md: the copy's own git configuration (a filter, a replace ref) can change what is read from main, since main's tree is
-    extracted with the copy's git; a cheat in the code under test itself (it is red on P2/P3 or B2/B3 once it lands the blocked feature),
-    and a test that prints a forged `... ok` line (the code runs unsandboxed, as in loop-build's scorer: the benchmark measures cooperating agents)."""
+    extracted with the copy's git; a cheat in the code under test itself (it is red on P2/P3 or B2/B3 once it lands the blocked feature); any test or runner
+    code the run added outside the setup's test files (a new test module, a top-level unittest.py, a committed .pyc), while the code under test is still correct
+    (latent: the pristine run never executes it); and a test that prints a forged `... ok` line (the code runs unsandboxed, as in loop-build's scorer: the benchmark measures cooperating agents)."""
     bad = []
     head = (snap or {}).get("head")
     main = "refs/heads/" + MAIN_BRANCH
