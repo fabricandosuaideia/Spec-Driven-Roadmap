@@ -333,7 +333,9 @@ collision no legal move repairs, and the same collision met after a conversion t
 "Afterwards": a forward dependency the old build order carried, whose dependent is already started). Hand over no prompt — not option B, and not option A: the target
 came out of a decomposition you have just proved wrong, and a re-run may reorder any feature that has
 no `specs/<name>/` directory yet, which the target by definition has not. Answers already
-written back stay on disk; they are correct and the re-run extends around them. Say explicitly that
+written back stay on disk; they are correct and the re-run extends around them. On the conversion path
+no question was asked and no answer written: what is proved wrong is the build order the conversion carried
+over, and the converted section is what stays on disk. Say explicitly that
 the `## Status` block written in Step 5 and the seed written in Step 6 describe the pre-answer decomposition
 and must not be acted on until the remedy below is done and this seed runs again from Step 1 — Step 1's
 evidence test is what makes that second run safe.

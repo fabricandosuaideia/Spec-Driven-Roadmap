@@ -345,7 +345,7 @@ dependent) and the dependent has no `specs/<name>/` directory, move the dependen
 everything else it depends on, by the same writes (handover-prompt.md Step 9 says what moves with it): decompose-phase.md lets any feature not yet started move. **When the dependent itself, or a feature
 its move carries with it, has a `specs/<name>/` directory**, no move is legal: the conversion stands, the seed below still runs (the region cites a
 renamed file), and no prompt is handed over; after that seed, rewrite its `**Handoff**` line to the `superseded` state
-naming the edge, follow handover-prompt.md Step 9's **What follows either re-run exit**, and stop. How that edge is
+naming the edge and keeping what the seed's own line recorded (the feature in flight, and the dead path it named), follow handover-prompt.md Step 9's **What follows either re-run exit**, and stop. How that edge is
 resolved is the owner's decision: no re-run moves a started feature.
 
 **Then re-run the seed**, Steps 1-7 in full ([seed-phase.md](seed-phase.md)). The constitution's region cites the ledger's path, which changed, so it is stale until the seed's Step 6 item 2b rewrites it: **Step 6 is not skipped by a conversion**; with work in flight only its item 3 (the pointer) is skipped, and item 2b still rewrites the region. Adding a section still never triggers the seed by itself: what triggers it here is that an already-written constitution cites a renamed file. With work in flight, the seed reports the `## Status` pointers as dead and names the deleted path: the second seed, once that feature is done, repairs them.

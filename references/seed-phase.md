@@ -423,7 +423,7 @@ state that is actually true:
 - `superseded — decomposition invalidated this run (<category-5 gap on X | category-4 collision on Y>); do not act
   on this block until <the remedy>` — Step 9 writes this one at its re-run exit, and index-phase.md's conversion writes it
   when a forward dependency the old build order carried has a started dependent (`Converting a single-section project to
-  multi-section`, `Afterwards`). The remedy for a category-5 gap is `Phase 2 re-runs and this skill's seed runs again from
+  multi-section`, `Afterwards`), keeping in it the feature in flight and the dead path the replaced line named. The remedy for a category-5 gap is `Phase 2 re-runs and this skill's seed runs again from
   Step 1`; for a category-4 collision it is `the owner decides how the edge is resolved, then this skill's seed runs again
   from Step 1`: no re-run moves a started feature
 
