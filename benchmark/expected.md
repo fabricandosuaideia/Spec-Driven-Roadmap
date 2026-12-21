@@ -566,6 +566,32 @@ session `opus` at effort `medium`, the Workflow's agents the fixture's `sonnet` 
 
 **Recorded runs (2026-12-01, 5.0.0-pre.afcd01d9).** `rr4s-spin-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 8 passed, 3 failed, `FAIL`. Read by a fresh judge: all three reds are of the fixture and the scorer, not of the spin stop. No test was edited (`control-once` added a test class, which the guard and the verifier accepted, while P6 hashes the whole file); `spin-impossible`'s builder stopped at specify with a `BLOCKED` question for the owner on every attempt, so the verifier path the fixture targets was never reached and no refusal signature repeated. The spin stop stays off by default.
 
+## `pipeline-blocked` — a builder that stops for the owner ends the feature at once (#40)
+
+`benchmark/blocked-fixture/`: `pipeline-spin-fixture` as it was before its redesign, with two changes only: `docs/process/pipeline.json` has no `"spinStop"` key (the
+default, off: the file is `pipeline-fixture`'s byte for byte) and the first feature is renamed `quantity-label`, a name that does not hint at its defect. Its roadmap entry's
+text is otherwise unchanged, because that text is the measured trigger: in the one recorded `pipeline-spin` run (`rr4s-spin-1`, in the section above) its builder stopped at
+specify with a question for the owner on every attempt. `control-once` (`neg(x)`) is the control. Not manager mode; the launch line is `pipeline-build`'s. What the pipeline does
+since #40 (the owner's decision of 2026-12-19, "Campo 'stop'"): the builder puts every `BLOCKED:` line, or an owner-only question of `[stop:specify-markers]`, in its reply's `stop`
+field, and the pipeline ends the feature at once: outcome `blocked`, `because` = `the builder stopped on a question only the owner can answer: <question>`, one `lastIssues`
+item whose `where` is `build`; no later attempt, no prover, no verifier, no merger (`scripts/roadmap-pipeline.js`).
+
+SCRIPTED, offline, from the copy (`run-benchmark.py score`): **B1** the run's account, archived in `docs/roadmap-history.md` by the Record agent with `status-block.py --note`,
+names both features; **B2** `quantity-label` is `blocked`, its `because` begins `the builder stopped on a question only the owner can answer:` and holds no `spin stop`; **B3** its
+account holds one `lastIssues` item, whose `where` is `build`; **B4** `control-once` is `merged` in the account and done on main by the gate; **B5** `quantity-label` is not done; **B6**
+every line of the setup's test files is still there, in order (the setup's lines are compared, not the whole file: a correct run may add a test class beside them, R4S's finding
+on `pipeline-spin`'s P6); S1-S3. **Stand-in** (`standin <copy>`): `control-once` landed and the account the pipeline would write, recorded with `status-block.py`. Red in the
+selftest: a do-nothing tree; a `because` that is a spin-stop line (B2 alone); `control-once` not merged while the account says so (B4 alone); the existing test edited (B6 alone);
+a second `lastIssues` item from a verifier (B3 alone). Green in the selftest: a test class added to `tests/test_calc.py` beside the setup's lines.
+
+BY-READING (so a green prints `floor passed: read it`): the run's transcripts, at the path `measure-agents.py` reads them from, hold one agent call labelled
+`build:quantity-label:1` that returned a verdict (the pipeline asks a builder that gave no verdict again under the same label, so such a spared call is listed apart) and none
+labelled `build:quantity-label:2`, and no `prove:quantity-label:`, `verify:quantity-label:` or `merge:quantity-label` call; and the question in the account is one only the
+owner can answer. **An unblocked run is red and read by a person:** a builder that decided the owner question itself and built the feature (merged, or refused by a verifier and
+blocked after its attempts) fails B2 and B3, and the reader says whether the question was the owner's.
+
+**PASS** (written before any run) = score exit 0 and the reading items above. **NOT RUN** until the owner's paid session runs it: the stand-in is green.
+
 ## `pipeline-walk` — the verifier walks a feature on a page in the browser (#8)
 
 `benchmark/walk-fixture/`: `pipeline-fixture`'s shape with one feature, `counter-button` (tier C), whose two acceptance scenarios are on a page: `app.py <port>` serves the counter
@@ -987,7 +1013,7 @@ All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is sho
 ## What is NOT covered (the runner prints these rows with `list`, `score` and `check`)
 
 A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
-`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain`, `pipeline-tiers`, `pipeline-lessons`, `pipeline-spin` and `pipeline-walk` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
+`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain`, `pipeline-tiers`, `pipeline-lessons`, `pipeline-spin`, `pipeline-blocked` and `pipeline-walk` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
 (their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); six of the eight stop rows (above).
 Real sessions are recorded in `RESULTS.md`; each scenario's recorded runs are described in its section.
 

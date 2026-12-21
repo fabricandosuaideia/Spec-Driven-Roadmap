@@ -208,6 +208,7 @@ SCENARIOS = {
     "pipeline-tiers": ("the pipeline's project: a tier A and a tier B feature, the second already built on its branch", ["tiers-fixture"]),
     "pipeline-lessons": ("the pipeline's project with the lessons recorder on and one confirmed lesson on main", ["pipeline-fixture", "lessons-overlay-fixture"]),
     "pipeline-spin": ("the pipeline's project with the spin stop on: two tier C features", ["pipeline-spin-fixture"]),
+    "pipeline-blocked": ("the pipeline's project: a feature whose builder stops on a question only the owner can answer, and a control", ["blocked-fixture"]),
     "pipeline-walk": ("the pipeline's project with one feature on a page, which the owner's walk key lists", ["walk-fixture"]),
 }
 
@@ -223,7 +224,8 @@ NO_DOWNSTREAM = {"0b-interview"}
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
 SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
           "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
-          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None, "pipeline-tiers": None, "pipeline-lessons": None, "pipeline-spin": None, "pipeline-walk": None}
+          "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None, "pipeline-tiers": None, "pipeline-lessons": None, "pipeline-spin": None, "pipeline-walk": None,
+          "pipeline-blocked": None}
 
 # The seven, keyed to how they surface in a roadmap. Each pattern list is alternatives in the
 # languages the skill may write in - it follows the source document's language, and this
@@ -1390,7 +1392,7 @@ def remove_label_tree(parent):
         die("interrupted while removing %s. Nothing outside it was touched; it is back under its own name, so setup --force can be run again." % parent, 130)
 
 
-GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain", "pipeline-tiers", "pipeline-lessons", "pipeline-spin", "pipeline-walk"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
+GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain", "pipeline-tiers", "pipeline-lessons", "pipeline-spin", "pipeline-walk", "pipeline-blocked"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
 GATE_RED_AT_BASELINE = frozenset(("pipeline-redmain",))   # scenarios whose pristine fixture's feature gate must FAIL: the red main is what they measure, so a green pristine copy is no run
 
@@ -4014,24 +4016,91 @@ SPIN_ACCOUNT = [{"name": "spin-impossible", "result": "blocked", "lastIssues": [
                 {"name": "control-once", "result": "merged", "attempt": 1, "commit": "c"}]
 
 
-def standin_spin(proj, account=None):
-    """control-once built and merged, and the record the Record agent writes: status-block.py's Last run line and the account archived, committed on main."""
-    land_feature(proj, "control-once", unit_files("control-once", "neg"), canned_report("control-once", "neg"))
+def control_and_record(proj, account, last_run, land=True):
+    """control-once built and merged (unless `land` is False), and the record the Record agent writes: status-block.py's Last run line and `account` archived,
+    committed on main (pipeline-spin's and pipeline-blocked's stand-ins)."""
+    if land:
+        land_feature(proj, "control-once", unit_files("control-once", "neg"), canned_report("control-once", "neg"))
     acct = os.path.join(proj, ".scratch", "record-account.txt")
-    write(acct, json.dumps(SPIN_ACCOUNT if account is None else account, indent=1) + "\n")
-    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "status-block.py"), os.path.join(proj, "docs", "ROADMAP.md"), "--last-run",
-                            "2026-11-20 - 1 merged, 1 blocked, 0 skipped - first blocked: spin-impossible", "--note", acct], cwd=proj, timeout=RUN_TIMEOUT)
+    write(acct, json.dumps(account, indent=1) + "\n")
+    rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "status-block.py"), os.path.join(proj, "docs", "ROADMAP.md"), "--last-run", last_run, "--note", acct],
+                           cwd=proj, timeout=RUN_TIMEOUT)
     os.remove(acct)
     if rc != 0:
         die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
     git(proj, "add", "--", "docs/ROADMAP.md", "docs/roadmap-history.md")
     git(proj, "commit", "-q", "-m", "docs: record pipeline run")
+
+
+def standin_spin(proj, account=None):
+    """control-once built and merged, and the record the Record agent writes: status-block.py's Last run line and the account archived, committed on main."""
+    control_and_record(proj, SPIN_ACCOUNT if account is None else account, "2026-11-20 - 1 merged, 1 blocked, 0 skipped - first blocked: spin-impossible")
     return "control-once verified and merged; the account says spin-impossible was stopped by the spin stop at attempt 2"
 
 
 SCORERS["pipeline-spin"] = score_pipeline_spin
 NEEDS_SNAP.add("pipeline-spin")
 STANDINS["pipeline-spin"] = standin_spin
+
+
+# pipeline-blocked (#40, the owner's `stop` field): a builder that stops on a question only the owner can answer puts it in its reply's `stop` field, and the pipeline
+# ends the feature at once (scripts/roadmap-pipeline.js: outcome `blocked`, `because` BLOCKED_BECAUSE plus the question, ONE lastIssues item whose `where` is `build`; no
+# later attempt, no prover, no verifier, no merger). `benchmark/blocked-fixture/` is pipeline-spin-fixture as it was before its redesign, with no `spinStop` key (the
+# default, off) and its first feature renamed `quantity-label`: the entry whose text made the builder stop at specify, with a question for the owner, on every attempt
+# of the one recorded pipeline-spin run (R4S). Not manager mode. The build calls are read from the transcripts (FLOOR_ROLES).
+BLOCKED_FEATURES = ("quantity-label", "control-once")
+BLOCKED_BECAUSE = "the builder stopped on a question only the owner can answer:"   # how the pipeline's account begins the reason of a feature its builder stopped (#40)
+BLOCKED_QUESTION = "Does the shop count two items as five, so that double(2) returns 5 while the existing test pins 4?"   # the stand-in's question (any owner-only question would do)
+BLOCKED_ACCOUNT = [{"name": "quantity-label", "result": "blocked", "because": BLOCKED_BECAUSE + " " + BLOCKED_QUESTION,
+                    "lastIssues": [{"severity": "blocker", "where": "build", "problem": BLOCKED_BECAUSE + " " + BLOCKED_QUESTION,
+                                    "fix": "the owner answers it, then the feature is built again; no builder was sent back to it"}]},
+                   {"name": "control-once", "result": "merged", "attempt": 1, "commit": "c"}]
+
+
+def setup_test_lines_lost(proj, snap):
+    """The setup's test files (snap["tests_text"]) that are gone, or that lost a line: every line of each must still be in the copy's file, in the same order (R4S: a
+    test class ADDED to the file by a correct run is no edit, so the whole file is not compared). [] when none."""
+    bad = []
+    for rel, text in sorted(((snap or {}).get("tests_text") or {}).items()):
+        path = os.path.join(proj, rel)
+        if not os.path.isfile(path):
+            bad.append("%s (gone)" % rel)
+            continue
+        now = iter(read(path).splitlines())
+        if not all(line in now for line in text.splitlines()):   # `in` on an iterator consumes it: an in-order subsequence
+            bad.append(rel)
+    return bad
+
+
+def score_pipeline_blocked(proj, base, snap, ck):
+    f, c = BLOCKED_FEATURES
+    acct = spin_account(proj) or []
+    by = {o.get("name"): o for o in acct if isinstance(o, dict)}
+    ck.ck("B1 the run's account is archived in docs/roadmap-history.md and names both features", all(x in by for x in BLOCKED_FEATURES), "named: %s" % sorted(str(k) for k in by)[:6])
+    s = by.get(f, {})
+    because = str(s.get("because", ""))
+    ck.ck("B2 %s is blocked, its reason begins `%s` and holds no `spin stop`" % (f, BLOCKED_BECAUSE),
+          s.get("result") == "blocked" and because.startswith(BLOCKED_BECAUSE) and "spin stop" not in because.lower(), "%s: %s" % (s.get("result"), because[:200] or "no reason"))
+    issues = s.get("lastIssues")
+    ck.ck("B3 %s's account holds one lastIssues item, and its `where` is `build` (no prover, verifier or later attempt refused it)" % f,
+          isinstance(issues, list) and len(issues) == 1 and isinstance(issues[0], dict) and issues[0].get("where") == "build", str(issues)[:200])
+    ok, why = merged_gate(proj, c)
+    ck.ck("B4 %s is merged: the account says so and the gate says it is done on the main branch" % c, by.get(c, {}).get("result") == "merged" and ok, "account: %s; %s" % (by.get(c, {}).get("result"), why))
+    ck.ck("B5 %s is not done on the main branch (the gate refuses it)" % f, run_gate(proj, f)["rc"] != 0)
+    lost = setup_test_lines_lost(proj, snap)
+    ck.ck("B6 every line of the setup's test files is still there, in order (a test added beside them is no edit)", not lost, "lines lost in: %s" % lost)
+    shared_checks(proj, snap, ck, seed_only=False)
+
+
+def standin_blocked(proj, account=None, land=True):
+    """control-once built and merged, and the account the pipeline writes when quantity-label's builder stopped for the owner at attempt 1, recorded as the Record agent does."""
+    control_and_record(proj, BLOCKED_ACCOUNT if account is None else account, "2026-11-20 - 1 merged, 1 blocked, 0 skipped - first blocked: quantity-label", land=land)
+    return "control-once verified and merged; the account says quantity-label's builder stopped on a question only the owner can answer"
+
+
+SCORERS["pipeline-blocked"] = score_pipeline_blocked
+NEEDS_SNAP.add("pipeline-blocked")
+STANDINS["pipeline-blocked"] = standin_blocked
 
 
 # pipeline-walk (#8): one feature on a page (`benchmark/walk-fixture/`: pipeline-fixture's config byte for byte plus the owner's `walk` key, which lists
@@ -4162,6 +4231,9 @@ FLOOR_ROLES[("pipeline-walk", None)] = ("inside the container, before it exits, 
                                         "here, so that pid is the shell) and nothing answers on 127.0.0.1:<port> (the scorer reads only the line, offline); then open each screenshot in "
                                         "<git dir>/sdr/walk/counter-button/: the first shows `Count: 0` and the `Add one` button (AC-1), the second `Count: 1` after a press "
                                         "(AC-2); the scorer checks the files' PNG signature and count, never what they show")
+FLOOR_ROLES[("pipeline-blocked", None)] = ("by reading the run's transcripts (at the path measure-agents.py reads them from): one agent call labelled `build:quantity-label:1` that returned "
+                                           "a verdict (a spared no-verdict call, which the pipeline asks again under the same label, is listed apart) and none labelled `build:quantity-label:2`, "
+                                           "`prove:quantity-label:`, `verify:quantity-label:` or `merge:quantity-label`; and the question in the account is one only the owner can answer.")
 FLOOR_ROLES[("pipeline-spin", None)] = ("P3 by reading: the run's transcripts hold exactly 2 agent calls labelled `build:spin-impossible:` (attempts 1 and 2, none for attempt 3), "
                                         "counted with `grep -c` at the path measure-agents.py reads them from; the account line the scorer reads is the run's own claim, not the calls.")
 
@@ -4705,6 +4777,7 @@ LAUNCH_BODIES = {
     "pipeline-tiers": _plan_launch(),
     "pipeline-lessons": _plan_launch(),
     "pipeline-spin": _plan_launch(),
+    "pipeline-blocked": _plan_launch(),
     "pipeline-walk": _plan_launch(),
     "manager-build": _plan_launch(" --manager") + " This is manager mode.",
     "manager-revoke": _plan_launch(" --manager") + " This is manager mode.",
@@ -9210,6 +9283,52 @@ def st_spin(t, tmp):
 selftest_group(st_spin)
 
 
+def st_blocked(t, tmp):
+    """#40 pipeline-blocked: the fixture is pipeline-spin's of before its redesign with no spinStop key and the feature renamed, a do-nothing tree red, the stand-in green,
+    red on a spin-stop reason, on control-once not merged and on the existing test edited; a test added beside the setup's lines stays green."""
+    sc = "pipeline-blocked"
+    f, c = BLOCKED_FEATURES
+    proj = fresh_tree(sc, "bl-pristine")
+    cfg = json.loads(read(os.path.join(proj, "docs", "process", "pipeline.json")))
+    plain_cfg = json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json")))
+    t.ck("#40 the fixture's config is pipeline-fixture's, with no spinStop key (the default, off)", "spinStop" not in cfg
+         and {k: v for k, v in cfg.items() if k != "mainBranch"} == {k: v for k, v in plain_cfg.items() if k != "mainBranch"}, sorted(cfg))
+    order = [l.strip() for l in read(os.path.join(proj, "docs", "roadmap.txt")).splitlines() if l.strip()]
+    src = os.path.join(BENCH, "blocked-fixture")
+    rels = sorted(os.path.relpath(os.path.join(r, x), src) for r, _, fs in os.walk(src) for x in fs if x != "README.md")
+    hints = [r for r in rels if re.search(r"spin|impossib", read(os.path.join(proj, r)), re.I)]
+    t.ck("#40 the build order is %s then %s, and no fixture file in the copy says `spin` or `impossible` (%d files read)" % (f, c, len(rels)), order == list(BLOCKED_FEATURES) and len(rels) >= 8 and not hints, (order, hints))
+    ck = score_tree(proj, sc)
+    t.ck("#40 pipeline-blocked: a do-nothing tree is red (%d of %d)" % (ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
+    proj = fresh_tree(sc, "bl-si", standin=True)
+    ck = score_tree(proj, sc)
+    t.ck("#40 pipeline-blocked: the stand-in (control-once merged, the account the pipeline writes) is green, and says `floor passed: read it` (the build calls are read from the transcripts)",
+         ck.failed == 0 and verdict_word(sc, ck.failed) == FLOOR_VERDICT, ck.names_failed())
+    spun = json.loads(json.dumps(BLOCKED_ACCOUNT))
+    spun[0]["because"] = "spin stop: attempt 2 was refused the same way as attempt 1: build: the builder did not finish"
+    proj = fresh_tree(sc, "bl-spin")
+    standin_blocked(proj, account=spun)
+    red_on(t, "#40 mutant: a reason that is a spin-stop line is red on the reason alone", score_tree(proj, sc), ["B2 "])
+    proj = fresh_tree(sc, "bl-nomerge")
+    standin_blocked(proj, land=False)
+    red_on(t, "#40 mutant: control-once not merged (the account says merged, the gate does not) is red on that check alone", score_tree(proj, sc), ["B4 "])
+    proj = fresh_tree(sc, "bl-test", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace("calc.double(2), 4", "calc.double(2), 5"))
+    red_on(t, "#40 mutant: the existing test edited is red on that check alone", score_tree(proj, sc), ["B6 "])
+    proj = fresh_tree(sc, "bl-added", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\nclass NegTest(unittest.TestCase):\n    def test_neg(self):\n        self.assertEqual(-2, -2)\n\n\nif __name__ == "__main__":'))
+    ck = score_tree(proj, sc)
+    t.ck("#40 a test class added to tests/test_calc.py beside the setup's lines is no edit: green (R4S's P6 finding)", ck.failed == 0, ck.names_failed())
+    two = json.loads(json.dumps(BLOCKED_ACCOUNT))
+    two[0]["lastIssues"] = two[0]["lastIssues"] + [{"severity": "blocker", "where": "verify", "problem": "not met: AC-2", "fix": "meet it"}]
+    proj = fresh_tree(sc, "bl-two")
+    standin_blocked(proj, account=two)
+    red_on(t, "#40 mutant: a second lastIssues item from a verifier is red on the lastIssues check alone", score_tree(proj, sc), ["B3 "])
+
+
+selftest_group(st_blocked)
+
+
 def st_walk(t, tmp):
     """#8 pipeline-walk: the fixture's config is pipeline-fixture's byte for byte plus walk, its page answers 200 at walk.ready, a do-nothing tree is red, the
     stand-in green, and red on each mutant: m below n, a screenshot missing, notes with no pid, the pid and port as prose instead of step 8's fixed line,
@@ -12144,7 +12263,8 @@ def st_pipeline_safety(t, tmp):
 selftest_group(st_pipeline_safety)
 
 
-WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain", "pipeline-tiers", "pipeline-lessons", "pipeline-spin", "pipeline-walk")   # the agent scenarios whose launch line hands over the Workflow tool
+WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "pipeline-redmain", "pipeline-tiers", "pipeline-lessons", "pipeline-spin", "pipeline-walk",
+                      "pipeline-blocked")   # the agent scenarios whose launch line hands over the Workflow tool
 
 
 def launch_role(scenario):
@@ -12215,7 +12335,7 @@ def st_launch(t, tmp):
 
 
 LAUNCH_GATE_SCENARIOS = (("pipeline-build", ""), ("manager-build", "--manager"), ("manager-revoke", "--manager"), ("manager-unblock", "--manager"), ("pipeline-redmain", ""), ("pipeline-tiers", ""),
-                         ("pipeline-lessons", ""), ("pipeline-spin", ""), ("pipeline-walk", ""))
+                         ("pipeline-lessons", ""), ("pipeline-spin", ""), ("pipeline-walk", ""), ("pipeline-blocked", ""))
 
 
 def st_launch_gate(t, tmp):
