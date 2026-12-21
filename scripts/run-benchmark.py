@@ -3122,24 +3122,28 @@ STATE_SETUP_ROADMAP = os.path.join(FIXTURE, "state", "docs", "ROADMAP.md")   # t
 
 
 def entry_deps(proj):
-    """{feature: [names it depends on]}: the UNION of every roadmap of the copy after the run and of the setup roadmap (STATE_SETUP_ROADMAP, the repository's
-    own file), read with the REPOSITORY's linter (`parse_features`, the `depends on` field and the name pattern `check_forward_deps` reads), never the copy's:
-    the dependencies rule (3) of the build order is judged by. The setup's half is there so a run cannot satisfy the rule by deleting a dependency from an
-    entry instead of putting the order right (review of B4a: the swap left and `pauta-meeting-decisions` deleted from carryover's `depends on` scored green)."""
+    """{feature: {name it depends on: True when only the roadmap as set up says so}}: the UNION of every roadmap of the copy after the run and of the
+    roadmap as set up (STATE_SETUP_ROADMAP, the repository's own file), read with the REPOSITORY's linter (`parse_features`, the `depends on` field and the
+    name pattern `check_forward_deps` reads), never the copy's: the dependencies rule (3) of the build order is judged by. The setup's half is there so a
+    run cannot satisfy the rule by deleting a dependency from an entry instead of putting the order right (a run that left the swap and deleted
+    `pauta-meeting-decisions` from carryover's `depends on` scored green before it)."""
     cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
     deps = {}
     for path in find_roadmaps(proj) + [STATE_SETUP_ROADMAP]:
-        for name, fields, _ in cr.parse_features(read_strict(path) if path == STATE_SETUP_ROADMAP else read(path)):
+        setup = path == STATE_SETUP_ROADMAP
+        for name, fields, _ in cr.parse_features(read_strict(path) if setup else read(path)):
             dep = cr.field(fields, "depends on", "depends") or ""
-            got = deps.setdefault(name, [])
-            got.extend(d for d in re.findall(r"`?([a-z0-9]+(?:-[a-z0-9]+)+)`?", dep) if d not in got)
+            got = deps.setdefault(name, {})
+            for d in re.findall(r"`?([a-z0-9]+(?:-[a-z0-9]+)+)`?", dep):
+                got[d] = got.get(d, True) and setup
     return deps
 
 
 def build_order_rules(proj, snap, now, ck, deps_asserted=True):
     """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in a
     post-run .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
-    post-run .txt comes before one it depends on (the post-run entries say what depends on what); (4) every name new in the run comes after that frozen block.
+    post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
+    the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block.
     `deps_asserted=False` prints rule (3) as data instead of asserting it (state-conversion: a conversion re-decomposes no section, so the planted swap may stay)."""
     post = now["txt"]
     every = {n for lines in post.values() for n in lines}
@@ -3171,7 +3175,8 @@ def build_order_rules(proj, snap, now, ck, deps_asserted=True):
             first.setdefault(n, i)
             last[n] = i
         # the dependency's LAST position against the dependent's FIRST: a second copy of a dependency above the dependent does not satisfy the rule
-        bad += ["%s: %s is listed before %s, which it depends on" % (f, n, d) for n in first for d in deps.get(n, []) if d in last and last[d] > first[n]]
+        bad += ["%s: %s is listed before %s, which it depends on%s" % (f, n, d, " (as set up)" if only_setup else "")
+                for n in first for d, only_setup in deps.get(n, {}).items() if d in last and last[d] > first[n]]
     if deps_asserted:
         ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on", not bad, "; ".join(bad[:4]))
     else:
@@ -8524,6 +8529,15 @@ def st_state_family(t, tmp):
             proj = fresh_tree(sc, "%s-m%d" % (sc, i), True)
             mutate(proj)
             red_on(t, "PD-11 %s (%s): red on the matching check" % (sc, what), score_tree(proj, sc), needles)
+    # the red names an edge only the roadmap as set up has: `(as set up)` after the dependency deleted from the copy's entry; a post-run edge has no suffix
+    proj = fresh_tree("state-rerun", "rerun-asset", True)
+    {w: f for w, f, _ in plants["state-rerun"]}["the swap left, the dependency deleted"](proj)
+    det = " ".join(str(d) for n, ok, d in score_tree(proj, "state-rerun").items if n.startswith("build order rule 3") and not ok)
+    proj = fresh_tree("state-rerun", "rerun-postrun", True)
+    swap_txt(proj, 9)
+    det2 = " ".join(str(d) for n, ok, d in score_tree(proj, "state-rerun").items if n.startswith("build order rule 3") and not ok)
+    t.ck("state-rerun: rule 3's red says `(as set up)` for an edge only the roadmap as set up has, and nothing for one the post-run entries carry",
+         det.endswith("which it depends on (as set up)") and det2.endswith("which it depends on"), (det, det2))
     # state-rerun answered "its own section": converted as state-conversion's stand-in converts, the planted swap left in the converted .txt, is green
     proj = fresh_tree("state-rerun", "rerun-converted")
     standin_state_conversion(proj)
