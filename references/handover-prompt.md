@@ -296,9 +296,10 @@ build-order file is movable (*"Its order may change only among not-yet-started f
 - **The edge already points backwards** — the provider is listed earlier. Nothing moves. Write the
   dependent's `depends on` field and touch no other file.
 - **Otherwise move the provider**, not the dependents, to the latest position still before every
-  feature that depends on it and still after everything it depends on. Moving one feature earlier
-  leaves every other position intact; moving dependents later cascades into their own dependents and
-  can push work across an increment boundary the user never moved.
+  feature that depends on it and still after everything it depends on. Use this move whenever that
+  position exists: moving one feature earlier leaves every other position intact. The next bullet
+  moves the dependent later only when this position does not exist, because moving a dependent carries
+  its own dependents with it and can cross an increment boundary the user never moved.
 - **When that position does not exist** (the provider is frozen, would cross a frozen feature, or
   something it depends on sits after the dependent) **and the dependent has no `specs/<name>/`
   directory**, move the dependent later instead, to the earliest position still after the provider and after everything else it
@@ -315,7 +316,8 @@ build-order file is movable (*"Its order may change only among not-yet-started f
   so follow **What follows either re-run exit** below.
 
 A legal move writes exactly four things: the `depends on` field, the roadmap's execution-order block
-(keep its increment markers), the `.txt` (names only, one per line), and the moved feature's `### ` entry (the provider's, or the
+(keep its increment markers where they are: a feature moved across one now belongs to the other
+increment, and the report names it and the increment it moved to), the `.txt` (names only, one per line), and the moved feature's `### ` entry (the provider's, or the
 dependent's in the case above), moved to the same place among the entries, so the `.txt` keeps the order of the `### ` entries (decompose-phase.md,
 "When to re-run, and what is frozen"). Editing anything else means you misread the case. Then run the pass again — the re-read is what proves rule 4 still holds
 everywhere after the move.
