@@ -236,7 +236,8 @@ is true (`constitution --check` exits 0).
   asserts the shared half either way: every pre-existing feature survives, the started ones in the same relative order (an entry not yet
   started may move, `decompose-phase.md`),
   every name of the pre-run build order survives in the build-order file that carries it (the same file, or the renamed one after a
-  conversion), and no build-order file lists a name twice; the names that had a `specs/` directory at setup keep their relative order and come
+  conversion), a superseded entry excepted (marked in place with a `- **superseded**` bullet, it leaves the build order), and no build-order
+  file lists a name twice or holds a superseded entry; the names that had a `specs/` directory at setup keep their relative order and come
   before every other name; no name in the post-run build order comes before one it depends on (the dependencies of the post-run entries and
   of the roadmap as set up, so deleting a dependency from an entry does not satisfy the rule; an edge only the roadmap as set up has is named
   `(as set up)` in the red's detail); each build-order file lists the names it shares with its roadmap's `### ` entries in their order

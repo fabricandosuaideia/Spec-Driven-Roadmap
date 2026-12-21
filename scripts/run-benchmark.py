@@ -3148,13 +3148,20 @@ def entry_deps(proj, snap):
 
 def build_order_rules(proj, snap, now, ck):
     """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in the
-    post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
+    post-run .txt that carries it (the same file, or the renamed one after a conversion), a superseded entry excepted, and no .txt lists a name twice; (1b) no
+    superseded entry is in a .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
     post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
     the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block; (5) each .txt lists the names it
     shares with its roadmap's `### ` entries in their order (handover-prompt.md Step 9's move edits both files).
     Rule (3) holds on every branch, a conversion included: the run that converts puts right a forward dependency the old .txt carried (index-phase.md,
     "Afterwards"), so the planted swap left in a converted .txt is red."""
     post = now["txt"]
+    cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
+    # a superseded entry (a `- **superseded**` bullet in it, decompose-phase.md: marked in place, never deleted) is not built, so it leaves the .txt:
+    # rule 1 does not miss it, and rule 1b refuses it in any .txt (the seed would target an obsolete feature)
+    superseded = {n for path in find_roadmaps(proj) for n, _f, body in cr.parse_features(read(path)) if re.search(r"(?mi)^\s*-\s+\*\*superseded\*\*", body)}
+    listed_sup = sorted(n for n in superseded if any(n in lines for lines in post.values()))
+    ck.ck("build order rule 1b: no superseded entry is in a .txt", not listed_sup, ", ".join(listed_sup[:4]))
     # a name listed twice would let a copy above the dependent hide the original below it (the shipped linter fails it on "no name used twice")
     twice = sorted("%s: %s" % (f, n) for f, lines in post.items() for n in set(lines) if lines.count(n) > 1)
     for f, lines in sorted(snap["txt"].items()):
@@ -3165,7 +3172,7 @@ def build_order_rules(proj, snap, now, ck):
             after = best if set(best) & set(lines) else []
         # against the .txt the seed walks for these names (the same file, or the renamed one after a conversion): a name moved into another .txt
         # leaves the walked order without it, and its dependents' order is then judged against nothing
-        gone = [n for n in lines if n not in after]
+        gone = [n for n in lines if n not in after and n not in superseded]
         ck.ck("build order rule 1: every name of the pre-run build order is still in the post-run .txt that carries it, and no .txt lists a name twice (%s)" % f, not gone and not twice,
               "gone: %s; listed twice: %s" % (", ".join(gone[:6]) or "none", ", ".join(twice[:6]) or "none"))
         pos = {n: i for i, n in enumerate(after)}
@@ -3192,7 +3199,6 @@ def build_order_rules(proj, snap, now, ck):
     bad = ["%s: %s is listed before %s, which it depends on%s" % (f, n, d, " (as set up)" if o else "") for f, n, d, o in reversed_pairs(post)]
     ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on", not bad, "; ".join(bad[:4]))
     # (5) each .txt lists the names it shares with its roadmap's `### ` entries in their order (decompose-phase.md; handover-prompt.md Step 9's move edits both)
-    cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
     bad5 = []
     for path in find_roadmaps(proj):
         base = os.path.basename(path)
@@ -8561,6 +8567,7 @@ def st_state_family(t, tmp):
             ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3", "rule 5"]),
             ("two independent not-started names swapped in the .txt only", lambda p: edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
                 "pauta-public-read-api\npauta-closure-webhook\n", "pauta-closure-webhook\npauta-public-read-api\n", 1)), ["rule 5"]),
+            ("a superseded entry listed in the .txt", lambda p: move_txt(p, "docs/roadmap.txt", "pauta-decision-search", before="pauta-notification-events"), ["rule 1b"]),
             ("two started `### ` entries swapped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: move_entry(x, "pauta-team-membership", before="pauta-account-signup")),
              ["started features' relative order", "rule 5"]),
             # a name moved out of the walked .txt into another one: with the swap put right, and with it left (the dependency then out of the walked order)
@@ -8627,6 +8634,10 @@ def st_state_family(t, tmp):
     for sc, label, what, how in (
             ("state-rerun", "e1-dep-end", "the swap fixed, then the dependent moved to the end of the .txt and of the entries", lambda p: dependent_to_end(p, "docs/roadmap.txt", "docs/ROADMAP.md")),
             ("state-rerun", "e3-step9", "the four-write move of handover-prompt.md Step 9 (a provider moved earlier in both files)", step9_move),
+            ("state-rerun", "e5-superseded", "an unstarted feature superseded by the wave (marked in place, its line dropped from the .txt)", lambda p: (
+                edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(r"(### pauta-closure-webhook\n.*?)(?=\n### |\n## |\Z)",
+                                                                 lambda m: m.group(1).rstrip("\n") + "\n- **superseded** — replaced by the wave-2 source; not in the build order.\n", x, count=1, flags=re.S)),
+                edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-closure-webhook\n", "", 1)))),
             ("state-conversion", "c2-dep-end", "converted, the carried swap fixed, then the dependent moved to the end of both files", lambda p: dependent_to_end(p, "docs/roadmap-pauta.txt", "docs/ROADMAP-pauta.md"))):
         proj = fresh_tree(sc, label, True)
         how(proj)
