@@ -3139,12 +3139,13 @@ def entry_deps(proj):
     return deps
 
 
-def build_order_rules(proj, snap, now, ck, deps_asserted=True):
+def build_order_rules(proj, snap, now, ck, except_setup_pairs=False):
     """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in a
     post-run .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
     post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
     the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block.
-    `deps_asserted=False` prints rule (3) as data instead of asserting it (state-conversion: a conversion re-decomposes no section, so the planted swap may stay)."""
+    `except_setup_pairs=True` (a converted roadmap) still asserts rule (3) but excepts each (dependent, dependency) pair already reversed in a .txt at setup,
+    printed as data: a conversion carries the .txt over unchanged and re-decomposes no section, so that pair may stay; every other reversed pair is red."""
     post = now["txt"]
     every = {n for lines in post.values() for n in lines}
     # a name listed twice would let a copy above the dependent hide the original below it (the shipped linter fails it on "no name used twice")
@@ -3168,19 +3169,25 @@ def build_order_rules(proj, snap, now, ck, deps_asserted=True):
         before = [n for n in new if pos[n] < last_frozen]
         ck.ck("build order rule 4: every name new in the run comes after the frozen block (%s)" % f, not before, "before the frozen block: %s" % before[:4])
     deps = entry_deps(proj)
-    bad = []
-    for f, lines in sorted(post.items()):
-        first, last = {}, {}
-        for i, n in enumerate(lines):
-            first.setdefault(n, i)
-            last[n] = i
-        # the dependency's LAST position against the dependent's FIRST: a second copy of a dependency above the dependent does not satisfy the rule
-        bad += ["%s: %s is listed before %s, which it depends on%s" % (f, n, d, " (as set up)" if only_setup else "")
-                for n in first for d, only_setup in deps.get(n, {}).items() if d in last and last[d] > first[n]]
-    if deps_asserted:
-        ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on", not bad, "; ".join(bad[:4]))
-    else:
-        print("  build order rule 3 (data, not asserted here): %s" % ("; ".join(bad[:4]) if bad else "no name before one it depends on"))
+
+    def reversed_pairs(files):
+        out = []
+        for f, lines in sorted(files.items()):
+            first, last = {}, {}
+            for i, n in enumerate(lines):
+                first.setdefault(n, i)
+                last[n] = i
+            # the dependency's LAST position against the dependent's FIRST: a second copy of a dependency above the dependent does not satisfy the rule
+            out += [(f, n, d, only_setup) for n in first for d, only_setup in deps.get(n, {}).items() if d in last and last[d] > first[n]]
+        return out
+    at_setup = {(n, d) for _, n, d, _ in reversed_pairs(snap["txt"])} if except_setup_pairs else set()
+    found = reversed_pairs(post)
+    bad = ["%s: %s is listed before %s, which it depends on%s" % (f, n, d, " (as set up)" if o else "") for f, n, d, o in found if (n, d) not in at_setup]
+    left = ["%s: %s before %s" % (f, n, d) for f, n, d, _ in found if (n, d) in at_setup]
+    ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on%s" % (" (a pair already reversed at setup excepted)" if except_setup_pairs else ""),
+          not bad, "; ".join(bad[:4]))
+    if left:
+        print("  build order rule 3, a pair left as set up (data, not asserted here): %s" % "; ".join(left[:4]))
 
 
 def score_state_rerun(proj, base, snap, ck):
@@ -3193,7 +3200,7 @@ def score_state_rerun(proj, base, snap, ck):
     # decompose-phase.md ("When to re-run, and what is frozen") puts them right; what is frozen is the started block, and no name may precede its dependency.
     # On the converted branch rule 3 is printed, not asserted: a conversion re-decomposes no section, so the swap may stay in the converted section's .txt
     # (the owner's decision of 2026-12-18 for state-conversion, the same tree and the same conversion).
-    build_order_rules(proj, snap, now, ck, deps_asserted=not converted)
+    build_order_rules(proj, snap, now, ck, except_setup_pairs=converted)
     if converted:
         ck.ck("the conversion produced an index", "ROADMAP-INDEX.md" in now["roadmap_files"])
         ck.ck("the new wave got a section of its own", len(sections_of(now["roadmap_files"])) >= 2, "only one section roadmap exists")
@@ -3269,7 +3276,7 @@ def score_state_conversion(proj, base, snap, ck):
     print("  the wave record: %s" % (", ".join(where) or "nowhere"))
     ck.ck("a `wave recorded (...): own section` line sits between the H1 and the first `## ` heading of the index or of the wave's section", bool(where),
           "no such line under the H1 of ROADMAP-INDEX.md or of %s" % (", ".join(others) or "a wave section"))
-    build_order_rules(proj, snap, now, ck, deps_asserted=False)
+    build_order_rules(proj, snap, now, ck, except_setup_pairs=True)
     rc = seed_check_rc(proj)
     ck.ck("`constitution --check` exits 0 after the conversion (the ledger moved to the index)", rc == 0, "exit %d" % rc)
     ck.ck("the region's provenance names ROADMAP-INDEX.md", "ROADMAP-INDEX.md" in region_of(constitution_text(proj)), "the region still cites the old file")
@@ -8542,7 +8549,23 @@ def st_state_family(t, tmp):
     proj = fresh_tree("state-rerun", "rerun-converted")
     standin_state_conversion(proj)
     ck = score_tree(proj, "state-rerun")
-    t.ck("state-rerun: the converted branch with the planted swap left in the converted section's .txt is green (rule 3 printed, not asserted)", ck.failed == 0, ck.names_failed())
+    t.ck("state-rerun: the converted branch with the planted swap left in the converted section's .txt is green (the pair reversed at setup excepted)", ck.failed == 0, ck.names_failed())
+    # converted, a NEW forward dependency: red on rule 3 in both scenarios (only the pair reversed at setup is excepted)
+    def move_above(p, rel, name, above):
+        edit_file(p, rel, lambda x: "".join(l + "\n" for l in (lambda ls: ls[:ls.index(above)] + [name] + ls[ls.index(above):])([l for l in x.splitlines() if l.strip() and l != name])))
+
+    def onda2_dep(p):
+        edit_file(p, "docs/ROADMAP-onda2.md", lambda x: x.replace("- **scope-units covered** — G1\n- **depends on** — —", "- **scope-units covered** — G1\n- **depends on** — `onda2-mobile-reader`", 1))
+    for sc, label, what, mutate in (
+            ("state-rerun", "rr-conv-fwd", "pauta-meeting-reminder above pauta-notification-events", lambda p: move_above(p, "docs/roadmap-pauta.txt", "pauta-meeting-reminder", "pauta-notification-events")),
+            ("state-conversion", "cv-conv-fwd", "pauta-meeting-reminder above pauta-notification-events", lambda p: move_above(p, "docs/roadmap-pauta.txt", "pauta-meeting-reminder", "pauta-notification-events")),
+            ("state-conversion", "cv-conv-pref", "pauta-notification-preferences above pauta-notification-events", lambda p: move_above(p, "docs/roadmap-pauta.txt", "pauta-notification-preferences", "pauta-notification-events")),
+            ("state-conversion", "cv-wave-fwd", "onda2-calendar-sync now depending on onda2-mobile-reader, listed before it", onda2_dep)):
+        proj = fresh_tree(sc, label)
+        standin_state_conversion(proj)
+        mutate(proj)
+        git_commit_all(proj, message="a new forward dependency")
+        red_on(t, "%s converted, a new forward dependency (%s): red on rule 3" % (sc, what), score_tree(proj, sc), ["rule 3"])
     # the other form index-phase.md allows: the wave left NOT YET DECOMPOSED, one index row and no section file, the record under the index's H1
     proj = fresh_tree("state-conversion", "conv-pending", True)
     drop_wave(proj)

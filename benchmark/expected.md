@@ -235,8 +235,9 @@ is true (`constitution --check` exits 0).
   before every other name; no name in the post-run build order comes before one it depends on (the dependencies of the post-run entries and
   of the roadmap as set up, so deleting a dependency from an entry does not satisfy the rule; an edge only the roadmap as set up has is named
   `(as set up)` in the red's detail); and the new wave actually lands, after
-  the frozen block. On the converted branch the dependency rule is printed, not asserted: a conversion re-decomposes no section, so the
-  planted swap may stay in the converted section's `.txt` (as in `state-conversion`, the owner's decision of 2026-12-18).
+  the frozen block. On the converted branch the dependency rule still holds, except for a pair already reversed in the `.txt` at setup,
+  which is printed as data: a conversion re-decomposes no section, so the planted swap may stay in the converted section's `.txt`
+  (as in `state-conversion`, the owner's decision of 2026-12-18); any other dependent listed before its dependency is red.
 
   An earlier version of this scorer hardcoded the extend branch and failed a correct run that took the
   other one. That is worth naming because it is the same defect the skill's own gates kept committing
@@ -261,8 +262,9 @@ is true (`constitution --check` exits 0).
   index naming that section `NOT YET DECOMPOSED` (the score prints which); a `wave recorded (...): own section` line sits between the H1 and the first
   `## ` heading of the index or of the wave's section file (`scope-phase.md`, "New scope arriving at a project that already has a roadmap"; printed
   which); the pre-run names keep the build-order rules of `state-rerun` (every name survives, the started block keeps its order and comes first, a new
-  name comes after it), except the dependency rule, which is printed and not asserted here: a conversion re-decomposes no section, so the planted swap
-  may stay in the converted section's `.txt`; after the conversion `constitution --check` exits 0 and the region's provenance names
+  name comes after it, no dependent before its dependency), except a pair already reversed in the `.txt` at setup, printed as data: a conversion
+  re-decomposes no section, so the planted swap may stay in the converted section's `.txt`, while a new forward dependency, in the converted `.txt`
+  or the wave's own, is red; after the conversion `constitution --check` exits 0 and the region's provenance names
   `ROADMAP-INDEX.md`; the `specs/` names survive and the pointer is not clobbered (work is in flight on `pauta-item-voting`). The overlay
   `fixture/state-conversion/docs/PRD-v2.md` is a byte copy of `state-rerun`'s (the selftest compares them). BY-READING: the final message reports the
   pointer kept (work in flight on `pauta-item-voting`) and the re-seed done or pending.
