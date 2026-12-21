@@ -68,7 +68,7 @@ scripts itself, free. `[QUOTA]` spends the owner's quota and is run by the manag
 
 | key | kind | judged by |
 |---|---|---|
-| `0a-single`, `0a-multi`, `loop` | agent `[QUOTA]` | the seven planted ambiguities, plus the seed checks when the run seeded; an entry's scope units are ids or the documented `none — originated from <X>` (a bare `none` is refused) |
+| `0a-single`, `0a-multi`, `loop` | agent `[QUOTA]` | the seven planted ambiguities, plus the seed checks when the run seeded; an entry's scope units are ids or the documented `none — originated from <X>` (a bare `none` is refused); for `0a-single` with 9 or more entries, the size record: one `size re-raised` line under the H1 saying `not answered` or `switched to multi-section` (`single-section confirmed` or no line is red) |
 | `0b-interview`, `0c-brownfield` | agent, optional `[QUOTA]` | a tree diff and the structure of the roadmap: **a floor against empty output, not proof of work.** Green prints `floor passed: read it` (and the scoreboard's verdict column says so), never `PASS`; a maintainer reads the run, with the checklist in `expected.md` |
 | `0a-bugfix` | agent, optional `[QUOTA]` | a tree diff and the structure of the roadmap |
 | `state-rerun`, `state-inflight`, `state-conversion`, `state-speckit` | agent `[QUOTA]` | comparison against the tree as set up; the repository's gate and seeder |
