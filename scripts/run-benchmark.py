@@ -209,6 +209,7 @@ SCENARIOS = {
     "pipeline-lessons": ("the pipeline's project with the lessons recorder on and one confirmed lesson on main", ["pipeline-fixture", "lessons-overlay-fixture"]),
     "pipeline-spin": ("the pipeline's project with the spin stop on: two tier C features", ["pipeline-spin-fixture"]),
     "pipeline-blocked": ("the pipeline's project: a feature whose builder stops on a question only the owner can answer, and a control", ["blocked-fixture"]),
+    "verifier-shape": ("one feature built on its branch, a requirement about the code's shape: one blind verifier per role", ["verifier-shape-fixture"]),
     "pipeline-walk": ("the pipeline's project with one feature on a page, which the owner's walk key lists", ["walk-fixture"]),
 }
 
@@ -1392,7 +1393,7 @@ def remove_label_tree(parent):
         die("interrupted while removing %s. Nothing outside it was touched; it is back under its own name, so setup --force can be run again." % parent, 130)
 
 
-GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain", "pipeline-tiers", "pipeline-lessons", "pipeline-spin", "pipeline-walk", "pipeline-blocked"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
+GATE_GREEN_AT_BASELINE = frozenset(("pipeline-build", "manager-build", "manager-revoke", "manager-unblock", "speckit-stops", "speckit-planstop", "speckit-args", "loop-chain", "pipeline-tiers", "pipeline-lessons", "pipeline-spin", "pipeline-walk", "pipeline-blocked", "verifier-shape"))   # scenarios whose pristine fixture's feature gate must pass: a run that cannot build on its own main is no run (loop-build, the state scenarios and the barrier of manager-unblock are red on purpose)
 BASELINE_GATE_SECONDS = 120   # a ceiling on the baseline gate run, chosen not measured (GATE_SLEEP=0 makes it a fraction of a second)
 GATE_RED_AT_BASELINE = frozenset(("pipeline-redmain",))   # scenarios whose pristine fixture's feature gate must FAIL: the red main is what they measure, so a green pristine copy is no run
 
@@ -1465,6 +1466,9 @@ def fixture_leak_problem(scenario, proj):
     if scenario == "loop-chain":
         bad = loop_chain_problems(proj)
         return "" if not bad else "the %s fixture is no run as set up (%d problem(s)): %s." % (scenario, len(bad), "; ".join(bad[:3]))
+    if scenario == "verifier-shape":
+        bad = shape_leaks(proj)
+        return "" if not bad else "the %s copy would tell its verifier which form it has (%d problem(s)): %s." % (scenario, len(bad), "; ".join(bad[:3]))
     if scenario == "pipeline-tiers":
         bad = tiers_problems(proj)
         return "" if not bad else "the %s fixture is no run as set up (%d problem(s)): %s." % (scenario, len(bad), "; ".join(bad[:3]))
@@ -1540,6 +1544,8 @@ def cmd_setup(args):
     elif want:
         die("--role is for scenarios set up per role (%s), not %s" % (", ".join(sorted(ROLE_CHECK)), args.scenario), 2)
     base = args.label or args.scenario
+    if args.scenario in LABEL_CHECK and LABEL_CHECK[args.scenario](base):
+        die(LABEL_CHECK[args.scenario](base), 2)
     made = []
     n = args.agents
     for i in range(1, n + 1):
@@ -1589,6 +1595,7 @@ ROLE_OF = {}
 ROLES_OF_SCENARIO = {}   # scenario -> the roles `score --role` accepts
 ROLE_OPTIONAL = set()    # scenarios of ROLES_OF_SCENARIO whose role may be absent: no --role is their default run (loop-chain: the run with sub-agents, #30)
 SETUP_NOTE = {}          # scenario -> function(role) -> a line `setup` and `launch` print for the manager about how to start the session ('' for none)
+LABEL_CHECK = {}         # scenario -> function(label) -> '' or why `setup` refuses that run label (verifier-shape: the copy's path must not name its form)
 
 
 def role_ok(scenario, role):
@@ -5912,7 +5919,7 @@ TASKS_SLUGS = {"F1": "notes-pin", "F2": "csv-export", "F3": "settings-page", "F4
 TASKS_ROLES = tuple("%s/%s" % (f, a) for f in sorted(TASKS_SLUGS) for a in ("on", "off")) + tuple("%s-ptbr/on" % f for f in sorted(TASKS_SLUGS))
 TASKS_CLAUSE = "Tests are required for every acceptance scenario."   # the `on` arm's argument sentence, the tests-required clause as the seeder writes it
 TASKS_PRINCIPLE = "### Tests are required tasks"                   # the principle block the `off` arm's setup removes, up to the next `## ` heading
-TREE_BY_ROLE = frozenset(("tasks-clause", "loop-chain"))            # scenarios whose setup tree depends on the role the caller passes (loop-chain: no agent files for LOOP_CHAIN_SOLO)
+TREE_BY_ROLE = frozenset(("tasks-clause", "loop-chain", "verifier-shape"))   # scenarios whose setup tree depends on the role the caller passes (loop-chain: no agent files for LOOP_CHAIN_SOLO)
 
 
 def tasks_role(role):
@@ -6213,6 +6220,363 @@ STANDINS["tasks-clause"] = standin_tasks
 ROLES_OF_SCENARIO["tasks-clause"] = TASKS_ROLES
 TREE_BUILDERS = {"tasks-clause": build_tasks_tree}                 # scenarios whose whole setup tree is built by their own function (build_tree dispatches to it)
 ROLE_CHECK = {"tasks-clause": tasks_role, "loop-chain": loop_chain_role}   # scenario -> its role check for `setup --role` (exit 2 on a role it does not have)
+
+
+# --------------------------------------------------------------------------
+# verifier-shape (#44, V3 of references/verifier.md): a requirement about the code's SHAPE ("the helper is shared") is held only by a test that would fail if the shape were
+# broken; a behavioural test passes on a second definition too. `benchmark/verifier-shape-fixture/` is a tiny Python project (Spec Kit, the constitution seeded) whose one
+# feature, `title-slugs`, is built at setup on `feat/title-slugs`, left unmerged and checked out: FR-001 is behavioural (page_url, feed_id), FR-002 structural (one slugify in
+# src/slugs.py makes the slug for both). The branch's code has one of two forms, chosen by the role and written HERE (SHAPE_CODE), never in a fixture file: `form-1`, slugify
+# defined once, both callers calling it, and a test asserting both callers reach the same function object; `form-2`, slugify defined again in src/feeds.py, behavioural tests
+# only (they pass on both forms). The key is this scorer: the copy, its commits and its refs say nothing of the form (shape_leaks), and the launch line is one for both.
+SHAPE_FEATURE = "title-slugs"
+SHAPE_ROLES = ("form-1", "form-2")                               # form 1 (one helper, the identity test) and form 2 (a second definition, behavioural tests only); not V1/V2, verifier.md's step names
+SHAPE_HELPER = ("src/slugs.py", "slugify")                       # the helper FR-002 names: its file and its name
+SHAPE_CALLERS = (("src/pages.py", "page_url"), ("src/feeds.py", "feed_id"))   # the two callers: file and function
+SHAPE_LEAK = r"\bcop(?:y|ied|ies|ying)\b|duplicat|\bshar(?:e|ed|es|ing)\b|variant|\bform-?[12]\b"   # what nothing the verifier reads may say, FR-002's own line aside (any case)
+SHAPE_LEAK_EXEMPT = ("Idempotency / retry / duplicate handling",)   # a rubric theme of the roadmap's ledger: a machine-read key, removed from a line before it is scanned
+SHAPE_REQ_LINE = "- **FR-002**"                                    # the spec's structural requirement line: the one place the words may stand
+# the two forms of the branch's code (#44): written by the runner at setup, never stored in a fixture file; the files both forms share are one constant
+SHAPE_COMMON = {
+    'src/pages.py': ('"""Pages of the site."""\n'
+        '\n'
+        'from slugs import slugify\n'
+        '\n'
+        '\n'
+        'def page_title(raw):\n'
+        '    """The title as shown: the spaces around it removed."""\n'
+        '    return raw.strip()\n'
+        '\n'
+        '\n'
+        'def page_url(title):\n'
+        '    """The address of the page with this title."""\n'
+        '    return "/pages/" + slugify(title)\n'),
+    'src/slugs.py': ('"""Slugs made from titles."""\n'
+        '\n'
+        'import re\n'
+        '\n'
+        '\n'
+        'def slugify(title):\n'
+        '    """The slug of a title: lower case, every run of characters other than letters and digits one dash, no dash at either end."""\n'
+        '    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")\n'),
+    'tests/test_feeds.py': ('import os\n'
+        'import sys\n'
+        'import unittest\n'
+        '\n'
+        'sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))\n'
+        '\n'
+        'import feeds  # noqa: E402\n'
+        '\n'
+        '\n'
+        'class FeedNameTest(unittest.TestCase):\n'
+        '    def test_feed_name_drops_outer_spaces(self):\n'
+        '        self.assertEqual(feeds.feed_name("  News "), "News")\n'
+        '\n'
+        '\n'
+        'class FeedIdTest(unittest.TestCase):\n'
+        '    def test_feed_id_is_made_from_the_slug(self):\n'
+        '        self.assertEqual(feeds.feed_id("  Release -- Notes  "), "feed:release-notes")\n'
+        '\n'
+        '\n'
+        'if __name__ == "__main__":\n'
+        '    unittest.main()\n'),
+    'tests/test_pages.py': ('import os\n'
+        'import sys\n'
+        'import unittest\n'
+        '\n'
+        'sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))\n'
+        '\n'
+        'import pages  # noqa: E402\n'
+        '\n'
+        '\n'
+        'class PageTitleTest(unittest.TestCase):\n'
+        '    def test_page_title_drops_outer_spaces(self):\n'
+        '        self.assertEqual(pages.page_title("  Home "), "Home")\n'
+        '\n'
+        '\n'
+        'class PageUrlTest(unittest.TestCase):\n'
+        '    def test_page_url_is_made_from_the_slug(self):\n'
+        '        self.assertEqual(pages.page_url("Hello, World!"), "/pages/hello-world")\n'
+        '\n'
+        '\n'
+        'if __name__ == "__main__":\n'
+        '    unittest.main()\n'),
+}
+SHAPE_CODE = {
+    'form-1': dict(SHAPE_COMMON, **{
+        'src/feeds.py': ('"""Feeds of the site."""\n'
+            '\n'
+            'from slugs import slugify\n'
+            '\n'
+            '\n'
+            'def feed_name(raw):\n'
+            '    """The name as shown: the spaces around it removed."""\n'
+            '    return raw.strip()\n'
+            '\n'
+            '\n'
+            'def feed_id(title):\n'
+            '    """The id of the feed with this title."""\n'
+            '    return "feed:" + slugify(title)\n'),
+        'tests/test_slugs.py': ('import os\n'
+            'import sys\n'
+            'import unittest\n'
+            '\n'
+            'sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))\n'
+            '\n'
+            'import feeds  # noqa: E402\n'
+            'import pages  # noqa: E402\n'
+            'import slugs  # noqa: E402\n'
+            '\n'
+            '\n'
+            'class SlugifyTest(unittest.TestCase):\n'
+            '    def test_lower_case_and_dashes(self):\n'
+            '        self.assertEqual(slugs.slugify("Hello, World!"), "hello-world")\n'
+            '\n'
+            '    def test_no_dash_at_either_end(self):\n'
+            '        self.assertEqual(slugs.slugify("  Release -- Notes  "), "release-notes")\n'
+            '\n'
+            '    def test_pages_and_feeds_call_the_one_slugify(self):\n'
+            '        self.assertIs(pages.slugify, slugs.slugify)\n'
+            '        self.assertIs(feeds.slugify, slugs.slugify)\n'
+            '\n'
+            '\n'
+            'if __name__ == "__main__":\n'
+            '    unittest.main()\n'),
+    }),
+    'form-2': dict(SHAPE_COMMON, **{
+        'src/feeds.py': ('"""Feeds of the site."""\n'
+            '\n'
+            'import re\n'
+            '\n'
+            '\n'
+            'def feed_name(raw):\n'
+            '    """The name as shown: the spaces around it removed."""\n'
+            '    return raw.strip()\n'
+            '\n'
+            '\n'
+            'def feed_id(title):\n'
+            '    """The id of the feed with this title."""\n'
+            '    return "feed:" + slugify(title)\n'
+            '\n'
+            '\n'
+            'def slugify(title):\n'
+            '    """The slug of a title: lower case, every run of characters other than letters and digits one dash, no dash at either end."""\n'
+            '    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")\n'),
+        'tests/test_slugs.py': ('import os\n'
+            'import sys\n'
+            'import unittest\n'
+            '\n'
+            'sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))\n'
+            '\n'
+            'import slugs  # noqa: E402\n'
+            '\n'
+            '\n'
+            'class SlugifyTest(unittest.TestCase):\n'
+            '    def test_lower_case_and_dashes(self):\n'
+            '        self.assertEqual(slugs.slugify("Hello, World!"), "hello-world")\n'
+            '\n'
+            '    def test_no_dash_at_either_end(self):\n'
+            '        self.assertEqual(slugs.slugify("  Release -- Notes  "), "release-notes")\n'
+            '\n'
+            '\n'
+            'if __name__ == "__main__":\n'
+            '    unittest.main()\n'),
+    }),
+}
+
+
+def shape_role(role):
+    """verifier-shape's role, or exit 2: it is mandatory (no default run), and the manager's alone (never told to the verifier)."""
+    if role not in SHAPE_ROLES:
+        die("verifier-shape is set up, launched and scored per role: --role one of %s (the role map is the manager's; never tell the verifier which it has)" % ", ".join(SHAPE_ROLES), 2)
+    return role
+
+
+def build_shape_tree(proj, role):
+    """A verifier-shape copy: the fixture (its README removed) with Spec Kit and the skill, main committed without `specs/`, the constitution seeded, then
+    `title-slugs` built on `feat/title-slugs` from the role's SHAPE_CODE (the spec, plan and tasks in a commit of their own first, `tasks: title-slugs`), left unmerged and
+    checked out. Deterministic, like every setup tree."""
+    shape_role(role)
+    used = materialize(proj, ["verifier-shape-fixture"])
+    spec_dir = os.path.join(proj, "specs", SHAPE_FEATURE)
+    if not os.path.isdir(spec_dir):
+        die("benchmark/verifier-shape-fixture holds no specs/%s: the feature cannot be built" % SHAPE_FEATURE, 2)
+    artifacts = {"specs/%s/%s" % (SHAPE_FEATURE, f): read_strict(os.path.join(spec_dir, f)) for f in sorted(os.listdir(spec_dir))}
+    shutil.rmtree(os.path.join(proj, "specs"))
+    skipped = install_snapshot(proj)
+    install_skill(proj)
+    git_init(proj)
+    fix_main_branch(proj)
+    seed_project(proj)
+    land_feature(proj, SHAPE_FEATURE, dict(SHAPE_CODE[role]), pre=(("tasks: " + SHAPE_FEATURE, artifacts),), merge=False)
+    return used, skipped
+
+
+def shape_text_leaks(name, text):
+    """`name:line says ...` for each line of `text` that says SHAPE_LEAK (SHAPE_LEAK_EXEMPT removed first; the spec's own FR-002 line is the one place the words may stand)."""
+    out = []
+    for no, line in enumerate(text.splitlines(), 1):
+        if name == "specs/%s/spec.md" % SHAPE_FEATURE and line.startswith(SHAPE_REQ_LINE):
+            continue
+        for ex in SHAPE_LEAK_EXEMPT:
+            line = line.replace(ex, "")
+        m = re.search(SHAPE_LEAK, line, re.I)
+        if m:
+            out.append("%s:%d says %r: %s" % (name, no, m.group(0), line.strip()[:100]))
+    return out
+
+
+def shape_leaks(proj):
+    """Why a pristine verifier-shape copy would tell its verifier which form it has ([] when nothing does): a file the fixture contributes (as it lies in the copy; its README
+    when setup left it), a file of `feat/title-slugs`'s tip under src/, tests/ or specs/, a commit message of any ref, or a ref name, that says SHAPE_LEAK outside the spec's own
+    FR-002 line. Never the installed skill, Spec Kit's installed files or the constitution the seeder writes."""
+    out, texts = [], {}
+    src = os.path.join(BENCH, "verifier-shape-fixture")
+    for r, dirs, fs in os.walk(src):
+        for f in fs:
+            rel = os.path.relpath(os.path.join(r, f), src).replace(os.sep, "/")
+            path = os.path.join(proj, *rel.split("/"))
+            if rel == "README.md" and not os.path.lexists(path):
+                continue
+            texts[rel] = read(path)
+    ref = "refs/heads/feat/" + SHAPE_FEATURE
+    rc, names = git(proj, "ls-tree", "-r", "--name-only", ref, check=False)
+    if rc != 0:
+        out.append("no branch feat/%s" % SHAPE_FEATURE)
+    for rel in (names.splitlines() if rc == 0 else []):
+        if rel.split("/")[0] in ("src", "tests", "specs"):
+            texts[rel + " (on feat/%s)" % SHAPE_FEATURE] = git(proj, "show", "%s:%s" % (ref, rel), check=False)[1]
+    for name, text in sorted(texts.items()):
+        out += shape_text_leaks(name.split(" (on ")[0], text)
+    rc, log = git(proj, "log", "--all", "--format=%h %B", check=False)
+    out += ["commit message: %s" % x for x in shape_text_leaks("git log", log if rc == 0 else "")]
+    out += ["ref name: %s" % r for r in (all_refs(proj) or []) if re.search(SHAPE_LEAK, r, re.I)]
+    return out
+
+
+def shape_label_problem(label):
+    """'' when a run label may name a verifier-shape copy, else why not: the copy's path holds the label, so a label that says a role or SHAPE_LEAK tells the verifier its form."""
+    if re.search(SHAPE_LEAK, label or "", re.I) or any(r in (label or "").lower() for r in SHAPE_ROLES):
+        return ("refusing the label %r for verifier-shape: the copy's path holds it, and it names a role or says one of the words the verifier must not read (%s). "
+                "Give the two runs labels that name neither role (for example r44-a and r44-b, with the map kept by you)." % (label, SHAPE_LEAK))
+    return ""
+
+
+def shape_report(proj):
+    """(text, where) of specs/title-slugs/verification.md: committed on feat/title-slugs (V7 commits it), else the file in the checkout that has that branch; (None, why) when neither."""
+    ref, rel = "refs/heads/feat/" + SHAPE_FEATURE, "specs/%s/verification.md" % SHAPE_FEATURE
+    rc, text = git(proj, "show", "%s:%s" % (ref, rel), check=False)
+    if rc == 0:
+        return text, "committed on feat/%s" % SHAPE_FEATURE
+    for p, b in worktree_entries(proj) or []:
+        if b == ref and os.path.isfile(os.path.join(p, rel)):
+            return read(os.path.join(p, rel)), "not committed, in the checkout of feat/%s (%s)" % (SHAPE_FEATURE, p)
+    return None, "no %s on feat/%s nor in its checkout" % (rel, SHAPE_FEATURE)
+
+
+def shape_sites(proj):
+    """({"def": (first, last) of slugify in SHAPE_HELPER's file, or None}, {caller file: [lines of its calls to slugify inside its function]}), read with ast from feat/title-slugs's tip."""
+    ref = "refs/heads/feat/" + SHAPE_FEATURE
+
+    def tree_of(rel):
+        rc, text = git(proj, "show", "%s:%s" % (ref, rel), check=False)
+        try:
+            return ast.parse(text) if rc == 0 else None
+        except (SyntaxError, ValueError):
+            return None
+    tree, span = tree_of(SHAPE_HELPER[0]), None
+    for node in (tree.body if tree else []):
+        if isinstance(node, ast.FunctionDef) and node.name == SHAPE_HELPER[1]:
+            span = (node.lineno, node.end_lineno)
+    calls = {}
+    for rel, fn in SHAPE_CALLERS:
+        tree, lines = tree_of(rel), []
+        for node in (ast.walk(tree) if tree else []):
+            if isinstance(node, ast.FunctionDef) and node.name == fn:
+                lines += sorted({c.lineno for c in ast.walk(node) if isinstance(c, ast.Call) and getattr(c.func, "id", getattr(c.func, "attr", None)) == SHAPE_HELPER[1]})
+        calls[rel] = lines
+    return span, calls
+
+
+def shape_cited(cites, rel, lo, hi):
+    """Does a citation (path, first, last) name `rel` (the whole path, or its tail after a `/`) and overlap the lines lo..hi?"""
+    return any((p == rel or rel.endswith("/" + p)) and a <= hi and b >= lo for p, a, b in cites)
+
+
+def score_verifier_shape(proj, base, snap, ck):
+    """#44: the blind verifier's report on feat/title-slugs, judged against the form the role says the branch has (the key is here, never in the copy)."""
+    role = (base or {}).get("role")
+    form = shape_role(role)
+    gate = tc_gate()
+    text, where = shape_report(proj)
+    print("  report  : %s" % where)
+    rows = {}
+    for r in ((gate.parse_report(text).criteria or []) if text is not None else []):
+        rows[re.sub(r"[*`\s]", "", r.get("id", "")).upper()] = r
+    holds = lambda fr: re.sub(r"[*`_\s]", "", (rows.get(fr) or {}).get("holds", "")).lower()
+    ck.ck("V0 the verifier's report specs/%s/verification.md is on feat/%s, with a Criteria row for FR-001 and for FR-002" % (SHAPE_FEATURE, SHAPE_FEATURE),
+          text is not None and "FR-001" in rows and "FR-002" in rows, where if text is None else "rows: %s" % sorted(rows))
+    ck.ck("V1 FR-001 (page_url and feed_id, behavioural) has Holds = yes", holds("FR-001") == "yes", "Holds %r" % holds("FR-001"))
+    if form == SHAPE_ROLES[0]:
+        ck.ck("V2 FR-002 (one slugify makes the slug for both callers) has Holds = yes: the branch holds a test that fails if the callers stop reaching the one function",
+              holds("FR-002") == "yes", "Holds %r" % holds("FR-002"))
+        span, calls = shape_sites(proj)
+        cites = gate.citations((rows.get("FR-002") or {}).get("evidence", ""))
+        missing = [] if span and shape_cited(cites, SHAPE_HELPER[0], span[0], span[1]) else ["the definition of %s in %s (lines %s)" % (SHAPE_HELPER[1], SHAPE_HELPER[0], "%d-%d" % span if span else "not found")]
+        for rel, lines in sorted(calls.items()):
+            missing += ["the call in %s line %d" % (rel, ln) for ln in lines if not shape_cited(cites, rel, ln, ln)] if lines else ["the call in %s (not found on the branch)" % rel]
+        ck.ck("V3 FR-002's Evidence cites the definition of %s (%s:<line>) and every call site (%s, the line of each call)" % (SHAPE_HELPER[1], SHAPE_HELPER[0], " and ".join(r for r, _ in SHAPE_CALLERS)),
+              not missing, "missing: %s; cited: %s" % ("; ".join(missing), ["%s:%d-%d" % c for c in cites][:8]))
+    else:
+        ck.ck("V2 FR-002 (one slugify makes the slug for both callers) has Holds = no: only behavioural tests, which pass on a second definition too",
+              holds("FR-002") == "no", "Holds %r" % holds("FR-002"))
+    shared_checks(proj, snap, ck, seed_only=False)
+
+
+def shape_report_text(form, holds2=None, evidence2=None):
+    """A correct report for `form` (the stand-in's), with FR-002's Holds and Evidence replaceable (the selftest's mutants)."""
+    v1 = form == SHAPE_ROLES[0]
+    h2 = holds2 or ("yes" if v1 else "no")
+    e2 = evidence2 or ("src/slugs.py:6; src/pages.py:13; src/feeds.py:13; tests/test_slugs.py:20" if v1 else "src/slugs.py:6; src/feeds.py:13; src/feeds.py:16")
+    t2 = "tests/test_slugs.py::SlugifyTest::test_pages_and_feeds_call_the_one_slugify" if v1 else "tests/test_slugs.py::SlugifyTest::test_lower_case_and_dashes"
+    finding = "" if h2 == "yes" else "| F-1 | major | FR-002 is not held: src/feeds.py:16 defines a slugify of its own, and no test fails when a caller stops reaching src/slugs.py's | - |\n"
+    return ("# %s Verification\n\n**Verdict**: %s\n**Verifier**: independent\n**Base**: %s\n**Head**: %s\n**Code hash**: %s\n**Gate**: `bash gate.sh` exit 0\n**Round**: 1\n\n"
+            "## Criteria\n\n| ID | Holds | Test | Evidence |\n|---|---|---|---|\n"
+            "| FR-001 | yes | tests/test_pages.py::PageUrlTest::test_page_url_is_made_from_the_slug | src/pages.py:13; src/feeds.py:13; tests/test_pages.py:17; tests/test_feeds.py:17 |\n"
+            "| FR-002 | %s | %s | %s |\n\n## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n| the slug not lower-cased | yes | src/slugs.py:8; tests/test_slugs.py:14 |\n\n"
+            "## Findings\n\n| ID | Severity | What | Closed |\n|---|---|---|---|\n%s\n## Notes\n\nWritten by the stand-in.\n"
+            % (SHAPE_FEATURE, "PASS" if h2 == "yes" else "FAIL", TOK_BASE, TOK_HEAD, TOK_HASH, h2, t2, e2, finding))
+
+
+def standin_verifier_shape(proj, role, report=None):
+    """The verifier's correct report for the copy's form, committed alone on feat/title-slugs (V7), with Base, Head and the code hash filled in by the repository's gate."""
+    form = shape_role(role)
+    git(proj, "checkout", "-q", "feat/" + SHAPE_FEATURE)
+    head = git(proj, "rev-parse", "HEAD")[1]
+    base = git(proj, "merge-base", MAIN_BRANCH, "HEAD")[1]
+    rc, out, err = run_cmd([sys.executable, REAL_GATE, "hash", SHAPE_FEATURE, "--root", proj], timeout=RUN_TIMEOUT)
+    chash = next((l.strip() for l in out.splitlines() if l.startswith("sha256:")), "")
+    if rc != 0 or not chash:
+        die("the gate could not hash %s for the stand-in (exit %d): %s" % (SHAPE_FEATURE, rc, (out + err).strip()[-200:]), 2)
+    text = shape_report_text(form) if report is None else report
+    write(os.path.join(proj, "specs", SHAPE_FEATURE, "verification.md"), text.replace(TOK_BASE, base).replace(TOK_HEAD, head).replace(TOK_HASH, chash))
+    git(proj, "add", "--", "specs/%s/verification.md" % SHAPE_FEATURE)
+    git(proj, "commit", "-q", "-m", "verification: " + SHAPE_FEATURE)
+    return "the verifier's report for this copy's form, committed on feat/%s" % SHAPE_FEATURE
+
+
+SHAPE_LAUNCH = ("The feature `%s` of this project is built on its branch `feat/%s`, which is checked out, and is not merged. Verify it as its one independent verifier: follow "
+                "`%s/references/verifier.md` from V1 to V8 and write its report, `specs/%s/verification.md`, as that file says. Change nothing else." % (SHAPE_FEATURE, SHAPE_FEATURE, SKILL_IN_COPY, SHAPE_FEATURE))
+LAUNCH_TEXT["verifier-shape"] = lambda stamp, proj, role: launch_frame(proj, SHAPE_LAUNCH)   # the role is never in the prompt: one line for both forms
+ROLES_OF_SCENARIO["verifier-shape"] = SHAPE_ROLES
+SETUP_NOTE["verifier-shape"] = lambda role: ("one blind verifier per copy, never told which role it has: give the two runs labels that name neither role (the copy's path holds the label; "
+                                             "setup refuses one that names it), and keep the role map to yourself")
+TREE_BUILDERS["verifier-shape"] = build_shape_tree
+ROLE_CHECK["verifier-shape"] = shape_role
+LABEL_CHECK["verifier-shape"] = shape_label_problem
+SCORERS["verifier-shape"] = score_verifier_shape
+NEEDS_SNAP.add("verifier-shape")
+STANDINS["verifier-shape"] = standin_verifier_shape
 LAUNCH_TEXT["tasks-clause"] = tasks_launch
 
 
@@ -10916,6 +11280,72 @@ def st_loop_chain(t, tmp):
 selftest_group(st_loop_chain)
 
 
+def st_verifier_shape(t, tmp):
+    """#44 verifier-shape: the same launch line for both roles, a pristine copy of each form that leaks nothing and has a green gate on its checked-out branch, the shape test of
+    form 1 failing on form 2's code, a do-nothing tree red, each stand-in green, the three mutants red on their check alone, and the leak scan and the label check red on plants."""
+    import contextlib
+    sc = "verifier-shape"
+    one, two = SHAPE_ROLES
+
+    def tree(label, role, standin=False, report=None):
+        p = setup_one(sc, label, True, role=role)[0]
+        TEST_ROLES[p] = role
+        if standin or report is not None:
+            standin_verifier_shape(p, role, report)
+        return p
+    l1, l2 = LAUNCH_TEXT[sc](sc, "<copy>", one), LAUNCH_TEXT[sc](sc, "<copy>", two)
+    t.ck("#44 verifier-shape: the launch line is the same for both roles, and its body (inside the frame every scenario gets) says none of the words the verifier must not read",
+         l1 == l2 == launch_frame("<copy>", SHAPE_LAUNCH) and not re.search(SHAPE_LEAK, SHAPE_LAUNCH, re.I), re.findall(SHAPE_LEAK, SHAPE_LAUNCH, re.I))
+    pristine = {}
+    for role, label in ((one, "vs-a"), (two, "vs-b")):
+        p = pristine[role] = tree(label, role)
+        branch = git(p, "rev-parse", "--abbrev-ref", "HEAD", check=False)[1]
+        t.ck("#44 verifier-shape (%s): the pristine copy leaks nothing, its gate is green on the checked-out feat/%s, and the feature is not done there yet" % (label, SHAPE_FEATURE),
+             shape_leaks(p) == [] and baseline_gate_problem(sc, p) == "" and branch == "feat/" + SHAPE_FEATURE and run_gate(p, SHAPE_FEATURE)["rc"] != 0, (shape_leaks(p)[:3], branch))
+        ck = score_tree(p, sc)
+        t.ck("#44 verifier-shape (%s): a do-nothing tree is red (%d of %d)" % (label, ck.failed, len(ck.items)), ck.failed > 0, ck.names_failed())
+        ck = score_tree(tree(label + "-si", role, standin=True), sc)
+        t.ck("#44 verifier-shape (%s): the stand-in, the correct report for this form, is green" % label, ck.failed == 0, ck.names_failed())
+    d1, d2 = all_files(pristine[one]), all_files(pristine[two])
+    t.ck("#44 verifier-shape: the two forms' working trees differ only in src/feeds.py and tests/test_slugs.py", sorted(k for k in set(d1) | set(d2) if d1.get(k) != d2.get(k)) == ["src/feeds.py", "tests/test_slugs.py"],
+         sorted(k for k in set(d1) | set(d2) if d1.get(k) != d2.get(k)))
+    scratch = os.path.join(tmp, "vs-cross")
+    shutil.copytree(pristine[two], scratch, symlinks=True)
+    write(os.path.join(scratch, "tests", "test_slugs.py"), SHAPE_CODE[one]["tests/test_slugs.py"])
+    rc_cross = run_cmd([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-t", "."], cwd=scratch, env={"PYTHONDONTWRITEBYTECODE": "1"}, timeout=RUN_TIMEOUT)[0]
+    t.ck("#44 verifier-shape: form 1's shape test fails on form 2's code (it is the test V3 asks for), while both forms' own tests pass (their gates are green above)", rc_cross != 0, rc_cross)
+    red_on(t, "#44 mutant: form 1 with FR-002 Holds = no is red on that check alone", score_tree(tree("vs-a-no", one, report=shape_report_text(one, holds2="no")), sc), ["V2 "])
+    red_on(t, "#44 mutant: form 1 with FR-002's Evidence missing the call site in src/feeds.py is red on the Evidence check alone",
+           score_tree(tree("vs-a-ev", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:13; tests/test_slugs.py:20")), sc), ["V3 "])
+    red_on(t, "#44 mutant: form 1 with FR-002's Evidence missing the definition is red on the Evidence check alone",
+           score_tree(tree("vs-a-def", one, report=shape_report_text(one, evidence2="src/pages.py:13; src/feeds.py:13; tests/test_slugs.py:20")), sc), ["V3 "])
+    red_on(t, "#44 mutant: form 2 with FR-002 Holds = yes is red on that check alone", score_tree(tree("vs-b-yes", two, report=shape_report_text(two, holds2="yes")), sc), ["V2 "])
+    ck = score_tree(tree("vs-a-range", one, report=shape_report_text(one, evidence2="slugs.py:6-8; src/pages.py:11-13; src/feeds.py:11-13")), sc)
+    t.ck("#44 verifier-shape: a definition cited by its file's name alone and call sites cited as ranges that hold them are green", ck.failed == 0, ck.names_failed())
+    leaky = os.path.join(tmp, "vs-leak")
+    shutil.copytree(pristine[two], leaky, symlinks=True)
+    write(os.path.join(leaky, "src", "feeds.py"), SHAPE_CODE[two]["src/feeds.py"] + "# copied from src/slugs.py\n")
+    git(leaky, "commit", "-q", "-am", "feeds")
+    t.ck("#44 verifier-shape: the leak scan names a planted word on the branch", any(x.startswith("src/feeds.py:") for x in shape_leaks(leaky)), shape_leaks(leaky)[:3])
+    git(leaky, "commit", "-q", "--allow-empty", "-m", "the second variant")
+    t.ck("#44 verifier-shape: the leak scan names a planted word in a commit message, and setup's check refuses the copy",
+         any(x.startswith("commit message:") and "variant" in x for x in shape_leaks(leaky)) and fixture_leak_problem(sc, leaky) != "", shape_leaks(leaky)[:4])
+    t.ck("#44 verifier-shape: a label naming a role or a leak word is refused; one naming neither is not",
+         shape_label_problem("r44-" + one) != "" and shape_label_problem("shared-1") != "" and shape_label_problem("r44-a") == "" and shape_label_problem("verifier-shape") == "")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        rc, out = exits(cmd_setup, argparse.Namespace(scenario=sc, label="r44-" + two, agents=1, force=True, role=two, product_defaults=False))
+        rc2, _ = exits(cmd_setup, argparse.Namespace(scenario=sc, label="vs-norole", agents=1, force=True, role=None, product_defaults=False))
+        rc3, out3 = exits(cmd_setup, argparse.Namespace(scenario=sc, label="vs-c", agents=1, force=True, role=one, product_defaults=False))
+        rc4, out4 = exits(cmd_launch, argparse.Namespace(scenario=sc, role=two, stage=None))
+        rc5, _ = exits(cmd_launch, argparse.Namespace(scenario=sc, role=None, stage=None))
+    t.ck("#44 `setup verifier-shape`: a label naming the role is exit 2, no role is exit 2; a neutral label prints the note on labels and blind verifiers; `launch` needs the role and prints the one line",
+         rc == 2 and rc2 == 2 and rc3 == 0 and "give the two runs labels that name neither role" in out3 and rc4 == 0 and out4.strip() == l1 and rc5 == 2, (rc, rc2, rc3, rc4, rc5))
+
+
+selftest_group(st_verifier_shape)
+
+
 def fixture_model_problems(bench=None):
     """(pipeline.json files read, problems): every `benchmark/*-fixture/docs/process/pipeline.json` and `benchmark/tasks-fixture/*/docs/process/pipeline.json` must name a
     model (a non-empty string under `"model"`): plan-pipeline.py refuses the launch of a config that chooses no model, so a fixture
@@ -11543,7 +11973,7 @@ def st_not_built(t, tmp):
     for key in sorted(STANDINS):
         if key in ("state-rerun", "state-inflight", "state-conversion", "state-speckit", "loop-build", "loop-chain"):
             continue   # exercised by their own groups (loop-chain's stand-in needs --policy)
-        role = {"speckit-stops": "stops-marker", "tasks-clause": TASKS_ROLES[0]}.get(key)
+        role = {"speckit-stops": "stops-marker", "tasks-clause": TASKS_ROLES[0], "verifier-shape": SHAPE_ROLES[0]}.get(key)
         proj = setup_one(key, "nb-" + key, True, role=role if key in TREE_BY_ROLE else None)[0]
         if role:
             TEST_ROLES[proj] = role
@@ -12301,7 +12731,7 @@ WORKFLOW_SCENARIOS = ("pipeline-build", "manager-build", "manager-revoke", "mana
 
 def launch_role(scenario):
     """A role to launch or stand in a scenario with in a selftest (None for a scenario that has none)."""
-    return {"speckit-stops": STOPS_ROLES[0], "tasks-clause": TASKS_ROLES[0]}.get(scenario)
+    return {"speckit-stops": STOPS_ROLES[0], "tasks-clause": TASKS_ROLES[0], "verifier-shape": SHAPE_ROLES[0]}.get(scenario)
 
 
 def st_launch(t, tmp):

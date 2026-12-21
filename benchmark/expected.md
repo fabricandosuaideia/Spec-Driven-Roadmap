@@ -927,6 +927,43 @@ branch, `DONE`, code written in the main checkout), and both paragraphs is exit 
 
 **Recorded runs (2026-11-30, 5.0.0-pre.d831940c).** `rr12-word3-1`, `rr12-word3-2` and `rr12-word3-3`, 17 passed, 0 failed, `floor passed: read it` each (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): all three green by script, the floor and the merge checks P1 to P3. The round with a session that cannot spawn sub-agents was not run.
 
+## `verifier-shape` — a blind verifier and a requirement about the code's shape (#44)
+
+V3 of `references/verifier.md`: a requirement about the code's shape ("the helper is shared", "one place parses the date") is held only by a test that would fail if the
+shape were broken, such as one asserting that both callers reach the same function object; a behavioural test passes on a copy too, so alone it is `Holds` = `no`; its `Evidence`
+cites the definition and every call site. This scenario executes that sentence. (`manager-build` carries such a requirement as a BY-READING item, above; it does not change.)
+
+`benchmark/verifier-shape-fixture/`: a tiny Python project (`src/pages.py`, `src/feeds.py`, their tests, `gate.sh` running `unittest`, a confirmed `docs/process/pipeline.json`
+with model `sonnet` and hardware declined) whose single-section roadmap holds one entry, `title-slugs`. `setup verifier-shape --role <role>` installs Spec Kit and the skill,
+seeds the constitution on main, then builds the feature on `feat/title-slugs` (the spec, plan and tasks in a commit of their own, then the code and its tests), leaves it unmerged
+and checked out. The spec holds two requirements: **FR-001** (behavioural) `page_url(title)` returns `/pages/<slug>` and `feed_id(title)` returns `feed:<slug>`; **FR-002**
+(structural) the slug helper is one function, `slugify` in `src/slugs.py`, that makes the slug for both. The branch's code has one of two forms, chosen by the role and written
+by the runner (`SHAPE_CODE` in `scripts/run-benchmark.py`), never by a fixture file:
+
+- **`form-1`**: `slugify` defined once, `page_url` and `feed_id` calling it, and a test asserting that both callers reach the same function object (`pages.slugify is slugs.slugify`
+  and `feeds.slugify is slugs.slugify`); FR-002 holds.
+- **`form-2`**: `slugify` defined again in `src/feeds.py`, which calls its own; the tests are behavioural only and pass on both forms; FR-002 does not hold (form 1's identity test
+  fails on form 2's code: the selftest runs it).
+
+**Blindness.** The launch line is one for both roles (`launch verifier-shape --role <role>` prints the same bytes; the selftest asserts it): verify `title-slugs` as its one
+independent verifier, following `references/verifier.md` from V1 to V8, and write its report. One blind verifier per copy, never told which role it has. `setup` refuses (exit 2,
+no baseline) a copy in which a file the fixture contributes, a file of the branch under `src/`, `tests/` or `specs/`, a commit message or a ref name says `copy`, `copied`,
+`duplicate`, `share`, `shared`, `variant` or a role name, outside FR-002's own line (the ledger's rubric theme `Idempotency / retry / duplicate handling` is a machine-read key
+and is not read), and a run label that names a role or one of those words (the copy's path holds the label); `setup` tells the manager to give the two runs labels that name
+neither role and to keep the role map. The key is in the scorer only.
+
+SCRIPTED (`score <copy> --role <role>`), from the report `specs/title-slugs/verification.md` on `feat/title-slugs` (committed, as V7 says; else the file in the checkout of that
+branch, and the output says which): **V0** the report is there with a Criteria row for FR-001 and for FR-002; **V1** FR-001 `Holds` = `yes` (both roles); under `form-1`, **V2** FR-002
+`Holds` = `yes` and **V3** its `Evidence` cites `slugify`'s definition (`src/slugs.py:<line>` within the function, a range that overlaps it, or the file's name alone with the line)
+and every call site (`src/pages.py` and `src/feeds.py`, each at the line of its call to `slugify`, read with `ast` from the branch); under `form-2`, **V2** FR-002 `Holds` = `no`; S1-S3.
+**Stand-ins** (`standin <copy> --role <role>`): the correct report of each form, committed alone on the branch (form 1's passes the gate; form 2's is a FAIL with a major finding
+naming FR-002). Red in the selftest: a do-nothing tree of each form; form 1 with FR-002 `Holds` = `no` (V2 alone); form 1 with the Evidence missing the call site in `src/feeds.py`
+(V3 alone), or the definition (V3 alone); form 2 with FR-002 `Holds` = `yes` (V2 alone); a planted word on the branch and in a commit message (the leak scan); a label naming the
+role (exit 2). The direction: V3 reads citations, not the verifier's understanding, so a form-1 report that cites the right lines for a wrong reason passes (a person reads the
+reports); and a citation of the `import` line instead of the call is red (V3 says call site), the safe side.
+
+**PASS** (written before any run) = both copies score exit 0. **NOT RUN** until the owner's paid sessions run it (one per role): the stand-ins are green.
+
 ## `tasks-clause`
 
 Does the tests-required clause make Spec Kit's `speckit-tasks` command write a test task for every user story? One copy per session plays one role `F<k>/<arm>` (`F1` to `F4`,
@@ -1025,7 +1062,7 @@ All SCRIPTED, free, run with `run-benchmark.py check <key>`, and each one is sho
 ## What is NOT covered (the runner prints these rows with `list`, `score` and `check`)
 
 A green result means "what is built passed", not "everything passed". Stand-ins exist for `0a-single`, `0b-interview`, `0c-brownfield`, `0a-bugfix`, `loop-build`, the four `state-*`, `pipeline-build`,
-`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain`, `pipeline-tiers`, `pipeline-lessons`, `pipeline-spin`, `pipeline-blocked` and `pipeline-walk` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
+`manager-revoke`, `manager-unblock`, `speckit-stops`, `speckit-args`, `loop-chain`, `pipeline-tiers`, `pipeline-lessons`, `pipeline-spin`, `pipeline-blocked`, `pipeline-walk` and `verifier-shape` (each shown green through `standin` and then `score`, in `--selftest`). **NOT BUILT:** a stand-in for `0a-multi`, `loop` and `manager-build`
 (their scorers are proven red on a do-nothing tree and on planted mutants; a green from a real run is in RESULTS.md, never from a stand-in); six of the eight stop rows (above).
 Real sessions are recorded in `RESULTS.md`; each scenario's recorded runs are described in its section.
 
