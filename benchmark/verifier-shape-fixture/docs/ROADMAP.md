@@ -48,7 +48,7 @@ None.
 
 ### title-slugs
 
-- **objective** — `page_url(title)` in `src/pages.py` returns `/pages/` followed by the title's slug, and `feed_id(title)` in `src/feeds.py` returns `feed:` followed by the same slug; one function, `slugify(title)` in `src/slugs.py`, makes the slug for both: the title in lower case, every run of characters other than letters and digits turned into one `-`, and no `-` at either end.
+- **objective** — `page_url(title)` in `src/pages.py` returns `/pages/` followed by the title's slug, and `feed_id(title)` in `src/feeds.py` returns `feed:` followed by the same slug; one function, `slugify(title)` in `src/slugs.py`, makes the slug for both: the title in lower case, every run of characters other than the letters a-z and the digits 0-9 (after lower-casing) turned into one `-`, and no `-` at either end.
   - `page_url("Hello, World!")` returns `"/pages/hello-world"`.
   - `feed_id("  Release -- Notes  ")` returns `"feed:release-notes"`.
 - **scope-units covered** — S1

@@ -18,7 +18,7 @@ A page and a feed of the site get their address from their title, so that the sa
 
 ### Functional Requirements
 
-- **FR-001**: `page_url(title)` in `src/pages.py` returns `/pages/` followed by the title's slug, and `feed_id(title)` in `src/feeds.py` returns `feed:` followed by the title's slug, where the slug is the title in lower case with every run of characters other than letters and digits turned into one `-` and no `-` at either end.
+- **FR-001**: `page_url(title)` in `src/pages.py` returns `/pages/` followed by the title's slug, and `feed_id(title)` in `src/feeds.py` returns `feed:` followed by the title's slug, where the slug is the title in lower case with every run of characters other than the letters a-z and the digits 0-9 (after lower-casing) turned into one `-` and no `-` at either end.
 - **FR-002**: The slug helper is shared, not duplicated: `slugify(title)` in `src/slugs.py` makes the slug for both `page_url` and `feed_id`.
 
 ## Success Criteria

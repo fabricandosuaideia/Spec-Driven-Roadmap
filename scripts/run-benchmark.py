@@ -6498,7 +6498,7 @@ SHAPE_COMMON = {
         '\n'
         '\n'
         'def slugify(title):\n'
-        '    """The slug of a title: lower case, every run of characters other than letters and digits one dash, no dash at either end."""\n'
+        '    """The slug of a title: lower case, every run of characters other than the letters a-z and the digits 0-9 (after lower-casing) one dash, no dash at either end."""\n'
         '    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")\n'),
     'tests/test_feeds.py': ('import os\n'
         'import sys\n'
@@ -6609,7 +6609,7 @@ SHAPE_CODE = {
             '\n'
             '\n'
             'def slugify(title):\n'
-            '    """The slug of a title: lower case, every run of characters other than letters and digits one dash, no dash at either end."""\n'
+            '    """The slug of a title: lower case, every run of characters other than the letters a-z and the digits 0-9 (after lower-casing) one dash, no dash at either end."""\n'
             '    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")\n'),
         'tests/test_slugs.py': ('import os\n'
             'import sys\n'
