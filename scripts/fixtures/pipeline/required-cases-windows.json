@@ -1581,8 +1581,8 @@
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {},
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 360,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 138.6 s, py 3.12 139.3 s"
  },
  "windows-speckit-gate-2": {
   "command": [
@@ -1755,8 +1755,8 @@
    "planted G-PD-149": "symlink privilege",
    "planted G-PD-150": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 1200,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 475.5 s, py 3.12 467.7 s"
  },
  "windows-speckit-gate-3": {
   "command": [
@@ -1961,8 +1961,8 @@
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {},
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2220,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 869.5 s, py 3.12 862.8 s"
  },
  "windows-speckit-gate-4": {
   "command": [
@@ -2135,8 +2135,8 @@
    "matrix_tier_main_roadmap_not_a_file_is_exit_2": "symlink privilege",
    "planted G-T-8c": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 360,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 116.0 s, py 3.12 121.9 s"
  },
  "windows-speckit-gate-5": {
   "command": [
@@ -2312,8 +2312,8 @@
    "output_is_clean": "Win32 file name: bytes that are not UTF-16"
   },
   "machineDependentCases": {},
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 720,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 268.6 s, py 3.12 266.9 s"
  },
  "windows-speckit-gate-6": {
   "command": [
@@ -2511,8 +2511,8 @@
   "machineDependentCases": {
    "matrix_38_a_symlink_named_like_an_artifact_is_code": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2640,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 1051.4 s, py 3.12 891.4 s"
  },
  "windows-speckit-seed-1": {
   "command": [
@@ -2587,8 +2587,8 @@
    "planted F5-PD-2": "symlink privilege",
    "planted F5-PD-4": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 3060,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 1211.2 s, py 3.12 1170.2 s"
  },
  "windows-speckit-seed-2": {
   "command": [
@@ -2650,8 +2650,8 @@
   "machineDependentCases": {
    "preflight_specify_is_a_link": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 240,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 95.3 s, py 3.12 94.1 s"
  },
  "windows-speckit-seed-3": {
   "command": [
@@ -2727,8 +2727,8 @@
    "planted S-PD-2": "symlink privilege",
    "preflight_pointer_shared_and_foreign": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 2580,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 704.1 s, py 3.12 1022.4 s"
  },
  "windows-speckit-seed-4": {
   "command": [
@@ -2803,8 +2803,8 @@
    "planted F5-PD-16": "symlink privilege",
    "preflight_ignored_and_untracked_install_files": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 1200,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 476.3 s, py 3.12 343.5 s"
  },
  "windows-speckit-seed-5": {
   "command": [
@@ -2861,8 +2861,8 @@
    "planted S-PD-12": "symlink privilege",
    "pointer_leaves_alone_a_stale_worktree_entry_whose_path_is_a_dangling_link": "symlink privilege"
   },
-  "ceilingS": 780,
-  "measureS": 3600
+  "ceilingS": 600,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 230.9 s, py 3.12 215.4 s"
  },
  "windows-hardware-probe": {
   "command": [
@@ -3724,7 +3724,7 @@
    "source: a path through a linked directory is refused (and its accepting case lands)": "symlink privilege",
    "source: a symlinked source file is refused (and its accepting case lands)": "symlink privilege"
   },
-  "ceilingS": 1320,
-  "ceilingRow": "native Windows walls 2026-12-07/08: py 3.13 757.9 s, py 3.12 850.6 s"
+  "ceilingS": 3300,
+  "ceilingRow": "native Windows walls 2026-12-21: py 3.13 1228.3 s, py 3.12 1314.1 s"
  }
 }
