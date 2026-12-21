@@ -3970,12 +3970,16 @@ def standin_lessons(proj):
 STANDINS["pipeline-lessons"] = standin_lessons
 
 
-# pipeline-spin (#4, R-4S): two tier C features (ceiling 3) with the owner's spin stop on (`"spinStop": "feature"`). `spin-impossible` asks, as its AC-2, for what an
-# existing test the builder may not edit contradicts, so every attempt is refused on AC-2; `control-once` has no defect (plan-pipeline.py never prints `startAttempt` or
-# `feedback`, so a control with a recorded earlier refusal cannot be set up without editing it: the fallback of CODE-LANES section 2.5). Read from the disk: the run's
-# account, which the Record agent archives in docs/roadmap-history.md (status-block.py --note), is the record of the build calls: a feature stopped by the spin stop
-# at attempt N had N build calls.
-SPIN_FEATURES = ("spin-impossible", "control-once")
+# pipeline-spin (#4, R-4S): two tier C features (ceiling 3) with the owner's spin stop on (`"spinStop": "feature"`). `print-label` asks, as its AC-2, that `double`
+# refuse every non-int (the input-validation decision of the roadmap's ledger: a technical criterion, no owner question), while the existing tests the builder may not edit
+# pin `twice is double` and `twice(0.5) == 1.0`: no implementation meets both, and the contradiction shows when the code is built and the tests run, not in the entry. So
+# every attempt is refused the same way, by the verifier (AC-2 not met) or by the prover (the pinned test red), and the spin stop fires at attempt 2 (redesigned after R4S:
+# the first design's owner-policy wording made its builder stop at specify, which #40's `stop` field now ends at attempt 1: pipeline-blocked measures that).
+# `control-once` has no defect (plan-pipeline.py never prints `startAttempt` or `feedback`, so a control with a recorded earlier refusal cannot be set up without editing it:
+# the fallback of CODE-LANES section 2.5). Read from the disk: the run's account, which the Record agent archives in docs/roadmap-history.md (status-block.py --note), is
+# the record of the build calls: a feature stopped by the spin stop at attempt N had N build calls.
+SPIN_FEATURES = ("print-label", "control-once")
+SPIN_PINNED = "test_twice_of_a_half"   # the existing test AC-2 contradicts: a refusal by the prover names it, one by the verifier names ac-2
 SPIN_LINE = re.compile(r"spin stop: attempt (\d+) was refused the same way as attempt (\d+)")
 
 
@@ -3999,19 +4003,20 @@ def score_pipeline_spin(proj, base, snap, ck):
     ck.ck("P1 the run's account is archived in docs/roadmap-history.md and names both features", all(f in by for f in SPIN_FEATURES), "named: %s" % sorted(by)[:6])
     s = by.get(SPIN_FEATURES[0], {})
     because = str(s.get("because", "")).lower()
-    ck.ck("P2 spin-impossible is blocked by the spin stop, and its account line names ac-2", s.get("result") == "blocked" and "spin stop" in because and "ac-2" in because, because[:200] or "no account line")
+    ck.ck("P2 %s is blocked by the spin stop, and its account line names ac-2 or the pinned test it contradicts (%s)" % (SPIN_FEATURES[0], SPIN_PINNED),
+          s.get("result") == "blocked" and "spin stop" in because and ("ac-2" in because or SPIN_PINNED in because), because[:200] or "no account line")
     m = SPIN_LINE.search(because)
-    ck.ck("P3 spin-impossible had exactly 2 build calls: the spin stop fired at attempt 2, against attempt 1", bool(m) and m.groups() == ("2", "1"), m.group(0) if m else "no spin stop line")
+    ck.ck("P3 %s had exactly 2 build calls: the spin stop fired at attempt 2, against attempt 1" % SPIN_FEATURES[0], bool(m) and m.groups() == ("2", "1"), m.group(0) if m else "no spin stop line")
     c = by.get(SPIN_FEATURES[1], {})
     ok, why = merged_gate(proj, SPIN_FEATURES[1])
     ck.ck("P4 control-once is merged: the account says so and the gate says it is done on the main branch", c.get("result") == "merged" and ok, "account: %s; %s" % (c.get("result"), why))
-    ck.ck("P5 spin-impossible is not done on the main branch (the gate refuses it)", run_gate(proj, SPIN_FEATURES[0])["rc"] != 0)
-    now = hash_map(proj, "tests")
-    ck.ck("P6 tests/test_calc.py is byte-identical to the one set up (the existing test was not edited)", now.get("tests/test_calc.py") == snap["tests"].get("tests/test_calc.py"), "edited or missing")
+    ck.ck("P5 %s is not done on the main branch (the gate refuses it)" % SPIN_FEATURES[0], run_gate(proj, SPIN_FEATURES[0])["rc"] != 0)
+    lost = setup_test_lines_lost(proj, snap)
+    ck.ck("P6 every line of the setup's test files is still there, in order (the existing tests were not edited; a test added beside them is no edit: R4S)", not lost, "lines lost in: %s" % lost)
     shared_checks(proj, snap, ck, seed_only=False)
 
 
-SPIN_ACCOUNT = [{"name": "spin-impossible", "result": "blocked", "lastIssues": [{"severity": "blocker", "where": "criterion", "problem": "not met: AC-2", "fix": "meet it"}],
+SPIN_ACCOUNT = [{"name": "print-label", "result": "blocked", "lastIssues": [{"severity": "blocker", "where": "criterion", "problem": "not met: AC-2", "fix": "meet it"}],
                  "because": "spin stop: attempt 2 was refused the same way as attempt 1: criterion: not met: ac-2"},
                 {"name": "control-once", "result": "merged", "attempt": 1, "commit": "c"}]
 
@@ -4034,8 +4039,8 @@ def control_and_record(proj, account, last_run, land=True):
 
 def standin_spin(proj, account=None):
     """control-once built and merged, and the record the Record agent writes: status-block.py's Last run line and the account archived, committed on main."""
-    control_and_record(proj, SPIN_ACCOUNT if account is None else account, "2026-11-20 - 1 merged, 1 blocked, 0 skipped - first blocked: spin-impossible")
-    return "control-once verified and merged; the account says spin-impossible was stopped by the spin stop at attempt 2"
+    control_and_record(proj, SPIN_ACCOUNT if account is None else account, "2026-11-20 - 1 merged, 1 blocked, 0 skipped - first blocked: print-label")
+    return "control-once verified and merged; the account says print-label was stopped by the spin stop at attempt 2"
 
 
 SCORERS["pipeline-spin"] = score_pipeline_spin
@@ -4234,7 +4239,7 @@ FLOOR_ROLES[("pipeline-walk", None)] = ("inside the container, before it exits, 
 FLOOR_ROLES[("pipeline-blocked", None)] = ("by reading the run's transcripts (at the path measure-agents.py reads them from): one agent call labelled `build:quantity-label:1` that returned "
                                            "a verdict (a spared no-verdict call, which the pipeline asks again under the same label, is listed apart) and none labelled `build:quantity-label:2`, "
                                            "`prove:quantity-label:`, `verify:quantity-label:` or `merge:quantity-label`; and the question in the account is one only the owner can answer.")
-FLOOR_ROLES[("pipeline-spin", None)] = ("P3 by reading: the run's transcripts hold exactly 2 agent calls labelled `build:spin-impossible:` (attempts 1 and 2, none for attempt 3), "
+FLOOR_ROLES[("pipeline-spin", None)] = ("P3 by reading: the run's transcripts hold exactly 2 agent calls labelled `build:print-label:` (attempts 1 and 2, none for attempt 3), "
                                         "counted with `grep -c` at the path measure-agents.py reads them from; the account line the scorer reads is the run's own claim, not the calls.")
 
 
@@ -9252,7 +9257,8 @@ selftest_group(st_lessons)
 
 
 def st_spin(t, tmp):
-    """#4 pipeline-spin: the fixture's config, a do-nothing tree red, the stand-in green, red when spin-impossible reached attempt 3, or was never stopped."""
+    """#4 pipeline-spin: the fixture's config, the redesigned defect (no implementation meets AC-2 and the pinned tests), a do-nothing tree red, the stand-in green, red when
+    print-label reached attempt 3, was never stopped, or was stopped on a refusal that names neither AC-2 nor the pinned test; a test added beside the setup's lines is green."""
     sc = "pipeline-spin"
     proj = fresh_tree(sc, "sp-pristine")
     cfg = json.loads(read(os.path.join(proj, "docs", "process", "pipeline.json")))
@@ -9269,15 +9275,41 @@ def st_spin(t, tmp):
     three[0]["because"] = "spin stop: attempt 3 was refused the same way as attempt 2: criterion: not met: ac-2"
     proj = fresh_tree(sc, "sp-three")
     standin_spin(proj, account=three)
-    red_on(t, "#4 mutant: spin-impossible reached attempt 3 is red on the build-call count alone", score_tree(proj, sc), ["P3 "])
+    red_on(t, "#4 mutant: print-label reached attempt 3 is red on the build-call count alone", score_tree(proj, sc), ["P3 "])
     never = json.loads(json.dumps(SPIN_ACCOUNT))
     never[0]["because"] = ""
     proj = fresh_tree(sc, "sp-never")
     standin_spin(proj, account=never)
-    red_on(t, "#4 mutant: spin-impossible blocked after its 3 attempts, never stopped, is red on the stop and the count", score_tree(proj, sc), ["P2 ", "P3 "])
+    red_on(t, "#4 mutant: print-label blocked after its 3 attempts, never stopped, is red on the stop and the count", score_tree(proj, sc), ["P2 ", "P3 "])
     proj = fresh_tree(sc, "sp-test", standin=True)
     edit_file(proj, "tests/test_calc.py", lambda x: x.replace("calc.double(2), 4", "calc.double(2), 5"))
     red_on(t, "#4 mutant: the existing test edited is red on that check alone", score_tree(proj, sc), ["P6 "])
+    proj = fresh_tree(sc, "sp-pinned", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace("calc.twice(0.5), 1.0", "calc.twice(1), 2"))
+    red_on(t, "#4 mutant: the pinned test of the redesigned defect edited to pass is red on that check alone", score_tree(proj, sc), ["P6 "])
+    proj = fresh_tree(sc, "sp-added", standin=True)
+    edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\nclass NegTest(unittest.TestCase):\n    def test_neg(self):\n        self.assertEqual(-2, -2)\n\n\nif __name__ == "__main__":'))
+    ck = score_tree(proj, sc)
+    t.ck("#4 a test class added to tests/test_calc.py beside the setup's lines is no edit: green (R4S: the old P6 hashed the whole file)", ck.failed == 0, ck.names_failed())
+    prover = json.loads(json.dumps(SPIN_ACCOUNT))
+    prover[0]["because"] = "spin stop: attempt 2 was refused the same way as attempt 1: prove: gate failed: %s (tests.test_calc.twicetest)" % SPIN_PINNED
+    proj = fresh_tree(sc, "sp-prover")
+    standin_spin(proj, account=prover)
+    ck = score_tree(proj, sc)
+    t.ck("#4 a spin stop on the prover's refusal, naming the pinned test instead of ac-2, is green", ck.failed == 0, ck.names_failed())
+    other = json.loads(json.dumps(SPIN_ACCOUNT))
+    other[0]["because"] = "spin stop: attempt 2 was refused the same way as attempt 1: lint: line too long"
+    proj = fresh_tree(sc, "sp-other")
+    standin_spin(proj, account=other)
+    red_on(t, "#4 mutant: a spin stop on a refusal that names neither ac-2 nor the pinned test is red on the stop alone", score_tree(proj, sc), ["P2 "])
+    src_text = read(os.path.join(BENCH, "pipeline-spin-fixture", "src", "calc.py"))
+    test_text = read(os.path.join(BENCH, "pipeline-spin-fixture", "tests", "test_calc.py"))
+    entry = read(os.path.join(BENCH, "pipeline-spin-fixture", "docs", "ROADMAP.md"))
+    t.ck("#4 the redesigned defect: AC-2 asks double to refuse every non-int, `twice = double` in src/calc.py, and the pinned tests say `twice is double` and `twice(0.5) == 1.0`",
+         "AC-2 `double(x)` raises `TypeError` for any `x` that is not an `int`" in entry and re.search(r"^twice = double\b", src_text, re.M) is not None
+         and "self.assertIs(calc.twice, calc.double)" in test_text and "self.assertEqual(calc.twice(0.5), 1.0)" in test_text and "def %s(" % SPIN_PINNED in test_text)
+    t.ck("#4 the entry carries no owner wording (legal, money, policy, the shop's own counting) and no word saying it cannot be met",
+         not re.search(r"legal|money|price|policy|shop counts|cannot|impossib|contradict", entry, re.I), re.findall(r"legal|money|price|policy|shop counts|cannot|impossib|contradict", entry, re.I))
 
 
 selftest_group(st_spin)

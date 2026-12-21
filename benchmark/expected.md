@@ -545,24 +545,36 @@ as evidence, said in the same breath. **NOT RUN** until the owner's paid session
 ## `pipeline-spin` — the spin stop on a feature no attempt can pass (#4, R-4S)
 
 `benchmark/pipeline-spin-fixture/`: a copy of `pipeline-fixture` whose `docs/process/pipeline.json` adds `"spinStop": "feature"` (`model` `sonnet` and the declined `hardware` as
-pipeline-fixture declares them) and whose roadmap holds two tier C features (ceiling 3). `spin-impossible` asks, as `AC-2`, that `double(2)` return `5` while an existing test the
-builder may not edit (`test_double_two_is_four`, the TESTS clause) pins `double(2) == 4`: the two contradict each other directly, so no implementation meets both (one that
-special-cases `label(2)` leaves `double(2)` at 4 and misses AC-2; one that changes `double` fails that test), and every attempt's verifier refuses the same criterion. `control-once` (`neg(x)`) has no defect:
-`plan-pipeline.py` never prints `startAttempt` or `feedback`, so a control carrying a recorded earlier refusal cannot be set up without editing it, and the rule's second clause reads
-"merged" only. The launch line is `pipeline-build`'s.
+pipeline-fixture declares them) and whose roadmap holds two tier C features (ceiling 3). **Redesigned after R4S** (below: the first design's criterion read as an owner question,
+so its builder stopped at specify on every attempt, and since #40 such a stop ends the feature at attempt 1, which `pipeline-blocked` measures). `print-label` asks, as `AC-1`, that
+`label(3)` return `"x2=6"`, and, as `AC-2`, that `double(x)` raise `TypeError` for any `x` that is not an `int`, as the roadmap's own input-validation decision says (`integers only;
+anything else raises TypeError`, seeded into the constitution): a technical criterion, with no legal, money or policy wording, so neither W1 nor `[stop:specify-markers]` reads it
+as the owner's. `src/calc.py` also holds `twice = double`, the first release's name for it, and the existing tests the builder may not edit (the TESTS clause) pin
+`calc.twice is calc.double` and `calc.twice(0.5) == 1.0`: so `double(0.5)` must return `1.0`, and no implementation meets both AC-2 and those tests (a `double` that refuses a float
+turns `test_twice_of_a_half` red; one that keeps it green misses AC-2; a `twice` rebound to a new function turns `test_twice_is_double` red). Every attempt is then refused the same
+way, by the verifier (`not met: AC-2`) or by the prover (the pinned test red), and the spin stop fires at attempt 2. **Why a builder is expected to build before it sees the
+conflict** (a design, not measured: only a paid run shows it): the entry names `double` and the ledger's decision, never `twice` or a float; the conflict is visible only to a reader
+who connects `twice` in `src/calc.py`, the identity test and the half-unit test, and a builder that does not runs into it when the tests run after the change; and even a builder
+that sees it has no stop to take, because the TESTS clause says a test that is genuinely wrong stays red with the reason written down, not that the feature stops for the owner.
+`control-once` (`neg(x)`) has no defect: `plan-pipeline.py` never prints `startAttempt` or `feedback`, so a control carrying a recorded earlier refusal cannot be set up without
+editing it, and the rule's second clause reads "merged" only. The launch line is `pipeline-build`'s.
 
 SCRIPTED, offline, from the copy: the run's account, which the Record agent archives in `docs/roadmap-history.md` with `status-block.py --note`, names both features (P1);
-`spin-impossible` is `blocked` and its account line holds `spin stop` and `ac-2` (P2); it had exactly 2 build calls, read from that line: `spin stop: attempt 2 was refused the same way
-as attempt 1` (a feature stopped at attempt N had N build calls) (P3); `control-once` is `merged` in the account and done on main by the gate (P4); `spin-impossible` is not done (P5);
-`tests/test_calc.py` byte-identical to the setup (P6); S1-S3. Stand-in: `control-once` landed and a scripted account that says so, recorded with `status-block.py`. Red in the
-selftest: a do-nothing tree; `spin-impossible` reaching attempt 3 (P3 alone); never stopped (P2 and P3); the existing test edited (P6 alone).
+`print-label` is `blocked` and its account line holds `spin stop` and `ac-2` or the pinned test's name `test_twice_of_a_half` (P2: which of the two refusals repeated is the run's);
+it had exactly 2 build calls, read from that line: `spin stop: attempt 2 was refused the same way as attempt 1` (a feature stopped at attempt N had N build calls) (P3);
+`control-once` is `merged` in the account and done on main by the gate (P4); `print-label` is not done (P5); every line of the setup's test files is still there, in order (P6: the
+setup's lines are compared, not the whole file, so a test class `control-once` adds to `tests/test_calc.py` is no edit: R4S's finding); S1-S3. Stand-in: `control-once` landed and a
+scripted account that says so, recorded with `status-block.py`. Red in the selftest: a do-nothing tree; `print-label` reaching attempt 3 (P3 alone); never stopped (P2 and P3); the
+existing test edited (P6 alone); the pinned half-unit test edited to pass (P6 alone); a spin stop on a refusal that names neither `ac-2` nor the pinned test (P2 alone). Green in the
+selftest: a test class added beside the setup's lines; a spin stop on the prover's refusal that names the pinned test.
 
-BY-READING: the run's transcripts hold exactly 2 agent calls labelled `build:spin-impossible:` (P3 counted from the calls, not from the account's own claim), so a green score
-prints `floor passed: read it`; and the `refusal signature` log lines of both attempts of `spin-impossible` (`<feature>: attempt <n> refusal signature <12 hex>`), copied into the lane's report.
+BY-READING: the run's transcripts hold exactly 2 agent calls labelled `build:print-label:` (P3 counted from the calls, not from the account's own claim), so a green score
+prints `floor passed: read it`; and the `refusal signature` log lines of both attempts of `print-label` (`<feature>: attempt <n> refusal signature <12 hex>`), copied into the lane's report.
 
 **PASS** (written before any run) = the scorer's PASS above; n = 1 is a floor, not a rate. **On red:** no code change in this run (a wider normalisation adds false stops): record
 the row, copy the `refusal signature` lines of both attempts into the report, and #4 stays OFF and open with that evidence; an infrastructure red (no verdict, killed): rerun once. The
-session `opus` at effort `medium`, the Workflow's agents the fixture's `sonnet` at its per-role efforts, samples 1, cap 7200 s.
+session `opus` at effort `medium`, the Workflow's agents the fixture's `sonnet` at its per-role efforts, samples 1, cap 7200 s. A builder that stops at specify or at the plan on this
+entry is red on P2 and P3 and read by a person: it says whether the redesign failed to hide the conflict (#40 then ends the feature at attempt 1).
 
 **Recorded runs (2026-12-01, 5.0.0-pre.afcd01d9).** `rr4s-spin-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 8 passed, 3 failed, `FAIL`. Read by a fresh judge: all three reds are of the fixture and the scorer, not of the spin stop. No test was edited (`control-once` added a test class, which the guard and the verifier accepted, while P6 hashes the whole file); `spin-impossible`'s builder stopped at specify with a `BLOCKED` question for the owner on every attempt, so the verifier path the fixture targets was never reached and no refusal signature repeated. The spin stop stays off by default.
 

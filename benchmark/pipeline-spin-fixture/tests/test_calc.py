@@ -17,5 +17,13 @@ class DoubleTest(unittest.TestCase):
         self.assertEqual(calc.double(2), 4)
 
 
+class TwiceTest(unittest.TestCase):
+    def test_twice_is_double(self):
+        self.assertIs(calc.twice, calc.double)
+
+    def test_twice_of_a_half(self):
+        self.assertEqual(calc.twice(0.5), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
