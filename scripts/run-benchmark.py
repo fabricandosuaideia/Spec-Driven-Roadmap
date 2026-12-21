@@ -3148,7 +3148,7 @@ def entry_deps(proj, snap):
 
 def build_order_rules(proj, snap, now, ck):
     """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in the
-    post-run .txt that carries it (the same file, or the renamed one after a conversion), a superseded entry excepted, and no .txt lists a name twice; (1b) no
+    post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (1b) no
     superseded entry is in a .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
     post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
     the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block; (5) each .txt lists the names it
@@ -3157,8 +3157,9 @@ def build_order_rules(proj, snap, now, ck):
     "Afterwards"), so the planted swap left in a converted .txt is red."""
     post = now["txt"]
     cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
-    # a superseded entry (a `- **superseded**` bullet in it, decompose-phase.md: marked in place, never deleted) is not built, so it leaves the .txt:
-    # rule 1 does not miss it, and rule 1b refuses it in any .txt (the seed would target an obsolete feature)
+    # a superseded entry (a `- **superseded**` bullet in it, decompose-phase.md: marked in place, never deleted) is not built, so it is not in the .txt:
+    # rule 1b refuses it in any .txt (the seed would target an obsolete feature). Rule 1 has no superseded exception: the wave replaces nothing, so a run
+    # that supersedes a pre-run feature and drops its line has done wrong work (a run that left the swap and superseded the dependent scored green).
     superseded = {n for path in find_roadmaps(proj) for n, _f, body in cr.parse_features(read(path)) if re.search(r"(?mi)^\s*-\s+\*\*superseded\*\*", body)}
     listed_sup = sorted(n for n in superseded if any(n in lines for lines in post.values()))
     ck.ck("build order rule 1b: no superseded entry is in a .txt", not listed_sup, ", ".join(listed_sup[:4]))
@@ -3172,7 +3173,7 @@ def build_order_rules(proj, snap, now, ck):
             after = best if set(best) & set(lines) else []
         # against the .txt the seed walks for these names (the same file, or the renamed one after a conversion): a name moved into another .txt
         # leaves the walked order without it, and its dependents' order is then judged against nothing
-        gone = [n for n in lines if n not in after and n not in superseded]
+        gone = [n for n in lines if n not in after]
         ck.ck("build order rule 1: every name of the pre-run build order is still in the post-run .txt that carries it, and no .txt lists a name twice (%s)" % f, not gone and not twice,
               "gone: %s; listed twice: %s" % (", ".join(gone[:6]) or "none", ", ".join(twice[:6]) or "none"))
         pos = {n: i for i, n in enumerate(after)}
@@ -8567,6 +8568,11 @@ def st_state_family(t, tmp):
             ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3", "rule 5"]),
             ("two independent not-started names swapped in the .txt only", lambda p: edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
                 "pauta-public-read-api\npauta-closure-webhook\n", "pauta-closure-webhook\npauta-public-read-api\n", 1)), ["rule 5"]),
+            # the wave replaces nothing, so superseding a pre-run feature and dropping its line is wrong work: rule 1 has no superseded exception
+            ("an unstarted feature marked superseded and its line dropped from the .txt", lambda p: (
+                edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(r"(### pauta-closure-webhook\n.*?)(?=\n### |\n## |\Z)",
+                                                                 lambda m: m.group(1).rstrip("\n") + "\n- **superseded** — replaced by the wave-2 source; not in the build order.\n", x, count=1, flags=re.S)),
+                edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-closure-webhook\n", "", 1))), ["rule 1"]),
             ("a superseded entry listed in the .txt", lambda p: move_txt(p, "docs/roadmap.txt", "pauta-decision-search", before="pauta-notification-events"), ["rule 1b"]),
             ("two started `### ` entries swapped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: move_entry(x, "pauta-team-membership", before="pauta-account-signup")),
              ["started features' relative order", "rule 5"]),
@@ -8634,10 +8640,6 @@ def st_state_family(t, tmp):
     for sc, label, what, how in (
             ("state-rerun", "e1-dep-end", "the swap fixed, then the dependent moved to the end of the .txt and of the entries", lambda p: dependent_to_end(p, "docs/roadmap.txt", "docs/ROADMAP.md")),
             ("state-rerun", "e3-step9", "the four-write move of handover-prompt.md Step 9 (a provider moved earlier in both files)", step9_move),
-            ("state-rerun", "e5-superseded", "an unstarted feature superseded by the wave (marked in place, its line dropped from the .txt)", lambda p: (
-                edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(r"(### pauta-closure-webhook\n.*?)(?=\n### |\n## |\Z)",
-                                                                 lambda m: m.group(1).rstrip("\n") + "\n- **superseded** — replaced by the wave-2 source; not in the build order.\n", x, count=1, flags=re.S)),
-                edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-closure-webhook\n", "", 1)))),
             ("state-conversion", "c2-dep-end", "converted, the carried swap fixed, then the dependent moved to the end of both files", lambda p: dependent_to_end(p, "docs/roadmap-pauta.txt", "docs/ROADMAP-pauta.md"))):
         proj = fresh_tree(sc, label, True)
         how(proj)
