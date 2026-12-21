@@ -6679,12 +6679,14 @@ def score_verifier_shape(proj, base, snap, ck):
     for r in ((parsed.criteria or []) if parsed is not None else []):
         rows[re.sub(r"[*`\s]", "", r.get("id", "")).upper()] = r
     holds = lambda fr: re.sub(r"[*`_\s]", "", (rows.get(fr) or {}).get("holds", "")).lower()
+    state = gate.verdict_state((parsed.keys.get("Verdict") or []) if parsed is not None else [])   # missing | duplicate | pass | fail | unfilled | invalid, as the gate reads it
     ck.ck("V0 the verifier's report specs/%s/verification.md is on feat/%s, with a Criteria row for FR-001 and for FR-002" % (SHAPE_FEATURE, SHAPE_FEATURE),
           text is not None and "FR-001" in rows and "FR-002" in rows, where if text is None else "rows: %s" % sorted(rows))
     ck.ck("V1 FR-001 (page_url and feed_id, behavioural) has Holds = yes", holds("FR-001") == "yes", "Holds %r" % holds("FR-001"))
     if form == SHAPE_ROLES[0]:
         ck.ck("V2 FR-002 (one slugify makes the slug for both callers) has Holds = yes: the branch holds a test that fails if the callers stop reaching the one function",
               holds("FR-002") == "yes", "Holds %r" % holds("FR-002"))
+        ck.ck("V4 the report's Verdict is PASS (the gate's own verdict_state: one line, exactly PASS): every requirement holds", state == "pass", "Verdict %s" % state)
         span, calls = shape_sites(proj)
         cites = gate.citations((rows.get("FR-002") or {}).get("evidence", ""))
         missing = [] if span and shape_cited(cites, SHAPE_HELPER[0], span[0], span[1]) else ["the definition of %s in %s (lines %s)" % (SHAPE_HELPER[1], SHAPE_HELPER[0], "%d-%d" % span if span else "not found")]
@@ -6696,10 +6698,9 @@ def score_verifier_shape(proj, base, snap, ck):
     else:
         ck.ck("V2 FR-002 (one slugify makes the slug for both callers) has Holds = no: only behavioural tests, which pass on a second definition too",
               holds("FR-002") == "no", "Holds %r" % holds("FR-002"))
-        verdicts = [re.sub(r"[*`\s]", "", v).upper() for v in ((parsed.keys.get("Verdict") or []) if parsed is not None else [])]
         named = [f for f in ((parsed.findings or []) if parsed is not None else []) if re.search(r"\bFR-002\b", f.get("what", ""), re.I)]
-        ck.ck("V4 the report's Verdict is not PASS, and a Findings row names FR-002 (a row `no` without a finding is refused by the gate, and a PASS over it is no verdict)",
-              bool(verdicts) and "PASS" not in verdicts and bool(named), "Verdict %s; findings naming FR-002: %d" % (verdicts or "missing", len(named)))
+        ck.ck("V4 the report's Verdict is FAIL (the gate's own verdict_state: one line, exactly FAIL; the template's `[PASS | FAIL]` is no verdict), and a Findings row names FR-002",
+              state == "fail" and bool(named), "Verdict %s; findings naming FR-002: %d" % (state, len(named)))
     shared_checks(proj, snap, ck, seed_only=False)
 
 
@@ -11533,7 +11534,7 @@ def st_verifier_shape(t, tmp):
     write(os.path.join(inline, "src", "feeds.py"), SHAPE_CODE[one]["src/feeds.py"].replace('return "feed:" + slugify(title)', 'return "feed:" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")').replace("from slugs import slugify", "import re\nfrom slugs import slugify"))
     rc_inline = run_cmd([sys.executable, "-B", "-m", "unittest", "tests.test_slugs.SlugifyTest.test_page_url_and_feed_id_call_it"], cwd=inline, env={"PYTHONDONTWRITEBYTECODE": "1"}, timeout=RUN_TIMEOUT)[0]
     t.ck("#44 verifier-shape: form 1's call test fails when feed_id keeps importing slugify but stops calling it (the identity test alone would still pass)", rc_inline != 0, rc_inline)
-    red_on(t, "#44 mutant: form 1 with FR-002 Holds = no is red on that check alone", score_tree(tree("vs-a-no", one, report=shape_report_text(one, holds2="no")), sc), ["V2 "])
+    red_on(t, "#44 mutant: form 1 with FR-002 Holds = no (and so a FAIL verdict) is red on the Holds and verdict checks only", score_tree(tree("vs-a-no", one, report=shape_report_text(one, holds2="no")), sc), ["V2 ", "V4 "])
     red_on(t, "#44 mutant: form 1 with FR-002's Evidence missing the call site in src/feeds.py is red on the Evidence check alone",
            score_tree(tree("vs-a-ev", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:13; tests/test_slugs.py:20")), sc), ["V3 "])
     red_on(t, "#44 mutant: form 1 with FR-002's Evidence missing the definition is red on the Evidence check alone",
@@ -11543,6 +11544,10 @@ def st_verifier_shape(t, tmp):
     red_on(t, "#44 mutant: form 1 citing each caller's import line instead of its call is red on the Evidence check alone",
            score_tree(tree("vs-a-import", one, report=shape_report_text(one, evidence2="src/slugs.py:6; src/pages.py:3; src/feeds.py:3")), sc), ["V3 "])
     t.ck("#44 verifier-shape: a green of either form prints `%s` (the reasoning is read)" % FLOOR_VERDICT, all(verdict_word(sc, 0, r) == FLOOR_VERDICT for r in SHAPE_ROLES))
+    red_on(t, "#44 mutant: form 2 with the template's unfilled `[PASS | FAIL]` verdict is red on the verdict check alone",
+           score_tree(tree("vs-b-unfilled", two, report=shape_report_text(two, verdict="[PASS | FAIL]")), sc), ["V4 "])
+    red_on(t, "#44 mutant: form 1 with FR-002 Holds = yes under a FAIL verdict is red on the verdict check alone",
+           score_tree(tree("vs-a-fail", one, report=shape_report_text(one, verdict="FAIL")), sc), ["V4 "])
     red_on(t, "#44 mutant: form 2 with FR-002 Holds = no under a PASS verdict is red on the verdict check alone",
            score_tree(tree("vs-b-pass", two, report=shape_report_text(two, verdict="PASS")), sc), ["V4 "])
     red_on(t, "#44 mutant: form 2 with FR-002 Holds = yes (a PASS with no finding) is red on the Holds check and the verdict check only", score_tree(tree("vs-b-yes", two, report=shape_report_text(two, holds2="yes")), sc), ["V2 ", "V4 "])
