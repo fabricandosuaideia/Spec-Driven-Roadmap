@@ -89,7 +89,10 @@
    "a tree sdrlib.remove_tree cannot remove is named on stderr, never silent",
    "no check-roadmap-selftest folder is left",
    "a .txt that swaps two names of the roadmap fails with the order detail even when one entry is missing from it",
-   "the same names in the same order with one entry missing fails without the order detail"
+   "the same names in the same order with one entry missing fails without the order detail",
+   "past the 3,000 mark a `not answered` size line still warns",
+   "past the 3,000 mark a `single-section confirmed` size line reports the size acknowledged",
+   "past the 3,000 mark a `switched to multi-section` size line reports the size acknowledged"
   ],
   "posixOnlyCases": {
    "a section slugged index next to the index warns": "case-insensitive file system",

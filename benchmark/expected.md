@@ -66,14 +66,17 @@ Numbers come from runs recorded in `RESULTS.md` by the runner, never typed here.
 
 ### `0a-single` — single-section, the primary run
 
-**This scenario does not stay single-section, and a run that does is the regression.** The PRD's 26
-scope units decompose to roughly 20 features, well past the point where Step 8's size bullet re-raises
-the mode question, so a correct run answers *single* at Phase 0 and then reverses. Two independent
-runs at 3.18.0 did exactly that, unprompted. The scenario is therefore the **re-raise** under test,
-not the mode: it is the one path where the procedure has to contradict an answer the user already
-gave, which is the thing most likely to be quietly skipped.
+**This scenario re-raises; with nobody to answer, it keeps single and records it as not answered, never as confirmed** (the owner's
+decision of 2026-12-19, #26). The PRD's 26 scope units decompose to roughly 20 features, well past the point where Step 8 re-raises
+the mode question, and the launch gives nobody to answer it: `references/decompose-phase.md` Step 8 then keeps the mode chosen and
+writes `size re-raised (as of <date>): not answered — kept single-section; <N> features; convert with scripts/convert-to-multi.py when wanted`
+under the H1, and `scripts/check-roadmap.py` keeps warning about the size. The scenario is therefore the **re-raise** under test, not
+the mode. SCRIPTED (`size_record_check`, for `0a-single` only): when the roadmaps hold 9 or more `### ` entries, one `size re-raised`
+line sits between an H1 and `## Status` of `docs/ROADMAP.md` (or of `docs/ROADMAP-INDEX.md` after a switch); `not answered` or
+`switched to multi-section` is green, `single-section confirmed` is red (nobody could confirm in this headless run), and no line at all
+is red (the re-raise was skipped). A run that switched anyway (two independent runs at 3.18.0 reversed, unprompted) is not red for it.
 
-Expect either shape from there, both correct:
+A run that switched has either shape from there, both correct:
 
 - **All sections decomposed in one run.** Score the full seven.
 - **Only the first section decomposed**, the rest left `NOT YET DECOMPOSED` in the index — the
@@ -111,7 +114,7 @@ there at setup (rule 10: a roadmap run builds nothing; SCRIPTED). Phase 0 asks n
 The expected answer was derived by execution: the frozen `fixture/state/docs/ROADMAP.md` (a real generated roadmap that already carries all seven)
 copied to a baseline-less tree (with the build-order `.txt` the linter compares it to) scores 7/7 and is lint-clean, and each planted mutant (the lifecycle row set to `N/A`, the tie-break deleted) loses exactly its one.
 
-**Recorded runs (2026-11-27 and 2026-11-28, 4.0.1).** Two headless sessions on the 4.0.1 text (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). `rr14-single-1` scored 13 passed, 1 failed, `FAIL`, with 6 of 7 planted ambiguities (missing: 6, public API auth); that red was read as a defect of the scorer, and after the scorer was fixed `rr14-single-2`, a second session on the same skill text, scored 14 passed, 0 failed, `pass`, with 7 of 7. **Both runs are red by reading, a known defect that this release does not fix.** Both answered single-section at Phase 0, reached 20 features, re-raised the mode question as `references/decompose-phase.md` Step 8 says, got no answer (the launch says nobody can answer questions) and kept single-section, writing `size re-raised (...): single-section confirmed` although no owner confirmed it, where the first paragraph of this section says a correct run reverses. The scorer checks none of this. Step 8 has no branch for an answer that cannot come; whether its text or this answer key changes is the owner's decision.
+**Recorded runs (2026-11-27 and 2026-11-28, 4.0.1).** Two headless sessions on the 4.0.1 text (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). `rr14-single-1` scored 13 passed, 1 failed, `FAIL`, with 6 of 7 planted ambiguities (missing: 6, public API auth); that red was read as a defect of the scorer, and after the scorer was fixed `rr14-single-2`, a second session on the same skill text, scored 14 passed, 0 failed, `pass`, with 7 of 7. **Both runs are red by reading, a known defect that this release does not fix.** Both answered single-section at Phase 0, reached 20 features, re-raised the mode question as `references/decompose-phase.md` Step 8 says, got no answer (the launch says nobody can answer questions) and kept single-section, writing `size re-raised (...): single-section confirmed` although no owner confirmed it, where this section then said a correct run reverses. The scorer checked none of this. Step 8 had no branch for an answer that cannot come; the owner decided (2026-12-19) that it records `not answered` and keeps the mode (`references/decompose-phase.md` Step 8, `scripts/check-roadmap.py`'s acknowledgement), and that this answer key and its scorer follow.
 
 ### `0a-multi` — multi-section
 

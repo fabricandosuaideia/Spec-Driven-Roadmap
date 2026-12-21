@@ -495,7 +495,9 @@ Write"*. Two independent runs read the steps in order, wrote both files, and met
 afterwards — one of them then reversed the mode and rewrote everything, which is exactly the expense
 the timing was meant to avoid. The trigger belongs in the step it governs.
 
-**Record the answer, and both answers have a home:**
+**Record the answer, and every outcome has a home.** When nobody can answer, keep the mode chosen and record it as not
+answered, never as confirmed: a confirmation nobody gave reads as the user's choice and silences the size warning of
+`scripts/check-roadmap.py`.
 
 - **single-section confirmed** — one plain line immediately under `docs/ROADMAP.md`'s H1, above
   `## Status`: `size re-raised (as of <YYYY-MM-DD>): single-section confirmed — <reason>`.
@@ -503,6 +505,11 @@ the timing was meant to avoid. The trigger belongs in the step it governs.
   `size re-raised (as of <YYYY-MM-DD>): switched to multi-section — <reason>`. Then run Phase 1 to
   build the index and decompose per section; there is no `docs/ROADMAP.md` in this outcome, which is
   why the single-section wording has nowhere to go and a run that only had that wording invented one.
+- **not answered** — the same line under `docs/ROADMAP.md`'s H1, above `## Status`, like the confirmed one:
+  `size re-raised (as of <YYYY-MM-DD>): not answered — kept single-section; <N> features; convert with scripts/convert-to-multi.py when wanted`.
+  Single-section is the shape that can still change: `scripts/convert-to-multi.py` (`Converting a single-section project to
+  multi-section` in [index-phase.md](index-phase.md)) converts it whenever somebody answers, while nothing turns several sections
+  back into one.
 
 Anywhere else the line is lost or misread: inside `## Status` the next seed replaces the body and it
 is gone, inside `## Open Questions` it reads as an entry belonging to no feature.
@@ -576,8 +583,8 @@ is gone, inside `## Open Questions` it reads as an entry belonging to no feature
 
 `docs/ROADMAP.md` (single-section) or `docs/ROADMAP-<slug>.md` (multi-section):
 
-1. H1 title. When the size question at the head of Step 8 was re-raised and answered, its record sits here
-   too — plain text between the H1 and `## Status`, never inside either (the size bullet under
+1. H1 title. When the size question at the head of Step 8 was re-raised, its record sits here too, answered or
+   not answered — plain text between the H1 and `## Status`, never inside either (the size bullet under
    `Sanity checks` gives the wording and says why nowhere else works).
 2. `## Status` — **single-section mode only.** Written and refreshed by the seed; leave the
    heading in place even before the first seed. (In multi-section mode this block lives in
@@ -702,12 +709,14 @@ the script is not on disk — an install predating it — do the whole list by h
   **On a first decomposition, do that arithmetic on Step 1's inventory before writing anything.** The
   file goes from empty to final size in a single Write, so neither mark is ever crossed while
   writing and the script can only report them afterwards — too late to change the mode cheaply.
-  **Step 8 opens with the re-raise itself**, including where each of the two answers is recorded;
+  **Step 8 opens with the re-raise itself**, including where each answer, and a question nobody answered, is recorded;
   this bullet is the arithmetic behind it, not a second copy of the instruction.
   `scripts/check-roadmap.py` reads that line and, past the 3,000 mark, reports the size as
-  acknowledged instead of warning, so a mode that was re-raised and confirmed stops being
-  indistinguishable from one that was never asked. The 2,000 mark still reports: it is the one that
-  a re-run can still act on cheaply.
+  acknowledged instead of warning only when the line records an answer (`single-section confirmed` or
+  `switched to multi-section`), so a mode that was re-raised and confirmed stops being
+  indistinguishable from one that was never asked; a `not answered` line keeps the warning, because
+  nobody acknowledged the size. The 2,000 mark still reports: it is the one that a re-run can still act
+  on cheaply.
   Splitting renames **files, never features**: a feature's name and its relative order freeze the
   moment `specs/<name>/` exists (the freeze rules above), and a split only moves entries
   between roadmap files, so a project can be converted at any point without touching work already

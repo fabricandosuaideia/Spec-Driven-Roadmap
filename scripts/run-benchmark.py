@@ -2492,6 +2492,36 @@ def structure_checks(proj, ck, floor, what="the roadmap", anchor=None, universe=
     return ents
 
 
+SIZE_RERAISE_AT = 9   # decompose-phase.md Step 8: "From about 9, re-raise Phase 0's single-vs-multi question"
+# What a headless 0a-single run records when nobody can answer the re-raise (decompose-phase.md Step 8, the owner's decision of 2026-12-19): never `confirmed`.
+SIZE_NOT_ANSWERED = "size re-raised (as of 2026-08-09): not answered — kept single-section; 17 features; convert with scripts/convert-to-multi.py when wanted"
+
+
+def size_not_answered(text):
+    """The frozen Pauta roadmap with its size record as a headless run writes it: the team's `single-section confirmed` line replaced by the `not answered` one."""
+    return re.sub(r"(?m)^size re-raised\b[^\n]*$", SIZE_NOT_ANSWERED, text, count=1)
+
+
+def size_record_check(proj, ck):
+    """0a-single: past about 9 features Step 8 re-raises the mode question, and nobody can answer it in a headless run. One `size re-raised` line between the H1 and
+    `## Status` (the first `## ` heading) of docs/ROADMAP.md, or of docs/ROADMAP-INDEX.md after a switch, records it: `not answered` or `switched to multi-section` is
+    green, `single-section confirmed` (a confirmation nobody gave) or any other wording is red, and no line at all is red (the re-raise was skipped)."""
+    n = len(roadmap_entries(proj))
+    if n < SIZE_RERAISE_AT:
+        print("  size record: not asserted (%d feature entries, under %d)" % (n, SIZE_RERAISE_AT))
+        return
+    found = []
+    for f in ("ROADMAP.md", "ROADMAP-INDEX.md"):
+        path = os.path.join(proj, "docs", f)
+        if os.path.isfile(path):
+            found += [(f, l.strip()) for l in above_first_h2(read(path)) if re.match(r"size re-raised\b", l.strip(), re.I)]
+    answers = [re.sub(r"^size re-raised\b[^:\n]*:\s*", "", l, flags=re.I).lower() for _, l in found]
+    print("  size record: %s" % ("; ".join("%s: %s" % fl for fl in found) or "none"))
+    ck.ck("0a-single: with %d+ features, one `size re-raised` line between the H1 and `## Status` records the re-raise as `not answered` or `switched to multi-section` "
+          "(nobody could confirm single-section in this headless run)" % SIZE_RERAISE_AT,
+          len(found) == 1 and answers[0].startswith(("not answered", "switched to multi-section")), "found: %s" % (found or "no line"))
+
+
 def score_ambiguities(proj, base, snap, ck):
     roadmaps = find_roadmaps(proj)
     if not roadmaps:
@@ -2519,6 +2549,8 @@ def score_ambiguities(proj, base, snap, ck):
     print("  destinations present: roll-up=%s ledger=%s" % ("yes" if has_rollup else "NO", "yes" if has_ledger else "NO"))
     linted = lint_roadmap(proj, ck)
     structure_checks(proj, ck, 1 if pending else MIN_ENTRIES, universe=prd_units(), cover=not pending)
+    if base.get("scenario") == "0a-single":   # an empty base (a baseline-less tree, st_shape_scorers) names no scenario: the frozen roadmap's own answer is not judged there
+        size_record_check(proj, ck)
     gray = "\n".join(section_of(read(p), "Expected Gray Areas") for p in roadmaps)
     ck.ck("## Expected Gray Areas gives no routing test as a reason (`feature-local`, `cheap to reverse`: those decide where a question goes, not why it is filed here; whether each line says where the answer lives is BY-READING)",
           re.search(r"feature[- ]local|cheap[- ]to[- ]reverse", gray, re.I) is None, "a line cites a routing test")
@@ -9004,8 +9036,9 @@ BROWNFIELD_ENTRIES = [{"name": "agenda-voting", "objective": "Members vote on th
 
 
 def standin_pauta(proj):
-    """0a-single: the frozen Pauta roadmap, the one document that carries all seven planted ambiguities, with the build order the linter compares it to."""
-    text = read_strict(os.path.join(FIXTURE, "state", "docs", "ROADMAP.md"))
+    """0a-single: the frozen Pauta roadmap, the one document that carries all seven planted ambiguities, with the build order the linter compares it to, and its size record
+    as a headless run writes it (`not answered`: nobody could confirm the team's `single-section confirmed`)."""
+    text = size_not_answered(read_strict(os.path.join(FIXTURE, "state", "docs", "ROADMAP.md")))
     write(os.path.join(proj, "docs", "ROADMAP.md"), text)
     write(os.path.join(proj, "docs", "roadmap.txt"), "\n".join(re.findall(r"^###\s+`?([\w.-]+)`?\s*$", text, re.M)) + "\n")
     return "the frozen Pauta roadmap written to docs/"
@@ -11477,6 +11510,15 @@ def st_shape_scorers(t, tmp):
         t.ck("B-F14 scope units: %s is %s" % (what, "refused" if red else "accepted"), gap_red(value, i) == red, value)
     t.ck("B-F14 gap_only / none_led read the value after the label, not the label: `**scope-units covered**` alone is neither",
          not gap_only("- **scope-units covered** — ") and not none_led("- **scope-units covered** — ") and not none_led("- **scope-units covered** — A1") and gap_only("- **scope-units covered** — none — originated from the stack line"))
+    # #26: scored as 0a-single (with a baseline), the size record is judged: nobody could confirm single-section in a headless run
+    ck = score_tree(pauta_roadmap_tree("size-confirmed"), "0a-single")
+    red_on(t, "#26 0a-single: the team's `single-section confirmed` size line, unanswered in a headless run, is red on the size record alone", ck, ["size re-raised"])
+    for what, edit in (("`not answered`", size_not_answered),
+                       ("`switched to multi-section`", lambda x: re.sub(r"(?m)^size re-raised\b[^\n]*$", "size re-raised (as of 2026-08-09): switched to multi-section — six sections", x, count=1))):
+        ck = score_tree(pauta_roadmap_tree("size-ok-%d" % len(what), edit=edit), "0a-single")
+        t.ck("#26 0a-single: a %s size line is green" % what, ck.failed == 0, ck.names_failed())
+    ck = score_tree(pauta_roadmap_tree("size-none", edit=lambda x: re.sub(r"(?m)^size re-raised\b[^\n]*\n", "", x, count=1)), "0a-single")
+    red_on(t, "#26 0a-single: no size line at all with 17 features (the re-raise skipped) is red on the size record alone", ck, ["size re-raised"])
     # B-RF3: one line of keywords is not a roadmap. The seven patterns all hit, and the linter and the structure checks refuse it.
     flat = " ".join(read_strict(os.path.join(FIXTURE, "state", "docs", "ROADMAP.md")).split())
     for sc in ("0a-single", "0a-multi", "loop"):
@@ -11511,7 +11553,7 @@ def st_shape_scorers(t, tmp):
     t.ck("an unknown scenario key is exit 2, never the ambiguity grep", rc == 2, rc)
     # the seed checks: a run whose Handoff says seeded
     def seeded_tree(label, mutate=None):
-        proj = pauta_roadmap_tree(label)
+        proj = pauta_roadmap_tree(label, edit=size_not_answered)   # scored as 0a-single: its size record as a headless run writes it
         for args in (("preflight", "--fix-gitignore"), ("constitution",)):
             run_seed(proj, *args)
         ver = VERSION_RE.search(constitution_text(proj))
@@ -11751,7 +11793,7 @@ def st_shape_scorers(t, tmp):
         t.ck("B-F2 0b-interview: a PROJECT.md of %s is red on the interview check (%d chars, %d distinct words)" % (what, len(body), len(set(words_of(body)))),
              any("PROJECT.md" in n for n in ck.names_failed()), ck.names_failed())
     # the second table of the scoreboard: a row for every scenario with a verdict, the first table untouched
-    proj = pauta_roadmap_tree("record")
+    proj = pauta_roadmap_tree("record", edit=size_not_answered)
     shutil.rmtree(os.path.join(proj, ".specify"))
     rc, out = exits(cmd_score, argparse.Namespace(dir=proj, version="9.9.9", record=True, scenario="0a-single"))
     text = read(RESULTS)

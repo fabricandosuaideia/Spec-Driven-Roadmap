@@ -705,8 +705,12 @@ def check_txt_agreement(rm, feats, txt, txt_path):
 # decompose-phase.md's size bullet: the answer to a re-raised single-vs-multi
 # question is recorded on a plain line between the H1 and `## Status`, the one
 # spot no other reader rewrites. Without it "asked the user and they confirmed"
-# and "never asked" produce the same warning forever.
-SIZE_ACK = re.compile(r"^size re-raised\b", re.M | re.I)
+# and "never asked" produce the same warning forever. Only an answer silences the
+# warning: `single-section confirmed` or `switched to multi-section`. A line that
+# records the question as `not answered` (nobody could answer: Step 8 keeps the
+# mode and says so), or any other wording, keeps the warning on, because nobody
+# has acknowledged the size.
+SIZE_ACK = re.compile(r"^size re-raised\b[^\n:]*:\s*(?:single-section confirmed|switched to multi-section)\b", re.M | re.I)
 
 # Roughly 230 tokens per feature over roughly 900 of fixed overhead, regressed
 # against real roadmaps; decompose-phase.md's size bullet states the same two
@@ -1080,6 +1084,20 @@ def selftest():
         kind, det = txt_detail(["app-a", "app-b", "app-c", "app-d"])
         expect("the same names in the same order with one entry missing fails without the order detail",
                kind == "fail" and "a `### ` entry but not in the .txt: app-e" in det and "build order the seed walks" not in det)
+        del RESULTS[:]
+        # the size record: only a confirmed or switched answer acknowledges the size; `not answered` keeps the warning (#26)
+        big = "x" * (ACT_TOKENS * 4 + 400)
+
+        def size_kind(record):
+            del RESULTS[:]
+            check_size("docs/ROADMAP.md", "# Roadmap\n\n" + record + "\n\n## Status\n\n" + big + "\n")
+            return [(r[0], r[2]) for r in RESULTS]
+        got = size_kind("size re-raised (as of 2026-12-19): not answered — kept single-section; 20 features; convert with scripts/convert-to-multi.py when wanted")
+        expect("past the 3,000 mark a `not answered` size line still warns", len(got) == 1 and got[0][0] == "warn")
+        got = size_kind("size re-raised (as of 2026-12-19): single-section confirmed — the team reads one file")
+        expect("past the 3,000 mark a `single-section confirmed` size line reports the size acknowledged", len(got) == 1 and got[0][0] == "ok" and "acknowledged" in got[0][1])
+        got = size_kind("size re-raised (as of 2026-12-19): switched to multi-section — six independent sections")
+        expect("past the 3,000 mark a `switched to multi-section` size line reports the size acknowledged", len(got) == 1 and got[0][0] == "ok" and "acknowledged" in got[0][1])
         del RESULTS[:]
         odd = ("x.", "nul", "nul.tar.gz")
         name = "a feature named with a trailing dot or a reserved device name warns, never fails"  # every system (#43)
