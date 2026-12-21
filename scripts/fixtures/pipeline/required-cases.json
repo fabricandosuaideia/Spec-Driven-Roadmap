@@ -815,7 +815,7 @@
    "check-installers.py: SIGHUP while the suite runs: its scratch folder is removed by its own handler, no process it started is left, the exit status is 129",
    "install.sh: a planted installer without the identity test against the installed copy runs the planted find reached through a symbolic link (the case sees it)",
    "install.sh: with --global, a PATH entry that is a symbolic link to a folder inside the installed copy is dropped: a planted find there never runs during --check",
-   "install.sh: from a current folder that holds every PATH entry (an install from / is this case), every entry is dropped and PATH is the installer's own fixed /usr/bin:/bin; with one entry outside it, that entry alone is kept",
+   "install.sh: from a current folder that holds every PATH entry, every entry is dropped and PATH is the installer's own fixed /usr/bin:/bin; with one entry outside it, that entry alone is kept",
    "install.sh: a planted installer without the fixed fallback leaves PATH empty when every entry is inside the current folder (the case sees it)",
    "install.sh: a planted installer that compares the resolved PATH entry with the current folder as text runs the python3 reached through the bind mount (the case sees it)",
    "install.sh: a PATH entry inside the current folder reached through a bind mount of it is dropped: its python3 never runs"

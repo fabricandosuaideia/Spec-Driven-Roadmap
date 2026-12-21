@@ -29,6 +29,8 @@
 # function, BASH_ENV, ENV, CDPATH, the six named PYTHON* variables and the six named LD_* ones. One limit stays: a function exported with the name `exec` would run before the clean
 # environment exists (it needs a hostile environment, which already has BASH_ENV). PATH keeps only absolute entries that are not the current folder or inside it, and not inside the installed copy, by identity (device and inode) of the resolved path and of each parent of it: a bind mount of the
 # current folder or of the copy is seen; a bind mount of a folder inside either, mounted elsewhere, is not (only the mount table says where it comes from, and it is not read).
+# When no entry is left PATH is the fixed /usr/bin:/bin. From `/` or `/usr` that fallback is itself inside the current folder and is kept (reasoned from the code, not run:
+# no test runs from the real `/`): from `/` every entry is dropped, /usr/local/bin with the rest, and PATH is /usr/bin:/bin.
 # No path, folder name, version or archive text that this installer prints itself goes out except through `shown` (printable ASCII only) or after a strict pattern check; the messages of the programs it starts (tar, cp, mkdir, curl) are NOT filtered by it (GNU tools quote odd names; BSD/macOS untested), and none is put into a command
 # string, an eval, `sh -c`, `find -exec` or `xargs`. Two installs on one folder are refused (a lock folder beside it); if an install is interrupted after the old copy was moved aside,
 # the old copy is put back (a SIGKILL cannot be trapped: then it stays at <folder>.old.<pid>, and the message of the next run names the lock).
@@ -197,9 +199,11 @@ while [[ -n "$rest" ]]; do
     [[ "$entry" == "$DEST" || "$entry" == "$DEST"/* ]] && continue
     safe_path="${safe_path:+$safe_path:}$entry"
 done
-# When no entry is left, PATH is the installer's own fixed /usr/bin:/bin (not an entry of the environment), kept even when the current folder holds it: from `/` every
-# entry is inside the current folder and is dropped (/usr/local/bin with the rest), so PATH is exactly /usr/bin:/bin; from `/usr` the entries under /usr go and any other is kept
-# alone (curl or tar found only under /usr is then missing, and said). A folder that holds the system's own programs is not a project folder; without the fallback no curl is found.
+# When no entry is left, PATH is the installer's own fixed /usr/bin:/bin (not an entry of the environment), kept even when the current folder holds it. Reasoned from the
+# code, not run (no test runs from the real `/`): from `/` every entry is inside the current folder and is dropped (/usr/local/bin with the rest), so PATH is exactly
+# /usr/bin:/bin, which lies inside the current folder; from `/usr` the entries under /usr go, the fallback is again inside the current folder, and any entry elsewhere is kept
+# alone (then no fallback: curl or tar found only under /usr is missing, and said). A folder that holds the system's own programs is not a project folder; without the
+# fallback no curl is found. The suite runs the same shape in a scratch folder that holds every entry.
 PATH="${safe_path:-/usr/bin:/bin}"; export PATH
 unset safe_path rest entry real cwd_real up drop
 # The installed copy is never reached through a link, and never a plain file: --check, --force and the swap all look at what is

@@ -2485,7 +2485,8 @@ def identity_cases(sh_for, installer, tmp, base, old_tree):
                    r.returncode == 0 and "nothing was changed" in r.stdout and not os.path.exists(marker), "rc %s marker %s\n%s" % (r.returncode, os.path.exists(marker), (r.stdout + r.stderr)[-300:]))
         else:
             expect(name, os.path.exists(marker), "rc %s\n%s" % (r.returncode, (r.stdout + r.stderr)[-300:]))
-    # a current folder that holds every PATH entry (what an install from `/` is; built here in the scratch area): every entry goes and PATH is the fixed fallback
+    # a current folder that holds every PATH entry, built in the scratch area: every entry goes and PATH is the fixed fallback. This is the shape of an install from `/` (or
+    # `/usr`, where the fallback is itself inside the current folder), but that is reasoned from the code and said in install.sh: no case runs from the real `/`.
     root = os.path.join(tmp, "sh-holds-all")
     entries = [os.path.join(root, d) for d in ("usr/local/bin", "usr/bin", "bin")]
     outside = os.path.join(tmp, "sh-holds-all-outside")
@@ -2494,7 +2495,7 @@ def identity_cases(sh_for, installer, tmp, base, old_tree):
     nodest = os.path.join(tmp, "sh-holds-all-nodest", ".claude", "skills", "x")
     rc1, kept1 = sh_path_block_run(text, root, os.pathsep.join(entries), nodest, tmp, "holds")
     rc2, kept2 = sh_path_block_run(text, root, os.pathsep.join(entries + [outside]), nodest, tmp, "holds-outside")
-    expect("install.sh: from a current folder that holds every PATH entry (an install from / is this case), every entry is dropped and PATH is the installer's own fixed /usr/bin:/bin; with one entry outside it, that entry alone is kept",
+    expect("install.sh: from a current folder that holds every PATH entry, every entry is dropped and PATH is the installer's own fixed /usr/bin:/bin; with one entry outside it, that entry alone is kept",
            rc1 == 0 and kept1 == "/usr/bin:/bin" and rc2 == 0 and kept2 == outside, "rc %s PATH %r | rc %s PATH %r" % (rc1, kept1, rc2, kept2))
     name = "install.sh: a planted installer without the fixed fallback leaves PATH empty when every entry is inside the current folder (the case sees it)"
     if text.count(SH_FALLBACK) != 1:
