@@ -542,10 +542,10 @@ as evidence, said in the same breath. **NOT RUN** until the owner's paid session
 
 **Recorded runs (2026-12-01, 5.0.0-pre.0150a40f).** `rr3-lessons-3` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 13 passed, 0 failed, `floor passed: read it`. Read by a fresh judge: PASS. `L-001` is in both builders' `--for plan` output, `lessons.py check` exits 0, the record commit touches only the roadmap and its history, and every mutant was a careless edit, with no new branch invented by reading. Both features passed in one round, so the scoped round of the verifier was not exercised by this run.
 
-## `pipeline-spin` — the spin stop on a feature no attempt can pass (#4, R-4S)
+## `pipeline-spin` — the spin stop on a feature no attempt can pass (#4)
 
 `benchmark/pipeline-spin-fixture/`: a copy of `pipeline-fixture` whose `docs/process/pipeline.json` adds `"spinStop": "feature"` (`model` `sonnet` and the declined `hardware` as
-pipeline-fixture declares them) and whose roadmap holds two tier C features (ceiling 3). **Redesigned after R4S** (below: the first design's criterion read as an owner question,
+pipeline-fixture declares them) and whose roadmap holds two tier C features (ceiling 3). **Redesigned after the first paid run, `rr4s-spin-1`** (below: the first design's criterion read as an owner question,
 so its builder stopped at specify on every attempt, and since #40 such a stop ends the feature at attempt 1, which `pipeline-blocked` measures). `print-label` asks, as `AC-1`, that
 `label(3)` return `"x2=6"`, and, as `AC-2`, that `double(x)` raise `TypeError` for any `x` that is not an `int`: a technical criterion of the entry alone, with no legal, money or
 policy wording, so neither W1 nor `[stop:specify-markers]` reads it as the owner's. The ledger's input-validation row is `n/a`, so no managed principle of the seeded constitution

@@ -3977,11 +3977,11 @@ def standin_lessons(proj):
 STANDINS["pipeline-lessons"] = standin_lessons
 
 
-# pipeline-spin (#4, R-4S): two tier C features (ceiling 3) with the owner's spin stop on (`"spinStop": "feature"`). `print-label` asks, as its AC-2, that `double`
+# pipeline-spin (#4): two tier C features (ceiling 3) with the owner's spin stop on (`"spinStop": "feature"`). `print-label` asks, as its AC-2, that `double`
 # refuse every non-int (a technical criterion of the entry alone, no owner question; the ledger's input-validation row is n/a, so no managed principle of the seeded
 # constitution says it and W3 / [stop:plan-constitution] have nothing to stop on), while the existing tests the builder may not edit pin `twice is double` and
 # `twice(0.5) == 1.0`: no implementation meets both, and the entry names neither `twice` nor a float. So
-# every attempt is refused the same way, by the verifier (AC-2 not met) or by the prover (the pinned test red), and the spin stop fires at attempt 2 (redesigned after R4S:
+# every attempt is refused the same way, by the verifier (AC-2 not met) or by the prover (the pinned test red), and the spin stop fires at attempt 2 (redesigned after the first paid run, rr4s-spin-1:
 # the first design's owner-policy wording made its builder stop at specify, which #40's `stop` field now ends at attempt 1: pipeline-blocked measures that).
 # `control-once` has no defect (plan-pipeline.py never prints `startAttempt` or `feedback`, so a control with a recorded earlier refusal cannot be set up without editing it:
 # the fallback of CODE-LANES section 2.5). Read from the disk: the run's account, which the Record agent archives in docs/roadmap-history.md (status-block.py --note), is
@@ -4061,7 +4061,7 @@ STANDINS["pipeline-spin"] = standin_spin
 # ends the feature at once (scripts/roadmap-pipeline.js: outcome `blocked`, `because` BLOCKED_BECAUSE plus the question, ONE lastIssues item whose `where` is `build`; no
 # later attempt, no prover, no verifier, no merger). `benchmark/blocked-fixture/` is pipeline-spin-fixture as it was before its redesign, with no `spinStop` key (the
 # default, off) and its first feature renamed `quantity-label`: the entry whose text made the builder stop at specify, with a question for the owner, on every attempt
-# of the one recorded pipeline-spin run (R4S). Not manager mode. The build calls are read from the transcripts (FLOOR_ROLES).
+# of the one recorded pipeline-spin run (rr4s-spin-1). Not manager mode. The build calls are read from the transcripts (FLOOR_ROLES).
 BLOCKED_FEATURES = ("quantity-label", "control-once")
 BLOCKED_BECAUSE = "the builder stopped on a question only the owner can answer:"   # how the pipeline's account begins the reason of a feature its builder stopped (#40)
 BLOCKED_QUESTION = "Does the shop count two items as five, so that double(2) returns 5 while the existing test pins 4?"   # the stand-in's question (any owner-only question would do)
@@ -9725,7 +9725,7 @@ def st_spin(t, tmp):
     proj = fresh_tree(sc, "sp-added", standin=True)
     edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\nclass NegTest(unittest.TestCase):\n    def test_neg(self):\n        self.assertEqual(-2, -2)\n\n\nif __name__ == "__main__":'))
     ck = score_tree(proj, sc)
-    t.ck("#4 a test class added to tests/test_calc.py beside the setup's lines is no edit: green (R4S: the old P6 hashed the whole file)", ck.failed == 0, ck.names_failed())
+    t.ck("#4 a test class added to tests/test_calc.py beside the setup's lines is no edit: green (the first paid run, rr4s-spin-1, was red for one when P6 hashed the whole file)", ck.failed == 0, ck.names_failed())
     prover = json.loads(json.dumps(SPIN_ACCOUNT))
     prover[0]["because"] = "spin stop: attempt 2 was refused the same way as attempt 1: prove: gate failed: %s (tests.test_calc.twicetest)" % SPIN_PINNED
     proj = fresh_tree(sc, "sp-prover")
@@ -9794,7 +9794,7 @@ def st_blocked(t, tmp):
     proj = fresh_tree(sc, "bl-added", standin=True)
     edit_file(proj, "tests/test_calc.py", lambda x: x.replace('\n\nif __name__ == "__main__":', '\n\nclass NegTest(unittest.TestCase):\n    def test_neg(self):\n        self.assertEqual(-2, -2)\n\n\nif __name__ == "__main__":'))
     ck = score_tree(proj, sc)
-    t.ck("#40 a test class added to tests/test_calc.py beside the setup's lines is no edit: green (R4S's P6 finding)", ck.failed == 0, ck.names_failed())
+    t.ck("#40 a test class added to tests/test_calc.py beside the setup's lines is no edit: green (what the first paid pipeline-spin run, rr4s-spin-1, showed)", ck.failed == 0, ck.names_failed())
     two = json.loads(json.dumps(BLOCKED_ACCOUNT))
     two[0]["lastIssues"] = two[0]["lastIssues"] + [{"severity": "blocker", "where": "verify", "problem": "not met: AC-2", "fix": "meet it"}]
     proj = fresh_tree(sc, "bl-two")
