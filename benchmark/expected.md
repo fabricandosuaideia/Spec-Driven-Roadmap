@@ -581,6 +581,8 @@ entry is red on P2 and P3 and read by a person: it says whether the redesign fai
 
 **Recorded runs (2026-12-01, 5.0.0-pre.afcd01d9).** `rr4s-spin-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 8 passed, 3 failed, `FAIL`. Read by a fresh judge: all three reds are of the fixture and the scorer, not of the spin stop. No test was edited (`control-once` added a test class, which the guard and the verifier accepted, while P6 hashes the whole file); `spin-impossible`'s builder stopped at specify with a `BLOCKED` question for the owner on every attempt, so the verifier path the fixture targets was never reached and no refusal signature repeated. The spin stop stays off by default.
 
+**Since the redesign: NOT RUN.** The run above is on the first design (`spin-impossible`, with its owner-question wording). One paid session on the redesigned fixture (`print-label`) is owed, with the session and the PASS of this section; until it runs, whether a builder builds before it stops, and whether the spin stop fires at attempt 2, is not measured, and #4 stays as its last decision left it (the spin stop off by default).
+
 ## `pipeline-blocked` — a builder that stops for the owner ends the feature at once (#40)
 
 `benchmark/blocked-fixture/`: `pipeline-spin-fixture` as it was before its redesign, with two changes only: `docs/process/pipeline.json` has no `"spinStop"` key (the
