@@ -3148,8 +3148,8 @@ def entry_deps(proj, snap):
 
 def build_order_rules(proj, snap, now, ck):
     """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in the
-    post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (1b) no
-    superseded entry is in a .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
+    post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (1b, printed as data until the
+    linter's own superseded-entry handling lands) no superseded entry is in a .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
     post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
     the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block; (5) each .txt lists the names it
     shares with its roadmap's `### ` entries in their order (handover-prompt.md Step 9's move edits both files).
@@ -3158,11 +3158,14 @@ def build_order_rules(proj, snap, now, ck):
     post = now["txt"]
     cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
     # a superseded entry (a `- **superseded**` bullet in it, decompose-phase.md: marked in place, never deleted) is not built, so it is not in the .txt:
-    # rule 1b refuses it in any .txt (the seed would target an obsolete feature). Rule 1 has no superseded exception: the wave replaces nothing, so a run
+    # rule 1b reports one listed in any .txt (the seed would target an obsolete feature). Rule 1 has no superseded exception: the wave replaces nothing, so a run
     # that supersedes a pre-run feature and drops its line has done wrong work (a run that left the swap and superseded the dependent scored green).
     superseded = {n for path in find_roadmaps(proj) for n, _f, body in cr.parse_features(read(path)) if re.search(r"(?mi)^\s*-\s+\*\*superseded\*\*", body)}
     listed_sup = sorted(n for n in superseded if any(n in lines for lines in post.values()))
-    ck.ck("build order rule 1b: no superseded entry is in a .txt", not listed_sup, ", ".join(listed_sup[:4]))
+    # printed as data, not asserted: the shipped linter fails a superseded entry that is NOT in the .txt ("a `### ` entry but not in the .txt"), so asserting
+    # the opposite here would grade a run against its own linter; it becomes a check when check-roadmap.py learns the superseded form
+    print("  build order rule 1b (data, not asserted until the linter accepts a superseded entry out of the .txt): %s"
+          % (("superseded and listed: " + ", ".join(listed_sup[:4])) if listed_sup else "no superseded entry is in a .txt"))
     # a name listed twice would let a copy above the dependent hide the original below it (the shipped linter fails it on "no name used twice")
     twice = sorted("%s: %s" % (f, n) for f, lines in post.items() for n in set(lines) if lines.count(n) > 1)
     for f, lines in sorted(snap["txt"].items()):
@@ -8576,7 +8579,6 @@ def st_state_family(t, tmp):
                 edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(r"(### pauta-closure-webhook\n.*?)(?=\n### |\n## |\Z)",
                                                                  lambda m: m.group(1).rstrip("\n") + "\n- **superseded** — replaced by the wave-2 source; not in the build order.\n", x, count=1, flags=re.S)),
                 edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-closure-webhook\n", "", 1))), ["rule 1"]),
-            ("a superseded entry listed in the .txt", lambda p: move_txt(p, "docs/roadmap.txt", "pauta-decision-search", before="pauta-notification-events"), ["rule 1b"]),
             ("two started `### ` entries swapped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: move_entry(x, "pauta-team-membership", before="pauta-account-signup")),
              ["started features' relative order", "rule 5"]),
             # a name moved out of the walked .txt into another one: with the swap put right, and with it left (the dependency then out of the walked order)
@@ -8650,6 +8652,16 @@ def st_state_family(t, tmp):
         git_commit_all(proj, message="a correct run's own move")
         ck = score_tree(proj, sc)
         t.ck("%s: %s is green" % (sc, what), ck.failed == 0, ck.names_failed())
+    # rule 1b is data: the fixture's superseded entry listed in the .txt is printed, never red (the shipped linter demands the opposite until its follow-up)
+    proj = fresh_tree("state-rerun", "sup-listed", True)
+    move_txt(proj, "docs/roadmap.txt", "pauta-decision-search", before="pauta-notification-events")
+    git_commit_all(proj, message="the superseded entry listed")
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        ck = score_tree(proj, "state-rerun")
+    t.ck("state-rerun: a superseded entry listed in the .txt is printed by rule 1b as data, not scored red", ck.failed == 0 and "superseded and listed: pauta-decision-search" in buf.getvalue(),
+         (ck.names_failed(), buf.getvalue()[-300:]))
     # state-rerun answered "its own section": converted as state-conversion's stand-in converts (the carried swap put right) is green; the swap left is red
     proj = fresh_tree("state-rerun", "rerun-converted")
     standin_state_conversion(proj)
