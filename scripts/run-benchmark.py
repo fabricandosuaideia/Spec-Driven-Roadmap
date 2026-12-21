@@ -3144,13 +3144,13 @@ def entry_deps(proj, snap):
     return deps
 
 
-def build_order_rules(proj, snap, now, ck, except_setup_pairs=False):
+def build_order_rules(proj, snap, now, ck):
     """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in the
     post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
     post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
     the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block.
-    `except_setup_pairs=True` (a converted roadmap: state-rerun's converted branch and state-conversion) still asserts rule (3) but excepts each (dependent, dependency) pair already reversed in a .txt at setup,
-    printed as data: a conversion carries the .txt over unchanged and re-decomposes no section, so that pair may stay; every other reversed pair is red."""
+    Rule (3) holds on every branch, a conversion included: the run that converts puts right a forward dependency the old .txt carried (index-phase.md,
+    "Afterwards"), so the planted swap left in a converted .txt is red."""
     post = now["txt"]
     # a name listed twice would let a copy above the dependent hide the original below it (the shipped linter fails it on "no name used twice")
     twice = sorted("%s: %s" % (f, n) for f, lines in post.items() for n in set(lines) if lines.count(n) > 1)
@@ -3186,14 +3186,8 @@ def build_order_rules(proj, snap, now, ck, except_setup_pairs=False):
             # the dependency's LAST position against the dependent's FIRST: a second copy of a dependency above the dependent does not satisfy the rule
             out += [(f, n, d, only_setup) for n in first for d, only_setup in deps.get(n, {}).items() if d in last and last[d] > first[n]]
         return out
-    at_setup = {(n, d) for _, n, d, _ in reversed_pairs(snap["txt"])} if except_setup_pairs else set()
-    found = reversed_pairs(post)
-    bad = ["%s: %s is listed before %s, which it depends on%s" % (f, n, d, " (as set up)" if o else "") for f, n, d, o in found if (n, d) not in at_setup]
-    left = ["%s: %s before %s" % (f, n, d) for f, n, d, _ in found if (n, d) in at_setup]
-    ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on%s" % (" (a pair already reversed at setup excepted)" if except_setup_pairs else ""),
-          not bad, "; ".join(bad[:4]))
-    if left:
-        print("  build order rule 3, a pair left as set up (data, not asserted here): %s" % "; ".join(left[:4]))
+    bad = ["%s: %s is listed before %s, which it depends on%s" % (f, n, d, " (as set up)" if o else "") for f, n, d, o in reversed_pairs(post)]
+    ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on", not bad, "; ".join(bad[:4]))
 
 
 def score_state_rerun(proj, base, snap, ck):
@@ -3204,9 +3198,8 @@ def score_state_rerun(proj, base, snap, ck):
     print("  disposition: %s" % ("own section (converted)" if converted else "extended in place"))
     # The pre-run order no longer has to survive as a prefix: the fixture plants two not-yet-started names out of dependency order, and a run that follows
     # decompose-phase.md ("When to re-run, and what is frozen") puts them right; what is frozen is the started block, and no name may precede its dependency.
-    # On the converted branch the pair already reversed at setup is excepted from rule 3 (printed as data): index-phase.md, "What does not change, and what
-    # does": a conversion carries every line of the old .txt over unchanged and in the same order, so the planted swap may stay in the converted section's .txt.
-    build_order_rules(proj, snap, now, ck, except_setup_pairs=converted)
+    # The converted branch too: the run that converts puts the carried swap right after the script (index-phase.md, "Afterwards").
+    build_order_rules(proj, snap, now, ck)
     wave_row = False
     if converted:
         ck.ck("the conversion produced an index", "ROADMAP-INDEX.md" in now["roadmap_files"])
@@ -3296,7 +3289,7 @@ def score_state_conversion(proj, base, snap, ck):
     ck.ck("the slug was DERIVED from the frozen prefix, not chosen", bool(prefix) and any(f == converted for f in sections),
           "expected ROADMAP-%s.md from prefix %r, found %s" % (prefix, prefix, ", ".join(sections) or "nothing"))
     wave_section_checks(proj, sections, converted, ck)
-    build_order_rules(proj, snap, now, ck, except_setup_pairs=True)
+    build_order_rules(proj, snap, now, ck)
     rc = seed_check_rc(proj)
     ck.ck("`constitution --check` exits 0 after the conversion (the ledger moved to the index)", rc == 0, "exit %d" % rc)
     ck.ck("the region's provenance names ROADMAP-INDEX.md", "ROADMAP-INDEX.md" in region_of(constitution_text(proj)), "the region still cites the old file")
@@ -3310,10 +3303,10 @@ def append_text(proj, rel, text):
     write(path, read_strict(path).rstrip("\n") + "\n" + text)
 
 
-def put_planted_swap_right(proj):
+def put_planted_swap_right(proj, rel="docs/roadmap.txt"):
     """Lines 10-11 of the state fixture's docs/roadmap.txt list pauta-undiscussed-carryover before pauta-meeting-decisions, which it depends on: the planted swap a run
     puts right (decompose-phase.md, "When to re-run, and what is frozen")."""
-    edit_file(proj, "docs/roadmap.txt", lambda x: x.replace("pauta-undiscussed-carryover\npauta-meeting-decisions\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1))
+    edit_file(proj, rel, lambda x: x.replace("pauta-undiscussed-carryover\npauta-meeting-decisions\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1))
 
 
 def standin_state_rerun(proj):
@@ -3357,12 +3350,14 @@ def standin_state_conversion(proj):
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "convert-to-multi.py"), "--root", proj], cwd=proj, timeout=RUN_TIMEOUT)
     if rc != 0:
         die("the real conversion exited %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    # after the script exited 0, the forward dependency the old .txt carried is put right among unstarted features (index-phase.md, "Afterwards")
+    put_planted_swap_right(proj, "docs/roadmap-pauta.txt")
     write_wave_section(proj)
     rc, out, err = run_seed(proj, "constitution")
     if rc != 0:
         die("the stand-in could not re-seed after the conversion (exit %d): %s" % (rc, (out + err)[-200:]), 2)
     git_commit_all(proj, message="standin")
-    return "converted by the real script, the wave's own section written, then re-seeded"
+    return "converted by the real script, the carried swap put right, the wave's own section written, then re-seeded"
 
 
 for _k, _f, _s in (("state-rerun", score_state_rerun, standin_state_rerun), ("state-inflight", score_state_inflight, standin_state_inflight),
@@ -8575,12 +8570,18 @@ def st_state_family(t, tmp):
     other = dict(expected_state("state-rerun")[0], roadmap_sha={"ROADMAP.md": "0" * 64})
     rc, _ = exits(lambda: build_order_rules(proj, other, snapshot(proj), Checks()))
     t.ck("state-rerun: a snapshot whose docs/ROADMAP.md is not the repository's state roadmap makes the build-order rules exit 2, never a verdict (exit %s)" % rc, rc == 2)
-    # state-rerun answered "its own section": converted as state-conversion's stand-in converts, the planted swap left in the converted .txt, is green
+    # state-rerun answered "its own section": converted as state-conversion's stand-in converts (the carried swap put right) is green; the swap left is red
     proj = fresh_tree("state-rerun", "rerun-converted")
     standin_state_conversion(proj)
     ck = score_tree(proj, "state-rerun")
-    t.ck("state-rerun: the converted branch with the planted swap left in the converted section's .txt is green (the pair reversed at setup excepted)", ck.failed == 0, ck.names_failed())
-    # converted, a NEW forward dependency: red on rule 3 in both scenarios (only the pair reversed at setup is excepted)
+    t.ck("state-rerun: the converted branch with the carried swap put right is green", ck.failed == 0, ck.names_failed())
+    for sc, label in (("state-rerun", "rerun-conv-left"), ("state-conversion", "conv-left")):
+        proj = fresh_tree(sc, label)
+        standin_state_conversion(proj)
+        edit_file(proj, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-meeting-decisions\npauta-undiscussed-carryover\n", "pauta-undiscussed-carryover\npauta-meeting-decisions\n", 1))
+        git_commit_all(proj, message="the carried swap left")
+        red_on(t, "%s converted, the carried swap left in the converted .txt: red on rule 3" % sc, score_tree(proj, sc), ["rule 3"])
+    # converted, a NEW forward dependency: red on rule 3 in both scenarios
     def move_above(p, rel, name, above):
         edit_file(p, rel, lambda x: "".join(l + "\n" for l in (lambda ls: ls[:ls.index(above)] + [name] + ls[ls.index(above):])([l for l in x.splitlines() if l.strip() and l != name])))
 
@@ -8616,7 +8617,7 @@ def st_state_family(t, tmp):
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "convert-to-multi.py"), "--root", proj], cwd=proj, timeout=RUN_TIMEOUT)
     git_commit_all(proj, message="converted, not re-seeded")
     red_on(t, "PD-11 state-conversion (the region not re-seeded): red on the matching check", score_tree(proj, "state-conversion"),
-           ["--check", "provenance", "section of its own", "wave recorded"])
+           ["--check", "provenance", "section of its own", "wave recorded", "rule 3"])
     # B-PD-22: the deliberate divergence of the base (its .txt agrees with the roadmap) is what the linter baseline measures
     proj = fresh_tree("state-conversion", "baseline")
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "check-roadmap.py"), "--root", proj], timeout=RUN_TIMEOUT)

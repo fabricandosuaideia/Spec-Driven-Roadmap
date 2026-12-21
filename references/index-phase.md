@@ -329,14 +329,30 @@ new wave is `NOT YET DECOMPOSED` until a Phase 2 run covers it, and Step 4 can n
 from that state — so either way the next seed points at the **old** section. Name it, name the
 feature the build will start with, and say what has to happen before the new wave comes up.
 
+**Then put right a forward dependency the old `.txt` carried** — after the script exited `0`, never before
+it, and never between a conversion that was killed and its `--rollback` (a repair there changes the `docs/roadmap.txt`
+the rollback restores, and the rollback then refuses it). The script carries the order over as it was, and SKILL.md's
+rule 4 (no forward dependencies) holds for the converted section, which is the one the next build walks. Run
+`python3 <skill-dir>/scripts/check-roadmap.py --root <project-root>`: its check `no name in the build-order .txt
+before one it depends on` lists every pair. Put each right among features with no `specs/<name>/` directory only, by
+the move handover-prompt.md Step 9 gives category 4 (the provider earlier, never the dependents), moving the feature's
+line in `docs/roadmap-<slug>.txt` and its `### ` entry in `docs/ROADMAP-<slug>.md` together (decompose-phase.md, "When
+to re-run, and what is frozen"); run the linter again, and say in the report which names moved and why. The script
+hashed those two files, so a later `--rollback` needs `--force`, as after any other edit here. **When a feature with
+a `specs/<name>/` directory is involved**, no move is legal: the conversion stands, the seed below still runs (the
+region cites a renamed file), and no prompt is handed over; after that seed, rewrite its `**Handoff**` line to the
+`superseded` state naming the edge, as handover-prompt.md Step 9 does at its re-run exit (**What follows either re-run exit**), and stop.
+
 **Then re-run the seed**, Steps 1-7 in full ([seed-phase.md](seed-phase.md)). The constitution's region cites the ledger's path, which changed, so it is stale until the seed's Step 6 item 2b rewrites it: **Step 6 is not skipped by a conversion**; with work in flight only its item 3 (the pointer) is skipped, and item 2b still rewrites the region. Adding a section still never triggers the seed by itself: what triggers it here is that an already-written constitution cites a renamed file. With work in flight, the seed reports the `## Status` pointers as dead and names the deleted path: the second seed, once that feature is done, repairs them.
 
 ### What does not change, and what does
 
-**No feature name changes, and no relative order changes.** Names freeze on the existence of a
+**No feature name changes, and the script changes no relative order.** Names freeze on the existence of a
 `specs/<name>/` directory, not on the file that lists them
 (decompose-phase.md, "When to re-run, and what is frozen"). A conversion renames **files**, never
-**features** — every line of the old `.txt` carries over unchanged and in the same order.
+**features** — every line of the old `.txt` carries over unchanged and in the same order. The one reorder that
+follows a conversion is the run's, not the script's: a forward dependency the old order carried is put right
+afterwards, among features not yet started ("Afterwards", above); a started feature never moves.
 
 **What an `affects:` line reaches does change**, and nothing re-derives it. A `cross-cutting` entry
 whose `affects:` names a subset rather than `all` was asserted against a project that had exactly one
