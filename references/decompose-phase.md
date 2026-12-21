@@ -632,7 +632,10 @@ directory. Those names **and their relative order are frozen**:
 - The `.txt` is append-mostly. Its order may change only among not-yet-started features, and must, when it lists a feature before
   one it depends on: the seed walks the `.txt`, so that order would hand a builder a feature whose dependency does not exist yet.
   Keep it in the same order as the `### ` entries (`check-roadmap.py` compares the two), never move a feature that has a
-  `specs/<name>/` directory, and say in the run's report which names moved and why.
+  `specs/<name>/` directory, and say in the run's report which names moved and why. When the feature listed too early is
+  not yet started but the one it depends on has a `specs/<name>/` directory, the dependent moves later, past it (handover-prompt.md
+  Step 9, category 4); when the dependent itself has a `specs/<name>/` directory, nothing may move: report the edge, and the
+  owner decides how it is resolved.
 
 ## Sanity checks
 
