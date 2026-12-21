@@ -648,6 +648,9 @@ def cmd_show(a):
 
 # ---------------------------------------------------------------- selftest
 
+MADE = []  # every directory this selftest makes with mkdtemp, recorded on the line after it; none may be left at its end (never a glob of the temporary folder)
+
+
 class Tally:
     def __init__(self):
         self.ok = 0
@@ -753,9 +756,34 @@ QUIET_CHILD = ("import os, runpy, sys\n"
                "runpy.run_path(script, run_name='__main__')\n" % QUIET_LOAD)
 
 
-def child_argv(argv):
-    """This script as a child process of the selftest: the same program, started so that sdrlib's load average reads QUIET_LOAD (no seam in the shipped code)."""
-    return [sys.executable, "-c", QUIET_CHILD, os.path.abspath(__file__)] + list(argv)
+def child_argv(argv, script=None):
+    """This script (or `script`) as a child process of the selftest: the same program, started so that sdrlib's load average reads QUIET_LOAD (no seam in
+    the shipped code). `-B`: the child imports sdrlib before anything sets sys.dont_write_bytecode, and would otherwise leave a __pycache__ beside it."""
+    return [sys.executable, "-B", "-c", QUIET_CHILD, os.path.abspath(script if script is not None else __file__)] + list(argv)
+
+
+QUIET_CHILD_CASE = "the selftest's quiet child writes no bytecode cache"
+
+
+def quiet_child_case(t):
+    """Every OS (no pty needed): `child_argv` run on a stub script that only exits 0, beside a copy of sdrlib.py, with PYTHONDONTWRITEBYTECODE removed from
+    the environment: exit 0, and no __pycache__ in that directory."""
+    import subprocess
+    d = tempfile.mkdtemp(prefix="bench-workers-selftest-qc-")
+    MADE.append(d)
+    try:
+        shutil.copy2(os.path.join(HERE, "sdrlib.py"), os.path.join(d, "sdrlib.py"))
+        stub = os.path.join(d, "stub.py")
+        with open(stub, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("import sys\nsys.exit(0)\n")
+        env = dict(os.environ)
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
+        p = subprocess.run(child_argv([], script=stub), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=120)
+        cache = os.path.lexists(os.path.join(d, "__pycache__"))
+        t.case(QUIET_CHILD_CASE, p.returncode == 0 and not cache,
+               "rc %s, __pycache__ %s: %s" % (p.returncode, "written" if cache else "absent", p.stdout.decode("utf-8", "replace")[-300:]))
+    finally:
+        sdrlib.remove_tree(d, NAME)
 
 
 def pty_run(argv, typed=None, env=None, limit_s=180, after_typed=None):
@@ -851,11 +879,18 @@ def selftest():
     fx = os.path.join(HERE, "fixtures", "hardware")
     with kit.selftest_sandbox():
         tmp = tempfile.mkdtemp(prefix="bench-workers-selftest-")
+        MADE.append(tmp)
         kit.sandbox_case(t, tmp)
         try:
+            quiet_child_case(t)
             _selftest(t, fx, tmp)
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            sdrlib.remove_tree(tmp, NAME)
+    left = [d for d in MADE if os.path.lexists(d)]
+    for d in left:  # a folder found left is removed here: the case stays red, the machine stays clean
+        sdrlib.remove_tree(d, NAME)
+    t.case("no bench-workers-selftest folder is left", bool(MADE) and not left,
+           ("left behind: %s" % ", ".join(left[:3])) if left else "no directory was recorded")
     return t.finish()
 
 

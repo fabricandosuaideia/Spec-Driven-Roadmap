@@ -1275,9 +1275,10 @@ def _checks(tmp):
 
 
 def selftest():
-    import shutil
     import tempfile
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end (never a glob of the temporary folder)
     tmp = tempfile.mkdtemp(prefix="feature-brief-selftest-")
+    made.append(tmp)
     isolation = sdrlib.git_isolation(tmp).start()  # the cases' repositories, and their "not a repository", are the scratch tree's own
     n_ok, failed, killed, survivors = 0, [], 0, []
     nogit = os.path.join(tmp, "nogit")
@@ -1354,7 +1355,16 @@ def selftest():
                 print("  planted %s: %s: SURVIVED (check %r: %s)" % (pid, what, killer, got.get(killer, "no such check")))
     finally:
         isolation.stop()
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, NAME)
+    left = [d for d in made if os.path.lexists(d)]
+    for d in left:  # a folder found left is removed here: the case stays red, the machine stays clean
+        sdrlib.remove_tree(d, NAME)
+    end_ok = bool(made) and not left
+    end_why = ("left behind: %s" % ", ".join(left[:3])) if left else "no directory was recorded"
+    print(("  ok   " if end_ok else "  FAIL ") + "no feature-brief-selftest folder is left" + ("" if end_ok else " -- " + end_why))
+    n_ok += end_ok
+    if not end_ok:
+        failed.append("no feature-brief-selftest folder is left")
     if failed or survivors:
         sdrlib.summary(NAME, "selftest FAILED: %d case(s) failed (%s), %d planted defect(s) not killed (%s)%s" % (len(failed), ", ".join(failed[:4]), len(survivors), ", ".join(survivors[:4]),
                                                                                                                  sdrlib.not_run_suffix()))

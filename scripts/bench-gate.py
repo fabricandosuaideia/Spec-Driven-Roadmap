@@ -621,6 +621,9 @@ def json_report(cmd, rows, cpus, threshold_s):
 
 # ---------------------------------------------------------------- selftest
 
+MADE = []  # every directory this selftest makes with mkdtemp, recorded on the line after it; none may be left at its end (never a glob of the temporary folder)
+
+
 class Tally:
     def __init__(self):
         self.ok = 0
@@ -1022,12 +1025,18 @@ def selftest():
     finally:
         SELFTEST["flags"] = False
         globals()["load"] = saved_load
+    left = [d for d in MADE if os.path.lexists(d)]
+    for d in left:  # a folder found left is removed here: the case stays red, the machine stays clean
+        sdrlib.remove_tree(d, NAME)
+    t.case("no bench-gate-selftest folder is left", bool(MADE) and not left,
+           ("left behind: %s" % ", ".join(left[:3])) if left else "no directory was recorded")
     return t.finish()
 
 
 def _selftest_body(t):
     fx = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "hardware")
     tmp = tempfile.mkdtemp(prefix="bench-gate-selftest-")
+    MADE.append(tmp)
     t.kit.sandbox_case(t, tmp)
     py = sys.executable.replace("\\", "/")
     slow = '"%s" -c "import time; time.sleep(0.4)"' % py
@@ -1066,6 +1075,7 @@ def _selftest_body(t):
 
     # --lanes: a gate that isolates nothing passes at once; one holding a shared lock does not
     repo = tempfile.mkdtemp(prefix="bench-gate-lanes-selftest-")
+    MADE.append(repo)
     lock = os.path.join(tempfile.gettempdir(), "bench-gate-selftest-lock-%d" % os.getpid())
     try:
         sdrlib.git(repo, "init", "-q")
@@ -1094,7 +1104,7 @@ def _selftest_body(t):
         expect("lanes: a killed gate is infrastructure, exit 2, no verdict about lanes",
                rc == 2 and "infrastructure: killed" in out and "cannot prove" not in out, out)
     finally:
-        shutil.rmtree(repo, ignore_errors=True)
+        sdrlib.remove_tree(repo, NAME)
         if os.path.isdir(lock):
             os.rmdir(lock)
 
@@ -1220,7 +1230,9 @@ def _selftest_body(t):
     if not any([sdrlib.posix_only("SIGTERM from another process", name) for name in (  # memo 1.2: SIGTERM sent to another process is TerminateProcess on Windows
             "six SIGTERMs in a row, five times over: exit 143 each time, no traceback, no worktree or directory left", "plant held: H-A-R2F3")]):
         rrepo = tempfile.mkdtemp(prefix="bench-gate-signal-repo-")
+        MADE.append(rrepo)
         ltmp = tempfile.mkdtemp(prefix="bench-gate-signal-tmp-")
+        MADE.append(ltmp)
         crashed, leftovers = [], []
         try:
             sdrlib.git(rrepo, "init", "-q")
@@ -1255,8 +1267,8 @@ def _selftest_body(t):
                     leftovers.append((k, left))
                     sdrlib.git(rrepo, "worktree", "prune")
         finally:
-            shutil.rmtree(rrepo, ignore_errors=True)
-            shutil.rmtree(ltmp, ignore_errors=True)
+            sdrlib.remove_tree(rrepo, NAME)
+            sdrlib.remove_tree(ltmp, NAME)
         expect("six SIGTERMs in a row, five times over: exit 143 each time, no traceback, no worktree or directory left", not crashed and not leftovers, "%s %s" % (crashed, leftovers))
         t.plant("H-A-R2F3", not crashed and not leftovers)
     saved_cap = sdrlib.capped_argv
@@ -1403,7 +1415,7 @@ def _selftest_body(t):
            and pressure(os.path.join(fx, "proc-meminfo-garbage", "meminfo")) is None)
     expect("every run row carries the pressure reading", all("pressure" in r for r in bench(slow, tmp, 1)[1]))
     _selftest_refusal(expect, t, tmp, slow, fx)
-    shutil.rmtree(tmp, ignore_errors=True)
+    sdrlib.remove_tree(tmp, NAME)
 
 
 def _selftest_refusal(expect, t, tmp, slow, fx):

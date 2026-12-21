@@ -277,6 +277,19 @@ PLANTS = [
      [PY, "-B", "scripts/speckit-gate.py", "--selftest", "--only", "tasks_open_names_the_line_it_reads_as_a_task"], "no speckit-gate-selftest folder is left"),
     ("W25-SS-1", "scripts/speckit-seed.py", sub("        sdrlib.remove_tree(self.path, NAME)\n", "        pass\n"),
      [PY, "-B", "scripts/speckit-seed.py", "--selftest", "--only", "the lock child writes no bytecode cache"], "no speckit-seed-selftest folder is left"),
+    ("W26-FB-1", "scripts/feature-brief.py", sub("        sdrlib.remove_tree(tmp, NAME)\n", "        pass\n"),
+     [PY, "-B", "scripts/feature-brief.py", "--selftest"], "no feature-brief-selftest folder is left"),
+    ("W26-BG-1", "scripts/bench-gate.py", sub("    _selftest_refusal(expect, t, tmp, slow, fx)\n    sdrlib.remove_tree(tmp, NAME)\n", "    _selftest_refusal(expect, t, tmp, slow, fx)\n    pass\n"),
+     [PY, "-B", "scripts/bench-gate.py", "--selftest"], "no bench-gate-selftest folder is left"),
+    ("W26-TE-1", "scripts/test-edit-guard.py", sub('        sdrlib.remove_tree(tmp, "test-edit-guard")\n', "        pass\n"),
+     [PY, "-B", "scripts/test-edit-guard.py", "--selftest"], "no test-edit-guard-selftest folder is left"),
+    ("W26-CG-1", "scripts/config-guard.py", sub("        sdrlib.remove_tree(tmp, NAME)\n", "        pass\n"), CG, "no config-guard-selftest folder is left"),
+    ("W26-HP-1", "scripts/hardware-probe.py", sub("        _selftest_records(t, p, tmp)\n    finally:\n        sdrlib.remove_tree(tmp, NAME)\n", "        _selftest_records(t, p, tmp)\n    finally:\n        pass\n"),
+     [PY, "-B", "scripts/hardware-probe.py", "--selftest"], "no hardware-probe-selftest folder is left"),
+    ("W26-GF-1", "scripts/gate-facts.py", sub("            sdrlib.remove_tree(tmp, NAME)\n", "            pass\n"),
+     [PY, "-B", "scripts/gate-facts.py", "--selftest"], "no gate-facts-selftest folder is left"),
+    ("W26-DS-1", "scripts/destructive-scan.py", sub("        sdrlib.remove_tree(tmp, NAME)\n", "        pass\n"),
+     [PY, "-B", "scripts/destructive-scan.py", "--selftest"], "no destructive-scan-selftest folder is left"),
     ("I39-SG-1", "scripts/speckit-gate.py", sub("    chosen = [name for name, _f in cases if shard_of(name, n) == i]\n", "    chosen = [name for name, _f in cases if shard_of(name, n) == i][:-1]\n"),
      [PY, "-B", "scripts/speckit-gate.py", "--selftest", "--only", "shards_partition_the_cases_and_the_plants"], "shards_partition_the_cases_and_the_plants"),
     ("I39-SG-2", "scripts/speckit-gate.py", sub("                wanted = list(killers)   #", "                wanted = [k for k in killers if k in names]   #"),
@@ -402,8 +415,13 @@ _GET_REAL_LAST_PART = r"""function Get-Real {
 
 
 # rows whose named check is a whole suite (check-installers.py, or the node suite behind require_cases.py check-pipeline: eight to ten minutes under load,
-# which the 600 s of the exit row does not hold): run with --full only
+# which the 600 s of the exit row does not hold): run with --full only. So are the two rows whose check is bench-workers.py's whole selftest (319 s alone on
+# Linux, close to TIMEOUT_S, beside the other controls): the owner's choice, 2026-12-21; TIMEOUT_S is not raised for them.
 SLOW = [
+    ("W26-BW-1", "scripts/bench-workers.py", sub("            sdrlib.remove_tree(tmp, NAME)\n", "            pass\n"),
+     [PY, "-B", "scripts/bench-workers.py", "--selftest"], "no bench-workers-selftest folder is left"),
+    ("W26-QC-1", "scripts/bench-workers.py", sub('[sys.executable, "-B", "-c", QUIET_CHILD', '[sys.executable, "-c", QUIET_CHILD'),
+     [PY, "-B", "scripts/bench-workers.py", "--selftest"], "the selftest's quiet child writes no bytecode cache"),
     ("P-PD-48", "scripts/check-pipeline.mjs", drop_scenario, [PY, "-B", "scripts/fixtures/pipeline/require_cases.py", "check-pipeline"], None),
     ("R4-HO-1", "references/handover-prompt.md", sub("merger brings the main branch into the branch by a merge only", "merger brings the main branch into the branch (a rebase for a linear one, a merge for one that has merges of its own"), [PY, "-B", "scripts/fixtures/pipeline/require_cases.py", "check-pipeline"], None),
     ("P-PD-43i", "install.ps1", sdrlib_dropped, [PY, "-B", "scripts/check-installers.py"], None),

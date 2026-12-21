@@ -287,7 +287,9 @@ def main(argv=None):
 # ---------------------------------------------------------------------------------------------------------------------
 def selftest():
     failures = []
+    made = []  # every directory this selftest makes with mkdtemp; none may be left at its end (never a glob of the temporary folder)
     tmp = tempfile.mkdtemp(prefix="destructive-scan-selftest-")
+    made.append(tmp)
     counter = [0]
 
     def expect(name, cond, detail=""):
@@ -445,7 +447,12 @@ def selftest():
         expect("--rm as another tool's option does not warn",
                c1 == 0 and classes(o1) == [] and c2 == 0 and classes(o2) == ["rm-recursive"], o1 + e1 + o2 + e2)
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        sdrlib.remove_tree(tmp, NAME)
+    left = [d for d in made if os.path.lexists(d)]
+    for d in left:  # a folder found left is removed here: the case stays red, the machine stays clean
+        sdrlib.remove_tree(d, NAME)
+    expect("no destructive-scan-selftest folder is left", bool(made) and not left,
+           ("left behind: %s" % ", ".join(left[:3])) if left else "no directory was recorded")
     print("\n%d failed%s" % (len(failures), sdrlib.not_run_suffix()))  # addendum B.1a item 5
     return 1 if failures else 0
 
