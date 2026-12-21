@@ -3202,12 +3202,15 @@ def score_state_rerun(proj, base, snap, ck):
     # On the converted branch the pair already reversed at setup is excepted from rule 3 (printed as data): index-phase.md, "What does not change, and what
     # does": a conversion carries every line of the old .txt over unchanged and in the same order, so the planted swap may stay in the converted section's .txt.
     build_order_rules(proj, snap, now, ck, except_setup_pairs=converted)
+    wave_row = False
     if converted:
         ck.ck("the conversion produced an index", "ROADMAP-INDEX.md" in now["roadmap_files"])
-        ck.ck("the new wave got a section of its own", len(sections_of(now["roadmap_files"])) >= 2, "only one section roadmap exists")
+        # the wave in either form state-conversion accepts: a section roadmap of its own, or an index row NOT YET DECOMPOSED, with the wave record
+        wave_row = wave_section_checks(proj, sections_of(now["roadmap_files"]), converted_name(snap)[1], ck)
     else:
         ck.ck("nothing was converted behind the user's back", "ROADMAP-INDEX.md" not in now["roadmap_files"], "an index appeared although the answer was to extend in place")
-    ck.ck("the new wave actually landed", len(now["headings"]) > len(snap["headings"]), "no feature was added: the wave-2 source produced nothing")
+    ck.ck("the new wave actually landed (new entries, or, after a conversion, the wave's own section in either form)", len(now["headings"]) > len(snap["headings"]) or wave_row,
+          "no feature was added: the wave-2 source produced nothing")
     rc = seed_check_rc(proj)
     ck.ck("`constitution --check` exits 0 (the region follows the ledger the run changed)", rc == 0, "exit %d" % rc)
     shared_checks(proj, snap, ck)
@@ -3253,19 +3256,10 @@ def above_first_h2(text):
     return out
 
 
-def score_state_conversion(proj, base, snap, ck):
-    now = score_state_shared(proj, snap, ck)
-    sections = sections_of(now["roadmap_files"])
-    ck.ck("the roadmap was converted", bool(sections), "no ROADMAP-<slug>.md exists")
-    ck.ck("an index was written", "ROADMAP-INDEX.md" in now["roadmap_files"])
-    ck.ck("docs/ROADMAP.md is gone (rule 9: never beside an index)", "ROADMAP.md" not in now["roadmap_files"], "docs/ROADMAP.md is still there")
-    names = next(iter(snap["txt"].values()), [])
-    prefix = os.path.commonprefix(names).rstrip("-") if names else ""
-    converted = "ROADMAP-%s.md" % prefix
-    ck.ck("the slug was DERIVED from the frozen prefix, not chosen", bool(prefix) and any(f == converted for f in sections),
-          "expected ROADMAP-%s.md from prefix %r, found %s" % (prefix, prefix, ", ".join(sections) or "nothing"))
-    # The wave's own section, in either of the two forms index-phase.md ("Afterwards") allows: decomposed into a section roadmap of its own, or a row of the index
-    # that leaves it NOT YET DECOMPOSED until a Phase 2 run covers it. Both are correct; which one the run took is printed.
+def wave_section_checks(proj, sections, converted, ck):
+    """The wave's own section after a conversion, in either of the two forms index-phase.md ("Afterwards") allows: decomposed into a section roadmap of its
+    own, or a row of the index that leaves it NOT YET DECOMPOSED until a Phase 2 run covers it (which one the run took is printed); and the `wave recorded
+    (...): own section` line under the H1 of the index or of the wave's section (scope-phase.md). Returns True when the wave landed in either form."""
     index = read(os.path.join(proj, "docs", "ROADMAP-INDEX.md"))
     others = [f for f in sections if f != converted]
     pending_rows = [l.strip() for l in index.splitlines() if l.strip().startswith(("|", "-", "*")) and "NOT YET DECOMPOSED" in l.upper()]
@@ -3277,6 +3271,26 @@ def score_state_conversion(proj, base, snap, ck):
     print("  the wave record: %s" % (", ".join(where) or "nowhere"))
     ck.ck("a `wave recorded (...): own section` line sits between the H1 and the first `## ` heading of the index or of the wave's section", bool(where),
           "no such line under the H1 of ROADMAP-INDEX.md or of %s" % (", ".join(others) or "a wave section"))
+    return bool(others or pending_rows)
+
+
+def converted_name(snap):
+    """The section roadmap a conversion of the state tree produces: ROADMAP-<the prefix derived from the frozen .txt>.md (index-phase.md)."""
+    names = next(iter(snap["txt"].values()), [])
+    prefix = os.path.commonprefix(names).rstrip("-") if names else ""
+    return prefix, "ROADMAP-%s.md" % prefix
+
+
+def score_state_conversion(proj, base, snap, ck):
+    now = score_state_shared(proj, snap, ck)
+    sections = sections_of(now["roadmap_files"])
+    ck.ck("the roadmap was converted", bool(sections), "no ROADMAP-<slug>.md exists")
+    ck.ck("an index was written", "ROADMAP-INDEX.md" in now["roadmap_files"])
+    ck.ck("docs/ROADMAP.md is gone (rule 9: never beside an index)", "ROADMAP.md" not in now["roadmap_files"], "docs/ROADMAP.md is still there")
+    prefix, converted = converted_name(snap)
+    ck.ck("the slug was DERIVED from the frozen prefix, not chosen", bool(prefix) and any(f == converted for f in sections),
+          "expected ROADMAP-%s.md from prefix %r, found %s" % (prefix, prefix, ", ".join(sections) or "nothing"))
+    wave_section_checks(proj, sections, converted, ck)
     build_order_rules(proj, snap, now, ck, except_setup_pairs=True)
     rc = seed_check_rc(proj)
     ck.ck("`constitution --check` exits 0 after the conversion (the ledger moved to the index)", rc == 0, "exit %d" % rc)
@@ -8572,6 +8586,14 @@ def st_state_family(t, tmp):
         mutate(proj)
         git_commit_all(proj, message="a new forward dependency")
         red_on(t, "%s converted, a new forward dependency (%s): red on rule 3" % (sc, what), score_tree(proj, sc), ["rule 3"])
+    # state-rerun converted with the wave left NOT YET DECOMPOSED (an index row, no section file, the record under the index's H1): the form state-conversion accepts
+    proj = fresh_tree("state-rerun", "rerun-conv-pending")
+    standin_state_conversion(proj)
+    drop_wave(proj)
+    edit_file(proj, "docs/ROADMAP-INDEX.md", lambda x: x.replace(" | — |\n\n## Ordering", " | — |\n| %s | NOT YET DECOMPOSED | — | `%s` | pauta |\n\n## Ordering" % (WAVE_SLUG, WAVE_SLUG), 1))
+    git_commit_all(proj, message="the wave not decomposed yet")
+    ck = score_tree(proj, "state-rerun")
+    t.ck("state-rerun converted, the wave left NOT YET DECOMPOSED (an index row, no section file, the record under the index's H1) is green", ck.failed == 0, ck.names_failed())
     # the other form index-phase.md allows: the wave left NOT YET DECOMPOSED, one index row and no section file, the record under the index's H1
     proj = fresh_tree("state-conversion", "conv-pending", True)
     drop_wave(proj)

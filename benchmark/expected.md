@@ -229,7 +229,9 @@ is true (`constitution --check` exits 0).
 - **`state-rerun`** (SCRIPTED) — a wave-2 source arrives, and the run hits a **fork whose two answers are both
   the user's to give**: extend the existing roadmap, or give the wave its own section. The scorer
   detects which was taken and asserts what that branch requires — a build order extended in place with
-  no index behind the user's back, or a conversion that produced an index and a second section. It
+  no index behind the user's back, or a conversion that produced an index and gave the wave a section of its own, in either form
+  `state-conversion` accepts (a section roadmap, or an index row `NOT YET DECOMPOSED`), with the `wave recorded (...): own section` line
+  under the H1 of the index or of the wave's section; on that branch the wave has landed in either form. It
   asserts the shared half either way: every pre-existing feature survives in the same relative order,
   every name of the pre-run build order survives; the names that had a `specs/` directory at setup keep their relative order and come
   before every other name; no name in the post-run build order comes before one it depends on (the dependencies of the post-run entries and
