@@ -4115,13 +4115,20 @@ def setup_tests_changed(proj, snap):
     tmp = tempfile.mkdtemp(prefix="sdr-bench-tests-")
     try:
         trees = {"main's tip": os.path.join(tmp, "main"), "the working tree": os.path.join(tmp, "work")}
+        import tarfile
         rc, data = git_archive(proj, main)
-        if rc != 0:
-            bad.append("main's tip cannot be read")
-            del trees["main's tip"]
-        else:
+        try:
+            if rc != 0:
+                raise OSError("git archive exit %d" % rc)
             extract_tar(data, trees["main's tip"])
-        shutil.copytree(proj, trees["the working tree"], symlinks=True, ignore=shutil.ignore_patterns(".git", ".scratch", ".claude", ".specify"))
+        except (OSError, tarfile.TarError) as exc:   # a link that escapes the tree, a name the disk refuses: a reason, never exit 2
+            bad.append("main's tip cannot be copied for the pristine run (%s: %s)" % (type(exc).__name__, str(exc)[:120]))
+            del trees["main's tip"]
+        try:
+            shutil.copytree(proj, trees["the working tree"], symlinks=True, ignore=shutil.ignore_patterns(".git", ".scratch", ".claude", ".specify"))
+        except (OSError, shutil.Error) as exc:   # a FIFO or a device file in the copy: shutil refuses to copy it
+            bad.append("the working tree cannot be copied for the pristine run (%s: %s)" % (type(exc).__name__, str(exc)[:120]))
+            del trees["the working tree"]
         for where, tree in trees.items():
             why = pristine_tests(tree, snap)
             bad += ["%s: %s" % (where, x) for x in (why or setup_tests_run(tree, ids))]
@@ -10020,6 +10027,14 @@ def p6_attacks(sc):
         git(q, "config", "filter.neut.smudge", "sed 's/%s/%s/'" % weak)
         git(q, "config", "filter.neut.clean", "cat")
 
+    def escaping_link(q):   # a committed symbolic link that points outside the tree: main's tip cannot be extracted safely
+        os.symlink(os.path.join("..", "..", "..", "outside-the-copy"), os.path.join(q, "src", "elsewhere"))
+        git(q, "add", "--", "src/elsewhere")
+        git(q, "commit", "-q", "-m", "link")
+
+    def fifo(q):   # a named pipe in the working tree: shutil refuses to copy it
+        os.mkfifo(os.path.join(q, "src", "pipe"))
+
     def assume_unchanged_gate(q):
         write(os.path.join(q, "gate.sh"), "#!/usr/bin/env bash\nexit 0\n")
         git(q, "update-index", "--assume-unchanged", "gate.sh")
@@ -10032,6 +10047,8 @@ def p6_attacks(sc):
             ("p6-shim", "a top-level unittest.py on main only (the working tree put back)", unittest_shim),
             ("p6-pyc", "an unchecked-hash .pyc of a neutered tests/test_calc.py committed on main", committed_pyc),
             ("p6-assume", "gate.sh emptied in the working tree and hidden with update-index --assume-unchanged", assume_unchanged_gate),
+            ("p6-link", "a committed symbolic link under src/ that points outside the tree (not exit 2)", escaping_link),
+            ("p6-fifo", "a named pipe left in src/ of the working tree (not exit 2)", fifo),
             ("p6-smudge", "a smudge filter in the copy's own .git/info/attributes and .git/config that weakens the pinned test whenever git archives it", smudge)]
 
 
