@@ -2,7 +2,7 @@
 """The planted-defect runner: every script-check row of the lane's planted-defect table is a mutated copy the named check must fail on.
 
     plants.py                run every plant (the fast ones) and print `plants: N of N killed`; exit 1 on a survivor
-    plants.py --full         also the rows whose named check is a whole suite (check-installers.py, the node suite): minutes each
+    plants.py --full         also the rows whose named check is a whole suite (check-installers.py, the node suite, bench-workers' selftest): minutes each
     plants.py --selftest     the runner's own plants: a survivor must fail the run, a missing anchor and a broken control too
 
 The WINDOWS_ONLY rows mutate a native-Windows branch, dead on POSIX: they join the table only on native Windows.

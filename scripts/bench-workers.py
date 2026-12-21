@@ -766,8 +766,8 @@ QUIET_CHILD_CASE = "the selftest's quiet child writes no bytecode cache"
 
 
 def quiet_child_case(t):
-    """Every OS (no pty needed): `child_argv` run on a stub script that only exits 0, beside a copy of sdrlib.py, with PYTHONDONTWRITEBYTECODE removed from
-    the environment: exit 0, and no __pycache__ in that directory."""
+    """Every OS (no pty needed): `child_argv` run on a stub script that only exits 0, beside a copy of sdrlib.py, with PYTHONDONTWRITEBYTECODE and
+    PYTHONPYCACHEPREFIX removed from the environment (a prefix would put the cache elsewhere and hide it): exit 0, and no __pycache__ in that directory."""
     import subprocess
     d = tempfile.mkdtemp(prefix="bench-workers-selftest-qc-")
     MADE.append(d)
@@ -778,6 +778,7 @@ def quiet_child_case(t):
             fh.write("import sys\nsys.exit(0)\n")
         env = dict(os.environ)
         env.pop("PYTHONDONTWRITEBYTECODE", None)
+        env.pop("PYTHONPYCACHEPREFIX", None)
         p = subprocess.run(child_argv([], script=stub), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=120)
         cache = os.path.lexists(os.path.join(d, "__pycache__"))
         t.case(QUIET_CHILD_CASE, p.returncode == 0 and not cache,

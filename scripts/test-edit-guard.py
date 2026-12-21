@@ -46,7 +46,7 @@ import sys
 import tempfile
 
 # sdrlib, loaded by path: this script is older than the library and is not one of its importers (the kernel's rules for importers
-# do not apply to it); it takes the library's git isolation and its tree remover (`remove_tree`, the self-test's cleanup) and nothing else.
+# do not apply to it); it takes the library's git helpers and isolation, its NOT RUN reporting and its tree remover (`remove_tree`, the self-test's cleanup).
 import importlib.util as _ilu
 sys.dont_write_bytecode = True  # the library is loaded for its helper; no .pyc beside it
 _sdrlib_spec = _ilu.spec_from_file_location("sdrlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "sdrlib.py"))
