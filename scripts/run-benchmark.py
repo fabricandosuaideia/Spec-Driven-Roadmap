@@ -13264,8 +13264,10 @@ def st_baseline_gate(t, tmp):
     the fixture shipped no tests/__init__.py, and the free smoke was green because the stand-in added the file)."""
     global BENCH
     for sc in sorted(GATE_GREEN_AT_BASELINE):
-        proj = fresh_tree(sc, "bg-" + sc)
-        t.ck("B-F14 %s: the pristine copy's own gate is green at baseline with GATE_SLEEP=0" % sc, baseline_gate_problem(sc, proj) == "", baseline_gate_problem(sc, proj))
+        for role in (SHAPE_ROLES if sc == "verifier-shape" else (None,)):  # verifier-shape is set up per role, never without one
+            proj = setup_one(sc, "bg-" + sc + ("-" + role if role else ""), True, role=role)[0]
+            t.ck("B-F14 %s%s: the pristine copy's own gate is green at baseline with GATE_SLEEP=0" % (sc, " (%s)" % role if role else ""),
+                 baseline_gate_problem(sc, proj) == "", baseline_gate_problem(sc, proj))
     t.ck("B-F14 the pipeline and manager fixtures ship tests/__init__.py (unittest discover -s tests -t . needs the package), and the canned files add none",
          all(os.path.isfile(os.path.join(BENCH, d, "tests", "__init__.py")) for d in ("pipeline-fixture", "manager-fixture")) and "tests/__init__.py" not in unit_files("x", "y"))
     proj = fresh_tree("loop-build", "bg-loop")
