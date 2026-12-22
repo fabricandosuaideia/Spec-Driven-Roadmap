@@ -36,6 +36,13 @@ Two readings of the seeder's and the gate's own words, each of which fails in th
    `not in flight` and `counts as done` must occur as often as when they were written, in their paragraph and in their step. It judges those words
    and nothing else: a release written in other words, or in another step or file, passes it. Executing the procedure is what finds those.
 
+5. The Spec Kit setup commit, which the person makes: Step 6 item 2c and section 2a step 5 of `references/speckit-cycle.md` must give the same rule.
+   The owed paths are read from `git -C <root> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore` (`OWED_CALL`, with
+   each text's own root placeholder), a line for `.specify/feature.json` owes nothing (`OWED_SKIP`), the command is `OWED_COMMIT` with `OWED_POINTER`
+   in front for a tracked pointer, each text says what happens when nothing is owed (`OWED_NONE`), and neither text may still suggest the fixed list
+   `FIXED_ADD`: in a project with no root .gitignore it made `git add` exit 128 and nothing was committed. The check reads those fragments, not the
+   reasoning around them.
+
 Run alone: `python3 scripts/check-consistency.py --only seed_states`.
 """
 
