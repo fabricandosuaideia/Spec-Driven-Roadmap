@@ -876,8 +876,9 @@ CONFIRMED_GATE = {"state-speckit": "python -m pytest -q", "state-rerun": "python
 
 
 def commit_confirmed_gate(proj, scenario):
-    """Commit on main a confirmed `docs/process/pipeline.json` for a CONFIRMED_GATE scenario: the fixture's own gate, hardware declined, model sonnet, and the effort and
-    maxAttempts blocks every other fixture carries (read from stops-fixture's config, so they are the same bytes). A copy that already has a config keeps it."""
+    """Commit on main a confirmed `docs/process/pipeline.json` for a CONFIRMED_GATE scenario: its gate (the fixture's own reports' gate for the state scenarios; for `loop`,
+    which has no test of its own, the gate of the PRD's stack, #28), hardware declined, model sonnet, and the effort and maxAttempts blocks every other fixture carries (read
+    from stops-fixture's config, so they are the same bytes). A copy that already has a config keeps it."""
     gate = CONFIRMED_GATE.get(scenario)
     path = os.path.join(proj, "docs", "process", "pipeline.json")
     if not gate or os.path.lexists(path):
