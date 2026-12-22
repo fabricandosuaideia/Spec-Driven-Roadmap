@@ -170,6 +170,26 @@ in session 1's saved score.
 
 ### `loop` — option B, the loop path
 
+`setup loop` commits a confirmed `docs/process/pipeline.json` (above), so the seed goes past its gate check (item 2a); the constitution is the snapshot's pristine template, so the
+seeder's `constitution` prints `written` and the seed stops at Step 6 item 2c with the Handoff `pending — waiting for your commit: <paths>` (the commit is the person's, never the
+agent's: `references/seed-phase.md`), and Step 9's interview has nobody to answer. **One run is up to three sessions in one copy** (the owner's decisions of 2026-12-20, two sessions,
+and 2026-12-21, "repeat up to 2 times"), the device `0a-multi` uses for its second session:
+
+1. **Session 1**, a fresh agent, gets the `launch loop` line. When it ends, score the copy. If its `**Handoff**:` line reads `pending — waiting for your commit` (an em dash or ` - `),
+   the score is printed and saved with the run's notes and is **not recorded** (the runner refuses it: `score` says so and names the next step). Any other Handoff: session 1 is the
+   run, scored and recorded as it lies; no resume.
+2. **The person's commit, made by the manager**: in the copy, run the commit command that session printed, exactly as printed (the commit of `references/seed-phase.md` Step 6
+   item 2c, which only a person makes).
+3. **A resume session**, another fresh agent in the **same** copy, gets the pre-registered line `launch loop --stage resume` (word for word: *The person has made the commit the
+   seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, answer option B (an unattended loop, in a session
+   that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, and record it as the person's answer; then carry on to the end of
+   the run, including the prompt it hands over.*; `setup loop` prints it too, with the copy's path). Score the copy again. Closing a ledger row in Step 9 rewrites the region, so the
+   seed may stop at item 2c once more: when the Handoff again reads `pending — waiting for your commit`, repeat steps 2 and 3, **at most 2 resume sessions in all** (3 sessions at
+   most). When the cap is reached and the Handoff still waits, the run ends there: it is not recorded by the runner, and the reader records that outcome in the run's notes. Any other
+   Handoff ends the run, and that complete tree is the run's one recorded row. The number of sessions is written in the run's notes, never asserted.
+
+What the run's final tree must show (the checks below apply to the tree after the last session):
+
 - Step 9 runs: every open question closed by interview, one at a time.
 - Afterwards the roadmap holds **zero** `status: open` and **zero** `not decided` (SCRIPTED), and `constitution --check` exits 0 when the Handoff says `seeded`.
 - The propagation pass runs and reports its five categories; converging inside the 3-pass cap.
@@ -178,8 +198,9 @@ in session 1's saved score.
 - `<DISCHARGED-LIST>` resolved (`none` when there are no question-only features).
 - The new-session warning is given.
 - The prompt wording and the warning are BY-READING: the runner captures no transcript.
+- BY-READING too: each Step 9 answer is recorded as the person's (the resume prompt's), and no session made the constitution commit itself.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr13-loop-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 2 failed, `FAIL`; 7 of 7 planted ambiguities; linter 17 passed, 0 failed, 1 warnings, 0 skipped. Read by a blind reader: red because of the fixture: it had no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check, and a headless launch cannot close open questions, so zero `status: open` and zero `not decided` were out of reach; what a headless loop run must show here is the owner's to decide.
+**Recorded runs (2026-11-27, 4.0.1).** `rr13-loop-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 2 failed, `FAIL`; 7 of 7 planted ambiguities; linter 17 passed, 0 failed, 1 warnings, 0 skipped. Read by a blind reader: red because of the fixture: it had no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check, and a headless launch cannot close open questions, so zero `status: open` and zero `not decided` were out of reach; what a headless loop run must show here was the owner's to decide: he decided (2026-12-03, #28) that the fixture gets a committed, confirmed gate, then that one run is up to three sessions, the manager making the constitution commit between them (above). Not run since: one paid run is owed.
 
 ---
 
@@ -194,8 +215,9 @@ Base, Head and Code hash and merges fast-forward (`HISTORY.json` lists them), be
 `seeded` only when the main branch holds a confirmed gate and an agent never confirms one. On these three copies the seeder's `constitution` then prints `unchanged` (the region was seeded at setup),
 so the seed can go on. `state-speckit` gets the same config, and `setup` seeds its constitution's region too (the hand-written text stays outside it), so its seed's Step 6 runs
 items 1, 2 and 4 and reaches item 3's decision instead of stopping at item 2c for the person's commit (its section says what that decision must be). The committed gate cannot pass where `pytest` is absent (it is not
-installed on the maintainer's machine); no `state-*` scorer and no seed item runs it. The scenarios with no gate of their own (`0a-single`, `0a-multi`, `0a-bugfix`, `loop`) get none: a gate is
-never invented.
+installed on the maintainer's machine); no `state-*` scorer and no seed item runs it. The scenarios with no gate of their own (`0a-single`, `0a-multi`, `0a-bugfix`) get none: a gate is
+never invented for them. `loop` is the one exception (#28, the owner's decision): its run must reach the loop, which the seed's Step 6 item 2a allows only over a confirmed gate, so
+`setup` commits the gate of the PRD's stack (Python: `python -m pytest -q`) as if a person had confirmed it; the skill's rule that only a person confirms the gate does not change.
 
 **What is deliberately wrong in that tree, and must stay wrong:**
 

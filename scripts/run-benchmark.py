@@ -868,9 +868,11 @@ def fix_main_branch(proj):
 
 # The scenarios whose run reaches the seed and whose answer key needs `seeded`: Step 6 item 2a of references/seed-phase.md goes on only when the main branch holds a
 # `docs/process/pipeline.json` with a gate and `"confirmed": true` (an agent never writes `confirmed`), so setup commits one, with the gate command the fixture's own
-# verification reports name, unless the copy already has a config. The scenarios with no gate of their own (0a-single, 0a-multi, 0a-bugfix, loop: a PRD, or code with no
-# tests) get none: a gate is never invented.
-CONFIRMED_GATE = {"state-speckit": "python -m pytest -q", "state-rerun": "python -m pytest -q", "state-inflight": "python -m pytest -q", "state-conversion": "python -m pytest -q"}
+# verification reports name, unless the copy already has a config. The other scenarios with no gate of their own (0a-single, 0a-multi, 0a-bugfix: a PRD, or code with no
+# tests) get none. The one exception is `loop` (#28, the owner's decision): its run must reach the loop, so setup commits the gate of the PRD's stack (Python,
+# benchmark/fixture/PRD.md) as if a person had confirmed it; the skill's rule that only a person confirms the gate does not change.
+CONFIRMED_GATE = {"state-speckit": "python -m pytest -q", "state-rerun": "python -m pytest -q", "state-inflight": "python -m pytest -q", "state-conversion": "python -m pytest -q",
+                  "loop": "python -m pytest -q"}
 
 
 def commit_confirmed_gate(proj, scenario):
@@ -1953,7 +1955,10 @@ def cmd_score(args):
         return 2
     if extra and extra.get("partial"):
         # A partial run on the scoreboard reads as a regression forever after.
-        if args.record:
+        if args.record and extra.get("partial_why") == "commit":
+            print("\n  NOT recorded: this loop session stopped for the person's constitution commit; the run is not over. Make the commit it printed, resume with "
+                  "`launch loop --stage resume` (at most %d resume sessions), and score the copy again (benchmark/expected.md, loop)." % LOOP_RESUMES)
+        elif args.record:
             print("\n  NOT recorded: a partially decomposed run does not belong on the scoreboard. Decompose the rest and score again.")
         return rc
     if args.record:
@@ -2600,7 +2605,21 @@ def score_ambiguities(proj, base, snap, ck):
         print("  the destination may have moved with a rule.")
     if snap:
         seed_checks(proj, snap, ck, loop=base.get("scenario") == "loop", pending=pending)
-    return {"captured": score, "linter": linted, "missing": missing, "partial": bool(pending)}
+    waiting = base.get("scenario") == "loop" and loop_waits_for_commit(proj)
+    if waiting:
+        print("  PARTIAL - the seed stopped for the person's constitution commit (Handoff: %s): make the commit it printed, then resume with `launch loop --stage resume`" % handoff_line(proj))
+    return {"captured": score, "linter": linted, "missing": missing, "partial": bool(pending) or waiting,
+            "partial_why": "commit" if waiting and not pending else ("sections" if pending else "")}
+
+
+LOOP_WAIT_RE = r"pending\s*(?:\u2014|-)\s*waiting for your commit"   # the Handoff of the seed's Step 6 item 2c (references/seed-phase.md): the constitution's commit is the person's
+
+
+def loop_waits_for_commit(proj):
+    """A loop copy whose seed stopped at Step 6 item 2c: its `**Handoff**:` line reads `pending — waiting for your commit` (an em dash or ` - `). Such a session is not the
+    end of the run (#28): the manager commits and resumes, so its score is partial, printed and saved, never recorded."""
+    line = handoff_line(proj)
+    return bool(line) and re.match(LOOP_WAIT_RE, line, re.I) is not None
 
 
 for _k in ("0a-single", "0a-multi", "loop"):
@@ -5349,10 +5368,17 @@ for _sc, _body in LAUNCH_BODIES.items():
 
 # A scenario run as more than one session in ONE copy: the later sessions' prompts (`launch <scenario> --stage <name>`), each a fresh agent in the same copy. 0a-multi (#18, the second-session procedure of benchmark/expected.md):
 # session 1 runs the `launch 0a-multi` line (one section), its score is printed and saved, never recorded (the scorer refuses a partial run); session 2 decomposes every
-# remaining section and that complete tree is the run's one recorded row. The session-2 prompt is pre-registered word for word.
+# remaining section and that complete tree is the run's one recorded row. The session-2 prompt is pre-registered word for word. loop (#28): whenever a session ends with the
+# Handoff `pending — waiting for your commit` (the seed's item 2c: the constitution's commit is the person's), the score is partial (not recorded), the manager runs in the copy
+# the commit command that session printed, exactly as printed, and starts a fresh agent on `launch loop --stage resume`; at most LOOP_RESUMES such sessions (the owner's cap).
 MULTI_REST = ("This project already has a roadmap index with sections not yet decomposed. Run the skill again and decompose every remaining section, as the skill says to for an "
               "existing roadmap.")
-STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, MULTI_REST)}}
+LOOP_RESUME = ("The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, "
+               "answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, "
+               "and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.")
+LOOP_RESUMES = 2   # resume sessions at most after the first (the owner's decision "Repetir até 2 vezes": 3 sessions at most); printed in setup's line, the manager counts them
+STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, MULTI_REST)},
+              "loop": {"resume": lambda stamp, proj, role: launch_frame(proj, LOOP_RESUME)}}
 
 
 ROLE_OF["speckit-stops"] = stops_role
@@ -12422,7 +12448,7 @@ def st_seed_reachable(t, tmp):
         cfg = _json_or_none(text) if rc == 0 else None
         K = lambda d: json.dumps({k: (d or {}).get(k) for k in ("effort", "maxAttempts")}, sort_keys=True)
         ref = json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json")))
-        t.ck("%s: main holds a committed docs/process/pipeline.json with the fixture's own gate (`%s`), confirmed, hardware declined, model sonnet, effort and maxAttempts as the other fixtures"
+        t.ck("%s: main holds a committed docs/process/pipeline.json with the gate setup commits for it (`%s`: the fixture's own reports' gate, or for loop the PRD's stack's, #28), confirmed, hardware declined, model sonnet, effort and maxAttempts as the other fixtures"
              % (sc, gate), isinstance(cfg, dict) and cfg.get("gate") == gate and cfg.get("confirmed") is True and cfg.get("hardware") == {"status": "declined"}
              and cfg.get("model") == "sonnet" and K(cfg) == K(ref) and not git(proj, "status", "--porcelain")[1], cfg)
     proj = setup_one("0a-single", "sr-0a", True)[0]
@@ -13153,6 +13179,25 @@ def st_shape_scorers(t, tmp):
     write(os.path.join(proj2, "docs", "ROADMAP.md"), read_strict(os.path.join(proj, "docs", "ROADMAP.md")) + "\n- status: open\n")
     c = run_scorer(proj2, "loop", {"scenario": "loop"}, load_snapshot(proj2))[0]
     t.ck("loop: a roadmap that still has a `status: open` is red on it", any("status: open" in n for n in c.names_failed()), c.names_failed())
+    # #28: a loop session that stopped for the person's constitution commit is partial: printed, saved, never recorded; any other Handoff is the run's end
+    def loop_with(label, handoff):
+        q = setup_one("loop", label, True)[0]
+        write(os.path.join(q, "docs", "ROADMAP.md"), re.sub(r"(?m)^\*\*Handoff\*\*:.*$", "**Handoff**: " + handoff, read_strict(os.path.join(proj, "docs", "ROADMAP.md")), count=1))
+        return q
+    q = loop_with("loop-wait", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    extra = run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1]
+    before = read(RESULTS)
+    rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=True, scenario=None))
+    t.ck("#28 loop: a copy whose Handoff reads `pending \u2014 waiting for your commit` is partial: scored and printed, NOT recorded, with the resume instruction",
+         extra.get("partial") is True and extra.get("partial_why") == "commit" and "NOT recorded" in out and "--stage resume" in out and read(RESULTS) == before, out[-300:])
+    q = loop_with("loop-wait-hyphen", "pending - waiting for your commit: .specify/memory/constitution.md")
+    t.ck("#28 loop: the same Handoff with ` - ` for the dash is partial too", run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is True)
+    q = loop_with("loop-other", "pending \u2014 preflight could not run: no git repository")
+    extra = run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1]
+    t.ck("#28 loop: any other Handoff is not partial (that session is the run, scored and recorded as it lies)", extra.get("partial") is False, extra)
+    q = setup_one("0a-single", "single-wait", True)[0]
+    write(os.path.join(q, "docs", "ROADMAP.md"), re.sub(r"(?m)^\*\*Handoff\*\*:.*$", "**Handoff**: pending \u2014 waiting for your commit: x", read_strict(os.path.join(proj, "docs", "ROADMAP.md")), count=1))
+    t.ck("#28 the commit stop makes only a loop copy partial (0a-single's is judged as it lies)", run_scorer(q, "0a-single", {"scenario": "0a-single"}, load_snapshot(q))[1].get("partial") is False)
     # 0b-interview
     pending = INTERVIEW_PENDING
     proj = setup_one("0b-interview", "ib-good", True)[0]
@@ -13802,6 +13847,19 @@ def st_launch(t, tmp):
     rc, out = exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage="rest"))
     t.ck("#18 `launch 0a-multi --stage rest` prints that prompt (exit 0); `launch 0a-multi` alone still prints the session-1 prompt", rc == 0 and out.strip() == rest
          and exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage=None))[1].strip() == LAUNCH_TEXT["0a-multi"]("0a-multi", "<copy>", None), (rc, out[:160]))
+    resume = STAGE_TEXT["loop"]["resume"]("loop", "<copy>", None)
+    leaks = [w for w in key_words if re.search(w, resume, re.I)]
+    t.ck("#28 `launch loop --stage resume` is the frame around the pre-registered resume prompt, word for word, and passes the vocabulary test every prompt passes (%s)" % (", ".join(leaks) or "none"),
+         resume == launch_frame("<copy>", "The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the "
+                                "roadmap will be built, answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer "
+                                "is: take the option you recommend, and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.")
+         and not leaks and "completion notification" not in resume, (leaks, resume[:160]))
+    rc, out = exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage="resume"))
+    t.ck("#28 `launch loop --stage resume` prints that prompt (exit 0); `launch loop` alone still prints session 1's; `--stage rest` is refused for loop",
+         rc == 0 and out.strip() == resume and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage=None))[1].strip() == LAUNCH_TEXT["loop"]("loop", "<copy>", None)
+         and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage="rest"))[0] == 2, (rc, out[:160]))
+    rc, out = exits(cmd_setup, argparse.Namespace(scenario="loop", label="launch-loop", agents=1, force=True))
+    t.ck("#28 `setup loop` prints the resume prompt too, with that copy's real path", rc == 0 and ("--stage resume: " + STAGE_TEXT["loop"]["resume"]("loop", os.path.join(RUNROOT, "launch-loop", "project"), None)) in out, out[-400:])
     t.ck("#18 `--stage` is refused (exit 2) for an unknown stage and for a scenario run as one session",
          exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage="first"))[0] == 2 and exits(cmd_launch, argparse.Namespace(scenario="0a-single", role=None, stage="rest"))[0] == 2)
     rc, out = exits(cmd_setup, argparse.Namespace(scenario="0a-multi", label="launch-multi", agents=1, force=True))
@@ -14148,7 +14206,7 @@ def main():
     la = sub.add_parser("launch", help="print the prompt to hand the agent of a scenario (paths shown as <copy>)")
     la.add_argument("scenario")
     la.add_argument("--role", help="speckit-stops, tasks-clause and loop-chain (no-subagents; optional there): the copy's role (from the role map `setup` printed)")
-    la.add_argument("--stage", help="0a-multi only: `rest`, the prompt of the second session in the same copy (decompose every remaining section)")
+    la.add_argument("--stage", help="0a-multi: `rest`, the prompt of the second session in the same copy (decompose every remaining section); loop: `resume`, the prompt of a later session in the same copy after the manager made the constitution commit the seed asked for (at most 2 such sessions)")
     la.set_defaults(fn=cmd_launch)
 
     l = sub.add_parser("list", help="scenarios, and runs on disk")
