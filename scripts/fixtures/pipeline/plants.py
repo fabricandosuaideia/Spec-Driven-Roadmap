@@ -63,6 +63,7 @@ SKIP_DIRS = {".git", ".scratch", "__pycache__", "node_modules"}
 TIMEOUT_S = 420
 LONG_S = 1500  # a whole suite (check-installers.py, the node suite behind require_cases.py check-pipeline) under the load of a shared machine
 WORKERS = 4
+RED_TAIL = (12, 2000)   # a red control's output shown: its last lines, and at most this many characters of them
 
 
 def loader():
@@ -491,11 +492,19 @@ def safe_run(tree, argv):
 
 
 def run_check(tree, argv):
+    """(exit code, stdout and stderr together); a run that timed out is (None, what it wrote before it was killed)."""
     try:
         p = run_group(argv, cwd=tree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=budget_for(argv), stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        return None, ""
+    except subprocess.TimeoutExpired as exc:
+        return None, (exc.output or b"").decode("utf-8", "replace")
     return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def tail_of(output):
+    """The last lines of a run's output (stdout and stderr together), bounded by RED_TAIL: what a red control shows of why it is red."""
+    lines = [ln.rstrip() for ln in (output or "").split("\n") if ln.strip()][-RED_TAIL[0]:]
+    text = "\n".join(lines)
+    return text[-RED_TAIL[1]:] if text else "(it printed nothing)"
 
 
 def case_ok(output, case):
@@ -539,8 +548,10 @@ def run_table(table, root, workers=WORKERS, say=print, vocab=None, state=None):
             ctl = list(ex.map(lambda i: safe_run(trees[i % n], argvs[i]), range(len(argvs))))
         controls = {tuple(a): r for a, r in zip(argvs, ctl)}
         bad_controls = [a for a, (rc, _o) in controls.items() if rc != 0]
-        for a in bad_controls:
-            say("CONTROL RED: %s exits %s on the unmutated copy" % (" ".join(a), controls[a][0]))
+        for a in bad_controls:   # with its last lines: a gate that hides why it failed is a red nobody can act on
+            say("CONTROL RED: %s exits %s on the unmutated copy%s; its last lines:\n%s" % (
+                " ".join(a), controls[a][0], " (timed out after %d s)" % budget_for(a) if controls[a][0] is None else "",
+                "\n".join("    | " + ln for ln in tail_of(controls[a][1]).split("\n"))))
         if state == "present":   # a copy that judged without the list its parent holds: a failure, never a quiet count
             for a, (rc, o) in controls.items():
                 if rc == 0 and NOT_RUN in (o or ""):
@@ -572,7 +583,7 @@ def run_table(table, root, workers=WORKERS, say=print, vocab=None, state=None):
             if mutated == original:
                 return (pid, False, "the mutation changed nothing")
             if tuple(argv) in controls and controls[tuple(argv)][0] != 0:
-                return (pid, False, "the control for this check is red")
+                return (pid, False, "the control for this check is red (its last line: %s)" % tail_of(controls[tuple(argv)][1]).split("\n")[-1][-200:])
             try:
                 with open(path, "w", encoding="utf-8", newline="") as fh:
                     fh.write(mutated)
@@ -665,6 +676,14 @@ def selftest():
         red = [sys.executable, "-B", "-c", "import sys; sys.exit(1)"]
         res, ok = run_table([("S5", "read.txt", sub("alpha", "omega"), red, None)], src, 1, quiet)
         expect("a check that is red on the unmutated copy kills nothing", not ok and not res[0][1] and report(res, ok, quiet) == 1)
+        loud = [sys.executable, "-B", "-c", "import sys\nfor i in range(30): print('noise %d' % i)\nprint('out: the reason', flush=True)\n"
+                "sys.stderr.write('err: the traceback\\n'); sys.exit(2)"]
+        said = []
+        res, ok = run_table([("S5b", "read.txt", sub("alpha", "omega"), loud, None)], src, 1, said.append)
+        shown = "\n".join(said)
+        expect("a red control prints its last lines, stdout and stderr, bounded (and the row names its last line)",
+               not ok and "CONTROL RED: " in shown and "    | out: the reason" in shown and "    | err: the traceback" in shown
+               and "noise 19" not in shown and "noise 20" in shown and res[0][2] == "the control for this check is red (its last line: err: the traceback)")
         with open(os.path.join(src, "twice.txt"), "w", encoding="utf-8") as fh:
             fh.write("x x\n")
         twice = [sys.executable, "-B", "-c", "import sys; sys.exit(0 if 'x x' in open('twice.txt').read() else 1)"]
@@ -711,6 +730,15 @@ def selftest():
         expect("a whole suite gets the long budget and any other check the plain one", budget_for([PY, "scripts/check-installers.py"]) == LONG_S
                and budget_for([PY, "x/require_cases.py", "check-pipeline"]) == LONG_S and budget_for(slow) == TIMEOUT_S)
         expect("a check that times out under the mutation is not a kill", ok and not res[0][1] and "timed out" in res[0][2])
+        hung = [sys.executable, "-B", "-c", "import time; print('started, then hung', flush=True); time.sleep(30)"]
+        said = []
+        kept, TIMEOUT_S = TIMEOUT_S, 2
+        try:
+            res, ok = run_table([("S11b", "read.txt", sub("alpha", "omega"), hung, None)], src, 1, said.append)
+        finally:
+            TIMEOUT_S = kept
+        expect("a control that times out is red and still prints what it wrote before it was killed",
+               not ok and "(timed out after 2 s)" in said[0] and "    | started, then hung" in said[0])
         def slowly(old, new):
             inner = sub(old, new)
 
