@@ -1959,8 +1959,9 @@ def cmd_score(args):
     if extra and extra.get("partial"):
         # A partial run on the scoreboard reads as a regression forever after.
         if args.record and extra.get("partial_why") == "commit":
-            print("\n  NOT recorded: this loop session stopped for the person's constitution commit; the run is not over. Make the commit with `run-benchmark.py commit-wait <copy>` (never the agent's own command), resume with "
-                  "`launch loop --stage resume` (at most %d resume sessions), and score the copy again (benchmark/expected.md, loop)." % LOOP_RESUMES)
+            print("\n  NOT recorded: this loop session stopped for the person's constitution commit. Make the commit with `run-benchmark.py commit-wait <copy>` (never the agent's own command), resume with "
+                  "`launch loop --stage resume` (at most %d resume sessions), and score the copy again (benchmark/expected.md, loop). The scorer cannot count sessions: if this was "
+                  "resume session %d, the run ends here, not recorded, and its outcome goes in the run's notes." % (LOOP_RESUMES, LOOP_RESUMES))
         elif args.record:
             print("\n  NOT recorded: a partially decomposed run does not belong on the scoreboard. Decompose the rest and score again.")
         return rc
