@@ -2366,14 +2366,10 @@ def cmd_commit_wait(args):
     scenario = (load_baseline(args.dir) or {}).get("scenario")
     if scenario != "loop":
         die("commit-wait is for a loop copy; this copy's baseline says %r. Nothing was committed." % scenario, 2)
-    line = handoff_line(proj)
-    if not line or re.match(LOOP_WAIT_RE, line, re.I) is None:
-        die("the copy's **Handoff** line does not read `pending — waiting for your commit` (it reads %r): no commit is asked for. Nothing was committed; the run ends here, "
-            "write the outcome in the run's notes." % line, 2)
+    why = loop_wait_problem(proj)
+    if why:
+        die("no commit is owed here: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % why, 2)
     owed = loop_owed_paths(proj)
-    if not owed:
-        die("the Handoff waits for a commit, but nothing under %s is changed or untracked: nothing is owed. Nothing was committed; the run ends here, write the outcome in "
-            "the run's notes." % ", ".join(LOOP_OWED), 2)
     loop_git(proj, "add", "-A", "--", *owed)
     rc, out, err = loop_git(proj, "commit", "-q", "--no-verify", "-m", LOOP_WAIT_MESSAGE, "--", *owed)
     if rc != 0:
@@ -2684,12 +2680,33 @@ def loop_owed_paths(proj):
     return sorted(p for p in set(paths) if p not in LOOP_NOT_OWED)
 
 
-def loop_waits_for_commit(proj):
-    """A loop copy whose seed stopped at Step 6 item 2c: its `**Handoff**:` line reads `pending — waiting for your commit` (an em dash or ` - `) AND a commit is really
-    owed (loop_owed_paths is not empty). Such a session is not the end of the run (#28): the manager commits and resumes, so its score is partial, printed and saved,
-    never recorded. The Handoff alone over a clean tree is no wait: that copy is scored, and recorded, as it lies."""
+LOOP_WAIT_PATHS = (".specify/memory/constitution.md", ".gitignore", ".specify/.gitignore")   # the only files the seed's item 2c leaves for the person's commit
+
+
+def loop_wait_problem(proj):
+    """'' when a loop copy really waits for the person's commit of the seed's Step 6 item 2c (#28), else why not. All must hold: the `**Handoff**:` line reads
+    `pending — waiting for your commit`; something is owed (loop_owed_paths); every owed path is one of LOOP_WAIT_PATHS (the constitution, a .gitignore), so a stray
+    file under .specify or .claude/skills is no wait; and the seeder's `constitution --check` exits 0 on the working tree (the region is the seeder's, not edited by hand)."""
     line = handoff_line(proj)
-    return bool(line) and re.match(LOOP_WAIT_RE, line, re.I) is not None and bool(loop_owed_paths(proj))
+    if not line or re.match(LOOP_WAIT_RE, line, re.I) is None:
+        return "the Handoff line does not read `pending — waiting for your commit` (it reads %r)" % line
+    owed = loop_owed_paths(proj)
+    if not owed:
+        return "nothing under %s is changed or untracked: nothing is owed" % ", ".join(LOOP_OWED)
+    odd = [p for p in owed if p not in LOOP_WAIT_PATHS]
+    if odd:
+        return "the tree owes paths the seed never leaves for the person's commit: %s" % ", ".join(odd[:6])
+    rc = run_seed(proj, "constitution", "--check")[0]
+    if rc != 0:
+        return "the constitution's region does not follow the roadmap's ledger (`speckit-seed.py constitution --check` exit %d): it is not the seeder's" % rc
+    return ""
+
+
+def loop_waits_for_commit(proj):
+    """A loop copy whose seed stopped at Step 6 item 2c and really owes the person's commit (loop_wait_problem is ''). Such a session is not the end of the run (#28): the
+    harness commits and resumes, so its score is partial, printed and saved, never recorded. Any other copy, a waiting Handoff over a tree that owes nothing, a stray file
+    or a hand-edited region included, is scored, and recorded, as it lies."""
+    return loop_wait_problem(proj) == ""
 
 
 for _k in ("0a-single", "0a-multi", "loop"):
@@ -13165,6 +13182,7 @@ def bugfix_entries(groups, open_b6=True):
 
 def st_shape_scorers(t, tmp):
     global RESULTS
+    import contextlib
     # the seven-ambiguity scorer on a roadmap that carries all seven
     proj = pauta_roadmap_tree("amb-good")
     shutil.rmtree(os.path.join(proj, ".specify"))   # a baseline-less, snapshot-less tree: the plain ambiguity score
@@ -13287,12 +13305,23 @@ def st_shape_scorers(t, tmp):
         RESULTS = kept
     t.ck("#28 loop: a waiting Handoff over a tree that owes no commit is no wait: scored and RECORDED as it lies", loop_owed_paths(q) == [] and "NOT recorded" not in out and recorded,
          (loop_owed_paths(q), out[-200:]))
+    q = loop_with("loop-stray", "pending \u2014 waiting for your commit: .specify/memory/constitution.md", wait=False)
+    write(os.path.join(q, ".specify", "notes.txt"), "a note\n")
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+    t.ck("#28 loop: a stray .specify/notes.txt over a pristine constitution is no wait: not partial (recorded as it lies), and commit-wait refuses naming it",
+         run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is False and rc == 2 and ".specify/notes.txt" in err.getvalue(), (rc, err.getvalue()[-200:]))
+    q = loop_with("loop-handedit", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    edit_file(q, ".specify/memory/constitution.md", lambda x: x.replace(BEGIN_MARK + "\n", BEGIN_MARK + "\nAn edit by hand inside the region.\n", 1))
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+    t.ck("#28 loop: a hand-edited region (constitution --check not 0) is no wait: not partial, and commit-wait refuses saying the region is not the seeder's",
+         run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is False and rc == 2 and "constitution --check" in err.getvalue(), (rc, err.getvalue()[-200:]))
     q = loop_with("loop-owed", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
     owed = loop_owed_paths(q)
     t.ck("#28 loop_owed_paths: the seeder's written constitution is owed, the feature pointer never is", ".specify/memory/constitution.md" in owed and ".specify/feature.json" not in owed, owed)
     # #28: commit-wait makes the person's commit, exactly what is owed, and refuses (exit 2, nothing committed) when nothing is owed or the Handoff is not the wait
     head0 = git(q, "rev-parse", "HEAD")[1]
-    import contextlib
     with contextlib.redirect_stderr(io.StringIO()):
         rc, out = exits(cmd_commit_wait, argparse.Namespace(dir=q))
         files = sorted(git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
