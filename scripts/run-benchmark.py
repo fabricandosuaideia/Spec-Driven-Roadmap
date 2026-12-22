@@ -2359,9 +2359,16 @@ LOOP_WAIT_MESSAGE = "Commit what the seed left for the person's commit (made by 
 
 
 def cmd_commit_wait(args):
-    """`commit-wait <copy>`: the person's commit of the seed's Step 6 item 2c, made by the harness for a loop run (#28): exactly loop_owed_paths (the changed or untracked
-    files under .specify, .claude/skills and .gitignore, the feature pointer never), with LOOP_WAIT_MESSAGE. Refuses, exit 2 and nothing committed, a copy that is not a loop
-    run, a Handoff that does not read the wait, or a tree that owes nothing: then the run ends there, and its outcome goes in the run's notes."""
+    """`commit-wait <copy>`: the person's commit of the seed's Step 6 item 2c, made by the harness for a loop run (#28): exactly loop_owed_entries (what differs under
+    .specify, .claude/skills and .gitignore, the feature pointer never), with LOOP_WAIT_MESSAGE. Refuses, exit 2 and nothing committed, a copy that is not a loop
+    run, a Handoff that does not read the wait, or a tree that owes nothing: then the run ends there, and its outcome goes in the run's notes.
+
+    The commit is built by plumbing, never `git add` or `git commit`: each owed file is hashed as its bytes lie (`hash-object -w --no-filters`) into a temporary index
+    in the run directory seeded from HEAD, `write-tree`, `commit-tree --no-gpg-sign`, and `update-ref` from the old HEAD; the copy's own index becomes the new
+    commit's tree plus its own staged entries for every other path, built in a second temporary index and moved in under git's lock (git never writes the copy's
+    index: that would re-read racily clean files through the copy's clean filters). None of these reads a hook, a filter, a signing program or an fsmonitor of the
+    copy's config (LOOP_GIT_CONFIG covers the rest), so nothing an agent wrote there runs, and every committed blob is byte-equal to the working-tree file. When the
+    index is locked, nothing is committed; when it cannot be replaced, HEAD is put back."""
     proj = project_of(args.dir)
     scenario = (load_baseline(args.dir) or {}).get("scenario")
     if scenario != "loop":
@@ -2374,18 +2381,114 @@ def cmd_commit_wait(args):
     if made >= LOOP_RESUMES:
         die("commit-wait already made %d commit(s) in this run, the cap (%d resume sessions). Nothing was committed; the run ends here, not recorded, write the outcome in "
             "the run's notes." % (made, LOOP_RESUMES), 2)
-    owed = loop_owed_paths(proj)
-    present = [p for p in owed if os.path.lexists(os.path.join(proj, *p.split("/")))]   # a path a rename removed is never a pathspec of `add` (git refuses one that matches nothing)
-    rc, out, err = loop_git(proj, "add", "-A", "--", *present) if present else (0, "", "")
-    if rc == 0:
-        rc, out, err = loop_git(proj, "commit", "-q", "--no-verify", "-m", LOOP_WAIT_MESSAGE, "--", *owed)
+    entries = loop_owed_entries(proj) or []
+    owed = [p for p, _k in entries]
+    odd = ["%s (%s)" % (p, k) for p, k in entries if k not in "MAD"]
+    if odd:
+        die("the tree owes paths that are no regular file: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % ", ".join(odd[:6]), 2)
+    fail = lambda what, rc, out, err: die("git %s failed (exit %d): %s. Nothing was committed; the run ends here, write the outcome in the run's notes."
+                                          % (what, rc, " ".join((err or out).split())[:300] or "no message"), 2)
+    rc, old, err = loop_git(proj, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    old = old.strip()
+    if rc != 0 or not old:
+        fail("rev-parse HEAD", rc, old, err)
+    head = loop_head_files(proj) or {}
+    adds = [p for p, k in entries if k in "MA"]
+    shas = []
+    if adds:
+        rc, out, err = loop_git(proj, "hash-object", "-w", "--no-filters", "--stdin-paths", text_in="\n".join(adds) + "\n")
+        shas = out.split()
+        if rc != 0 or len(shas) != len(adds):
+            fail("hash-object", rc, out, err)
+    zero = "0" * len(old)
+    info = "".join("%s %s\t%s\n" % (head.get(p, ("100644",))[0], s, p) for p, s in zip(adds, shas))
+    info += "".join("0 %s\t%s\n" % (zero, p) for p, k in entries if k == "D")
+    # The copy's index is never written by git: writing an index re-reads its racily clean entries through the copy's clean filters. The new index is built in a
+    # temporary file (read-tree of the new commit, then the copy's own staged entries for the paths the commit does not take, zero stat, so nothing is re-read),
+    # and put in place under git's own lock protocol (index.lock, created exclusively, renamed over the index).
+    rundir = os.path.dirname(proj)
+    temps = [os.path.join(rundir, ".commit-wait.index"), os.path.join(rundir, ".commit-wait.next-index")]   # in the run directory, outside the copy; removed below
+    for f in temps + [t + ".lock" for t in temps]:
+        if os.path.lexists(f):
+            die("%s exists (an earlier commit-wait was killed?): remove it and run commit-wait again. Nothing was committed." % f, 2)
+    rc, gitdir, err = loop_git(proj, "rev-parse", "--absolute-git-dir")
+    if rc != 0 or not gitdir.strip():
+        fail("rev-parse --absolute-git-dir", rc, gitdir, err)
+    live = os.path.join(gitdir.strip(), "index")
+    lock = live + ".lock"
+    rc, staged, err = loop_git(proj, "ls-files", "-s", "-z")   # the copy's index as it lies (read, never written)
     if rc != 0:
-        loop_git(proj, "reset", "-q", "--", *owed)   # what the add staged is put back as it was: unstaged
-        die("git failed (exit %d): %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % (rc, " ".join((err or out).split())[:300] or "no message"), 2)
-    rc, out, _ = loop_git(proj, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")
-    took = sorted(out.split())
-    if rc != 0 or took != owed:
-        die("the commit took %s, not exactly the owed %s: the run ends here; look at the copy and write the outcome in the run's notes." % (took or "nothing git can list", owed), 2)
+        fail("ls-files", rc, staged, err)
+    rc, oldtree, err = loop_git(proj, "ls-tree", "-r", "-z", "--full-tree", old)
+    if rc != 0:
+        fail("ls-tree", rc, oldtree, err)
+    at_old = {}
+    for ent in oldtree.split("\0"):
+        if "\t" in ent:
+            meta, path = ent.split("\t", 1)
+            at_old[path] = (meta.split()[0], meta.split()[2])
+    keep, in_index = [], set()
+    for ent in staged.split("\0"):
+        if "\t" not in ent:
+            continue
+        meta, path = ent.split("\t", 1)
+        mode, sha, stage = meta.split()
+        in_index.add(path)
+        if path not in owed and (stage != "0" or at_old.get(path) != (mode, sha)):
+            keep.append("%s %s %s\t%s\n" % (mode, sha, stage, path))
+    keep += ["0 %s\t%s\n" % (zero, p) for p in at_old if p not in owed and p not in in_index]
+    try:
+        tenv = {"GIT_INDEX_FILE": temps[0]}
+        for what, call in (("read-tree", lambda: loop_git(proj, "read-tree", old, env=tenv)),
+                           ("update-index", lambda: loop_git(proj, "update-index", "--index-info", env=tenv, text_in=info))):
+            rc, out, err = call()
+            if rc != 0:
+                fail(what, rc, out, err)
+        rc, tree, err = loop_git(proj, "write-tree", env=tenv)
+        if rc != 0:
+            fail("write-tree", rc, tree, err)
+        rc, new, err = loop_git(proj, "commit-tree", tree.strip(), "-p", old, "--no-gpg-sign", "-m", LOOP_WAIT_MESSAGE)
+        new = new.strip()
+        if rc != 0 or not new:
+            fail("commit-tree", rc, new, err)
+        rc, out, _ = loop_git(proj, "diff-tree", "-r", "-z", "--no-renames", "--name-only", old, new)
+        took = sorted(p for p in out.split("\0") if p)
+        if rc != 0 or took != owed:
+            die("the commit built took %s, not exactly the owed %s: nothing was committed; the run ends here, write the outcome in the run's notes." % (took or "nothing git can list", owed), 2)
+        nenv = {"GIT_INDEX_FILE": temps[1]}
+        rc, out, err = loop_git(proj, "read-tree", new, env=nenv)
+        if rc == 0 and keep:
+            rc, out, err = loop_git(proj, "update-index", "--index-info", env=nenv, text_in="".join(keep))
+        if rc != 0:
+            fail("read-tree (the copy's next index)", rc, out, err)
+        with open(temps[1], "rb") as fh:
+            body = fh.read()
+        try:
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        except OSError as exc:
+            die("the copy's index cannot be locked (%s: %s; another git process holds it?). Nothing was committed; the run ends here, write the outcome in the run's notes."
+                % (lock, exc.strerror or exc), 2)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(body)
+            rc, out, err = loop_git(proj, "update-ref", "-m", "commit-wait", "HEAD", new, old)
+            if rc != 0:
+                fail("update-ref", rc, out, err)
+            try:
+                os.replace(lock, live)
+            except OSError as exc:
+                brc, bout, berr = loop_git(proj, "update-ref", "-m", "commit-wait: put back", "HEAD", old, new)
+                if brc != 0:
+                    die("the commit %s was made, but the copy's index could not be replaced (%s) and putting HEAD back to %s failed too (%s): look at the copy; the run ends here."
+                        % (new, exc.strerror or exc, old, " ".join((berr or bout).split())[:200]), 2)
+                die("the copy's index could not be replaced (%s): HEAD was put back. Nothing was committed; the run ends here, write the outcome in the run's notes." % (exc.strerror or exc), 2)
+        finally:
+            if os.path.isfile(lock) and not os.path.islink(lock):
+                os.remove(lock)
+    finally:
+        for f in temps + [t + ".lock" for t in temps]:
+            if os.path.isfile(f) and not os.path.islink(f):
+                os.remove(f)
     print("committed %d path(s) the seed left for the person: %s" % (len(owed), ", ".join(owed[:8]) + (" ..." if len(owed) > 8 else "")))
     print("next: a fresh agent in this copy on `launch loop --stage resume` (resume session %d of at most %d)" % (made + 1, LOOP_RESUMES))
     return 0
@@ -2659,33 +2762,73 @@ LOOP_OWED = (".specify", ".claude/skills", ".gitignore")   # what the seed's ite
 LOOP_NOT_OWED = (".specify/feature.json",)                # the feature pointer is never committed (references/seed-phase.md)
 
 
-LOOP_GIT_CONFIG = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull)   # the copy's own hooks and fsmonitor never run (sdrlib's git wrapper does the same)
+# Every git call commit-wait and the loop's wait test make in the copy: no hook, fsmonitor, attributes file, signature display or replace object of the copy's own
+# config runs or counts (an agent may have written any of them), and every GIT_* variable of the caller's environment is dropped (loop_git). What reads a file
+# reads it with no filter (hash-object --no-filters), and the commit is built by plumbing that reads no signing, filter or hook config (cmd_commit_wait).
+LOOP_GIT_CONFIG = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "core.attributesFile=" + os.devnull,
+                   "-c", "log.showSignature=false", "--no-replace-objects")
 
 
-def loop_git(proj, *args):
-    """(exit code, stdout, stderr) of one git call in the copy with LOOP_GIT_CONFIG: the copy's hooks and fsmonitor, which an agent may have set, never run."""
-    return run_cmd(["git"] + list(LOOP_GIT_CONFIG) + list(args), cwd=proj, env=GIT_ENV, drop=GIT_BUILD_DROP)
+def loop_git(proj, *args, env=None, text_in=None):
+    """(exit code, stdout, stderr) of one git call in the copy with LOOP_GIT_CONFIG, every GIT_* variable of this process dropped and GIT_ENV's identity set (plus `env`)."""
+    drop = tuple(k for k in os.environ if k.startswith("GIT_"))
+    return run_cmd(["git"] + list(LOOP_GIT_CONFIG) + list(args), cwd=proj, env=dict(GIT_ENV, **(env or {})), text_in=text_in, drop=drop)
+
+
+def loop_head_files(proj):
+    """{path: (mode, sha)} of HEAD's files under LOOP_OWED (ls-tree: no filter, no attribute), or None when git cannot say."""
+    rc, out, _ = loop_git(proj, "ls-tree", "-r", "-z", "HEAD", "--", *LOOP_OWED)
+    if rc != 0:
+        return None
+    head = {}
+    for ent in out.split("\0"):
+        if "\t" in ent:
+            meta, path = ent.split("\t", 1)
+            head[path] = (meta.split()[0], meta.split()[2])
+    return head
+
+
+def loop_owed_entries(proj):
+    """[(path, kind)] of what differs under LOOP_OWED between HEAD and the working tree, LOOP_NOT_OWED aside, sorted: `M` a tracked regular file whose bytes changed,
+    `A` a regular file HEAD lacks (untracked and not ignored, or staged), `D` a tracked path gone, `T` a path that is no regular file where one is needed (a link, a
+    directory, a changed link). The index plays no part: the bytes are hashed with no filter (`hash-object --no-filters`), so no clean filter, fsmonitor or status
+    machinery of the copy runs. A mode change alone is no difference. None when git cannot say."""
+    head = loop_head_files(proj)
+    rc, others, _ = loop_git(proj, "ls-files", "-z", "--others", "--exclude-standard", "--", *LOOP_OWED)
+    rc2, staged, _ = loop_git(proj, "ls-files", "-z", "--", *LOOP_OWED)
+    if head is None or rc != 0 or rc2 != 0:
+        return None
+    kinds, hashed = {}, []
+    for path, (mode, sha) in head.items():
+        full = os.path.join(proj, *path.split("/"))
+        if mode == "160000":
+            continue
+        if not os.path.lexists(full):
+            kinds[path] = "D"
+        elif mode == "120000":
+            same = os.path.islink(full) and loop_git(proj, "cat-file", "blob", sha)[1] == os.readlink(full)
+            if not same:
+                kinds[path] = "T"
+        elif os.path.islink(full) or not os.path.isfile(full) or "\n" in path:
+            kinds[path] = "T"
+        else:
+            hashed.append(path)
+    if hashed:
+        rc, out, _ = loop_git(proj, "hash-object", "--no-filters", "--stdin-paths", text_in="\n".join(hashed) + "\n")
+        shas = out.split()
+        if rc != 0 or len(shas) != len(hashed):
+            return None
+        kinds.update((p, "M") for p, s in zip(hashed, shas) if s != head[p][1])
+    for path in set(p.rstrip("/") for p in (others + "\0" + staged).split("\0") if p):
+        full = os.path.join(proj, *path.split("/"))
+        if path not in head and os.path.lexists(full):
+            kinds[path] = "A" if os.path.isfile(full) and not os.path.islink(full) else "T"
+    return sorted((p, k) for p, k in kinds.items() if p not in LOOP_NOT_OWED)
 
 
 def loop_owed_paths(proj):
-    """The changed or untracked files under LOOP_OWED (those that exist or are tracked), LOOP_NOT_OWED aside: what the person's commit would take. [] when nothing is owed
-    or git cannot say."""
-    rc, out, _ = loop_git(proj, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *LOOP_OWED)
-    if rc != 0:
-        return []
-    paths, items = [], out.split("\0")
-    i = 0
-    while i < len(items):
-        ent = items[i]
-        i += 1
-        if len(ent) < 4:
-            continue
-        code, path = ent[:2], ent[3:]
-        if code[0] in "RC":   # a rename or copy: the next field is the old path, owed too (its removal)
-            paths.append(items[i])
-            i += 1
-        paths.append(path)
-    return sorted(p for p in set(paths) if p not in LOOP_NOT_OWED)
+    """The paths of loop_owed_entries: what the person's commit would take. [] when nothing is owed or git cannot say."""
+    return [p for p, _k in (loop_owed_entries(proj) or [])]
 
 
 LOOP_WAIT_PATHS = (".specify/memory/constitution.md", ".gitignore", ".specify/.gitignore")   # the only files the seed's item 2c leaves for the person's commit
@@ -5471,7 +5614,8 @@ for _sc, _body in LAUNCH_BODIES.items():
 # session 1 runs the `launch 0a-multi` line (one section), its score is printed and saved, never recorded (the scorer refuses a partial run); session 2 decomposes every
 # remaining section and that complete tree is the run's one recorded row. The session-2 prompt is pre-registered word for word. loop (#28): whenever a session ends with the
 # Handoff `pending — waiting for your commit` (the seed's item 2c: the constitution's commit is the person's) over a tree that owes that commit, the score is partial (not
-# recorded), the manager runs `commit-wait <copy>` (the harness commits exactly what is owed; the operator never runs a command an agent wrote) and starts a fresh agent on
+# recorded), the manager runs `commit-wait <copy>` (the harness commits exactly what is owed, by plumbing that runs nothing of the copy's git config; the operator never
+# runs a command an agent wrote) and starts a fresh agent on
 # `launch loop --stage resume`; at most LOOP_RESUMES such sessions (the owner's cap).
 MULTI_REST = ("This project already has a roadmap index with sections not yet decomposed. Run the skill again and decompose every remaining section, as the skill says to for an "
               "existing roadmap.")
@@ -13365,7 +13509,7 @@ def st_shape_scorers(t, tmp):
     with contextlib.redirect_stderr(io.StringIO()) as err:
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
     took = sorted(loop_git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
-    t.ck("#28 commit-wait over a staged rename (.specify/.gitignore moved onto .gitignore): one `add` of the paths that exist, and the commit takes the rename and the constitution",
+    t.ck("#28 commit-wait over a staged rename (.specify/.gitignore moved onto .gitignore): the commit takes the rename and the constitution",
          rc == 0 and ".gitignore" in owed_q and ".specify/.gitignore" in owed_q and took == owed_q and loop_owed_paths(q) == [], (rc, owed_q, took, err.getvalue()[-200:]))
     q = loop_with("loop-owed", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
     owed = loop_owed_paths(q)
@@ -13396,6 +13540,50 @@ def st_shape_scorers(t, tmp):
         took = sorted(loop_git(r, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
         t.ck("#28 commit-wait never runs the copy's hooks or fsmonitor: a pre-commit hook that `git add`s docs/ROADMAP.md adds nothing, and an fsmonitor writing a sentinel is not run",
              rc == 0 and took == owed_r and "docs/ROADMAP.md" not in took and not os.path.exists(sentinel), (rc, took, owed_r, os.path.exists(sentinel)))
+        # the copy's git config that runs a program: commit signing (A), a clean filter that rewrites the bytes (B), signature display on `git log` over a
+        # commit that carries a signature (C), and a reference-transaction hook; each writes its own sentinel. A control proves every plant fires under plain git.
+        r = loop_with("loop-cw-config", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        sent = {k: os.path.join(tmp, "cw-%s-ran" % k) for k in ("gpg", "filter", "hook")}
+        for k, body in (("gpg", "touch %s\nexit 1\n" % sent["gpg"]), ("filter", "touch %s\ntr a-z A-Z\n" % sent["filter"]), ("hook", "touch %s\n" % sent["hook"])):
+            write(os.path.join(r, ".scratch", k + ".sh"), "#!/bin/sh\n" + body)
+            os.chmod(os.path.join(r, ".scratch", k + ".sh"), 0o755)
+        write(os.path.join(r, ".git", "hooks", "reference-transaction"), "#!/bin/sh\n. %s\n" % os.path.join(r, ".scratch", "hook.sh"))
+        os.chmod(os.path.join(r, ".git", "hooks", "reference-transaction"), 0o755)
+        head_c = git(r, "cat-file", "commit", "HEAD")[1]
+        signed = head_c.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\n", 1) + "\n"
+        rc_s, sig, _ = run_cmd(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=r, text_in=signed, drop=GIT_BUILD_DROP)
+        git(r, "update-ref", "HEAD", sig.strip())   # the setup's head, now carrying a signature `git log --show-signature` would verify
+        hook_fired = os.path.exists(sent["hook"])
+        for key, val in (("commit.gpgSign", "true"), ("user.signingKey", "x"), ("gpg.program", os.path.join(r, ".scratch", "gpg.sh")), ("log.showSignature", "true"),
+                         ("filter.plant.clean", os.path.join(r, ".scratch", "filter.sh")), ("filter.plant.required", "true"), ("core.attributesFile", os.path.join(r, ".scratch", "attrs"))):
+            git(r, "config", key, val)
+        write(os.path.join(r, ".scratch", "attrs"), "* filter=plant\n")
+        write(os.path.join(r, ".git", "info", "attributes"), "* filter=plant\n")
+        const_path = ".specify/memory/constitution.md"
+        controls = {"gpg": run_cmd(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=r, env=GIT_ENV, drop=GIT_BUILD_DROP),   # refused: the program fails
+                    "filter": run_cmd(["git", "hash-object", const_path], cwd=r, drop=GIT_BUILD_DROP)}
+        fired = {k: os.path.exists(sent[k]) for k in ("gpg", "filter")}
+        for f in sent.values():
+            if os.path.exists(f):
+                os.remove(f)
+        run_cmd(["git", "log", "-1", "--format=%s"], cwd=r, drop=GIT_BUILD_DROP)
+        fired["log"] = os.path.exists(sent["gpg"])
+        for f in sent.values():
+            if os.path.exists(f):
+                os.remove(f)
+        t.ck("#28 the config plants fire under plain git: update-ref runs the hook, `git commit` signs through gpg.program, hash-object runs the clean filter, `git log` verifies the signature",
+             fired == {"gpg": True, "filter": True, "log": True} and hook_fired and rc_s == 0, (fired, hook_fired, rc_s, controls))
+        with open(os.path.join(r, *const_path.split("/")), "rb") as fh:
+            const_bytes = fh.read()
+        owed_r = loop_owed_paths(r)
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        blob = subprocess.run(["git", "cat-file", "blob", "HEAD:" + const_path], cwd=r, capture_output=True).stdout
+        ran = sorted(k for k, f in sent.items() if os.path.exists(f))
+        t.ck("#28 commit-wait runs nothing of the copy's git config: no signing program, no clean filter, no signature display, no reference-transaction hook; the committed "
+             "constitution is byte-equal to the working-tree file and the commit carries no signature",
+             rc == 0 and ran == [] and blob == const_bytes and owed_r == [const_path] and "gpgsig" not in git(r, "cat-file", "commit", "HEAD")[1]
+             and loop_owed_paths(r) == [] and git(r, "diff", "--cached", "--name-only", "--", const_path)[1] == "",
+             (rc, ran, blob == const_bytes, owed_r))
         r = loop_with("loop-cw-other", "pending \u2014 preflight could not run: no git repository")
         head2 = git(r, "rev-parse", "HEAD")[1]
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
