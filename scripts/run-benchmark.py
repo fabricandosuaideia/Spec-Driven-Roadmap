@@ -1005,7 +1005,7 @@ def key_store_unsafe(runroot, keys):
     return ""
 
 
-KEY_FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}(\.snapshot)?\.json")   # what a run's baseline and snapshot are called in the key store (LABEL_RE + a suffix)
+KEY_FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}(\.snapshot|\.commit-wait)?\.json")   # what a run's baseline, snapshot and commit-wait record (LOOP_RECORD) are called in the key store (LABEL_RE + a suffix)
 
 
 def key_store_foreign(keys):
@@ -1518,6 +1518,8 @@ def setup_one(scenario, stamp, force=False, extra_baseline=None, role=None, prod
         extra_baseline = dict(extra_baseline or {}, constitution_sha256={"on": sha_text(on) if on is not None else None, "off": sha_text(strip_principle(on)) if on is not None else sha_text(const)})
     pre = pre_existing_hits(proj)
     save_baseline(stamp, scenario, pre, extra_baseline)
+    if scenario == "loop":   # commit-wait's record of its own commits in this run (#28), in the key store: the cap is counted there, never in the copy an agent writes
+        save_json(stamp + LOOP_RECORD, {"commits": []})
     return proj, parent, pre, skipped
 
 
@@ -2356,6 +2358,14 @@ def _json_or_none(text):
 
 
 LOOP_WAIT_MESSAGE = "Commit what the seed left for the person's commit (made by the benchmark harness on the person's behalf)"   # commit-wait's one message
+LOOP_RECORD = ".commit-wait.json"   # the key-store suffix of a loop copy's commit-wait record: {"commits": [{"commit", "parent", "paths"}]}, written empty by setup
+
+
+def loop_commits(rundir):
+    """The commits commit-wait made in this loop run, as its key-store record lists them, or None when there is no readable record (setup writes one for a loop copy)."""
+    record = load_json_for(rundir, LOOP_RECORD)
+    commits = record.get("commits") if isinstance(record, dict) else None
+    return commits if isinstance(commits, list) else None
 
 
 def cmd_commit_wait(args):
@@ -2373,8 +2383,10 @@ def cmd_commit_wait(args):
     scenario = (load_baseline(args.dir) or {}).get("scenario")
     if scenario != "loop":
         die("commit-wait is for a loop copy; this copy's baseline says %r. Nothing was committed." % scenario, 2)
-    rc, out, _ = loop_git(proj, "log", "--format=%s", "HEAD")
-    made = sum(1 for l in out.splitlines() if l == LOOP_WAIT_MESSAGE) if rc == 0 else 0   # its own earlier commits in this run (setup makes none with this message)
+    commits = loop_commits(args.dir)   # counted outside the copy: an agent can amend, rebase or drop a commit, never this record
+    if commits is None:
+        die("the key store holds no commit-wait record for this copy (setup writes one for a loop copy): set the run up again. Nothing was committed.", 2)
+    made = len(commits)
     if made >= LOOP_RESUMES:
         die("commit-wait already made %d commit(s) in this run, the cap (%d resume sessions). Nothing was committed; the run ends here, not recorded, write the outcome in "
             "the run's notes." % (made, LOOP_RESUMES), 2)
@@ -2471,6 +2483,7 @@ def cmd_commit_wait(args):
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(body)
+            save_json(run_dir_name(args.dir) + LOOP_RECORD, {"commits": commits + [{"commit": new, "parent": old, "paths": owed}]})   # before the ref moves: a failure past here ends the run anyway
             rc, out, err = loop_git(proj, "update-ref", "-m", "commit-wait", "HEAD", new, old)
             if rc != 0:
                 fail("update-ref", rc, out, err)
@@ -5705,7 +5718,7 @@ MULTI_REST = ("This project already has a roadmap index with sections not yet de
 LOOP_RESUME = ("The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, "
                "answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, "
                "and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.")
-LOOP_RESUMES = 2   # resume sessions at most after the first (the owner's cap: 3 sessions at most); enforced by commit-wait, which counts its own commits and refuses one more; setup's hint and score's NOT-recorded line print it
+LOOP_RESUMES = 2   # resume sessions at most after the first (the owner's cap: 3 sessions at most); enforced by commit-wait, which counts its own commits in its key-store record (LOOP_RECORD) and refuses one more; setup's hint and score's NOT-recorded line print it
 STAGE_HINT = {("loop", "resume"): lambda proj: ("(only after a session ended with the Handoff `pending — waiting for your commit`: first `python3 scripts/run-benchmark.py commit-wait %s`, "
                                                 "which commits what is owed; if it refuses, the run ends there and the outcome goes in the run's notes; at most %d resume sessions: commit-wait refuses a commit beyond that)"
                                                 % (os.path.dirname(proj), LOOP_RESUMES))}
@@ -13575,15 +13588,16 @@ def st_shape_scorers(t, tmp):
                 run_seed(q, "constitution")
                 with open(os.path.join(q, ".gitignore"), "a", encoding="utf-8") as fh:
                     fh.write("\n__pycache__/\n")
-            if k == 2:   # a third commit owed: the cap refuses it, whatever it holds
+            if k == 2:   # a third commit owed, after the agent rewrote the subjects of commit-wait's two commits: the cap refuses it, whatever it holds
+                git(q, "commit", "-q", "--amend", "--allow-empty", "-m", "Spec Kit install")
                 with open(os.path.join(q, ".gitignore"), "a", encoding="utf-8") as fh:
                     fh.write("cache2/\n")
             rcs.append(exits(cmd_commit_wait, argparse.Namespace(dir=q))[0])
             if k == 1:
                 took2 = sorted(loop_git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
-    made = sum(1 for l in loop_git(q, "log", "--format=%s", "HEAD")[1].splitlines() if l == LOOP_WAIT_MESSAGE)
-    t.ck("#28 commit-wait enforces the cap: the first two commits are made (the second a region rewritten over the committed one, and the gate's cache line), a third is "
-         "refused (exit 2, nothing committed, the run ends)",
+    made = len(loop_commits(q) or [])
+    t.ck("#28 commit-wait enforces the cap from its own record outside the copy: the first two commits are made (the second a region rewritten over the committed one, and "
+         "the gate's cache line), a third is refused after the agent amended the subject of the second (exit 2, nothing committed, the run ends)",
          rcs == [0, 0, 2] and took2 == [".gitignore", ".specify/memory/constitution.md"] and made == 2 and "the run ends here" in err.getvalue() and loop_owed_paths(q) == [".gitignore"],
          (rcs, took2, made, err.getvalue()[-300:]))
 
@@ -13695,6 +13709,13 @@ def st_shape_scorers(t, tmp):
              rc == 0 and ran == [] and blob == const_bytes and owed_r == [const_path] and "gpgsig" not in git(r, "cat-file", "commit", "HEAD")[1]
              and loop_owed_paths(r) == [] and git(r, "diff", "--cached", "--name-only", "--", const_path)[1] == "",
              (rc, ran, blob == const_bytes, owed_r))
+        r = loop_with("loop-cw-norecord", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        os.remove(os.path.join(KEYS, run_dir_name(r) + LOOP_RECORD))
+        head_n = git(r, "rev-parse", "HEAD")[1]
+        with contextlib.redirect_stderr(io.StringIO()) as e:
+            rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        t.ck("#28 commit-wait with no record of its own commits in the key store is exit 2 and commits nothing (it cannot count the cap)",
+             rc == 2 and "no commit-wait record" in e.getvalue() and git(r, "rev-parse", "HEAD")[1] == head_n, (rc, e.getvalue()[-200:]))
         r = loop_with("loop-cw-other", "pending \u2014 preflight could not run: no git repository")
         head2 = git(r, "rev-parse", "HEAD")[1]
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
