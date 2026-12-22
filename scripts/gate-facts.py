@@ -1787,7 +1787,9 @@ def _selftest_f2(t, fx, tmp, L, cfg_ut, GATE, base):
         t.plant("H-F2-RF1c", rc == 2 and digest_of(victim) == vsum, "rc %s %s%s" % (rc, out, err))
     own = os.path.join(fx, "roadmap", "docs")
     ownsum = tree_sum(own)
-    rc, out, err = run(spd + ["--roadmap-copy", own])
+    own_temp = os.path.join(tmp, "own-temp")  # the child's temp directory is one the project's tree cannot be in: a tree copied under /tmp
+    os.makedirs(own_temp)                     # with no .git (plants.py's worker trees) would make its own docs/ a fresh copy, written into
+    rc, out, err = run(spd + ["--roadmap-copy", own], env=dict(os.environ, TMPDIR=own_temp))
     t.plant("H-F2-RF1d", rc == 2 and "not a fresh copy" in err and tree_sum(own) == ownsum, "rc %s %s%s" % (rc, out, err))
     c4 = fresh("rf1-d")
     with open(os.path.join(c4, "ROADMAP.md"), encoding="utf-8") as fh:
@@ -1975,6 +1977,11 @@ def _selftest_f4(t, fx, tmp):
                 SEAM.remove(swap)
             t.case("speed: the copy directory swapped for a link at %s is refused as replaced, the victim directory is byte for byte as it was and holds no temporary file" % stage,
                    raised is not None and "replaced" in str(raised) and tree_digest(victim) == hv and sorted(os.listdir(victim)) == sorted(hv), "%r %s" % (raised, sorted(os.listdir(victim))))
+            if not os.path.isdir(moved):  # the swap never ran (cmd_speed stopped before the write): a failed case, not a crashed selftest
+                t.case("speed: ... and the directory that really held the copy is left exactly as it was (the entry is taken back)", False,
+                       "the swap never ran: %s does not exist (raised %r)" % (moved, raised))
+                t.plant("H-F4-R2F2%s" % ("a" if stage == "before-write" else "b"), tree_digest(victim) == hv)
+                continue
             after = tree_digest(moved)
             if sdrlib.WINDOWS and stage == "between-writes":
                 # WinDir's declared limit: native Windows holds the copy by its path, so the ROADMAP.md written before the swap stays in the
