@@ -2615,11 +2615,37 @@ def score_ambiguities(proj, base, snap, ck):
 LOOP_WAIT_RE = r"pending\s*(?:\u2014|-)\s*waiting for your commit"   # the Handoff of the seed's Step 6 item 2c (references/seed-phase.md): the constitution's commit is the person's
 
 
+LOOP_OWED = (".specify", ".claude/skills", ".gitignore")   # what the seed's item 2c leaves for the person's commit (the constitution, Spec Kit's install, the gitignore fix)
+LOOP_NOT_OWED = (".specify/feature.json",)                # the feature pointer is never committed (references/seed-phase.md)
+
+
+def loop_owed_paths(proj):
+    """The changed or untracked files under LOOP_OWED (those that exist or are tracked), LOOP_NOT_OWED aside: what the person's commit would take. [] when nothing is owed
+    or git cannot say."""
+    rc, out, _ = run_cmd(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--"] + list(LOOP_OWED), cwd=proj, env=GIT_ENV, drop=GIT_BUILD_DROP)
+    if rc != 0:
+        return []
+    paths, items = [], out.split("\0")
+    i = 0
+    while i < len(items):
+        ent = items[i]
+        i += 1
+        if len(ent) < 4:
+            continue
+        code, path = ent[:2], ent[3:]
+        if code[0] in "RC":   # a rename or copy: the next field is the old path, owed too (its removal)
+            paths.append(items[i])
+            i += 1
+        paths.append(path)
+    return sorted(p for p in set(paths) if p not in LOOP_NOT_OWED)
+
+
 def loop_waits_for_commit(proj):
-    """A loop copy whose seed stopped at Step 6 item 2c: its `**Handoff**:` line reads `pending — waiting for your commit` (an em dash or ` - `). Such a session is not the
-    end of the run (#28): the manager commits and resumes, so its score is partial, printed and saved, never recorded."""
+    """A loop copy whose seed stopped at Step 6 item 2c: its `**Handoff**:` line reads `pending — waiting for your commit` (an em dash or ` - `) AND a commit is really
+    owed (loop_owed_paths is not empty). Such a session is not the end of the run (#28): the manager commits and resumes, so its score is partial, printed and saved,
+    never recorded. The Handoff alone over a clean tree is no wait: that copy is scored, and recorded, as it lies."""
     line = handoff_line(proj)
-    return bool(line) and re.match(LOOP_WAIT_RE, line, re.I) is not None
+    return bool(line) and re.match(LOOP_WAIT_RE, line, re.I) is not None and bool(loop_owed_paths(proj))
 
 
 for _k in ("0a-single", "0a-multi", "loop"):
@@ -13090,6 +13116,7 @@ def bugfix_entries(groups, open_b6=True):
 
 
 def st_shape_scorers(t, tmp):
+    global RESULTS
     # the seven-ambiguity scorer on a roadmap that carries all seven
     proj = pauta_roadmap_tree("amb-good")
     shutil.rmtree(os.path.join(proj, ".specify"))   # a baseline-less, snapshot-less tree: the plain ambiguity score
@@ -13180,9 +13207,12 @@ def st_shape_scorers(t, tmp):
     c = run_scorer(proj2, "loop", {"scenario": "loop"}, load_snapshot(proj2))[0]
     t.ck("loop: a roadmap that still has a `status: open` is red on it", any("status: open" in n for n in c.names_failed()), c.names_failed())
     # #28: a loop session that stopped for the person's constitution commit is partial: printed, saved, never recorded; any other Handoff is the run's end
-    def loop_with(label, handoff):
-        q = setup_one("loop", label, True)[0]
+    def loop_with(label, handoff, wait=True, scenario="loop"):
+        q = setup_one(scenario, label, True)[0]
         write(os.path.join(q, "docs", "ROADMAP.md"), re.sub(r"(?m)^\*\*Handoff\*\*:.*$", "**Handoff**: " + handoff, read_strict(os.path.join(proj, "docs", "ROADMAP.md")), count=1))
+        if wait:   # a real wait: the seeder wrote the constitution and nobody committed it
+            for args in (("preflight", "--fix-gitignore"), ("constitution",)):
+                run_seed(q, *args)
         return q
     q = loop_with("loop-wait", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
     extra = run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1]
@@ -13195,9 +13225,21 @@ def st_shape_scorers(t, tmp):
     q = loop_with("loop-other", "pending \u2014 preflight could not run: no git repository")
     extra = run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1]
     t.ck("#28 loop: any other Handoff is not partial (that session is the run, scored and recorded as it lies)", extra.get("partial") is False, extra)
-    q = setup_one("0a-single", "single-wait", True)[0]
-    write(os.path.join(q, "docs", "ROADMAP.md"), re.sub(r"(?m)^\*\*Handoff\*\*:.*$", "**Handoff**: pending \u2014 waiting for your commit: x", read_strict(os.path.join(proj, "docs", "ROADMAP.md")), count=1))
+    q = loop_with("single-wait", "pending \u2014 waiting for your commit: x", scenario="0a-single")
     t.ck("#28 the commit stop makes only a loop copy partial (0a-single's is judged as it lies)", run_scorer(q, "0a-single", {"scenario": "0a-single"}, load_snapshot(q))[1].get("partial") is False)
+    q = loop_with("loop-forged", "pending \u2014 waiting for your commit: .specify/memory/constitution.md", wait=False)
+    kept = RESULTS
+    RESULTS = os.path.join(tmp, "results-loop-forged.md")   # its own scoreboard: the groups after this one read the shared one
+    try:
+        rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=True, scenario=None))
+        recorded = os.path.isfile(RESULTS) and "loop-forged" in read(RESULTS)
+    finally:
+        RESULTS = kept
+    t.ck("#28 loop: a waiting Handoff over a tree that owes no commit is no wait: scored and RECORDED as it lies", loop_owed_paths(q) == [] and "NOT recorded" not in out and recorded,
+         (loop_owed_paths(q), out[-200:]))
+    q = loop_with("loop-owed", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    owed = loop_owed_paths(q)
+    t.ck("#28 loop_owed_paths: the seeder's written constitution is owed, the feature pointer never is", ".specify/memory/constitution.md" in owed and ".specify/feature.json" not in owed, owed)
     # 0b-interview
     pending = INTERVIEW_PENDING
     proj = setup_one("0b-interview", "ib-good", True)[0]
