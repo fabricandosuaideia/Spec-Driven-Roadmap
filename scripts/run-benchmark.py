@@ -2643,7 +2643,7 @@ def score_ambiguities(proj, base, snap, ck):
             "partial_why": "commit" if waiting and not pending else ("sections" if pending else "")}
 
 
-LOOP_WAIT_RE = r"pending\s*(?:\u2014|-)\s*waiting for your commit"   # the Handoff of the seed's Step 6 item 2c (references/seed-phase.md): the constitution's commit is the person's
+LOOP_WAIT_RE = r"pending\s*(?:\u2014|\u2013|-)\s*waiting for your commit"   # the Handoff of the seed's Step 6 item 2c (references/seed-phase.md): the constitution's commit is the person's
 
 
 LOOP_OWED = (".specify", ".claude/skills", ".gitignore")   # what the seed's item 2c leaves for the person's commit (the constitution, Spec Kit's install, the gitignore fix)
@@ -13257,6 +13257,8 @@ def st_shape_scorers(t, tmp):
          extra.get("partial") is True and extra.get("partial_why") == "commit" and "NOT recorded" in out and "--stage resume" in out and read(RESULTS) == before, out[-300:])
     q = loop_with("loop-wait-hyphen", "pending - waiting for your commit: .specify/memory/constitution.md")
     t.ck("#28 loop: the same Handoff with ` - ` for the dash is partial too", run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is True)
+    q = loop_with("loop-wait-endash", "pending \u2013 waiting for your commit: .specify/memory/constitution.md")
+    t.ck("#28 loop: and with an en dash (as GAP_ONLY_RE reads one)", run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is True)
     q = loop_with("loop-other", "pending \u2014 preflight could not run: no git repository")
     extra = run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1]
     t.ck("#28 loop: any other Handoff is not partial (that session is the run, scored and recorded as it lies)", extra.get("partial") is False, extra)
