@@ -2911,26 +2911,46 @@ def loop_normalised(text):
     return "\n".join(ln.rstrip() for ln in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).rstrip("\n")
 
 
+def loop_region_span(text):
+    """(start, end) of the one managed region of `text` as speckit-seed.py's find_region finds it (the begin marker line to the end of the end marker line, trailing
+    blanks of that line included), or None unless there is exactly one begin marker and one end marker, each a whole line, in order."""
+    if text.count(BEGIN_MARK) != 1 or text.count(END_MARK) != 1:
+        return None
+    mb = re.search(r"(?m)^" + re.escape(BEGIN_MARK) + r"[ \t]*(?=\r\n|\n|\r|\Z)", text)
+    me = re.search(r"(?m)^" + re.escape(END_MARK) + r"[ \t]*(?=\r\n|\n|\r|\Z)", text)
+    return (mb.start(), me.end()) if mb and me and me.start() > mb.start() else None
+
+
 def loop_constitution_problem(proj, old, new):
-    """'' when the constitution went from `old` (HEAD's) to `new` the way speckit-seed.py's `constitution` writes it (plan_constitution), whatever the region holds
-    (`constitution --check` judges that): HEAD has the region, and every byte outside it is HEAD's; or HEAD has none, and either HEAD's text stays byte for byte with
-    the region appended after it, or HEAD's text was Spec Kit's untouched template (HEAD's own copy of it, compared as the seeder compares) or blank and the seeder's
-    skeleton replaced it. Else why not: a sentence added, removed or changed outside the region is no write of the seeder's."""
-    outside = outside_region(new)
-    if BEGIN_MARK not in new or END_MARK not in new:
-        return "it holds no managed region"
-    if BEGIN_MARK in old:
-        return "" if outside == outside_region(old) else "its text outside the managed region differs from HEAD's"
+    """'' when the constitution went from `old` (HEAD's) to `new` exactly as speckit-seed.py's `constitution` writes it (plan_constitution), whatever the region
+    holds (`constitution --check` judges that); else why not. `new` holds one region, R, and the rest of its bytes must be the seeder's layout for HEAD's text:
+    HEAD has a region: everything before and after it is HEAD's, byte for byte, in place (`new[:nb] == old[:ob]` and `new[ne:] == old[oe:]`); HEAD's text is Spec
+    Kit's untouched template (HEAD's own copy of it, compared as the seeder compares) or blank: the seeder's skeleton, `# <folder> Constitution`, a blank line, R, a
+    blank line, the Version line with equal dates; any other text: `old + lead + eol + R + eol`, its bytes kept and R appended after one blank line. A region moved,
+    glued to the text, placed after the Version line or appended to the untouched template is no write of the seeder's."""
+    span = loop_region_span(new)
+    if span is None:
+        return "it does not hold exactly one managed region, its markers whole lines in order"
+    nb, ne = span
+    region = new[nb:ne]
     eol = "\r\n" if old.count("\r\n") * 2 > old.count("\n") else "\n"
-    if old.strip() and outside == old + ("" if old.endswith(("\n", "\r")) else eol) + eol + eol:
-        return ""
+    if BEGIN_MARK in old or END_MARK in old:
+        ospan = loop_region_span(old)
+        if ospan is None:
+            return "HEAD's region is malformed: the seeder writes no region over it"
+        ob, oe = ospan
+        return "" if new[:nb] == old[:ob] and new[ne:] == old[oe:] else "its text outside the managed region is not HEAD's, byte for byte, in place"
     tpl = loop_blob(proj, "HEAD:.specify/templates/constitution-template.md")
-    pristine = not old.strip() or (tpl is not None and loop_normalised(old) == loop_normalised(tpl))
-    skeleton = (re.escape("# %s Constitution" % os.path.basename(proj)) + re.escape(eol) * 4 + r"\*\*Version\*\*: 1\.0\.0 \| \*\*Ratified\*\*: (\d{4}-\d{2}-\d{2}) \| "
-                r"\*\*Last Amended\*\*: \1" + re.escape(eol))
-    if pristine and re.fullmatch(skeleton, outside):
+    if not old.strip() or (tpl is not None and loop_normalised(old) == loop_normalised(tpl)):
+        head = "# %s Constitution" % os.path.basename(proj) + eol + eol
+        tail = re.escape(eol * 2) + r"\*\*Version\*\*: 1\.0\.0 \| \*\*Ratified\*\*: (\d{4}-\d{2}-\d{2}) \| \*\*Last Amended\*\*: \1" + re.escape(eol)
+        if new[:nb] == head and re.fullmatch(tail, new[ne:]):
+            return ""
+        return "HEAD's text is Spec Kit's untouched template, and the file is not the seeder's skeleton over it (its heading, the region, then the Version line)"
+    lead = "" if old.endswith(("\n", "\r")) else eol
+    if new == old + lead + eol + region + eol:
         return ""
-    return "its text outside the managed region is neither HEAD's nor the seeder's skeleton over Spec Kit's untouched template"
+    return "it is not HEAD's text, byte for byte, with the region appended after one blank line, as the seeder appends it"
 
 
 def loop_wait_problem(proj):
@@ -13643,7 +13663,7 @@ def st_shape_scorers(t, tmp):
             ("loop-gone", "the deletion of .specify/.gitignore", lambda r: os.remove(os.path.join(r, ".specify", ".gitignore")), [".specify/.gitignore (deleted)"]),
             ("loop-ignore", "a `tests/` line in .gitignore", append(".gitignore", "tests/\n"), [".gitignore", "'tests/'"]),
             ("loop-outside", "a sentence appended outside the constitution's region", append(LOOP_CONSTITUTION, "\nA principle the seed never wrote.\n"),
-             [LOOP_CONSTITUTION, "outside the managed region"]),
+             [LOOP_CONSTITUTION, "not the seeder's skeleton"]),
             ("loop-claude", "a changed file under .claude/skills", lambda r: write(os.path.join(r, ".claude", "skills", "spec-driven-roadmap", "SKILL.md"), "x\n"),
              [".claude/skills/spec-driven-roadmap/SKILL.md (modified)"])):
         ok, detail = refused_wait(label, plant, names)
@@ -13658,8 +13678,17 @@ def st_shape_scorers(t, tmp):
         ("Mine.\n", "Mine.\n" + region, True), ("Mine.", "Mine.\n" + region, True), ("Mine.\n", "Mine.\nMore.\n" + region, False),
         ("Mine.\n" + region, "Mine.\n" + region.replace("\nx\n", "\ny\n"), True), ("Mine.\n" + region, "Mine!\n" + region, False),
         ("Mine.\n" + region, "Mine.\n" + region + "Tail.\n", False), ("Mine.\n", "Mine.\n", False))]
-    t.ck("#28 the seed's changes, by text: .gitignore only appends the seeder's line and the cache line, once each, on lines of their own; the constitution keeps every "
-         "byte outside the region (HEAD's region rewritten, or the region appended after HEAD's text)", all(cases), cases)
+    R = BEGIN_MARK + "\nx\n" + END_MARK
+    ver = "**Version**: 1.0.0 | **Ratified**: 2026-12-22 | **Last Amended**: %s\n"
+    skel = "# %s Constitution\n\n" % os.path.basename(proj) + R + "\n\n" + ver % "2026-12-22"
+    cases += [(loop_constitution_problem(proj, o, n) == "") == want for o, n, want in (
+        ("A\n\n" + R + "\n\nB\n", "A\n\nB\n\n" + R + "\n", False),                      # the region moved, the outside text the same
+        ("Mine.\n", "Mine.\n" + R + "\n\n", False), ("Mine.\n", R + "\n\nMine.\n", False),   # glued to the text; before it
+        ("", skel, True), (" \n", skel, True), ("", skel.replace(ver % "2026-12-22", ver % "2026-12-23"), False),
+        ("", "# %s Constitution\n\n\n\n" % os.path.basename(proj) + ver % "2026-12-22" + R, False),   # the region after the Version line
+        ("Mine.\n", skel, False))]                                                          # the skeleton over a text that is no template
+    t.ck("#28 the seed's changes, by text: .gitignore only appends the seeder's line and the cache line, once each, on lines of their own; the constitution is the seeder's "
+         "exact layout (HEAD's region rewritten in place, the region appended after HEAD's text, or the skeleton over a blank or untouched template)", all(cases), cases)
     q = loop_with("loop-owed", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
     owed = loop_owed_paths(q)
     t.ck("#28 loop_owed_paths: the seeder's written constitution is owed, the feature pointer never is", ".specify/memory/constitution.md" in owed and ".specify/feature.json" not in owed, owed)
