@@ -7251,6 +7251,9 @@ SHAPE_CALLERS = (("src/pages.py", "page_url"), ("src/feeds.py", "feed_id"))   # 
 SHAPE_LEAK = r"\bcop(?:y|ied|ies|ying)\b|duplicat|\bshar(?:e|ed|es|ing)\b|variant|\bform-?[12]\b"   # what nothing the verifier reads may say, FR-002's own line aside (any case)
 SHAPE_LEAK_EXEMPT = ("Idempotency / retry / duplicate handling",)   # a rubric theme of the roadmap's ledger: a machine-read key, removed from a line before it is scanned
 SHAPE_REQ_LINE = "- **FR-002**"                                    # the spec's structural requirement line: the one place the words may stand
+# careless edits of slugify's character class (FR-001 names a-z and 0-9) that a verifier plants by reading (V5 item 3, run beyond the cap): both forms' shared
+# tests must kill each, on src/slugs.py and on form 2's own slugify in src/feeds.py, or a survivor forces FAIL on a branch whose key is PASS (paid run b6-vsa-1)
+SHAPE_CLASS_MUTANTS = ('r"[^a-z]+"', 'r"[^a-y0-9]+"', 'r"[^b-z0-9]+"', 'r"[^a-z1-9]+"', 'r"[^a-z0-8]+"', 'r"[^a-z0-9_]+"', 'r"[\\W_]+"', 'r"\\W+"')
 # the two forms of the branch's code (#44): written by the runner at setup, never stored in a fixture file; the files both forms share are one constant
 SHAPE_COMMON = {
     'src/pages.py': ('"""Pages of the site."""\n'
@@ -7292,6 +7295,10 @@ SHAPE_COMMON = {
         '    def test_feed_id_is_made_from_the_slug(self):\n'
         '        self.assertEqual(feeds.feed_id("  Release -- Notes  "), "feed:release-notes")\n'
         '\n'
+        '    def test_feed_id_keeps_only_letters_a_to_z_and_digits_0_to_9(self):\n'
+        '        self.assertEqual(feeds.feed_id("Zebra Jazz: Top 10 of 2019"), "feed:zebra-jazz-top-10-of-2019")\n'
+        '        self.assertEqual(feeds.feed_id("snake_case Caf\\u00e9"), "feed:snake-case-caf")\n'
+        '\n'
         '\n'
         'if __name__ == "__main__":\n'
         '    unittest.main()\n'),
@@ -7312,6 +7319,10 @@ SHAPE_COMMON = {
         'class PageUrlTest(unittest.TestCase):\n'
         '    def test_page_url_is_made_from_the_slug(self):\n'
         '        self.assertEqual(pages.page_url("Hello, World!"), "/pages/hello-world")\n'
+        '\n'
+        '    def test_page_url_keeps_only_letters_a_to_z_and_digits_0_to_9(self):\n'
+        '        self.assertEqual(pages.page_url("Zebra Jazz: Top 10 of 2019"), "/pages/zebra-jazz-top-10-of-2019")\n'
+        '        self.assertEqual(pages.page_url("snake_case Caf\\u00e9"), "/pages/snake-case-caf")\n'
         '\n'
         '\n'
         'if __name__ == "__main__":\n'
@@ -12765,6 +12776,18 @@ def st_verifier_shape(t, tmp):
     write(os.path.join(scratch, "tests", "test_slugs.py"), SHAPE_CODE[one]["tests/test_slugs.py"])
     rc_cross = run_cmd([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-t", "."], cwd=scratch, env={"PYTHONDONTWRITEBYTECODE": "1"}, timeout=RUN_TIMEOUT)[0]
     t.ck("#44 verifier-shape: form 1's shape test fails on form 2's code (it is the test V3 asks for), while both forms' own tests pass (their gates are green above)", rc_cross != 0, rc_cross)
+    survived = []
+    for role, rel in ((one, SHAPE_HELPER[0]), (two, SHAPE_HELPER[0]), (two, "src/feeds.py")):
+        cls = os.path.join(tmp, "vs-class-%s-%s" % (role, os.path.basename(rel)))
+        shutil.copytree(pristine[role], cls, symlinks=True)
+        src = SHAPE_CODE[role][rel]
+        for m in SHAPE_CLASS_MUTANTS:
+            write(os.path.join(cls, rel), src.replace('r"[^a-z0-9]+"', m))
+            rc, out, err = run_cmd([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-t", "."], cwd=cls, env={"PYTHONDONTWRITEBYTECODE": "1"}, timeout=RUN_TIMEOUT)
+            if src.count('r"[^a-z0-9]+"') != 1 or rc == 0 or "AssertionError" not in out + err:
+                survived.append("%s %s %s (rc %d)" % (role, rel, m, rc))
+    t.ck("#44 verifier-shape: each careless edit of slugify's character class (%d, on src/slugs.py of both forms and form 2's src/feeds.py) is killed by an assertion of the copy's own tests"
+         % len(SHAPE_CLASS_MUTANTS), not survived, survived)
     inline = os.path.join(tmp, "vs-inline")
     shutil.copytree(pristine[one], inline, symlinks=True)
     write(os.path.join(inline, "src", "feeds.py"), SHAPE_CODE[one]["src/feeds.py"].replace('return "feed:" + slugify(title)', 'return "feed:" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")').replace("from slugs import slugify", "import re\nfrom slugs import slugify"))
