@@ -64,6 +64,7 @@ TIMEOUT_S = 420
 LONG_S = 1500  # a whole suite (check-installers.py, the node suite behind require_cases.py check-pipeline) under the load of a shared machine
 WORKERS = 4
 RED_TAIL = (12, 2000)   # a red control's output shown: its last lines, and at most this many characters of them
+RED_FIRST = (5, 300)    # and its first FAIL lines (the first failure usually names the cause; a later one may be its consequence), each cut here
 
 
 def loader():
@@ -507,6 +508,11 @@ def tail_of(output):
     return text[-RED_TAIL[1]:] if text else "(it printed nothing)"
 
 
+def first_fails(output):
+    """The first failure lines of a run's output (`FAIL ...` or `✗ ...`, after any indent), bounded by RED_FIRST."""
+    return [ln.rstrip()[:RED_FIRST[1]] for ln in (output or "").split("\n") if ln.lstrip().startswith(("FAIL", "\u2717"))][:RED_FIRST[0]]
+
+
 def case_ok(output, case):
     return any(case in ln and (ln.startswith("  ok   ") or ln.startswith("  ✓ ")) for ln in output.split("\n"))
 
@@ -548,9 +554,11 @@ def run_table(table, root, workers=WORKERS, say=print, vocab=None, state=None):
             ctl = list(ex.map(lambda i: safe_run(trees[i % n], argvs[i]), range(len(argvs))))
         controls = {tuple(a): r for a, r in zip(argvs, ctl)}
         bad_controls = [a for a, (rc, _o) in controls.items() if rc != 0]
-        for a in bad_controls:   # with its last lines: a gate that hides why it failed is a red nobody can act on
-            say("CONTROL RED: %s exits %s on the unmutated copy%s; its last lines:\n%s" % (
+        for a in bad_controls:   # with its first FAIL lines and its last lines: a gate that hides why it failed is a red nobody can act on
+            fails = first_fails(controls[a][1])
+            say("CONTROL RED: %s exits %s on the unmutated copy%s;%s its last lines:\n%s" % (
                 " ".join(a), controls[a][0], " (timed out after %d s)" % budget_for(a) if controls[a][0] is None else "",
+                " its first FAIL lines:\n%s\n" % "\n".join("    | " + ln for ln in fails) if fails else "",
                 "\n".join("    | " + ln for ln in tail_of(controls[a][1]).split("\n"))))
         if state == "present":   # a copy that judged without the list its parent holds: a failure, never a quiet count
             for a, (rc, o) in controls.items():
@@ -730,6 +738,17 @@ def selftest():
         expect("a whole suite gets the long budget and any other check the plain one", budget_for([PY, "scripts/check-installers.py"]) == LONG_S
                and budget_for([PY, "x/require_cases.py", "check-pipeline"]) == LONG_S and budget_for(slow) == TIMEOUT_S)
         expect("a check that times out under the mutation is not a kill", ok and not res[0][1] and "timed out" in res[0][2])
+        early = [sys.executable, "-B", "-c", "import sys\nprint('  ok   fine')\nprint('  FAIL the first cause')\nprint('  ' + chr(0x2717) + ' a second one')\n"
+                 "for i in range(9): print('  FAIL consequence %d ' % i + 'x' * 400)\nfor i in range(30): print('noise %d' % i)\nsys.exit(2)"]
+        said = []
+        res, ok = run_table([("S5c", "read.txt", sub("alpha", "omega"), early, None)], src, 1, said.append)
+        shown = "\n".join(said)
+        expect("a red control also prints its first FAIL lines, bounded, when they are no longer among its last lines",
+               not ok and "its first FAIL lines:\n    |   FAIL the first cause\n    |   \u2717 a second one\n    |   FAIL consequence 0 " in shown
+               and "consequence 2 " in shown and "consequence 3 " not in shown and "x" * 400 not in shown and "    | noise 29" in shown and "noise 17" not in shown)
+        said = []
+        res, ok = run_table([("S5d", "read.txt", sub("alpha", "omega"), red, None)], src, 1, said.append)
+        expect("...and a red control with no FAIL line prints no such block", not ok and said and "first FAIL lines" not in said[0])
         hung = [sys.executable, "-B", "-c", "import time; print('started, then hung', flush=True); time.sleep(30)"]
         said = []
         kept, TIMEOUT_S = TIMEOUT_S, 2
