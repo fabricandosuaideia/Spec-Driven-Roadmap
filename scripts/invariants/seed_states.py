@@ -61,7 +61,9 @@ FIX_CALL = "speckit-seed.py preflight --root <PROJECT-ROOT> --fix-gitignore"
 STATE_CALL = "speckit-seed.py pointer <feature> --root <root> --state"
 # the setup commit (Step 6 item 2c, and section 2a step 5 of the cycle): the paths are read from git, never written out; the fixed list failed on a project
 # with no root .gitignore (`git add` exits 128 on a path that matches nothing, and nothing is committed)
-OWED_CALL = "`git status --porcelain -- .specify .claude/skills .gitignore`"
+# the root is the placeholder of each text (`<PROJECT-ROOT>` in seed-phase.md, `<P>` in the cycle); `-C` and `--untracked-files=normal` keep a new root .gitignore
+# from being left out (a subdirectory, or `status.showUntrackedFiles=no`)
+OWED_CALL = "`git -C %s status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore`"
 OWED_COMMIT = '`git add <the owed paths> && git commit -m "Spec Kit install and constitution"`'
 OWED_POINTER = "`git rm --cached .specify/feature.json && `"
 FIXED_ADD = "git add .specify .claude/skills .gitignore"
@@ -291,8 +293,8 @@ def run(ctx):
               "`no-main-branch`" in step6n and "first commit" in step6n and "git branch -m <name> main" in step6n and "`main` or `master`" in step6n and "no-main-branch" in seeder, "the action is missing from Step 6")
     item2c = section(step6n, "**c. The commit", "**d. Preflight again**")
     setup5 = section(" ".join(cycle.split()), "5. **Commit it all**", "6. **Preflight again.**")
-    bad = ["%s lacks %s" % (where, what) for where, part in (("Step 6 item 2c", item2c), ("speckit-cycle.md section 2a step 5", setup5))
-           for what in (OWED_CALL, OWED_COMMIT, OWED_POINTER, "pathspec '.gitignore' did not match any files") if what not in part]
+    bad = ["%s lacks %s" % (where, what) for where, part, root in (("Step 6 item 2c", item2c, "<PROJECT-ROOT>"), ("speckit-cycle.md section 2a step 5", setup5, "<P>"))
+           for what in (OWED_CALL % root, OWED_COMMIT, OWED_POINTER, "pathspec '.gitignore' did not match any files") if what not in part]
     bad += ["%s still suggests the fixed `%s`" % (where, FIXED_ADD) for where, whole in (("seed-phase.md", step6n), ("speckit-cycle.md", " ".join(cycle.split()))) if FIXED_ADD in whole]
     ctx.check("seed_states: the setup commit names only the owed paths, read from `git status`, with the same command in Step 6 item 2c and in section 2a step 5 of the cycle",
               not bad, "; ".join(bad))
@@ -359,7 +361,9 @@ def plants(ctx):
         ("(P-23) Step 6 loses the __pycache__ step", _edit(SEED_PHASE, "`printf '\\n__pycache__/\\n' >> .gitignore` for Python.", "`touch .gitignore` for Python."), True, "__pycache__"),
         ("(P-23) Step 6 puts the __pycache__ step after the gate", _edit(SEED_PHASE, "**The gate's cache, once (`speckit-cycle.md` section 2a, step 2).**", "**The gate's cache, once (`speckit-cycle.md` section 2a, step 2).** (it comes after the gate)\n\n   **a. The gate.** x\n\n   **The gate's cache, again.**"), True, "__pycache__"),
         ("Step 6 item 2c goes back to the fixed path list (fails with no root .gitignore)", _reword(SEED_PHASE, "Suggest `git add <the owed paths> && git commit", "Suggest `git add .specify .claude/skills .gitignore && git commit"), True, "the setup commit names only the owed paths"),
-        ("the cycle's setup commit stops reading the paths from git status", _reword("references/speckit-cycle.md", "with `git status --porcelain -- .specify .claude/skills .gitignore`:", "from the list `.specify .claude/skills .gitignore`:"), True, "the setup commit names only the owed paths"),
+        ("the cycle's setup commit stops reading the paths from git status", _reword("references/speckit-cycle.md", "with `git -C <P> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore`", "from the list `.specify .claude/skills .gitignore`"), True, "the setup commit names only the owed paths"),
+        ("Step 6 item 2c's status call loses --untracked-files=normal (status.showUntrackedFiles=no hides a new root .gitignore)", _reword(SEED_PHASE, "`git -C <PROJECT-ROOT> status --porcelain --untracked-files=normal --", "`git -C <PROJECT-ROOT> status --porcelain --"), True, "the setup commit names only the owed paths"),
+        ("the cycle's status call loses -C <P> (from a subdirectory it prints nothing)", _reword("references/speckit-cycle.md", "`git -C <P> status --porcelain --untracked-files=normal --", "`git status --porcelain --untracked-files=normal --"), True, "the setup commit names only the owed paths"),
         ("Step 6 item 2c drops the tracked-pointer prefix", _reword(SEED_PHASE, "put `git rm --cached .specify/feature.json && ` in front of it", "ask for `git rm --cached .specify/feature.json`"), True, "the setup commit names only the owed paths"),
         ("(P-23) Step 6 loses the no-main-branch action", _edit(SEED_PHASE, "The person makes the first commit, or renames the branch (`git branch -m <name> main`)", "The person fixes the branch"), True, "no-main-branch"),
         # (#4) every plant is a rewording in the dangerous direction (failed work read as finished), or says `must pass`

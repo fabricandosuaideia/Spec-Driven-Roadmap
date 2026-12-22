@@ -512,7 +512,10 @@ leaves for that write:
 
    **c. The commit — the person's, never yours.** When item 1 kept any line, or b printed `written`, the install and
    the constitution are not in a commit yet, and a builder's worktree is cut from commits. Say exactly which paths
-   and a message to suggest. Find the paths now, after b, with `git status --porcelain -- .specify .claude/skills .gitignore`:
+   and a message to suggest. Find the paths now, after b, with
+   `git -C <PROJECT-ROOT> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore` (the two
+   options keep a new file from being left out: run from a subdirectory the paths would not match, and
+   `status.showUntrackedFiles=no` hides an untracked root `.gitignore`):
    each of `.specify`, `.claude/skills` and `.gitignore` that a path it lists starts with is owed, and only those (a
    line whose path is `.specify/feature.json` owes nothing). Never name a path that is not owed: a project with no
    `.gitignore` at its root (Spec Kit's own `.specify/.gitignore` can already ignore the pointer, so item 1 writes
