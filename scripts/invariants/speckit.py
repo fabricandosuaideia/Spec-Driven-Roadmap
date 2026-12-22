@@ -576,7 +576,7 @@ SECTION_PINS = {
         '# The Spec Kit cycle': 'dab4d6b4295095deec62fa3f69911130ffc8a2152dec47702312058ff6a37c24',
         '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'f3a104a45d8a1258fc0a628b3a7a206cb8bebc73c57095e6b69da6f45a8475ef',
         '## 2. The cycle for feature `F`': '63591dbd0cb6a864732d0a83a3a8db92f8d292f8a2e6e6433d004f798d6e0c74',
-        "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": 'ee05db0424c4d2f3429ed2c05a8840ad7e41f1d25112f60f5f24c99723f6e4af',
+        "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": 'c5dc0adbf0283300308bd5e28cc30aa9b1d47386d11e611c7d87c5f44e4b30c6',
         '### 2b. One feature': 'cc7b53d311ff80645a4d1718d6c84d96435aa1a5fc053265a33956854113625c',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
         '## 3. The stop table': '26ad80357b1d7acb64dbd75a7b7a34795d45de4848c08c7221768558f2e6bf7e',
