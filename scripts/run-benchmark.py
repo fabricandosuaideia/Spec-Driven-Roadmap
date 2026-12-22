@@ -2492,7 +2492,6 @@ def cmd_commit_wait(args):
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(body)
-            save_json(run_dir_name(args.dir) + LOOP_RECORD, {"commits": commits + [{"commit": new, "parent": old, "paths": owed, "made_by": LOOP_WAIT_BY}]})   # before the ref moves: a failure past here ends the run anyway
             rc, out, err = loop_git(proj, "update-ref", "-m", "commit-wait", "HEAD", new, old)
             if rc != 0:
                 fail("update-ref", rc, out, err)
@@ -2504,6 +2503,11 @@ def cmd_commit_wait(args):
                     die("the commit %s was made, but the copy's index could not be replaced (%s) and putting HEAD back to %s failed too (%s): look at the copy; the run ends here."
                         % (new, exc.strerror or exc, old, " ".join((berr or bout).split())[:200]), 2)
                 die("the copy's index could not be replaced (%s): HEAD was put back. Nothing was committed; the run ends here, write the outcome in the run's notes." % (exc.strerror or exc), 2)
+            try:   # only now, the commit made and its index in place: score never counts a commit-wait that failed
+                save_json(run_dir_name(args.dir) + LOOP_RECORD, {"commits": commits + [{"commit": new, "parent": old, "paths": owed, "made_by": LOOP_WAIT_BY}]})
+            except OSError as exc:
+                die("the commit %s was made, but commit-wait's record in the key store could not be written (%s), so the cap cannot be counted: the run ends here, "
+                    "write the outcome in the run's notes." % (new, exc.strerror or exc), 2)
         finally:
             if os.path.isfile(lock) and not os.path.islink(lock):
                 os.remove(lock)
@@ -13623,6 +13627,40 @@ def st_shape_scorers(t, tmp):
     os.remove(os.path.join(q, ".git", "index.lock"))
     t.ck("#28 commit-wait when git fails is exit 2, quotes git's error, says nothing was committed and the run ends, and commits nothing",
          rc == 2 and "index.lock" in err.getvalue() and "Nothing was committed; the run ends here" in err.getvalue() and git(q, "rev-parse", "HEAD")[1] == head_q, (rc, err.getvalue()[-300:]))
+    def crash_at(label, point):
+        """A real wait, then commit-wait with one step planted to fail: `update-ref` refused, the index's rename refused (OSError) or interrupted (KeyboardInterrupt)."""
+        r = loop_with(label, "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        head_r = git(r, "rev-parse", "HEAD")[1]
+        g = globals()
+        orig_git, orig_replace = g["loop_git"], os.replace
+
+        def fake_git(proj_, *a, **k):
+            if point == "update-ref" and a and a[0] == "update-ref":
+                return 1, "", "planted: update-ref refused"
+            return orig_git(proj_, *a, **k)
+
+        def fake_replace(a, b):
+            if point == "replace":
+                raise OSError(13, "planted: permission denied")
+            if point == "interrupt":
+                raise KeyboardInterrupt
+            return orig_replace(a, b)
+        g["loop_git"], os.replace = fake_git, fake_replace
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as e:
+                try:
+                    rc_r = exits(cmd_commit_wait, argparse.Namespace(dir=r))[0]
+                except KeyboardInterrupt:
+                    rc_r = "interrupted"
+        finally:
+            g["loop_git"], os.replace = orig_git, orig_replace
+        return r, head_r, rc_r, e.getvalue()
+    for point in ("update-ref", "replace"):
+        r, head_r, rc_r, msg = crash_at("loop-fail-" + point, point)
+        sc = exits(cmd_score, argparse.Namespace(dir=r, version="9.9.9", record=True, scenario=None))[1]
+        t.ck("#28 commit-wait whose %s fails: exit 2, HEAD where it was, no lock left, nothing in its record, and score still names resume session 1" % point,
+             rc_r == 2 and git(r, "rev-parse", "HEAD")[1] == head_r and loop_commits(r) == [] and not os.path.exists(os.path.join(r, ".git", "index.lock"))
+             and "resume session 1 of at most %d" % LOOP_RESUMES in sc, (rc_r, msg[-300:], loop_commits(r)))
     q = loop_with("loop-cap", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
     rcs, took2 = [], []
     with contextlib.redirect_stderr(io.StringIO()) as err:
