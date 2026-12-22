@@ -317,8 +317,8 @@ build-order file is movable (*"Its order may change only among not-yet-started f
 
 A legal move writes exactly four things: the `depends on` field, the roadmap's execution-order block
 (keep its increment markers where they are: a feature moved across one now belongs to the other
-increment, and the report names it and the increment it moved to), the `.txt` (names only, one per line), and the moved feature's `### ` entry (the provider's, or the
-dependent's in the case above), moved to the same place among the entries, so the `.txt` keeps the order of the `### ` entries (decompose-phase.md,
+increment, and the report names it and the increment it moved to), the `.txt` (names only, one per line), and each moved feature's `### ` entry (the provider's, or the
+dependent's and every feature its move carries), moved to the same place among the entries, so the `.txt` keeps the order of the `### ` entries (decompose-phase.md,
 "When to re-run, and what is frozen"). Editing anything else means you misread the case. Then run the pass again — the re-read is what proves rule 4 still holds
 everywhere after the move.
 

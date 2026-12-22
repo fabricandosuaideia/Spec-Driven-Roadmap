@@ -337,8 +337,8 @@ rule 4 (no forward dependencies) holds for the converted section, which is the o
 before one it depends on` lists every pair. Put each right among features with no `specs/<name>/` directory only, by
 the move handover-prompt.md Step 9 gives category 4 (the provider earlier; the dependent later when that position does not exist), with the four writes
 that move makes, together: the `depends on` field (here it already names the edge, so it stays as it is), the section's
-execution-order block in `docs/ROADMAP-<slug>.md`, the feature's line in `docs/roadmap-<slug>.txt`, and its `### ` entry
-in `docs/ROADMAP-<slug>.md` (decompose-phase.md, "When to re-run, and what is frozen"); run the linter again, and say in the report which names moved and why. The script
+execution-order block in `docs/ROADMAP-<slug>.md`, each moved feature's line in `docs/roadmap-<slug>.txt`, and each moved
+feature's `### ` entry in `docs/ROADMAP-<slug>.md` (the provider's, or the dependent's and every feature its move carries) (decompose-phase.md, "When to re-run, and what is frozen"); run the linter again, and say in the report which names moved and why. The script
 hashed those two files, so a later `--rollback` needs `--force`, as after any other edit here. When the provider-earlier position does
 not exist (the provider has a `specs/<name>/` directory, would cross one, or something it depends on sits after the
 dependent) and the dependent has no `specs/<name>/` directory, move the dependent later instead, to the earliest position still after the provider and after
