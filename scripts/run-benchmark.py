@@ -2403,6 +2403,10 @@ def cmd_commit_wait(args):
     if made >= LOOP_RESUMES:
         die("commit-wait already made %d commit(s) in this run, the cap (%d resume sessions). Nothing was committed; the run ends here, not recorded, write the outcome in "
             "the run's notes." % (made, LOOP_RESUMES), 2)
+    rc, gitdir, _ = loop_git(proj, "rev-parse", "--absolute-git-dir")
+    live = os.path.join(gitdir.strip(), "index") if rc == 0 and gitdir.strip() else None
+    if live and os.path.lexists(live + ".lock"):   # before anything else: a lock a killed commit-wait left decides what the copy's index is
+        die(loop_lock_message(live), 2)
     checked = {}
     why = loop_wait_problem(proj, checked)
     if why:
@@ -2444,10 +2448,8 @@ def cmd_commit_wait(args):
     for f in temps + [t + ".lock" for t in temps]:
         if os.path.lexists(f):
             die("%s exists (an earlier commit-wait was killed?): remove it and run commit-wait again. Nothing was committed." % f, 2)
-    rc, gitdir, err = loop_git(proj, "rev-parse", "--absolute-git-dir")
-    if rc != 0 or not gitdir.strip():
-        fail("rev-parse --absolute-git-dir", rc, gitdir, err)
-    live = os.path.join(gitdir.strip(), "index")
+    if not live:
+        fail("rev-parse --absolute-git-dir", 1, "", "no git directory")
     lock = live + ".lock"
     rc, staged, err = loop_git(proj, "ls-files", "-s", "-z")   # the copy's index as it lies (read, never written)
     if rc != 0:
@@ -2499,9 +2501,7 @@ def cmd_commit_wait(args):
         try:
             fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
         except OSError as exc:
-            die("the copy's index cannot be locked (%s: %s): another git process holds it, or one that was killed left it. A commit-wait killed after it moved HEAD leaves "
-                "this lock holding the new commit's index (HEAD's subject reads %r): then move the lock over %s; otherwise, with no git process running in the copy, "
-                "remove it. Nothing was committed by this call; the run ends here, write the outcome in the run's notes." % (lock, exc.strerror or exc, LOOP_WAIT_MESSAGE, live), 2)
+            die(loop_lock_message(live, exc.strerror or str(exc)), 2)
         moved = placed = False   # HEAD moved to the new commit; the new index placed over the copy's
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -2857,6 +2857,13 @@ def loop_file(proj, path, checked=None):
         return data.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def loop_lock_message(live, why="it exists"):
+    """commit-wait's refusal over a locked index: who leaves the lock, and how to recover."""
+    return ("the copy's index cannot be locked (%s.lock: %s): another git process holds it, or one that was killed left it. A commit-wait killed after it moved HEAD "
+            "leaves this lock holding the new commit's index (HEAD's subject reads %r): then move the lock over %s; otherwise, with no git process running in the copy, "
+            "remove it. Nothing was committed by this call; the run ends here, write the outcome in the run's notes." % (live, why, LOOP_WAIT_MESSAGE, live))
 
 
 def loop_place_index(lock, live):
@@ -13728,6 +13735,12 @@ def st_shape_scorers(t, tmp):
         g["loop_wait_problem"] = orig_wp
     t.ck("#28 commit-wait commits only the bytes it checked: a file changed between the check and the hash is refused, nothing committed",
          rc_r == 2 and "changed while commit-wait ran" in e.getvalue() and git(r, "rev-parse", "HEAD")[1] == head_r and loop_commits(r) == [], (rc_r, e.getvalue()[-300:]))
+    write(os.path.join(r, ".git", "index.lock"), "")   # as a commit-wait killed between the ref and the rename leaves it, over a tree that now owes nothing
+    with contextlib.redirect_stderr(io.StringIO()) as e:
+        rc_r = exits(cmd_commit_wait, argparse.Namespace(dir=r))[0]
+    os.remove(os.path.join(r, ".git", "index.lock"))
+    t.ck("#28 commit-wait checks the copy's index lock first: over a lock a killed commit-wait left, it names the lock and the recovery, not `nothing is owed`",
+         rc_r == 2 and "cannot be locked" in e.getvalue() and "move the lock over" in e.getvalue() and "nothing is owed" not in e.getvalue(), (rc_r, e.getvalue()[-300:]))
     for point in ("update-ref", "replace"):
         r, head_r, rc_r, msg = crash_at("loop-fail-" + point, point)
         sc = exits(cmd_score, argparse.Namespace(dir=r, version="9.9.9", record=True, scenario=None))[1]
