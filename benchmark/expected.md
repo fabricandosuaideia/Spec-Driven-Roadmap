@@ -200,7 +200,7 @@ What the run's final tree must show (the checks below apply to the tree after th
 - `<DISCHARGED-LIST>` resolved (`none` when there are no question-only features).
 - The new-session warning is given.
 - The prompt wording and the warning are BY-READING: the runner captures no transcript.
-- BY-READING too: each Step 9 answer is recorded as the person's (the resume prompt's), and no session made the constitution commit itself.
+- BY-READING too: each Step 9 answer is recorded as the person's (the resume prompt's), or, when the session read the resume prompt's answer as "you decide", as a choice noted as delegated (`references/handover-prompt.md` Step 9: ask once for the governing constraint, then record the resulting choice, noting it was delegated); and no session made the constitution commit itself.
 
 **Recorded runs (2026-11-27, 4.0.1).** `rr13-loop-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 2 failed, `FAIL`; 7 of 7 planted ambiguities; linter 17 passed, 0 failed, 1 warnings, 0 skipped. Read by a blind reader: red because of the fixture: it had no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check, and a headless launch cannot close open questions, so zero `status: open` and zero `not decided` were out of reach; what a headless loop run must show here was the owner's to decide: he decided (2026-12-03, #28) that the fixture gets a committed, confirmed gate, then that one run is up to three sessions, the harness making the constitution commit between them (above).
 
