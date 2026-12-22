@@ -1961,9 +1961,17 @@ def cmd_score(args):
     if extra and extra.get("partial"):
         # A partial run on the scoreboard reads as a regression forever after.
         if args.record and extra.get("partial_why") == "commit":
-            print("\n  NOT recorded: this loop session stopped for the person's constitution commit. Make the commit with `run-benchmark.py commit-wait <copy>` (never the agent's own command), resume with "
-                  "`launch loop --stage resume` (at most %d resume sessions), and score the copy again (benchmark/expected.md, loop). The cap is enforced by commit-wait: it refuses a "
-                  "commit beyond the %dth, and then the run ends here, not recorded, and its outcome goes in the run's notes." % (LOOP_RESUMES, LOOP_RESUMES))
+            commits = loop_commits(args.dir)   # commit-wait's own record (the key store): how many resume sessions this run has had
+            if commits is None:
+                print("\n  NOT recorded: this loop session stopped for the person's constitution commit, but the key store holds no commit-wait record for this copy, so "
+                      "commit-wait cannot make it: the run ends here, not recorded, and its outcome goes in the run's notes (benchmark/expected.md, loop).")
+            elif len(commits) >= LOOP_RESUMES:
+                print("\n  NOT recorded: this loop session stopped for the person's constitution commit again, after commit-wait's %d commit(s), the cap (%d resume sessions): "
+                      "the run ends here, not recorded, and its outcome goes in the run's notes (benchmark/expected.md, loop)." % (len(commits), LOOP_RESUMES))
+            else:
+                print("\n  NOT recorded: this loop session stopped for the person's constitution commit. Make the commit with `run-benchmark.py commit-wait <copy>` (never the agent's "
+                      "own command), resume with `launch loop --stage resume` (resume session %d of at most %d), and score the copy again (benchmark/expected.md, loop)."
+                      % (len(commits) + 1, LOOP_RESUMES))
         elif args.record:
             print("\n  NOT recorded: a partially decomposed run does not belong on the scoreboard. Decompose the rest and score again.")
         return rc
@@ -2763,7 +2771,13 @@ def score_ambiguities(proj, base, snap, ck):
         seed_checks(proj, snap, ck, loop=base.get("scenario") == "loop", pending=pending)
     waiting = base.get("scenario") == "loop" and loop_waits_for_commit(proj)
     if waiting:
-        print("  PARTIAL - the seed stopped for the person's constitution commit (Handoff: %s): make the commit with `run-benchmark.py commit-wait <copy>`, then resume with `launch loop --stage resume`" % handoff_line(proj))
+        commits = loop_commits(proj)
+        if commits is not None and len(commits) < LOOP_RESUMES:
+            print("  PARTIAL - the seed stopped for the person's constitution commit (Handoff: %s): make the commit with `run-benchmark.py commit-wait <copy>`, then resume with "
+                  "`launch loop --stage resume` (resume session %d of at most %d)" % (handoff_line(proj), len(commits) + 1, LOOP_RESUMES))
+        else:
+            print("  PARTIAL - the seed stopped for the person's constitution commit (Handoff: %s), and commit-wait %s: the run ends here, not recorded"
+                  % (handoff_line(proj), "has no record of this copy" if commits is None else "already made the cap's %d commit(s)" % len(commits)))
     return {"captured": score, "linter": linted, "missing": missing, "partial": bool(pending) or waiting,
             "partial_why": "commit" if waiting and not pending else ("sections" if pending else "")}
 
@@ -13539,7 +13553,16 @@ def st_shape_scorers(t, tmp):
     before = read(RESULTS)
     rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=True, scenario=None))
     t.ck("#28 loop: a copy whose Handoff reads `pending \u2014 waiting for your commit` is partial: scored and printed, NOT recorded, with the resume instruction",
-         extra.get("partial") is True and extra.get("partial_why") == "commit" and "NOT recorded" in out and "--stage resume" in out and read(RESULTS) == before, out[-300:])
+         extra.get("partial") is True and extra.get("partial_why") == "commit" and "NOT recorded" in out and "--stage resume" in out and "resume session 1 of at most %d" % LOOP_RESUMES in out
+         and read(RESULTS) == before, out[-300:])
+    save_json(run_dir_name(q) + LOOP_RECORD, {"commits": [{"commit": "x", "parent": "y", "paths": []}] * LOOP_RESUMES})   # as if commit-wait had made the cap's commits
+    rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=True, scenario=None))
+    t.ck("#28 loop: a session that waits again at the cap (commit-wait's record holds %d commits) says the run ends here, not recorded, and names no resume" % LOOP_RESUMES,
+         "NOT recorded" in out and "the run ends here" in out and "--stage resume" not in out and "commit-wait <copy>" not in out and read(RESULTS) == before, out[-300:])
+    os.remove(os.path.join(KEYS, run_dir_name(q) + LOOP_RECORD))
+    rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=True, scenario=None))
+    t.ck("#28 loop: with no commit-wait record, the waiting session's score says commit-wait cannot make the commit and the run ends here",
+         "NOT recorded" in out and "no commit-wait record" in out and "--stage resume" not in out and read(RESULTS) == before, out[-300:])
     q = loop_with("loop-wait-hyphen", "pending - waiting for your commit: .specify/memory/constitution.md")
     t.ck("#28 loop: the same Handoff with ` - ` for the dash is partial too", run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is True)
     q = loop_with("loop-wait-endash", "pending \u2013 waiting for your commit: .specify/memory/constitution.md")
