@@ -2371,11 +2371,12 @@ def cmd_commit_wait(args):
         die("no commit is owed here: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % why, 2)
     owed = loop_owed_paths(proj)
     present = [p for p in owed if os.path.lexists(os.path.join(proj, *p.split("/")))]   # a path a rename removed is never a pathspec of `add` (git refuses one that matches nothing)
-    if present:
-        loop_git(proj, "add", "-A", "--", *present)
-    rc, out, err = loop_git(proj, "commit", "-q", "--no-verify", "-m", LOOP_WAIT_MESSAGE, "--", *owed)
+    rc, out, err = loop_git(proj, "add", "-A", "--", *present) if present else (0, "", "")
+    if rc == 0:
+        rc, out, err = loop_git(proj, "commit", "-q", "--no-verify", "-m", LOOP_WAIT_MESSAGE, "--", *owed)
     if rc != 0:
-        die("git commit failed (%s). Look at the copy before resuming." % (out + err).strip()[-200:], 2)
+        loop_git(proj, "reset", "-q", "--", *owed)   # what the add staged is put back as it was: unstaged
+        die("git failed (exit %d): %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % (rc, " ".join((err or out).split())[:300] or "no message"), 2)
     rc, out, _ = loop_git(proj, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")
     took = sorted(out.split())
     if rc != 0 or took != owed:
@@ -13319,6 +13320,14 @@ def st_shape_scorers(t, tmp):
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
     t.ck("#28 loop: a hand-edited region (constitution --check not 0) is no wait: not partial, and commit-wait refuses saying the region is not the seeder's",
          run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is False and rc == 2 and "constitution --check" in err.getvalue(), (rc, err.getvalue()[-200:]))
+    q = loop_with("loop-gitfail", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    head_q = git(q, "rev-parse", "HEAD")[1]
+    write(os.path.join(q, ".git", "index.lock"), "")   # another git process holds the index: git refuses to add
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+    os.remove(os.path.join(q, ".git", "index.lock"))
+    t.ck("#28 commit-wait when git fails is exit 2, quotes git's error, says nothing was committed and the run ends, and commits nothing",
+         rc == 2 and "index.lock" in err.getvalue() and "Nothing was committed; the run ends here" in err.getvalue() and git(q, "rev-parse", "HEAD")[1] == head_q, (rc, err.getvalue()[-300:]))
     q = setup_one("loop", "loop-rename", True)[0]
     if not os.path.isfile(os.path.join(q, ".gitignore")):
         write(os.path.join(q, ".gitignore"), "__pycache__/\n")

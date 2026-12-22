@@ -180,8 +180,8 @@ and 2026-12-21, "repeat up to 2 times"), the device `0a-multi` uses for its seco
    run, scored and recorded as it lies; no resume.
 2. **The person's commit, made by the harness**: `python3 scripts/run-benchmark.py commit-wait <run dir>` commits exactly what is owed (the changed or untracked files under
    `.specify`, `.claude/skills` and `.gitignore`, never `.specify/feature.json`), with one fixed message: the commit of `references/seed-phase.md` Step 6 item 2c, which only a
-   person makes. The operator never runs a command an agent wrote. When `commit-wait` refuses (exit 2, nothing committed: the Handoff is not the wait, or nothing is owed), the run
-   ends there and its outcome goes in the run's notes.
+   person makes. The operator never runs a command an agent wrote. When `commit-wait` refuses (exit 2, nothing committed: the copy is not a loop run, the Handoff is not the wait, nothing is owed, the tree owes a path the seed
+   never leaves, the region is not the seeder's, or git itself fails, its error quoted), the run ends there and its outcome goes in the run's notes.
 3. **A resume session**, another fresh agent in the **same** copy, gets the pre-registered line `launch loop --stage resume` (word for word: *The person has made the commit the
    seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, answer option B (an unattended loop, in a session
    that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, and record it as the person's answer; then carry on to the end of
