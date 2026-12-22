@@ -430,6 +430,11 @@ SLOW = [
     ("P-INS-45i", "install.ps1", sub("            if ($pyApp -and ([string]$pyApp.Source -match '[\\\\/]WindowsApps[\\\\/]')) { $pySkipped = $true; continue }\n", ""), [PY, "-B", "scripts/check-installers.py"], None),
     ("P-INS-4i", "install.ps1", sub(r"'^(?:(?:https|file)://[0-9A-Za-z._/-]{1,300}|file:///[A-Za-z]:/[0-9A-Za-z._/-]{0,300})\z'", r"'^(https|file)://[0-9A-Za-z._/-]{1,300}\z'"), [PY, "-B", "scripts/check-installers.py"], None),
     ("P-INS-UNCi", "install.ps1", sub("    $base = (Resolve-Path -LiteralPath $Installed).ProviderPath.TrimEnd('\\', '/')\n", "    $base = (Resolve-Path -LiteralPath $Installed).Path.TrimEnd('\\', '/')\n"), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-LFi", "install.ps1", sub("    if ((Test-Within $rl $cwdReal) -or (Test-Within $r $cwdLocal) -or (Test-Within $rl $cwdLocal)) { return $false }\n", ""), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-IDi", "install.sh", sub('if [[ "$up" -ef "$cwd_real" ]] || [[ -e "$DEST" && "$up" -ef "$DEST" ]]; then', 'if [[ "$up" -ef "$cwd_real" ]]; then'), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-LRi", "install.ps1", sub("            if ($l -ne $q) { $m = Get-Real $l; if ($m) { return $m } }\n", ""), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-L3i", "install.ps1", sub("(Test-Within $r $cwdLocal) -or (Test-Within $rl $cwdLocal))", "(Test-Within $r $cwdLocal))"), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-LBi", "install.ps1", sub("foreach ($q in @($p, $r)) {", "foreach ($q in @($p)) {"), [PY, "-B", "scripts/check-installers.py"], None),
 ]
 
 

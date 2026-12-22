@@ -699,6 +699,15 @@ def timing_cases():
     expect("check-installers.py: a plant that puts a fixed-time stub back is found by that scan (the case sees it)", planted != src and bool(fixed_sleeps(planted)), "the scan missed the plant")
 
 
+# install.sh's identity test of a PATH entry (the resolved path and each parent of it against the current folder and the installed copy, by device and inode), the whole block
+# that holds it, and the line it replaced (the resolved path compared with the current folder as TEXT, which a bind mount escapes).
+SH_IDENTITY_TEST = 'if [[ "$up" -ef "$cwd_real" ]] || [[ -e "$DEST" && "$up" -ef "$DEST" ]]; then'
+SH_IDENTITY_BLOCK = ('    if [[ -n "$real" ]]; then\n        up="$real"; drop=""\n        while [[ -n "$up" ]]; do\n            ' + SH_IDENTITY_TEST + ' drop=1; break; fi\n'
+                     '            [[ "$up" == / ]] && break\n            up="${up%/*}"; up="${up:-/}"\n        done\n        [[ -n "$drop" ]] && continue\n    fi\n')
+SH_TEXT_COMPARISON = '    if [[ -n "$real" && ( "$real" == "$cwd_real" || "$real" == "$cwd_real"/* ) ]]; then continue; fi   # the current folder or anything inside it, by resolved path\n'
+SH_DEST_TEXT_LINE = '    [[ "$entry" == "$DEST" || "$entry" == "$DEST"/* ]] && continue\n'
+
+
 def path_subfolder_cases(kind, cmd_for, installer, tmp, base, old_tree):
     """A PATH entry that is a SUBFOLDER of the current folder, or inside the installed copy, is dropped: a planted python3 (cwd) and a planted `find` (inside the copy) never run."""
     label = "install.sh" if kind == "sh" else "install.ps1"
@@ -713,8 +722,7 @@ def path_subfolder_cases(kind, cmd_for, installer, tmp, base, old_tree):
     r = run(cmd_for(installer), proj, base, extra_env=env)
     expect("%s: a PATH entry that is an absolute path to a SUBFOLDER of the current folder is dropped: its python3 never runs" % label, not os.path.exists(marker) and r.returncode == 0 and "WARNING python3: not found" in r.stdout, (r.stdout + r.stderr)[-300:])
     if kind == "sh":
-        old = '    if [[ -n "$real" && ( "$real" == "$cwd_real" || "$real" == "$cwd_real"/* ) ]]; then continue; fi'
-        mut = mutant(tmp, "sh-nosub.sh", text, old, "    :")
+        mut = mutant(tmp, "sh-nosub.sh", text, SH_IDENTITY_BLOCK, "    :\n")
         mut = mutant(tmp, "sh-nosub2.sh", open(mut, encoding="utf-8").read(), '    [[ "$entry" -ef . ]] && continue\n', "")
     else:
         old = "if ($r -and $cwdReal -and ($r -eq $cwdReal -or $r.StartsWith($cwdReal + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))) { return $false }"
@@ -744,7 +752,8 @@ def path_subfolder_cases(kind, cmd_for, installer, tmp, base, old_tree):
     run(cmd_for(installer) + [gflag, flag], proj3, base, extra_env=env)
     expect("%s: a PATH entry inside the installed copy is dropped: a planted %s there never runs during %s" % (label, prog, flag), not os.path.exists(marker2))
     if kind == "sh":
-        mut = mutant(tmp, "sh-nodest.sh", text, '    [[ "$entry" == "$DEST" || "$entry" == "$DEST"/* ]] && continue\n', "")
+        mut = mutant(tmp, "sh-nodest-a.sh", text, SH_DEST_TEXT_LINE, "")  # the text test of the copy and its identity test both go: either one alone drops the entry
+        mut = mutant(tmp, "sh-nodest.sh", open(mut, encoding="utf-8").read(), SH_IDENTITY_TEST, 'if [[ "$up" -ef "$cwd_real" ]]; then')
     else:
         mut = mutant(tmp, "ps-nodest.ps1", text, "    -not ($f -eq $Dest.TrimEnd('\\', '/') -or $f.StartsWith($Dest.TrimEnd('\\', '/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))", "    $true")
     run(cmd_for(mut) + [gflag, flag], proj3, base, record=False, extra_env=env)
@@ -1379,7 +1388,7 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
 # Conditionals of each installer (a line that starts with if/elif/elseif/case/switch/while/for/foreach/try/catch, and every line with && or ||
 # / -and / -or that is not a comment or printed text): a change of the count means a branch was added or removed, and the table above
 # (and the scenarios behind it) has to be looked at again. Not a proof that every branch is in the table: the tripwire for the day one is not.
-CONDITIONALS = {"install.sh": 120, "install.ps1": 174}
+CONDITIONALS = {"install.sh": 124, "install.ps1": 202}
 UNREACHABLE = (  # branches no run can reach, with the reason (the coverage check names them, so they are never mistaken for covered ones)
     ("install.ps1: the unreadable-folder branches (could not be read completely, could not be verified, the previous copy could not be removed)", "the snap-packaged PowerShell of this host cannot start as another user, so the case is skipped and said so; install.sh's three are reached"),
     ("install.ps1: could not move the old copy aside / could not put the new one in place; install.sh the same", "needs a failing rename on a writable parent: no portable way to make one in this suite (not run)"),
@@ -1388,6 +1397,8 @@ UNREACHABLE = (  # branches no run can reach, with the reason (the coverage chec
     ("install.ps1: Get-Real's Windows lookup of each part (its folder listed with the part as the pattern; not exactly one entry, or a wildcard character in the part: nothing; Windows PowerShell 5.1's listing expands an 8.3 short name, whether PowerShell 7's does is not measured)", "Windows only: on PowerShell on Linux a part is looked up by Join-Path and Get-Item; reached by a native Windows run (a junction above a PATH entry, an 8.3 parent under both PowerShells), by hand, not by this suite"),
     ("install.ps1: the python3-in-Git-Bash check (the version; not found; in WindowsApps, not run; no answer in time; too old; could not run; not checked; a .python-version in the project or a parent, which the python-version scenario creates; one above the folder the check ran in, which no scenario creates)",
      "Windows only: on PowerShell 7 on Linux $onWindows is false, so the check is skipped and git, Git's timeout.exe and bash.exe are never called (git keeps its sentinel stub); reached by a native Windows run of install.ps1, not by this suite"),
+    ("install.ps1: the local spelling on Windows (Get-PSDrive's DisplayRoot of a network drive, [IO.DriveInfo]'s network letters, the drive tables' warning when they cannot be listed, Get-LocalReal's Windows branch, the read of CIM Win32_Share and its warning, and a current folder whose local folder cannot be worked out: refused)",
+     "Windows only: on PowerShell 7 on Linux the tables stay empty and Get-LocalReal returns ''; Get-LocalForm (its read of Win32_Share through a stub of Get-CimInstance), the drive tables (their Windows test replaced, Get-PSDrive a stub that throws) and the filter are run here by extraction with injected tables and stubs (local_form_cases); reached by the by-hand Windows step of this change"),
     ("install.sh / install.ps1: a local change, no terminal: refused", "the guard before it already refuses an existing install without a terminal and without --force/--check, so this one is reached only when the terminal opens once and not the second time"),
 )
 
@@ -2401,7 +2412,7 @@ def path_identity_cases(kind, cmd_for, installer, tmp, base):
                not os.path.exists(marker) and r.returncode == 0 and "WARNING python3: not found" in r.stdout, (r.stdout + r.stderr)[-300:])
     if kind == "sh":
         plant = mutant(tmp, "sh-strpath-a.sh", text, '''    [[ "$entry" -ef . ]] && continue\n''', '''    [[ "$entry" != "$PWD" ]] || continue\n''')
-        plant = mutant(tmp, "sh-strpath.sh", open(plant, encoding="utf-8").read(), '    if [[ -n "$real" && ( "$real" == "$cwd_real" || "$real" == "$cwd_real"/* ) ]]; then continue; fi', "    :")
+        plant = mutant(tmp, "sh-strpath.sh", open(plant, encoding="utf-8").read(), SH_IDENTITY_BLOCK, "    :\n")  # no resolved comparison at all: the entry is compared as a string only
         proj = os.path.join(tmp, "sh-pid-plant")
         os.makedirs(proj)
         marker = os.path.join(tmp, "sh-pid-plant-marker")
@@ -2422,6 +2433,113 @@ def path_identity_cases(kind, cmd_for, installer, tmp, base):
         env["PATH"] = os.pathsep.join([proj + "/.", env["PATH"]])
         run(cmd_for(plant), proj, base, record=False, extra_env=env)
         expect("install.ps1: a planted installer that compares the PATH entry as a string runs the planted specify (the case sees it)", os.path.exists(marker))
+
+
+SH_PATH_BLOCK = re.compile(r'^cwd_real="\$\(cd -P \. .*?^unset safe_path[^\n]*\n', re.S | re.M)
+SH_FALLBACK = 'PATH="${safe_path:-/usr/bin:/bin}"; export PATH'
+
+
+def sh_path_block_run(text, cwd, entries, dest, tmp, tag):
+    """install.sh's PATH block (from cwd_real to its unset line), run alone by bash in `cwd` with PATH `entries` and DEST `dest`: (exit code, the PATH it left, or None).
+    The block uses only bash builtins; nothing outside the scratch area is named."""
+    m = SH_PATH_BLOCK.search(text)
+    if not m:
+        return None, None
+    script = os.path.join(tmp, "sh-pathblock-%s.sh" % tag)
+    with open(script, "w", encoding="utf-8") as fh:
+        fh.write('DEST="$SDR_DEST"; PATH="$SDR_ENTRIES"\n' + m.group(0) + "printf 'PATH=%s\\n' \"$PATH\"\n")
+    r = run_group([shutil.which("bash"), script], cwd=cwd, env={"SDR_DEST": dest, "SDR_ENTRIES": entries, "HOME": tmp}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=STEP_SMALL)
+    found = re.search(r"^PATH=(.*)$", r.stdout, re.M)
+    return r.returncode, found.group(1) if found else None
+
+
+def identity_cases(sh_for, installer, tmp, base, old_tree):
+    """install.sh: a PATH entry is compared with the current folder and the installed copy by identity (device and inode) of its resolved path and of each parent of it, so
+    a folder inside the current folder reached through a bind mount OF the current folder, and a symbolic link to a folder inside the installed copy, are dropped (a bind
+    mount of a folder inside the current folder, mounted elsewhere, is not seen: said in install.sh); and from a current folder that
+    holds every entry (an install from `/`), PATH is the installer's own fixed /usr/bin:/bin. The bind mount exists only inside `unshare --mount --propagation private`."""
+    text = open(installer, encoding="utf-8").read()
+    # --global: a PATH entry that is a symbolic link to <copy>/bin; a planted `find` there would run during --check (it lists the copy)
+    for tag, path in (("idlink", installer), ("idlink-plant", None)):
+        if path is None:
+            name = "install.sh: a planted installer without the identity test against the installed copy runs the planted find reached through a symbolic link (the case sees it)"
+            if text.count(SH_IDENTITY_TEST) != 1:
+                expect(name, False, "the identity test is in install.sh %d times (the plant needs it once)" % text.count(SH_IDENTITY_TEST))
+                continue
+            path = os.path.join(tmp, "sh-idlink-plant.sh")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text.replace(SH_IDENTITY_TEST, 'if [[ "$up" -ef "$cwd_real" ]]; then', 1))
+        proj = os.path.join(tmp, "sh-%s-proj" % tag)
+        os.makedirs(proj)
+        env, _s = scenario_env(tag, uv=False, shell="sh")
+        dest = installed_copy(env["HOME"], old_tree)
+        os.makedirs(os.path.join(dest, "bin"))
+        marker = os.path.join(tmp, "sh-%s-marker" % tag)
+        write_stub(os.path.join(dest, "bin", "find"), 'echo ran >> "%s"\nexec "%s" "$@"\n' % (marker, system_program("find")))
+        link = os.path.join(tmp, "sh-%s-link" % tag)
+        os.symlink(os.path.join(dest, "bin"), link)
+        env["PATH"] = os.pathsep.join([link, env["PATH"]])
+        r = run(sh_for(path) + ["--global", "--check"], proj, base, extra_env=env, record=path == installer)
+        if path == installer:
+            expect("install.sh: with --global, a PATH entry that is a symbolic link to a folder inside the installed copy is dropped: a planted find there never runs during --check",
+                   r.returncode == 0 and "nothing was changed" in r.stdout and not os.path.exists(marker), "rc %s marker %s\n%s" % (r.returncode, os.path.exists(marker), (r.stdout + r.stderr)[-300:]))
+        else:
+            expect(name, os.path.exists(marker), "rc %s\n%s" % (r.returncode, (r.stdout + r.stderr)[-300:]))
+    # a current folder that holds every PATH entry, built in the scratch area: every entry goes and PATH is the fixed fallback. This is the shape of an install from `/` (or
+    # `/usr`, where the fallback is itself inside the current folder), but that is reasoned from the code and said in install.sh: no case runs from the real `/`.
+    root = os.path.join(tmp, "sh-holds-all")
+    entries = [os.path.join(root, d) for d in ("usr/local/bin", "usr/bin", "bin")]
+    outside = os.path.join(tmp, "sh-holds-all-outside")
+    for d in entries + [outside]:
+        os.makedirs(d)
+    nodest = os.path.join(tmp, "sh-holds-all-nodest", ".claude", "skills", "x")
+    rc1, kept1 = sh_path_block_run(text, root, os.pathsep.join(entries), nodest, tmp, "holds")
+    rc2, kept2 = sh_path_block_run(text, root, os.pathsep.join(entries + [outside]), nodest, tmp, "holds-outside")
+    expect("install.sh: from a current folder that holds every PATH entry, every entry is dropped and PATH is the installer's own fixed /usr/bin:/bin; with one entry outside it, that entry alone is kept",
+           rc1 == 0 and kept1 == "/usr/bin:/bin" and rc2 == 0 and kept2 == outside, "rc %s PATH %r | rc %s PATH %r" % (rc1, kept1, rc2, kept2))
+    name = "install.sh: a planted installer without the fixed fallback leaves PATH empty when every entry is inside the current folder (the case sees it)"
+    if text.count(SH_FALLBACK) != 1:
+        expect(name, False, "the fallback line is in install.sh %d times (the plant needs it once)" % text.count(SH_FALLBACK))
+    else:
+        rc3, kept3 = sh_path_block_run(text.replace(SH_FALLBACK, 'PATH="$safe_path"; export PATH', 1), root, os.pathsep.join(entries), nodest, tmp, "holds-plant")
+        expect(name, kept3 == "", "rc %s PATH %r" % (rc3, kept3))
+    # a bind mount of the current folder: root only, and only where `unshare --mount` really works (probed first)
+    unshare, mount, bash = shutil.which("unshare"), shutil.which("mount"), shutil.which("bash")
+    if os.geteuid() != 0 or not unshare or not mount:
+        print("  --   not root or no unshare: the bind-mount case was NOT run. This is not a pass for it.")
+        return
+    pa, pb = os.path.join(tmp, "sh-bind-probe-a"), os.path.join(tmp, "sh-bind-probe-b")
+    os.makedirs(pa)
+    os.makedirs(pb)
+    probe = run_group([unshare, "--mount", "--propagation", "private", mount, "--bind", pa, pb], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=STEP_SMALL)
+    if probe.returncode != 0:
+        print("  --   unshare --mount could not start here (%s): the bind-mount case was NOT run. This is not a pass for it." % ((probe.stderr or probe.stdout).strip().split("\n") or [""])[0][:120])
+        return
+    script = '"%s" --bind "$1" "$2" && [ "$2/sub/python3" -ef "$1/sub/python3" ] && : > "$4" && cd "$1" && exec "%s" "$3"' % (mount, bash)
+    for tag, plant in (("bind", False), ("bind-plant", True)):
+        name = ("install.sh: a planted installer that compares the resolved PATH entry with the current folder as text runs the python3 reached through the bind mount (the case sees it)" if plant
+                else "install.sh: a PATH entry inside the current folder reached through a bind mount of it is dropped: its python3 never runs")
+        path = installer
+        if plant:
+            if text.count(SH_IDENTITY_BLOCK) != 1:
+                expect(name, False, "the identity block is in install.sh %d times (the plant needs it once)" % text.count(SH_IDENTITY_BLOCK))
+                continue
+            path = os.path.join(tmp, "sh-bind-plant.sh")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text.replace(SH_IDENTITY_BLOCK, SH_TEXT_COMPARISON, 1))
+        proj, other = os.path.join(tmp, "sh-%s-proj" % tag), os.path.join(tmp, "sh-%s-other" % tag)
+        os.makedirs(os.path.join(proj, "sub"))
+        os.makedirs(other)
+        marker, proof = os.path.join(tmp, "sh-%s-marker" % tag), os.path.join(tmp, "sh-%s-proof" % tag)
+        write_stub(os.path.join(proj, "sub", "python3"), 'echo ran >> "%s"\nexit 0\n' % marker)
+        env, _s = scenario_env(tag, specify=False, uv=False, py="none", shell="sh")
+        env["PATH"] = os.pathsep.join([os.path.join(other, "sub"), env["PATH"]])
+        r = run([unshare, "--mount", "--propagation", "private", bash, "-c", script, "x", proj, other, path, proof], proj, base, extra_env=env, record=not plant)
+        if plant:
+            expect(name, os.path.exists(proof) and os.path.exists(marker), "proof %s marker %s rc %s\n%s" % (os.path.exists(proof), os.path.exists(marker), r.returncode, (r.stdout + r.stderr)[-300:]))
+        else:
+            expect(name, os.path.exists(proof) and r.returncode == 0 and "WARNING python3: not found" in r.stdout and not os.path.exists(marker),
+                   "proof %s marker %s rc %s\n%s" % (os.path.exists(proof), os.path.exists(marker), r.returncode, (r.stdout + r.stderr)[-300:]))
 
 
 def special_file_cases(kind, cmd, flag, tmp, base, old_tree):
@@ -2688,14 +2806,23 @@ def get_real_results(pw, text, root, walk, paths=None, location=None, prelude=""
     return dict(ln.split("=", 1) for ln in r.stdout.splitlines() if "=" in ln)
 
 
-def path_block_run(pw, text, cwd, path, location=None, prelude=""):
+def local_form_prelude(text):
+    """The local-spelling part of `text` the PATH block calls: the tables as install.ps1 starts them (empty: on POSIX they are never read) and Get-LocalForm, Get-LocalReal and
+    Test-Within extracted from it ('' for a function `text` does not hold, so a planted copy without one says so through the case that runs it)."""
+    fns = [re.search(r"function %s \{.*?\n\}\n" % n, text, re.S) for n in ("Get-LocalForm", "Get-LocalReal")] + [re.search(r"^function Test-Within \{[^\n]*\n", text, re.M)]
+    return "$NetDrives = @{}\n$LocalShares = $null\n$NoRootSaid = $false\n" + "".join(m.group(0) for m in fns if m)
+
+
+def path_block_run(pw, text, cwd, path, location=None, prelude="", local_real=None):
     """The current-folder lines and the PATH filter of `text`, run with a Get-Real that cannot resolve any path holding `unresolvable`; returns (exit code, output).
-    With `location` (a PowerShell location such as `Env:`) the block runs there after Set-Location, with install.ps1's own Get-Real (after `prelude`, lines of PowerShell)."""
+    With `location` (a PowerShell location such as `Env:`) the block runs there after Set-Location, with install.ps1's own Get-Real (after `prelude`, lines of PowerShell).
+    The block's Get-LocalReal and Test-Within are install.ps1's own (local_form_prelude); `local_real`, a whole function, replaces Get-LocalReal (the stubs of local_form_cases)."""
     block = PATH_BLOCK.search(text).group(0)
+    local = local_form_prelude(text) + (local_real or "")
     if location:
-        getreal = re.search(r"function Get-Real \{.*?\n\}\n", text, re.S).group(0) + prelude + "Set-Location %s\n" % location
+        getreal = re.search(r"function Get-Real \{.*?\n\}\n", text, re.S).group(0) + local + prelude + "Set-Location %s\n" % location
     else:
-        getreal = "function Get-Real { param([string]$p) if ($p -like '*unresolvable*') { return $null }; return $p.TrimEnd('/') }\n"
+        getreal = "function Get-Real { param([string]$p) if ($p -like '*unresolvable*') { return $null }; return $p.TrimEnd('/') }\n" + local
     script = ("function Write-Fail { param($m) Write-Host \"ERROR $m\" }\n" + getreal +
               "$Dest = '/nowhere/.claude/skills/x'\n$env:PATH = %s\n" % ("'" + path.replace("'", "''") + "'") + block + "'PATH=' + $env:PATH\n")
     r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=cwd)
@@ -2827,6 +2954,244 @@ def get_real_cases(tmp):
     rc2, out2 = path_block_run(pw, plain, cwd, in_cwd, location="P:/lnk/sub", prelude=one) if plain != text else (None, "")
     expect("install.ps1: a planted installer that gives Get-Real the current folder's PowerShell path stops on a one-letter drive (the case sees it)",
            plain != text and rc2 == 1 and "The current folder could not be resolved" in out2, "rc %s: %s" % (rc2, out2[-300:]))
+
+
+# The local spelling of a folder on Windows (a Windows run of 5.1.0: a PATH entry C:\<P>\sub was kept, and ran, from the current folder \\localhost\C$\<P>). The lines the plants of
+# local_form_cases take out or change, each there once in install.ps1.
+LF_ADMIN_LINE = r"            if ($share -match '^([A-Za-z])\$\z') { $p = $Matches[1].ToUpperInvariant() + ':\' + $rest; continue }" + "\n"
+LF_NETDRIVE_LINE = "            if (-not $script:NetDrives.ContainsKey($letter)) { return $p }\n"
+LF_UNKNOWN_SHARE = "if (-not $script:NetDrives[$letter]) {"
+LF_LOOP_END = "    return $null\n}\nfunction Get-Real {"
+LF_DRIVES_CATCH = "    } catch { $NetDrives = @{}; Write-Host '  WARNING the drives of this computer could not be listed"
+LF_WINDOWS_TEST = "(($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows)"
+LF_DRIVE_TABLES = re.compile(r"^\$NetDrives = @\{\}\n.*?^\}\n", re.S | re.M)
+LF_SHARES_UNREADABLE = "catch { $script:LocalShares = @{} }"
+LF_SHARES_ONCE = "if ($null -eq $script:LocalShares) {"
+LF_LOOP_LINE = "    for ($n = 0; $n -lt 8; $n++) {\n"
+LF_FILTER_LINE = "    if ((Test-Within $rl $cwdReal) -or (Test-Within $r $cwdLocal) -or (Test-Within $rl $cwdLocal)) { return $false }\n"
+LF_NULL_LINE = "    if ($null -eq $rl) { return $false }\n"
+LF_CWD_ABORT = re.compile(r"\n *if \(\$null -eq \$cwdLocal\) \{[^\n]*\n")
+LF_CWD_MESSAGE = "The local folder of the current folder could not be worked out"
+LF_NO_ROOT_WARNING = "WARNING a network drive whose share is not known (no DisplayRoot) is taken as itself"
+LF_DRIVES_WARNING = "WARNING the drives of this computer could not be listed"
+LF_SHARES_WARNING = "WARNING the list of shares of this computer could not be read"
+# The tables a case gives Get-LocalForm: Z: mapped to the administrative share of C:\P, Y: a network drive whose share is not known, L: mapped to a share of itself; the
+# share `proj` of this computer is C:\P. Get-CimInstance is a stub that counts its calls (and throws, for a list that cannot be read): no CIM is read on this host.
+LF_TABLES = "$NetDrives = @{'Z' = %s; 'Y' = $null; 'L' = %s}\n$LocalShares = @{'proj' = %s}\n$NoRootSaid = $false\n" % ("'\\\\localhost\\C$\\P'", "'\\\\h\\L$'", "'C:\\P'")
+LF_LAZY = "$NetDrives = @{}\n$LocalShares = $null\n$NoRootSaid = $false\n$cim = 0\n"
+LF_PSDRIVE_THROWS = "function Get-PSDrive { throw 'the drives cannot be listed here' }\n"
+LF_CIM_UNREADABLE = "function Get-CimInstance { $script:cim++; throw 'the list of shares cannot be read here' }\n"
+LF_SHARES_EMPTY = "if ($script:LocalShares.Count -eq 0) {"
+LF_CIM_EMPTY = "function Get-CimInstance { $script:cim++ }\n"
+LF_CIM_NO_FOLDER = "function Get-CimInstance { $script:cim++; [pscustomobject]@{ Name = 'IPC$'; Path = '' }; [pscustomobject]@{ Name = 'print$'; Path = $null } }\n"
+LF_CIM_READABLE = "function Get-CimInstance { $script:cim++; [pscustomobject]@{ Name = 'Proj'; Path = 'C:\\P' }; [pscustomobject]@{ Name = 'net'; Path = '\\\\x\\y' } }\n"
+# The stubs of Get-LocalReal for the PATH block (Get-Real is the harness's identity there): an entry whose local spelling is inside the current folder, one whose local
+# spelling cannot be known, and a current folder whose local spelling is another folder, or cannot be known.
+LF_STUB_ENTRIES = "function Get-LocalReal { param($p, $r) if ($p -like '*lf-alias*') { return (Join-Path $PWD 'sub') }; if ($p -like '*lf-unknown*') { return $null }; return '' }\n"
+LF_STUB_CWD_OTHER = "function Get-LocalReal { param($p, $r) if ($p -eq (Get-Location).ProviderPath) { return '/local/P' }; return '' }\n"
+LF_STUB_CWD_UNKNOWN = "function Get-LocalReal { param($p, $r) if ($p -eq (Get-Location).ProviderPath) { return $null }; return '' }\n"
+
+
+def local_form_results(pw, text, inputs, tables, stub=""):
+    """[(input, what Get-LocalForm, extracted from `text`, returns: '' for $null)], in order; an input None is the count of the stub's CIM reads so far, as ('#cim', n).
+    Also the whole output (the warning line is judged on it). None when `text` holds no Get-LocalForm."""
+    fn = re.search(r"function Get-LocalForm \{.*?\n\}\n", text, re.S)
+    if not fn:
+        return None, ""
+    script = tables + stub + fn.group(0) + "".join(("'LF#cim' + \"`t\" + [string]$cim\n" if x is None else "'LF' + %s + \"`t\" + [string](Get-LocalForm %s)\n" % (ps_lit(x), ps_lit(x))) for x in inputs)
+    r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=STATE["tmp"])
+    got = [tuple(ln[2:].split("\t", 1)) for ln in r.stdout.splitlines() if ln.startswith("LF") and "\t" in ln]
+    return got, r.stdout + r.stderr
+
+
+# Windows paths on this host: the filter and Get-LocalReal are run with their platform parts written out (the Windows test as $true, GetFullPath as the path itself,
+# `\` and `;` as the separators, a rooted path as a drive or a UNC one) and a Get-Real that knows a fixed set of Windows folders, each its own resolved path.
+LF_CORE_LINE = "            if ($l -ne $q) { $m = Get-Real $l; if ($m) { return $m } }\n"
+LF_BOTH_INPUTS = "foreach ($q in @($p, $r)) {"
+LF_THIRD_TEST = "(Test-Within $r $cwdLocal) -or (Test-Within $rl $cwdLocal))"
+LF_WIN_FOLDERS = ("C:\\P", "C:\\P\\sub", "C:\\Q", "\\\\localhost\\C$\\P", "\\\\localhost\\C$\\P\\sub", "\\\\127.0.0.1\\C$\\P\\sub", "\\\\?\\C:\\P\\sub", "\\\\?\\UNC\\localhost\\C$\\P\\sub",
+                  "Z:\\sub", "\\\\host\\sdrp\\sub")
+LF_WIN_SUBS = (("(Get-Location).ProviderPath", "$FakeCwd"), ("[IO.Path]::DirectorySeparatorChar", "'\\'"), ("[IO.Path]::PathSeparator", "';'"), ("[IO.Path]::GetFullPath($e)", "$e"),
+               ("[IO.Path]::IsPathRooted($e)", "($e -match '^([A-Za-z]:|\\\\\\\\)')"))
+
+
+def win_block_run(pw, text, cwd, entries, links=None):
+    """install.ps1's Get-LocalForm, Get-LocalReal, Test-Within and PATH block, with their platform parts written out for Windows (LF_WIN_SUBS, the Windows test of
+    Get-LocalReal as $true and its GetFullPath as the path itself), a Get-Real that knows LF_WIN_FOLDERS, Z: mapped to \\\\localhost\\C$\\P and a share sdrp of this computer
+    (C:\\P), run from the Windows current folder `cwd` with the `;`-separated PATH `entries`: (exit code, the PATH it left, or None). (None, None) when a part is not there.
+    `links` maps a spelling to what Get-Real resolves it to (a link whose target is written another way)."""
+    fns = [re.search(r"function %s \{.*?\n\}\n" % n, text, re.S) for n in ("Get-LocalForm", "Get-LocalReal")] + [re.search(r"^function Test-Within \{[^\n]*\n", text, re.M)]
+    blk = PATH_BLOCK.search(text)
+    if not all(fns) or not blk or LF_WINDOWS_TEST not in fns[1].group(0) or "[IO.Path]::GetFullPath($q)" not in fns[1].group(0) or any(o not in blk.group(0) for o, _n in LF_WIN_SUBS[:4]):
+        return None, None
+    lr = fns[1].group(0).replace(LF_WINDOWS_TEST, "($true)", 1).replace("[IO.Path]::GetFullPath($q)", "$q", 1)
+    tw = fns[2].group(0).replace("[IO.Path]::DirectorySeparatorChar", "'\\'")
+    block = blk.group(0)
+    for o, n in LF_WIN_SUBS:
+        block = block.replace(o, n)
+    script = ("$NetDrives = @{'Z' = '\\\\localhost\\C$\\P'}\n$LocalShares = $null\n$NoRootSaid = $false\n"
+              "function Get-CimInstance { [pscustomobject]@{ Name = 'sdrp'; Path = 'C:\\P' } }\n"
+              "$Known = @{}\nforeach ($x in @(%s)) { $Known[$x] = $x }\n" % ", ".join(ps_lit(f) for f in LF_WIN_FOLDERS) +
+              "".join("$Known[%s] = %s\n" % (ps_lit(a), ps_lit(b)) for a, b in sorted((links or {}).items())) +
+              "function Get-Real { param([string]$p) $k = $p.TrimEnd('\\'); if ($Known.ContainsKey($k)) { return $Known[$k] }; return $null }\n"
+              "function Write-Fail { param($m) Write-Host \"ERROR $m\" }\n$Dest = 'C:\\nowhere\\.claude\\skills\\x'\n" +
+              fns[0].group(0) + lr + tw + "$FakeCwd = %s\n$env:PATH = %s\n" % (ps_lit(cwd), ps_lit(entries)) + block + "'PATH=' + $env:PATH\n")
+    r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=STATE["tmp"])
+    m = re.search(r"^PATH=(.*)$", r.stdout, re.M)
+    return r.returncode, (m.group(1) if m else None)
+
+
+def drive_table_results(pw, text, inputs):
+    """Like local_form_results, but the drive tables are install.ps1's own block, run with its Windows test replaced by `$true` and a Get-PSDrive that throws (drives that
+    cannot be listed); the last item is ('#drives', the count of network drives left). None when `text` holds no table block or no Get-LocalForm."""
+    blk, fn = LF_DRIVE_TABLES.search(text), re.search(r"function Get-LocalForm \{.*?\n\}\n", text, re.S)
+    if not blk or not fn or LF_WINDOWS_TEST not in blk.group(0):
+        return None, ""
+    script = LF_PSDRIVE_THROWS + blk.group(0).replace(LF_WINDOWS_TEST, "($true)", 1) + fn.group(0) + "".join("'LF' + %s + \"`t\" + [string](Get-LocalForm %s)\n" % (ps_lit(x), ps_lit(x)) for x in inputs)
+    script += "'LF#drives' + \"`t\" + [string]$NetDrives.Count\n"
+    r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=STATE["tmp"])
+    return [tuple(ln[2:].split("\t", 1)) for ln in r.stdout.splitlines() if ln.startswith("LF") and "\t" in ln], r.stdout + r.stderr
+
+
+def local_form_cases(tmp):
+    """install.ps1 (a Windows run of 5.1.0): one folder has spellings on Windows that no link explains (an administrative share, a share of this computer by name, a mapped network drive,
+    the \\\\?\\ and \\\\.\\ forms). Get-LocalForm rewrites them as the local drive path; the PATH filter drops an entry whose local spelling is inside the current folder, and the
+    current folder's own local spelling too. On this host the tables are empty and Get-LocalReal returns '' (UNREACHABLE says so): Get-LocalForm is run here by extraction
+    with injected tables and a stub of Get-CimInstance, and the PATH block with stubs of Get-LocalReal."""
+    pw = shutil.which("pwsh") or shutil.which("powershell")
+    if not pw:
+        return
+    text = open(os.path.join(ROOT, "install.ps1"), encoding="utf-8").read()
+    rewrites = [("\\\\localhost\\C$\\P\\sub", "C:\\P\\sub"), ("\\\\?\\UNC\\Box\\c$\\P", "C:\\P"), ("\\\\.\\C:\\P", "C:\\P"), ("\\??\\UNC\\h\\C$\\P", "C:\\P"),
+                ("Z:\\sub", "C:\\P\\sub"), ("\\\\host\\PROJ\\sub", "C:\\P\\sub"), ("\\\\host\\other\\sub", "\\\\host\\other\\sub"), ("C:\\P\\sub", "C:\\P\\sub")]
+    got, out = local_form_results(pw, text, [x for x, _w in rewrites], LF_TABLES)
+    expect("install.ps1: Get-LocalForm writes an administrative share of any host, the \\\\?\\, \\\\.\\ and \\??\\ forms, a mapped network drive and a share of this computer by name as the local drive path, and leaves a local path and another computer's share unchanged",
+           got == rewrites, "got %s\n%s" % (got, out[-300:]))
+    got, out = local_form_results(pw, text, ["L:\\x"], LF_TABLES)
+    expect("install.ps1: Get-LocalForm fails closed after 8 rewrites: a drive mapped to a share of itself gives nothing", got == [("L:\\x", "")], "got %s\n%s" % (got, out[-300:]))
+    # a read that fails never stops the install: a network drive with no DisplayRoot, and drives that cannot be listed, are each said once and taken as themselves
+    got, out = local_form_results(pw, text, ["Y:\\x", "Y:\\y"], LF_TABLES)
+    expect("install.ps1: a network drive whose share is not known (no DisplayRoot) is taken as itself and said once: Y:\\x and Y:\\y stay as they are, the install goes on",
+           got == [("Y:\\x", "Y:\\x"), ("Y:\\y", "Y:\\y")] and out.count(LF_NO_ROOT_WARNING) == 1, "got %s\n%s" % (got, out[-300:]))
+    got, out = drive_table_results(pw, text, ["Z:\\sub", "\\\\h\\C$\\x"])
+    expect("install.ps1: when this computer's drives cannot be listed (Get-PSDrive throws, the Windows test replaced here), one warning line says so and a drive path is taken as itself: Z:\\sub stays, an administrative share is still rewritten, the install goes on",
+           got == [("Z:\\sub", "Z:\\sub"), ("\\\\h\\C$\\x", "C:\\x"), ("#drives", "0")] and out.count(LF_DRIVES_WARNING) == 1, "got %s\n%s" % (got, out[-300:]))
+    name = "install.ps1: a planted table read that says nothing when the drives cannot be listed prints no warning (the case sees it)"
+    if text.count(LF_DRIVES_CATCH) != 1:
+        expect(name, False, "the catch of the drive tables is in install.ps1 %d times (the plant needs it once)" % text.count(LF_DRIVES_CATCH))
+    else:
+        got, out = drive_table_results(pw, text.replace(LF_DRIVES_CATCH, "    } catch { $NetDrives = @{}; Write-Host '", 1), ["Z:\\sub"])
+        expect(name, got == [("Z:\\sub", "Z:\\sub"), ("#drives", "0")] and LF_DRIVES_WARNING not in out, "got %s\n%s" % (got, out[-300:]))
+    # this computer's list of shares: read only for a share that is not an administrative one, once; unreadable, a share name is taken as another computer's and said once
+    seq = ["C:\\P\\sub", "\\\\h\\C$\\x", None, "\\\\h\\proj\\sub", "\\\\h\\proj\\sub", None]
+    want_unread = [("C:\\P\\sub", "C:\\P\\sub"), ("\\\\h\\C$\\x", "C:\\x"), ("#cim", "0"), ("\\\\h\\proj\\sub", "\\\\h\\proj\\sub"), ("\\\\h\\proj\\sub", "\\\\h\\proj\\sub"), ("#cim", "1")]
+    want_read = [("C:\\P\\sub", "C:\\P\\sub"), ("\\\\h\\C$\\x", "C:\\x"), ("#cim", "0"), ("\\\\h\\proj\\sub", "C:\\P\\sub"), ("\\\\h\\proj\\sub", "C:\\P\\sub"), ("#cim", "1")]
+    got, out = local_form_results(pw, text, seq, LF_LAZY, LF_CIM_READABLE)
+    expect("install.ps1: Get-LocalForm reads this computer's list of shares only for a share that is not an administrative one, and once: a local path and an administrative share read nothing, a share of this computer by name is its local folder",
+           got == want_read and LF_SHARES_WARNING not in out, "got %s\n%s" % (got, out[-300:]))
+    got, out = local_form_results(pw, text, seq, LF_LAZY, LF_CIM_UNREADABLE)
+    expect("install.ps1: when this computer's list of shares cannot be read, Get-LocalForm says so once and takes a share name as another computer's (unchanged: the install goes on), and still rewrites an administrative share",
+           got == want_unread and out.count(LF_SHARES_WARNING) == 1, "got %s\n%s" % (got, out[-300:]))
+    # a list that can be read but names no folder (empty, or only entries with no drive-letter path) is said the same way, once, and the install goes on
+    want_none = [("\\\\h\\proj\\sub", "\\\\h\\proj\\sub"), ("\\\\h\\proj\\sub", "\\\\h\\proj\\sub"), ("#cim", "1")]
+    got_e, out_e = local_form_results(pw, text, seq[3:], LF_LAZY, LF_CIM_EMPTY)
+    got_n, out_n = local_form_results(pw, text, seq[3:], LF_LAZY, LF_CIM_NO_FOLDER)
+    expect("install.ps1: when this computer's list of shares names no folder (empty, or entries with no drive-letter path), Get-LocalForm says so once, as for a list it cannot read, and the install goes on",
+           got_e == want_none and got_n == want_none and out_e.count(LF_SHARES_WARNING) == 1 and out_n.count(LF_SHARES_WARNING) == 1, "got %s %s\n%s" % (got_e, got_n, (out_e + out_n)[-300:]))
+    name = "install.ps1: a planted Get-LocalForm that says nothing about a list of shares that names no folder prints no warning (the case sees it)"
+    if text.count(LF_SHARES_EMPTY) != 1:
+        expect(name, False, "the anchor is in install.ps1 %d times (the plant needs it once)" % text.count(LF_SHARES_EMPTY))
+    else:
+        got_p, out_p = local_form_results(pw, text.replace(LF_SHARES_EMPTY, "if ($false) {", 1), seq[3:], LF_LAZY, LF_CIM_EMPTY)
+        expect(name, got_p == want_none and LF_SHARES_WARNING not in out_p, "got %s\n%s" % (got_p, out_p[-300:]))
+    # the plants of Get-LocalForm (replace, never an exception: an anchor that is not there is a red case)
+    for name, old, new, inputs, tables, stub, seen in (
+            ("install.ps1: a planted Get-LocalForm without the administrative-share rewrite leaves \\\\localhost\\C$\\P\\sub unchanged (the case sees it)", LF_ADMIN_LINE, "",
+             ["\\\\localhost\\C$\\P\\sub"], LF_TABLES, "", lambda g: g == [("\\\\localhost\\C$\\P\\sub", "\\\\localhost\\C$\\P\\sub")]),
+            ("install.ps1: a planted Get-LocalForm that ignores network drives leaves Z:\\sub unchanged (the case sees it)", LF_NETDRIVE_LINE, "            return $p\n",
+             ["Z:\\sub"], LF_TABLES, "", lambda g: g == [("Z:\\sub", "Z:\\sub")]),
+            ("install.ps1: a planted Get-LocalForm that fails closed on a network drive whose share is not known gives nothing for it (the case sees it)", LF_UNKNOWN_SHARE, LF_UNKNOWN_SHARE + " return $null",
+             ["Y:\\x"], LF_TABLES, "", lambda g: g == [("Y:\\x", "")]),
+            ("install.ps1: a planted Get-LocalForm without the bound of 8 rewrites returns a path for a drive mapped to a share of itself (the case sees it)", LF_LOOP_END, LF_LOOP_END.replace("return $null", "return $p"),
+             ["L:\\x"], LF_TABLES, "", lambda g: len(g) == 1 and g[0][1] != ""),
+            ("install.ps1: a planted Get-LocalForm that fails closed when this computer's list of shares cannot be read gives nothing for a share name (the case sees it)", LF_SHARES_UNREADABLE, "catch { return $null }",
+             ["\\\\h\\proj\\sub"], LF_LAZY, LF_CIM_UNREADABLE, lambda g: g == [("\\\\h\\proj\\sub", "")]),
+            ("install.ps1: a planted Get-LocalForm that reads the list of shares every time reads it twice for two share names (the case sees it)", LF_SHARES_ONCE, "if ($true) {",
+             seq, LF_LAZY, LF_CIM_READABLE, lambda g: ("#cim", "2") in g),
+            ("install.ps1: a planted Get-LocalForm that reads the list of shares for every path reads it for a local path (the case sees it)", LF_LOOP_LINE, "    $null = @(Get-CimInstance -ClassName Win32_Share)\n" + LF_LOOP_LINE,
+             seq, LF_LAZY, LF_CIM_READABLE, lambda g: len(g) > 2 and g[2] != ("#cim", "0"))):
+        if text.count(old) != 1:
+            expect(name, False, "the anchor %r is in install.ps1 %d times (the plant needs it once)" % (old.strip()[:60], text.count(old)))
+            continue
+        got, out = local_form_results(pw, text.replace(old, new, 1), inputs, tables, stub)
+        expect(name, got is not None and seen(got), "got %s\n%s" % (got, out[-300:]))
+    # the PATH block, with stubs of Get-LocalReal
+    cwd = os.path.join(tmp, "lf-cwd")
+    os.makedirs(cwd)
+    entries = os.pathsep.join(os.path.join(tmp, n) for n in ("lf-alias", "lf-unknown", "lf-plain"))
+    plain = os.path.join(tmp, "lf-plain")
+
+    def kept(out):
+        m = re.search(r"^PATH=(.*)$", out, re.M)
+        return m.group(1) if m else None
+    rc, out = path_block_run(pw, text, cwd, entries, local_real=LF_STUB_ENTRIES)
+    expect("install.ps1: the PATH filter drops an entry whose local spelling is inside the current folder, and an entry whose local spelling cannot be known, and keeps the others",
+           rc == 0 and kept(out) == plain, "rc %s: %s" % (rc, out[-300:]))
+    rc, out = path_block_run(pw, text, cwd, os.pathsep.join(["/local/P/sub", "/local/Q"]), local_real=LF_STUB_CWD_OTHER)
+    expect("install.ps1: from a current folder whose local spelling is another folder, an entry inside that folder is dropped and one outside it is kept",
+           rc == 0 and kept(out) == "/local/Q", "rc %s: %s" % (rc, out[-300:]))
+    rc, out = path_block_run(pw, text, cwd, entries, local_real=LF_STUB_CWD_UNKNOWN)
+    expect("install.ps1: a current folder whose local spelling cannot be known stops the installer before PATH is filtered (exit 1, said)",
+           rc == 1 and LF_CWD_MESSAGE in out and "PATH=" not in out, "rc %s: %s" % (rc, out[-300:]))
+    for name, planted, stub, seen in (
+            ("install.ps1: a planted filter without the local-spelling comparison keeps an entry whose local spelling is inside the current folder (the case sees it)",
+             text.replace(LF_FILTER_LINE, "", 1), LF_STUB_ENTRIES, lambda out: os.path.join(tmp, "lf-alias") in (kept(out) or "")),
+            ("install.ps1: a planted filter that keeps an entry whose local spelling cannot be known keeps it (the case sees it)",
+             text.replace(LF_NULL_LINE, "", 1), LF_STUB_ENTRIES, lambda out: os.path.join(tmp, "lf-unknown") in (kept(out) or "")),
+            ("install.ps1: a planted installer that does not stop on a current folder whose local spelling cannot be known goes on to filter PATH (the case sees it)",
+             LF_CWD_ABORT.sub("\n", text, count=1), LF_STUB_CWD_UNKNOWN, lambda out: "PATH=" in out)):
+        if planted == text:
+            expect(name, False, "the line the plant takes out is not in install.ps1")
+            continue
+        rc, out = path_block_run(pw, planted, cwd, entries, local_real=stub)
+        expect(name, seen(out), "rc %s: %s" % (rc, out[-300:]))
+    # the filter on Windows paths (win_block_run): every comparison of the local spelling, Get-LocalReal's own rewrite-and-resolve step included, each with a plant
+    every = ";".join(("\\\\127.0.0.1\\C$\\P\\sub", "\\\\?\\C:\\P\\sub", "\\\\?\\UNC\\localhost\\C$\\P\\sub", "Z:\\sub", "\\\\host\\sdrp\\sub", "C:\\Q"))
+    for name, cwd_w, entries_w in (
+            ("install.ps1: on Windows paths (run here with the platform parts written out), from the current folder C:\\P every other spelling of C:\\P\\sub is dropped (an administrative share by address, \\\\?\\, \\\\?\\UNC\\, a mapped drive, a share of this computer by name) and C:\\Q is kept", "C:\\P", every),
+            ("install.ps1: on Windows paths, from the current folder \\\\localhost\\C$\\P the entry C:\\P\\sub is dropped (the current folder's own local spelling, from Get-LocalReal) and C:\\Q is kept", "\\\\localhost\\C$\\P", "C:\\P\\sub;C:\\Q"),
+            ("install.ps1: on Windows paths, from the current folder \\\\localhost\\C$\\P the entry Z:\\sub (Z: mapped to \\\\localhost\\C$\\P) is dropped by comparing the two local spellings, and C:\\Q is kept", "\\\\localhost\\C$\\P", "Z:\\sub;C:\\Q")):
+        rc, left = win_block_run(pw, text, cwd_w, entries_w)
+        expect(name, rc == 0 and left == "C:\\Q", "rc %s PATH %r" % (rc, left))
+    # a link spelling whose target is written another way: C:\\link resolves to \\\\localhost\\C$\\P\\sub, so only the local form of the RESOLVED path is inside C:\\P
+    link_unc = {"C:\\link": "\\\\localhost\\C$\\P\\sub"}
+    rc, left = win_block_run(pw, text, "C:\\P", "C:\\link;C:\\Q", links=link_unc)
+    expect("install.ps1: on Windows paths, from the current folder C:\\P an entry C:\\link that resolves to \\\\localhost\\C$\\P\\sub is dropped (the local form of the resolved path is compared too) and C:\\Q is kept",
+           rc == 0 and left == "C:\\Q", "rc %s PATH %r" % (rc, left))
+    name = "install.ps1: a planted Get-LocalReal that looks only at the entry as written keeps C:\\link, a link to \\\\localhost\\C$\\P\\sub, from C:\\P (the case sees it)"
+    if text.count(LF_BOTH_INPUTS) != 1:
+        expect(name, False, "the anchor is in install.ps1 %d times (the plant needs it once)" % text.count(LF_BOTH_INPUTS))
+    else:
+        rc, left = win_block_run(pw, text.replace(LF_BOTH_INPUTS, "foreach ($q in @($p)) {", 1), "C:\\P", "C:\\link;C:\\Q", links=link_unc)
+        expect(name, rc == 0 and left == "C:\\link;C:\\Q", "rc %s PATH %r" % (rc, left))
+    for name, old, new, cwd_w, entries_w in (
+            ("install.ps1: a planted Get-LocalReal without its rewrite-and-resolve step keeps C:\\P\\sub from the current folder \\\\localhost\\C$\\P (the case sees it)", LF_CORE_LINE, "", "\\\\localhost\\C$\\P", "C:\\P\\sub;C:\\Q"),
+            ("install.ps1: a planted filter that does not compare the entry's local spelling with the current folder's keeps Z:\\sub from \\\\localhost\\C$\\P (the case sees it)", LF_THIRD_TEST, "(Test-Within $r $cwdLocal))", "\\\\localhost\\C$\\P", "Z:\\sub;C:\\Q")):
+        if text.count(old) != 1:
+            expect(name, False, "the anchor %r is in install.ps1 %d times (the plant needs it once)" % (old.strip()[:60], text.count(old)))
+            continue
+        rc, left = win_block_run(pw, text.replace(old, new, 1), cwd_w, entries_w)
+        expect(name, rc == 0 and left is not None and left != "C:\\Q" and left.split(";")[0] == entries_w.split(";")[0], "rc %s PATH %r" % (rc, left))
+    # on POSIX the real Get-LocalReal gives no other spelling: the current folder and every entry are compared by Get-Real alone, as before
+    fn = re.search(r"function Get-Real \{.*?\n\}\n", text, re.S).group(0)
+    folders = [os.path.join(tmp, "lf-posix-a"), os.path.join(tmp, "lf-posix-b")]
+    for f in folders:
+        os.makedirs(f)
+    script = fn + local_form_prelude(text) + "".join("'LR' + \"`t\" + [string]($null -eq (Get-LocalReal %s (Get-Real %s))) + \"`t\" + [string](Get-LocalReal %s (Get-Real %s))\n" % ((ps_lit(f),) * 4) for f in folders)
+    r = run_group([pw, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True, timeout=STEP_INSTALL, cwd=tmp)
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("LR\t")]
+    expect("install.ps1: on POSIX Get-LocalReal gives no other spelling, so the current folder and every PATH entry are compared as before",
+           lines == ["LR\tFalse\t"] * 2, "got %r\n%s" % (lines, (r.stdout + r.stderr)[-300:]))
 
 
 # The one line of install.ps1 that skips a Python candidate found in WindowsApps (#45); a planted installer without it runs the candidate.
@@ -3377,6 +3742,7 @@ def suite(hold=None):
         newline_cases("sh", sh, sh_flags, tmp, base, old_tree)
         env_cases("sh", sh_for, sh_installer, tmp, base)
         path_identity_cases("sh", sh_for, sh_installer, tmp, base)
+        identity_cases(sh_for, sh_installer, tmp, base, old_tree)
         special_file_cases("sh", sh, sh_flags, tmp, base, old_tree)
         unreadable_cases("sh", sh, sh_flags, tmp, base, old_tree)
         archive_target_cases("sh", sh, tmp, new_tree)
@@ -3481,6 +3847,7 @@ def suite(hold=None):
             unreadable_cases("ps1", ps, ps_flags, tmp, base, old_tree)
             ps_function_cases(tmp)
             get_real_cases(tmp)
+            local_form_cases(tmp)
             expect("the two installers report the same set for pipes, sockets and user files that look like a cache", LINK_SETS.get("special-sh") == LINK_SETS.get("special-ps1") and len(LINK_SETS.get("special-sh", ())) == 6, "sh %s\nps1 %s" % (sorted(LINK_SETS.get("special-sh", ())), sorted(LINK_SETS.get("special-ps1", ()))))
             expect("the two installers report the same set of local changes for links, empty folders and added files (%d entries)" % len(LINK_SETS.get("sh", ())),
                    LINK_SETS.get("sh") == LINK_SETS.get("ps1") and len(LINK_SETS.get("sh", ())) == 4, "sh %s\nps1 %s" % (sorted(LINK_SETS.get("sh", ())), sorted(LINK_SETS.get("ps1", ()))))
