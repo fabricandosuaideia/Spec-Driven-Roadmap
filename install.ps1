@@ -287,7 +287,8 @@ function Get-Real {
     } catch { return $null }
 }
 # The local spelling of a path, resolved (Get-Real of Get-LocalForm of the path, or of its Get-Real result) when it differs from both; '' when there is none (POSIX,
-# a local path, or a local form that does not exist here: a share of another computer); $null when it cannot be known (the guard fails closed on it).
+# a local path, or a local form that does not exist here: a share of another computer); '' also when a read failed (a warning line said so: drives not listed, no
+# DisplayRoot, shares not readable); $null only after 8 rewrites or a throw (the guard fails closed on it).
 function Get-LocalReal {
     param([string]$p, [string]$r)
     if (-not (($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows)) { return '' }
