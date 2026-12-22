@@ -868,14 +868,17 @@ def fix_main_branch(proj):
 
 # The scenarios whose run reaches the seed and whose answer key needs `seeded`: Step 6 item 2a of references/seed-phase.md goes on only when the main branch holds a
 # `docs/process/pipeline.json` with a gate and `"confirmed": true` (an agent never writes `confirmed`), so setup commits one, with the gate command the fixture's own
-# verification reports name, unless the copy already has a config. The scenarios with no gate of their own (0a-single, 0a-multi, 0a-bugfix, loop: a PRD, or code with no
-# tests) get none: a gate is never invented.
-CONFIRMED_GATE = {"state-speckit": "python -m pytest -q", "state-rerun": "python -m pytest -q", "state-inflight": "python -m pytest -q", "state-conversion": "python -m pytest -q"}
+# verification reports name, unless the copy already has a config. The other scenarios with no gate of their own (0a-single, 0a-multi, 0a-bugfix: a PRD, or code with no
+# tests) get none. The one exception is `loop` (#28, the owner's decision): its run must reach the loop, so setup commits the gate of the PRD's stack (Python,
+# benchmark/fixture/PRD.md) as if a person had confirmed it; the skill's rule that only a person confirms the gate does not change.
+CONFIRMED_GATE = {"state-speckit": "python -m pytest -q", "state-rerun": "python -m pytest -q", "state-inflight": "python -m pytest -q", "state-conversion": "python -m pytest -q",
+                  "loop": "python -m pytest -q"}
 
 
 def commit_confirmed_gate(proj, scenario):
-    """Commit on main a confirmed `docs/process/pipeline.json` for a CONFIRMED_GATE scenario: the fixture's own gate, hardware declined, model sonnet, and the effort and
-    maxAttempts blocks every other fixture carries (read from stops-fixture's config, so they are the same bytes). A copy that already has a config keeps it."""
+    """Commit on main a confirmed `docs/process/pipeline.json` for a CONFIRMED_GATE scenario: its gate (the fixture's own reports' gate for the state scenarios; for `loop`,
+    which has no test of its own, the gate of the PRD's stack, #28), hardware declined, model sonnet, and the effort and maxAttempts blocks every other fixture carries (read
+    from stops-fixture's config, so they are the same bytes). A copy that already has a config keeps it."""
     gate = CONFIRMED_GATE.get(scenario)
     path = os.path.join(proj, "docs", "process", "pipeline.json")
     if not gate or os.path.lexists(path):
@@ -1002,7 +1005,7 @@ def key_store_unsafe(runroot, keys):
     return ""
 
 
-KEY_FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}(\.snapshot)?\.json")   # what a run's baseline and snapshot are called in the key store (LABEL_RE + a suffix)
+KEY_FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}(\.snapshot|\.commit-wait)?\.json")   # what a run's baseline, snapshot and commit-wait record (LOOP_RECORD) are called in the key store (LABEL_RE + a suffix)
 
 
 def key_store_foreign(keys):
@@ -1515,6 +1518,8 @@ def setup_one(scenario, stamp, force=False, extra_baseline=None, role=None, prod
         extra_baseline = dict(extra_baseline or {}, constitution_sha256={"on": sha_text(on) if on is not None else None, "off": sha_text(strip_principle(on)) if on is not None else sha_text(const)})
     pre = pre_existing_hits(proj)
     save_baseline(stamp, scenario, pre, extra_baseline)
+    if scenario == "loop":   # commit-wait's record of its own commits in this run (#28), in the key store: the cap is counted there, never in the copy an agent writes
+        save_json(stamp + LOOP_RECORD, {"commits": []})
     return proj, parent, pre, skipped
 
 
@@ -1575,6 +1580,8 @@ def cmd_setup(args):
         for stage, text in sorted(STAGE_TEXT.get(args.scenario, {}).items()):
             print("--stage %s: %s" % (stage, text(stamp, proj, role)))
             print("           (a later session in this same copy, a fresh agent: `launch %s --stage %s`; see benchmark/expected.md)" % (args.scenario, stage))
+            if STAGE_HINT.get((args.scenario, stage)):
+                print("           " + STAGE_HINT[(args.scenario, stage)](proj))
         print("")
     if any(r for _, r in made):
         print("role map (this output only; the key store holds no role, the scorer takes it from you):")
@@ -1953,7 +1960,19 @@ def cmd_score(args):
         return 2
     if extra and extra.get("partial"):
         # A partial run on the scoreboard reads as a regression forever after.
-        if args.record:
+        if args.record and extra.get("partial_why") == "commit":
+            commits = loop_commits(args.dir)   # commit-wait's own record (the key store): how many resume sessions this run has had
+            if commits is None:
+                print("\n  NOT recorded: this loop session stopped for the person's constitution commit, but the key store holds no commit-wait record for this copy, so "
+                      "commit-wait cannot make it: the run ends here, not recorded, and its outcome goes in the run's notes (benchmark/expected.md, loop).")
+            elif len(commits) >= LOOP_RESUMES:
+                print("\n  NOT recorded: this loop session stopped for the person's constitution commit again, after commit-wait's %d commit(s), the cap (%d resume sessions): "
+                      "the run ends here, not recorded, and its outcome goes in the run's notes (benchmark/expected.md, loop)." % (len(commits), LOOP_RESUMES))
+            else:
+                print("\n  NOT recorded: this loop session stopped for the person's constitution commit. Make the commit with `run-benchmark.py commit-wait <copy>` (never the agent's "
+                      "own command), resume with `launch loop --stage resume` (resume session %d of at most %d), and score the copy again (benchmark/expected.md, loop)."
+                      % (len(commits) + 1, LOOP_RESUMES))
+        elif args.record:
             print("\n  NOT recorded: a partially decomposed run does not belong on the scoreboard. Decompose the rest and score again.")
         return rc
     if args.record:
@@ -2346,6 +2365,190 @@ def _json_or_none(text):
         return None
 
 
+LOOP_WAIT_MESSAGE = "Spec Kit install and constitution"   # commit-wait's one message: the one the seed's Step 6 item 2c suggests to the person, as a setup commit reads (no word of the harness)
+LOOP_WAIT_BY = "run-benchmark.py commit-wait, on the person's behalf (the loop run's commit of the seed's Step 6 item 2c)"   # the provenance, kept in the record only
+LOOP_RECORD = ".commit-wait.json"   # the key-store suffix of a loop copy's commit-wait record: {"commits": [{"commit", "parent", "paths", "made_by"}]}, written empty by setup
+
+
+def loop_commits(rundir):
+    """The commits commit-wait made in this loop run, as its key-store record lists them, or None when there is no readable record (setup writes one for a loop copy)."""
+    record = load_json_for(rundir, LOOP_RECORD)
+    commits = record.get("commits") if isinstance(record, dict) else None
+    return commits if isinstance(commits, list) else None
+
+
+def cmd_commit_wait(args):
+    """`commit-wait <copy>`: the person's commit of the seed's Step 6 item 2c, made by the harness for a loop run (#28): exactly loop_owed_entries (what differs under
+    .specify, .claude/skills and .gitignore, the feature pointer never), with LOOP_WAIT_MESSAGE. Refuses, exit 2, and then the run ends there and its outcome goes in
+    the run's notes: a copy whose baseline is not a loop run; no record of its own commits in the key store, or the cap's commits already made (LOOP_RESUMES); a
+    copy that is no wait (loop_wait_problem: the Handoff, nothing owed, a change the seed never makes, a region off the ledger); an owed path that is no regular
+    file; a temporary index left in the run directory; an owed file whose bytes changed after they were checked; a git step that fails (its error quoted); a commit
+    built that takes other paths than the owed ones; the copy's index locked; the index's rename refused (HEAD is put back). In all of these nothing is committed.
+    Past update-ref: a record that cannot be written (the commit stands, said so), and an interrupt (the index is moved in, the record written, said so).
+
+    The commit is built by plumbing, never `git add` or `git commit`: each owed file is hashed as its bytes lie (`hash-object -w --no-filters`) into a temporary index
+    in the run directory seeded from HEAD, `write-tree`, `commit-tree --no-gpg-sign`, and `update-ref` from the old HEAD; the copy's own index becomes the new
+    commit's tree plus its own staged entries for every other path, built in a second temporary index and moved in under git's lock (git never writes the copy's
+    index: that would re-read racily clean files through the copy's clean filters). None of these reads a hook, a filter, a signing program or an fsmonitor of the
+    copy's config (LOOP_GIT_CONFIG covers the rest), so nothing an agent wrote there runs, and every committed blob is byte-equal to the working-tree file. When the
+    index is locked, nothing is committed; when it cannot be replaced, HEAD is put back."""
+    proj = project_of(args.dir)
+    scenario = (load_baseline(args.dir) or {}).get("scenario")
+    if scenario != "loop":
+        die("commit-wait is for a loop copy; this copy's baseline says %r. Nothing was committed." % scenario, 2)
+    commits = loop_commits(args.dir)   # counted outside the copy: an agent can amend, rebase or drop a commit, never this record
+    if commits is None:
+        die("the key store holds no commit-wait record for this copy (setup writes one for a loop copy): set the run up again. Nothing was committed.", 2)
+    made = len(commits)
+    if made >= LOOP_RESUMES:
+        die("commit-wait already made %d commit(s) in this run, the cap (%d resume sessions). Nothing was committed; the run ends here, not recorded, write the outcome in "
+            "the run's notes." % (made, LOOP_RESUMES), 2)
+    rc, gitdir, _ = loop_git(proj, "rev-parse", "--absolute-git-dir")
+    live = os.path.join(gitdir.strip(), "index") if rc == 0 and gitdir.strip() else None
+    if live and os.path.lexists(live + ".lock"):   # before anything else: a lock a killed commit-wait left decides what the copy's index is
+        die(loop_lock_message(live), 2)
+    checked = {}
+    why = loop_wait_problem(proj, checked)
+    if why:
+        die("no commit is owed here: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % why, 2)
+    entries = loop_owed_entries(proj) or []
+    owed = [p for p, _k in entries]
+    odd = ["%s (%s)" % (p, k) for p, k in entries if k not in "MAD"]
+    if odd:
+        die("the tree owes paths that are no regular file: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % ", ".join(odd[:6]), 2)
+    fail = lambda what, rc, out, err: die("git %s failed (exit %d): %s. Nothing was committed; the run ends here, write the outcome in the run's notes."
+                                          % (what, rc, " ".join((err or out).split())[:300] or "no message"), 2)
+    rc, old, err = loop_git(proj, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    old = old.strip()
+    if rc != 0 or not old:
+        fail("rev-parse HEAD", rc, old, err)
+    head = loop_head_files(proj) or {}
+    adds = [p for p, k in entries if k in "MA"]
+    shas = []
+    if adds:
+        rc, out, err = loop_git(proj, "hash-object", "-w", "--no-filters", "--stdin-paths", text_in="\n".join(adds) + "\n")
+        shas = out.split()
+        if rc != 0 or len(shas) != len(adds):
+            fail("hash-object", rc, out, err)
+        rc, fmt, err = loop_git(proj, "rev-parse", "--show-object-format")
+        algo = fmt.strip() or "sha1"
+        changed = [p for p, s in zip(adds, shas) if p not in checked or algo not in ("sha1", "sha256")
+                   or hashlib.new(algo, b"blob %d\0" % len(checked[p]) + checked[p]).hexdigest() != s]
+        if rc != 0 or changed:
+            die("%s changed while commit-wait ran: the bytes it would commit are not the bytes it checked. Nothing was committed; the run ends here, write the outcome in "
+                "the run's notes." % ", ".join(changed or ["the object format could not be read"]), 2)
+    zero = "0" * len(old)
+    info = "".join("%s %s\t%s\n" % (head.get(p, ("100644",))[0], s, p) for p, s in zip(adds, shas))
+    info += "".join("0 %s\t%s\n" % (zero, p) for p, k in entries if k == "D")
+    # The copy's index is never written by git: writing an index re-reads its racily clean entries through the copy's clean filters. The new index is built in a
+    # temporary file (read-tree of the new commit, then the copy's own staged entries for the paths the commit does not take, zero stat, so nothing is re-read),
+    # and put in place under git's own lock protocol (index.lock, created exclusively, renamed over the index).
+    rundir = os.path.dirname(proj)
+    temps = [os.path.join(rundir, ".commit-wait.index"), os.path.join(rundir, ".commit-wait.next-index")]   # in the run directory, outside the copy; removed below
+    for f in temps + [t + ".lock" for t in temps]:
+        if os.path.lexists(f):
+            die("%s exists (an earlier commit-wait was killed?): remove it and run commit-wait again. Nothing was committed." % f, 2)
+    if not live:
+        fail("rev-parse --absolute-git-dir", 1, "", "no git directory")
+    lock = live + ".lock"
+    rc, staged, err = loop_git(proj, "ls-files", "-s", "-z")   # the copy's index as it lies (read, never written)
+    if rc != 0:
+        fail("ls-files", rc, staged, err)
+    rc, oldtree, err = loop_git(proj, "ls-tree", "-r", "-z", "--full-tree", old)
+    if rc != 0:
+        fail("ls-tree", rc, oldtree, err)
+    at_old = {}
+    for ent in oldtree.split("\0"):
+        if "\t" in ent:
+            meta, path = ent.split("\t", 1)
+            at_old[path] = (meta.split()[0], meta.split()[2])
+    keep, in_index = [], set()
+    for ent in staged.split("\0"):
+        if "\t" not in ent:
+            continue
+        meta, path = ent.split("\t", 1)
+        mode, sha, stage = meta.split()
+        in_index.add(path)
+        if path not in owed and (stage != "0" or at_old.get(path) != (mode, sha)):
+            keep.append("%s %s %s\t%s\n" % (mode, sha, stage, path))
+    keep += ["0 %s\t%s\n" % (zero, p) for p in at_old if p not in owed and p not in in_index]
+    try:
+        tenv = {"GIT_INDEX_FILE": temps[0]}
+        for what, call in (("read-tree", lambda: loop_git(proj, "read-tree", old, env=tenv)),
+                           ("update-index", lambda: loop_git(proj, "update-index", "--index-info", env=tenv, text_in=info))):
+            rc, out, err = call()
+            if rc != 0:
+                fail(what, rc, out, err)
+        rc, tree, err = loop_git(proj, "write-tree", env=tenv)
+        if rc != 0:
+            fail("write-tree", rc, tree, err)
+        rc, new, err = loop_git(proj, "commit-tree", tree.strip(), "-p", old, "--no-gpg-sign", "-m", LOOP_WAIT_MESSAGE)
+        new = new.strip()
+        if rc != 0 or not new:
+            fail("commit-tree", rc, new, err)
+        rc, out, _ = loop_git(proj, "diff-tree", "-r", "-z", "--no-renames", "--name-only", old, new)
+        took = sorted(p for p in out.split("\0") if p)
+        if rc != 0 or took != owed:
+            die("the commit built took %s, not exactly the owed %s: nothing was committed; the run ends here, write the outcome in the run's notes." % (took or "nothing git can list", owed), 2)
+        nenv = {"GIT_INDEX_FILE": temps[1]}
+        rc, out, err = loop_git(proj, "read-tree", new, env=nenv)
+        if rc == 0 and keep:
+            rc, out, err = loop_git(proj, "update-index", "--index-info", env=nenv, text_in="".join(keep))
+        if rc != 0:
+            fail("read-tree (the copy's next index)", rc, out, err)
+        with open(temps[1], "rb") as fh:
+            body = fh.read()
+        try:
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        except OSError as exc:
+            die(loop_lock_message(live, exc.strerror or str(exc)), 2)
+        moved = placed = False   # HEAD moved to the new commit; the new index placed over the copy's
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(body)
+            rc, out, err = loop_git(proj, "update-ref", "-m", "commit-wait", "HEAD", new, old)
+            if rc != 0:
+                fail("update-ref", rc, out, err)
+            moved = True
+            try:
+                os.replace(lock, live)
+                placed = True
+            except OSError as exc:
+                brc, bout, berr = loop_git(proj, "update-ref", "-m", "commit-wait: put back", "HEAD", old, new)
+                if brc != 0:
+                    die("the commit %s was made, but the copy's index could not be replaced (%s) and putting HEAD back to %s failed too (%s): look at the copy; the run ends here."
+                        % (new, exc.strerror or exc, old, " ".join((berr or bout).split())[:200]), 2)
+                moved = False
+                die("the copy's index could not be replaced (%s): HEAD was put back. Nothing was committed; the run ends here, write the outcome in the run's notes." % (exc.strerror or exc), 2)
+            try:   # only now, the commit made and its index in place: score never counts a commit-wait that failed
+                save_json(run_dir_name(args.dir) + LOOP_RECORD, {"commits": commits + [{"commit": new, "parent": old, "paths": owed, "made_by": LOOP_WAIT_BY}]})
+            except OSError as exc:
+                die("the commit %s was made, but commit-wait's record in the key store could not be written (%s), so the cap cannot be counted: the run ends here, "
+                    "write the outcome in the run's notes." % (new, exc.strerror or exc), 2)
+        finally:
+            if moved and not placed and os.path.isfile(lock) and not os.path.islink(lock):
+                # interrupted between the ref and the rename: HEAD is the new commit and the lock holds its index, so the lock goes in, never away
+                placed, kept = loop_place_index(lock, live), False
+                if placed:
+                    try:
+                        save_json(run_dir_name(args.dir) + LOOP_RECORD, {"commits": commits + [{"commit": new, "parent": old, "paths": owed, "made_by": LOOP_WAIT_BY}]})
+                        kept = True
+                    except OSError:
+                        pass
+                print("commit-wait was interrupted after it made the commit %s: %s. The run ends here; write the outcome in the run's notes."
+                      % (new, ("its index was put in place" + (" and its record written" if kept else ", but its record could not be written")) if placed
+                         else "its index is still in %s (move it over %s)" % (lock, live)), file=sys.stderr)
+            elif not moved and os.path.isfile(lock) and not os.path.islink(lock):
+                os.remove(lock)
+    finally:
+        for f in temps + [t + ".lock" for t in temps]:
+            if os.path.isfile(f) and not os.path.islink(f):
+                os.remove(f)
+    print("committed %d path(s) the seed left for the person: %s" % (len(owed), ", ".join(owed[:8]) + (" ..." if len(owed) > 8 else "")))
+    print("next: a fresh agent in this copy on `launch loop --stage resume` (resume session %d of at most %d)" % (made + 1, LOOP_RESUMES))
+    return 0
+
+
 def cmd_launch(args):
     if args.scenario not in SCENARIOS or args.scenario not in LAUNCH_TEXT:
         die("%r has no agent prompt (agent scenarios: %s)" % (args.scenario, ", ".join(sorted(LAUNCH_TEXT))), 2)
@@ -2600,7 +2803,252 @@ def score_ambiguities(proj, base, snap, ck):
         print("  the destination may have moved with a rule.")
     if snap:
         seed_checks(proj, snap, ck, loop=base.get("scenario") == "loop", pending=pending)
-    return {"captured": score, "linter": linted, "missing": missing, "partial": bool(pending)}
+    waiting = base.get("scenario") == "loop" and loop_waits_for_commit(proj)
+    if waiting:
+        commits = loop_commits(proj)
+        if commits is not None and len(commits) < LOOP_RESUMES:
+            print("  PARTIAL - the seed stopped for the person's constitution commit (Handoff: %s): make the commit with `run-benchmark.py commit-wait <copy>`, then resume with "
+                  "`launch loop --stage resume` (resume session %d of at most %d)" % (handoff_line(proj), len(commits) + 1, LOOP_RESUMES))
+        else:
+            print("  PARTIAL - the seed stopped for the person's constitution commit (Handoff: %s), and commit-wait %s: the run ends here, not recorded"
+                  % (handoff_line(proj), "has no record of this copy" if commits is None else "already made the cap's %d commit(s)" % len(commits)))
+    return {"captured": score, "linter": linted, "missing": missing, "partial": bool(pending) or waiting,
+            "partial_why": "commit" if waiting and not pending else ("sections" if pending else "")}
+
+
+LOOP_WAIT_RE = r"pending\s*(?:\u2014|\u2013|-)\s*waiting for your commit"   # the Handoff of the seed's Step 6 item 2c (references/seed-phase.md): the constitution's commit is the person's
+
+
+LOOP_OWED = (".specify", ".claude/skills", ".gitignore")   # what the seed's item 2c leaves for the person's commit (the constitution, Spec Kit's install, the gitignore fix)
+LOOP_NOT_OWED = (".specify/feature.json",)                # the feature pointer is never committed (references/seed-phase.md)
+
+
+# Every git call commit-wait and the loop's wait test make in the copy: no hook, fsmonitor, attributes file, signature display or replace object of the copy's own
+# config runs or counts (an agent may have written any of them), and every GIT_* variable of the caller's environment is dropped (loop_git). What reads a file
+# reads it with no filter (hash-object --no-filters), and the commit is built by plumbing that reads no signing, filter or hook config (cmd_commit_wait).
+LOOP_GIT_CONFIG = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "core.attributesFile=" + os.devnull,
+                   "-c", "log.showSignature=false", "--no-replace-objects")
+
+
+def loop_git(proj, *args, env=None, text_in=None):
+    """(exit code, stdout, stderr) of one git call in the copy with LOOP_GIT_CONFIG, every GIT_* variable of this process dropped and GIT_ENV's identity set (plus `env`)."""
+    drop = tuple(k for k in os.environ if k.startswith("GIT_"))
+    return run_cmd(["git"] + list(LOOP_GIT_CONFIG) + list(args), cwd=proj, env=dict(GIT_ENV, **(env or {})), text_in=text_in, drop=drop)
+
+
+def loop_blob(proj, rev_path):
+    """The text of one blob (`<rev>:<path>`) decoded from its exact bytes (no newline translation), or None when git has no such blob or it is not UTF-8."""
+    full = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    full.update(GIT_ENV)
+    try:
+        r = subprocess.run(["git"] + list(LOOP_GIT_CONFIG) + ["cat-file", "blob", rev_path], cwd=proj, env=full, capture_output=True, timeout=RUN_TIMEOUT)
+        return r.stdout.decode("utf-8") if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
+        return None
+
+
+def loop_file(proj, path, checked=None):
+    """The text of a working-tree file decoded from its exact bytes, or None when it cannot be read or is not UTF-8; the bytes go in `checked[path]` when given."""
+    try:
+        with open(os.path.join(proj, *path.split("/")), "rb") as fh:
+            data = fh.read()
+        if checked is not None:
+            checked[path] = data
+        return data.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def loop_lock_message(live, why="it exists"):
+    """commit-wait's refusal over a locked index: who leaves the lock, and how to recover."""
+    return ("the copy's index cannot be locked (%s.lock: %s): another git process holds it, or one that was killed left it. A commit-wait killed after it moved HEAD "
+            "leaves this lock holding the new commit's index (HEAD's subject reads %r): then move the lock over %s; otherwise, with no git process running in the copy, "
+            "remove it. Nothing was committed by this call; the run ends here, write the outcome in the run's notes." % (live, why, LOOP_WAIT_MESSAGE, live))
+
+
+def loop_place_index(lock, live):
+    """Move a finished index from git's lock file over the live index (git's own last step), even when os.replace itself is interrupted: True when it is in place."""
+    for move in (os.replace, os.rename if os.name != "nt" else None):
+        if move is None:
+            continue
+        try:
+            move(lock, live)
+            return True
+        except BaseException:   # an interrupt or an OSError: try the next way, then leave the lock for the person
+            continue
+    return False
+
+
+def loop_head_files(proj):
+    """{path: (mode, sha)} of HEAD's files under LOOP_OWED (ls-tree: no filter, no attribute), or None when git cannot say."""
+    rc, out, _ = loop_git(proj, "ls-tree", "-r", "-z", "HEAD", "--", *LOOP_OWED)
+    if rc != 0:
+        return None
+    head = {}
+    for ent in out.split("\0"):
+        if "\t" in ent:
+            meta, path = ent.split("\t", 1)
+            head[path] = (meta.split()[0], meta.split()[2])
+    return head
+
+
+def loop_owed_entries(proj):
+    """[(path, kind)] of what differs under LOOP_OWED between HEAD and the working tree, LOOP_NOT_OWED aside, sorted: `M` a tracked regular file whose bytes changed,
+    `A` a regular file HEAD lacks (untracked and not ignored by a .gitignore file of the tree, or staged), `D` a tracked path gone, `T` a path that is no regular file where one is needed (a link, a
+    directory, a changed link). The index plays no part: the bytes are hashed with no filter (`hash-object --no-filters`), so no clean filter, fsmonitor or status
+    machinery of the copy runs. A mode change alone is no difference. None when git cannot say."""
+    head = loop_head_files(proj)
+    # only the tracked .gitignore files hide a path: never .git/info/exclude or core.excludesFile, which an agent can write without leaving a trace in the tree
+    rc, others, _ = loop_git(proj, "ls-files", "-z", "--others", "--exclude-per-directory=.gitignore", "--", *LOOP_OWED)
+    rc2, staged, _ = loop_git(proj, "ls-files", "-z", "--", *LOOP_OWED)
+    if head is None or rc != 0 or rc2 != 0:
+        return None
+    kinds, hashed = {}, []
+    for path, (mode, sha) in head.items():
+        full = os.path.join(proj, *path.split("/"))
+        if mode == "160000":
+            continue
+        if not os.path.lexists(full):
+            kinds[path] = "D"
+        elif mode == "120000":
+            same = os.path.islink(full) and loop_git(proj, "cat-file", "blob", sha)[1] == os.readlink(full)
+            if not same:
+                kinds[path] = "T"
+        elif os.path.islink(full) or not os.path.isfile(full) or "\n" in path:
+            kinds[path] = "T"
+        else:
+            hashed.append(path)
+    if hashed:
+        rc, out, _ = loop_git(proj, "hash-object", "--no-filters", "--stdin-paths", text_in="\n".join(hashed) + "\n")
+        shas = out.split()
+        if rc != 0 or len(shas) != len(hashed):
+            return None
+        kinds.update((p, "M") for p, s in zip(hashed, shas) if s != head[p][1])
+    for path in set(p.rstrip("/") for p in (others + "\0" + staged).split("\0") if p):
+        full = os.path.join(proj, *path.split("/"))
+        if path not in head and os.path.lexists(full):
+            kinds[path] = "A" if os.path.isfile(full) and not os.path.islink(full) else "T"
+    return sorted((p, k) for p, k in kinds.items() if p not in LOOP_NOT_OWED)
+
+
+def loop_owed_paths(proj):
+    """The paths of loop_owed_entries: what the person's commit would take. [] when nothing is owed or git cannot say."""
+    return [p for p, _k in (loop_owed_entries(proj) or [])]
+
+
+LOOP_CONSTITUTION = ".specify/memory/constitution.md"
+LOOP_WAIT_PATHS = {LOOP_CONSTITUTION: "M", ".gitignore": "MA"}   # the only changes the seed's item 2c leaves for the person's commit: the constitution modified, the root .gitignore added or modified
+LOOP_GITIGNORE_LINES = (".specify/feature.json",   # speckit-seed.py's fix_gitignore (GITIGNORE_LINE): `preflight --fix-gitignore`
+                        "__pycache__/")            # references/seed-phase.md Step 6 item 2, the gate's cache: `printf '\n__pycache__/\n' >> .gitignore`
+LOOP_KINDS = {"M": "modified", "A": "added", "D": "deleted", "T": "not a regular file"}
+
+
+def loop_gitignore_problem(old, new):
+    """'' when the root .gitignore went from `old` (HEAD's text, '' when HEAD has none) to `new` only by what the seed appends: lines of LOOP_GITIGNORE_LINES, each at
+    most once, blank lines between them, every byte HEAD had kept in place; else why not."""
+    if not new.startswith(old):
+        return "it changes text HEAD's .gitignore has, where the seed only appends"
+    add = new[len(old):]
+    if old and not old.endswith("\n") and not add.startswith("\n"):
+        return "it extends HEAD's last line, where the seed starts a new line"
+    if not add.endswith("\n"):
+        return "what it appends does not end with a newline, as everything the seed appends does"
+    lines = add[:-1].split("\n")
+    extra = [l for l in lines if l and l not in LOOP_GITIGNORE_LINES]
+    real = [l for l in lines if l]
+    if extra:
+        return "it appends lines the seed never writes: %s" % ", ".join(repr(l) for l in extra[:4])
+    if not real or len(real) != len(set(real)):
+        return "it appends no line the seed writes, or one twice"
+    already = [l for l in real if l in old.split("\n")]
+    if already:
+        return "it appends %s, a line HEAD's .gitignore already has (the seed appends a line only when it is missing)" % ", ".join(repr(l) for l in already)
+    return ""
+
+
+def loop_normalised(text):
+    """speckit-seed.py's `normalised`: CRLF and CR as LF, trailing whitespace off every line, trailing blank lines off the end (how it tells the untouched template)."""
+    return "\n".join(ln.rstrip() for ln in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).rstrip("\n")
+
+
+def loop_region_span(text):
+    """(start, end) of the one managed region of `text` as speckit-seed.py's find_region finds it (the begin marker line to the end of the end marker line, trailing
+    blanks of that line included), or None unless there is exactly one begin marker and one end marker, each a whole line, in order."""
+    if text.count(BEGIN_MARK) != 1 or text.count(END_MARK) != 1:
+        return None
+    mb = re.search(r"(?m)^" + re.escape(BEGIN_MARK) + r"[ \t]*(?=\r\n|\n|\r|\Z)", text)
+    me = re.search(r"(?m)^" + re.escape(END_MARK) + r"[ \t]*(?=\r\n|\n|\r|\Z)", text)
+    return (mb.start(), me.end()) if mb and me and me.start() > mb.start() else None
+
+
+def loop_constitution_problem(proj, old, new):
+    """'' when the constitution went from `old` (HEAD's) to `new` exactly as speckit-seed.py's `constitution` writes it (plan_constitution), whatever the region
+    holds (`constitution --check` judges that); else why not. `new` holds one region, R, and the rest of its bytes must be the seeder's layout for HEAD's text:
+    HEAD has a region: everything before and after it is HEAD's, byte for byte, in place (`new[:nb] == old[:ob]` and `new[ne:] == old[oe:]`); HEAD's text is Spec
+    Kit's untouched template (HEAD's own copy of it, compared as the seeder compares) or blank: the seeder's skeleton, `# <folder> Constitution`, a blank line, R, a
+    blank line, the Version line with equal dates; any other text: `old + lead + eol + R + eol`, its bytes kept and R appended after one blank line. A region moved,
+    glued to the text, placed after the Version line or appended to the untouched template is no write of the seeder's."""
+    span = loop_region_span(new)
+    if span is None:
+        return "it does not hold exactly one managed region, its markers whole lines in order"
+    nb, ne = span
+    region = new[nb:ne]
+    eol = "\r\n" if old.count("\r\n") * 2 > old.count("\n") else "\n"
+    if BEGIN_MARK in old or END_MARK in old:
+        ospan = loop_region_span(old)
+        if ospan is None:
+            return "HEAD's region is malformed: the seeder writes no region over it"
+        ob, oe = ospan
+        return "" if new[:nb] == old[:ob] and new[ne:] == old[oe:] else "its text outside the managed region is not HEAD's, byte for byte, in place"
+    tpl = loop_blob(proj, "HEAD:.specify/templates/constitution-template.md")
+    if not old.strip() or (tpl is not None and loop_normalised(old) == loop_normalised(tpl)):
+        head = "# %s Constitution" % os.path.basename(proj) + eol + eol
+        tail = re.escape(eol * 2) + r"\*\*Version\*\*: 1\.0\.0 \| \*\*Ratified\*\*: (\d{4}-\d{2}-\d{2}) \| \*\*Last Amended\*\*: \1" + re.escape(eol)
+        if new[:nb] == head and re.fullmatch(tail, new[ne:]):
+            return ""
+        return "HEAD's text is Spec Kit's untouched template, and the file is not the seeder's skeleton over it (its heading, the region, then the Version line)"
+    lead = "" if old.endswith(("\n", "\r")) else eol
+    if new == old + lead + eol + region + eol:
+        return ""
+    return "it is not HEAD's text, byte for byte, with the region appended after one blank line, as the seeder appends it"
+
+
+def loop_wait_problem(proj, checked=None):
+    """'' when a loop copy really waits for the person's commit of the seed's Step 6 item 2c (#28), else why not. All must hold: the `**Handoff**:` line reads
+    `pending — waiting for your commit`; something is owed (loop_owed_entries); every owed change is one LOOP_WAIT_PATHS allows (the constitution modified, the root
+    .gitignore added or modified: any deletion, rename, stray file or other path is no wait); the .gitignore change is only the seed's appended lines
+    (loop_gitignore_problem); the constitution changed only as the seeder writes it (loop_constitution_problem); and the seeder's `constitution --check` exits 0 on
+    the working tree (the region follows the ledger). `checked`, a dict, receives the exact bytes judged, by path: commit-wait commits those bytes and no others."""
+    line = handoff_line(proj)
+    if not line or re.match(LOOP_WAIT_RE, line, re.I) is None:
+        return "the Handoff line does not read `pending — waiting for your commit` (it reads %r)" % line
+    entries = loop_owed_entries(proj)
+    if entries is None:
+        return "git cannot say what differs from HEAD under %s" % ", ".join(LOOP_OWED)
+    if not entries:
+        return "nothing under %s differs from HEAD: nothing is owed" % ", ".join(LOOP_OWED)
+    odd = ["%s (%s)" % (p, LOOP_KINDS.get(k, k)) for p, k in entries if k not in LOOP_WAIT_PATHS.get(p, "")]
+    if odd:
+        return "the tree owes changes the seed never leaves for the person's commit: %s" % ", ".join(odd[:6])
+    for path, kind in entries:
+        old = loop_blob(proj, "HEAD:" + path) if kind == "M" else ""
+        new = loop_file(proj, path, checked)
+        if old is None or new is None:
+            return "%s cannot be read as UTF-8 text, here or at HEAD" % path
+        why = loop_gitignore_problem(old, new) if path == ".gitignore" else loop_constitution_problem(proj, old, new)
+        if why:
+            return "%s is no change the seed makes: %s" % (path, why)
+    rc = run_seed(proj, "constitution", "--check")[0]
+    if rc != 0:
+        return "the constitution's region does not follow the roadmap's ledger (`speckit-seed.py constitution --check` exit %d): it is not the seeder's" % rc
+    return ""
+
+
+def loop_waits_for_commit(proj):
+    """A loop copy whose seed stopped at Step 6 item 2c and really owes the person's commit (loop_wait_problem is ''). Such a session is not the end of the run (#28): the
+    harness commits and resumes, so its score is partial, printed and saved, never recorded. Any other copy, a waiting Handoff over a tree that owes nothing, a stray file
+    or a hand-edited region included, is scored, and recorded, as it lies."""
+    return loop_wait_problem(proj) == ""
 
 
 for _k in ("0a-single", "0a-multi", "loop"):
@@ -5285,12 +5733,18 @@ def stops_role(i):
 SKILL_IN_COPY = SKILL_REL.replace(os.sep, "/")   # where setup installs the skill, relative to the copy
 
 
-def launch_frame(proj, body):
-    """The one paragraph handed to the agent: what to do (`body`) inside its own copy, with the rules every agent gets. Nothing here names what is being measured."""
+NOBODY_ANSWERS = "Nobody can answer questions: do what the text says to do without an answer."   # every prompt's rule, unless the body pre-registers the person's answers
+ANSWERS_GIVEN = ("The answers given above are the person's; nothing else can be asked: where the text needs any other answer, do what it says to do "
+                 "without one.")   # the rule of a prompt whose body carries the person's answers (loop's resume session, #28)
+
+
+def launch_frame(proj, body, answered=False):
+    """The one paragraph handed to the agent: what to do (`body`) inside its own copy, with the rules every agent gets. Nothing here names what is being measured. With
+    `answered`, the body pre-registers the person's answers, so the frame says they are the person's and nothing else can be asked, never that nobody can answer."""
     return ("Your working copy is %(p)s . Begin EVERY shell command with `cd %(p)s &&`, keep every scratch file inside it, and never read, write or pass a system path "
             "(/etc, /usr, /var, /home, /mnt/c, ~). The skill is installed in the copy at `%(s)s/` (read its SKILL.md completely first). %(b)s Follow the text literally; where it is "
-            "silent or contradicts itself, take the most literal reading and say so. Nobody can answer questions: do what the text says to do without an answer. Finish by listing "
-            "every place you stalled, improvised or found a contradiction." % {"p": proj, "s": SKILL_IN_COPY, "b": body})
+            "silent or contradicts itself, take the most literal reading and say so. %(n)s Finish by listing "
+            "every place you stalled, improvised or found a contradiction." % {"p": proj, "s": SKILL_IN_COPY, "b": body, "n": ANSWERS_GIVEN if answered else NOBODY_ANSWERS})
 
 
 def stops_launch(stamp, proj, role):
@@ -5349,10 +5803,22 @@ for _sc, _body in LAUNCH_BODIES.items():
 
 # A scenario run as more than one session in ONE copy: the later sessions' prompts (`launch <scenario> --stage <name>`), each a fresh agent in the same copy. 0a-multi (#18, the second-session procedure of benchmark/expected.md):
 # session 1 runs the `launch 0a-multi` line (one section), its score is printed and saved, never recorded (the scorer refuses a partial run); session 2 decomposes every
-# remaining section and that complete tree is the run's one recorded row. The session-2 prompt is pre-registered word for word.
+# remaining section and that complete tree is the run's one recorded row. The session-2 prompt is pre-registered word for word. loop (#28): whenever a session ends with the
+# Handoff `pending — waiting for your commit` (the seed's item 2c: the constitution's commit is the person's) over a tree that owes that commit, the score is partial (not
+# recorded), the manager runs `commit-wait <copy>` (the harness commits exactly what is owed, by plumbing that runs nothing of the copy's git config; the operator never
+# runs a command an agent wrote) and starts a fresh agent on
+# `launch loop --stage resume`; at most LOOP_RESUMES such sessions (the owner's cap).
 MULTI_REST = ("This project already has a roadmap index with sections not yet decomposed. Run the skill again and decompose every remaining section, as the skill says to for an "
               "existing roadmap.")
-STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, MULTI_REST)}}
+LOOP_RESUME = ("The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, "
+               "answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, "
+               "and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.")
+LOOP_RESUMES = 2   # resume sessions at most after the first (the owner's cap: 3 sessions at most); enforced by commit-wait, which counts its own commits in its key-store record (LOOP_RECORD) and refuses one more; setup's hint and score's NOT-recorded line print it
+STAGE_HINT = {("loop", "resume"): lambda proj: ("(only after a session ended with the Handoff `pending — waiting for your commit`: first `python3 scripts/run-benchmark.py commit-wait %s`, "
+                                                "which commits what is owed; if it refuses, the run ends there and the outcome goes in the run's notes; at most %d resume sessions: commit-wait refuses a commit beyond that)"
+                                                % (os.path.dirname(proj), LOOP_RESUMES))}
+STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, MULTI_REST)},
+              "loop": {"resume": lambda stamp, proj, role: launch_frame(proj, LOOP_RESUME, answered=True)}}
 
 
 ROLE_OF["speckit-stops"] = stops_role
@@ -12422,7 +12888,7 @@ def st_seed_reachable(t, tmp):
         cfg = _json_or_none(text) if rc == 0 else None
         K = lambda d: json.dumps({k: (d or {}).get(k) for k in ("effort", "maxAttempts")}, sort_keys=True)
         ref = json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json")))
-        t.ck("%s: main holds a committed docs/process/pipeline.json with the fixture's own gate (`%s`), confirmed, hardware declined, model sonnet, effort and maxAttempts as the other fixtures"
+        t.ck("%s: main holds a committed docs/process/pipeline.json with the gate setup commits for it (`%s`: the fixture's own reports' gate, or for loop the PRD's stack's, #28), confirmed, hardware declined, model sonnet, effort and maxAttempts as the other fixtures"
              % (sc, gate), isinstance(cfg, dict) and cfg.get("gate") == gate and cfg.get("confirmed") is True and cfg.get("hardware") == {"status": "declined"}
              and cfg.get("model") == "sonnet" and K(cfg) == K(ref) and not git(proj, "status", "--porcelain")[1], cfg)
     proj = setup_one("0a-single", "sr-0a", True)[0]
@@ -13064,6 +13530,8 @@ def bugfix_entries(groups, open_b6=True):
 
 
 def st_shape_scorers(t, tmp):
+    global RESULTS
+    import contextlib
     # the seven-ambiguity scorer on a roadmap that carries all seven
     proj = pauta_roadmap_tree("amb-good")
     shutil.rmtree(os.path.join(proj, ".specify"))   # a baseline-less, snapshot-less tree: the plain ambiguity score
@@ -13153,6 +13621,291 @@ def st_shape_scorers(t, tmp):
     write(os.path.join(proj2, "docs", "ROADMAP.md"), read_strict(os.path.join(proj, "docs", "ROADMAP.md")) + "\n- status: open\n")
     c = run_scorer(proj2, "loop", {"scenario": "loop"}, load_snapshot(proj2))[0]
     t.ck("loop: a roadmap that still has a `status: open` is red on it", any("status: open" in n for n in c.names_failed()), c.names_failed())
+    # #28: a loop session that stopped for the person's constitution commit is partial: printed, saved, never recorded; any other Handoff is the run's end
+    def loop_with(label, handoff, wait=True, scenario="loop"):
+        q = setup_one(scenario, label, True)[0]
+        write(os.path.join(q, "docs", "ROADMAP.md"), re.sub(r"(?m)^\*\*Handoff\*\*:.*$", "**Handoff**: " + handoff, read_strict(os.path.join(proj, "docs", "ROADMAP.md")), count=1))
+        if wait:   # a real wait: the seeder wrote the constitution and nobody committed it
+            for args in (("preflight", "--fix-gitignore"), ("constitution",)):
+                run_seed(q, *args)
+        return q
+    q = loop_with("loop-wait", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    extra = run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1]
+    before = read(RESULTS)
+    rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=True, scenario=None))
+    t.ck("#28 loop: a copy whose Handoff reads `pending \u2014 waiting for your commit` is partial: scored and printed, NOT recorded, with the resume instruction",
+         extra.get("partial") is True and extra.get("partial_why") == "commit" and "NOT recorded" in out and "--stage resume" in out and "resume session 1 of at most %d" % LOOP_RESUMES in out
+         and read(RESULTS) == before, out[-300:])
+    save_json(run_dir_name(q) + LOOP_RECORD, {"commits": [{"commit": "x", "parent": "y", "paths": []}] * LOOP_RESUMES})   # as if commit-wait had made the cap's commits
+    rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=True, scenario=None))
+    t.ck("#28 loop: a session that waits again at the cap (commit-wait's record holds %d commits) says the run ends here, not recorded, and names no resume" % LOOP_RESUMES,
+         "NOT recorded" in out and "the run ends here" in out and "--stage resume" not in out and "commit-wait <copy>" not in out and read(RESULTS) == before, out[-300:])
+    os.remove(os.path.join(KEYS, run_dir_name(q) + LOOP_RECORD))
+    rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=True, scenario=None))
+    t.ck("#28 loop: with no commit-wait record, the waiting session's score says commit-wait cannot make the commit and the run ends here",
+         "NOT recorded" in out and "no commit-wait record" in out and "--stage resume" not in out and read(RESULTS) == before, out[-300:])
+    q = loop_with("loop-wait-hyphen", "pending - waiting for your commit: .specify/memory/constitution.md")
+    t.ck("#28 loop: the same Handoff with ` - ` for the dash is partial too", run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is True)
+    q = loop_with("loop-wait-endash", "pending \u2013 waiting for your commit: .specify/memory/constitution.md")
+    t.ck("#28 loop: and with an en dash (as GAP_ONLY_RE reads one)", run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is True)
+    q = loop_with("loop-other", "pending \u2014 preflight could not run: no git repository")
+    extra = run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1]
+    t.ck("#28 loop: any other Handoff is not partial (that session is the run, scored and recorded as it lies)", extra.get("partial") is False, extra)
+    q = loop_with("single-wait", "pending \u2014 waiting for your commit: x", scenario="0a-single")
+    t.ck("#28 the commit stop makes only a loop copy partial (0a-single's is judged as it lies)", run_scorer(q, "0a-single", {"scenario": "0a-single"}, load_snapshot(q))[1].get("partial") is False)
+    q = loop_with("loop-forged", "pending \u2014 waiting for your commit: .specify/memory/constitution.md", wait=False)
+    kept = RESULTS
+    RESULTS = os.path.join(tmp, "results-loop-forged.md")   # its own scoreboard: the groups after this one read the shared one
+    try:
+        rc, out = exits(cmd_score, argparse.Namespace(dir=q, version="9.9.9", record=True, scenario=None))
+        recorded = os.path.isfile(RESULTS) and "loop-forged" in read(RESULTS)
+    finally:
+        RESULTS = kept
+    t.ck("#28 loop: a waiting Handoff over a tree that owes no commit is no wait: scored and RECORDED as it lies", loop_owed_paths(q) == [] and "NOT recorded" not in out and recorded,
+         (loop_owed_paths(q), out[-200:]))
+    q = loop_with("loop-stray", "pending \u2014 waiting for your commit: .specify/memory/constitution.md", wait=False)
+    write(os.path.join(q, ".specify", "notes.txt"), "a note\n")
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+    t.ck("#28 loop: a stray .specify/notes.txt over a pristine constitution is no wait: not partial (recorded as it lies), and commit-wait refuses naming it",
+         run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is False and rc == 2 and ".specify/notes.txt" in err.getvalue(), (rc, err.getvalue()[-200:]))
+    q = loop_with("loop-handedit", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    edit_file(q, ".specify/memory/constitution.md", lambda x: x.replace(BEGIN_MARK + "\n", BEGIN_MARK + "\nAn edit by hand inside the region.\n", 1))
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+    t.ck("#28 loop: a hand-edited region (constitution --check not 0) is no wait: not partial, and commit-wait refuses saying the region is not the seeder's",
+         run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is False and rc == 2 and "constitution --check" in err.getvalue(), (rc, err.getvalue()[-200:]))
+    q = loop_with("loop-gitfail", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    head_q = git(q, "rev-parse", "HEAD")[1]
+    write(os.path.join(q, ".git", "index.lock"), "")   # another git process holds the index: git refuses to add
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+    os.remove(os.path.join(q, ".git", "index.lock"))
+    t.ck("#28 commit-wait over a locked index is exit 2, names the lock and how a killed commit-wait leaves one, says nothing was committed and the run ends, and commits nothing",
+         rc == 2 and "index.lock" in err.getvalue() and "killed" in err.getvalue() and "Nothing was committed by this call; the run ends here" in err.getvalue() and git(q, "rev-parse", "HEAD")[1] == head_q, (rc, err.getvalue()[-300:]))
+    def crash_at(label, point):
+        """A real wait, then commit-wait with one step planted to fail: `update-ref` refused, the index's rename refused (OSError) or interrupted (KeyboardInterrupt)."""
+        r = loop_with(label, "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        head_r = git(r, "rev-parse", "HEAD")[1]
+        g = globals()
+        orig_git, orig_replace = g["loop_git"], os.replace
+
+        def fake_git(proj_, *a, **k):
+            if point == "update-ref" and a and a[0] == "update-ref":
+                return 1, "", "planted: update-ref refused"
+            return orig_git(proj_, *a, **k)
+
+        def fake_replace(a, b):
+            if point == "replace":
+                raise OSError(13, "planted: permission denied")
+            if point == "interrupt":
+                raise KeyboardInterrupt
+            return orig_replace(a, b)
+        g["loop_git"], os.replace = fake_git, fake_replace
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as e:
+                try:
+                    rc_r = exits(cmd_commit_wait, argparse.Namespace(dir=r))[0]
+                except KeyboardInterrupt:
+                    rc_r = "interrupted"
+        finally:
+            g["loop_git"], os.replace = orig_git, orig_replace
+        return r, head_r, rc_r, e.getvalue()
+    r, head_r, rc_r, msg = crash_at("loop-fail-interrupt", "interrupt")
+    new_r = git(r, "rev-parse", "HEAD")[1]
+    staged_c = loop_git(r, "ls-files", "-s", "--", LOOP_CONSTITUTION)[1].split()
+    t.ck("#28 commit-wait interrupted between moving HEAD and placing the index: the lock is moved in, never deleted, so the copy's index matches the new HEAD; its record "
+         "counts the commit made", rc_r == "interrupted" and new_r != head_r and git(r, "rev-parse", "HEAD^")[1] == head_r and not os.path.exists(os.path.join(r, ".git", "index.lock"))
+         and staged_c[1:2] == [git(r, "rev-parse", "HEAD:" + LOOP_CONSTITUTION)[1]] and [c["commit"] for c in loop_commits(r) or []] == [new_r], (rc_r, msg[-300:], staged_c))
+    r = loop_with("loop-toctou", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    head_r = git(r, "rev-parse", "HEAD")[1]
+    g = globals()
+    orig_wp = g["loop_wait_problem"]
+
+    def late_edit(proj_, checked=None):   # the check passes, then the file changes before commit-wait hashes it
+        why = orig_wp(proj_, checked)
+        with open(os.path.join(proj_, *LOOP_CONSTITUTION.split("/")), "a", encoding="utf-8") as fh:
+            fh.write("A line written after the check.\n")
+        return why
+    g["loop_wait_problem"] = late_edit
+    try:
+        with contextlib.redirect_stderr(io.StringIO()) as e:
+            rc_r = exits(cmd_commit_wait, argparse.Namespace(dir=r))[0]
+    finally:
+        g["loop_wait_problem"] = orig_wp
+    t.ck("#28 commit-wait commits only the bytes it checked: a file changed between the check and the hash is refused, nothing committed",
+         rc_r == 2 and "changed while commit-wait ran" in e.getvalue() and git(r, "rev-parse", "HEAD")[1] == head_r and loop_commits(r) == [], (rc_r, e.getvalue()[-300:]))
+    write(os.path.join(r, ".git", "index.lock"), "")   # as a commit-wait killed between the ref and the rename leaves it, over a tree that now owes nothing
+    with contextlib.redirect_stderr(io.StringIO()) as e:
+        rc_r = exits(cmd_commit_wait, argparse.Namespace(dir=r))[0]
+    os.remove(os.path.join(r, ".git", "index.lock"))
+    t.ck("#28 commit-wait checks the copy's index lock first: over a lock a killed commit-wait left, it names the lock and the recovery, not `nothing is owed`",
+         rc_r == 2 and "cannot be locked" in e.getvalue() and "move the lock over" in e.getvalue() and "nothing is owed" not in e.getvalue(), (rc_r, e.getvalue()[-300:]))
+    for point in ("update-ref", "replace"):
+        r, head_r, rc_r, msg = crash_at("loop-fail-" + point, point)
+        sc = exits(cmd_score, argparse.Namespace(dir=r, version="9.9.9", record=True, scenario=None))[1]
+        t.ck("#28 commit-wait whose %s fails: exit 2, HEAD where it was, no lock left, nothing in its record, and score still names resume session 1" % point,
+             rc_r == 2 and git(r, "rev-parse", "HEAD")[1] == head_r and loop_commits(r) == [] and not os.path.exists(os.path.join(r, ".git", "index.lock"))
+             and "resume session 1 of at most %d" % LOOP_RESUMES in sc, (rc_r, msg[-300:], loop_commits(r)))
+    q = loop_with("loop-cap", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    rcs, took2 = [], []
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        for k in range(3):
+            if k == 1:   # the next session closes a ledger row (the region is rewritten over the committed one) and writes the gate's cache line
+                edit_file(q, "docs/ROADMAP.md", lambda x: x.replace("t\u00edtulo at\u00e9 120 caracteres", "t\u00edtulo at\u00e9 100 caracteres", 1))
+                run_seed(q, "constitution")
+                with open(os.path.join(q, ".gitignore"), "a", encoding="utf-8") as fh:
+                    fh.write("\n__pycache__/\n")
+            if k == 2:   # a third commit owed, after the agent rewrote the subjects of commit-wait's two commits: the cap refuses it, whatever it holds
+                git(q, "commit", "-q", "--amend", "--allow-empty", "-m", "Spec Kit install")
+                with open(os.path.join(q, ".gitignore"), "a", encoding="utf-8") as fh:
+                    fh.write("cache2/\n")
+            rcs.append(exits(cmd_commit_wait, argparse.Namespace(dir=q))[0])
+            if k == 1:
+                took2 = sorted(loop_git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
+    made = len(loop_commits(q) or [])
+    t.ck("#28 commit-wait enforces the cap from its own record outside the copy: the first two commits are made (the second a region rewritten over the committed one, and "
+         "the gate's cache line), a third is refused after the agent amended the subject of the second (exit 2, nothing committed, the run ends)",
+         rcs == [0, 0, 2] and took2 == [".gitignore", ".specify/memory/constitution.md"] and made == 2 and "the run ends here" in err.getvalue() and loop_owed_paths(q) == [".gitignore"],
+         (rcs, took2, made, err.getvalue()[-300:]))
+
+    def refused_wait(label, plant, names):
+        """A real wait, then `plant(copy)`: not partial (scored and recorded as it lies), and commit-wait exit 2, nothing committed, its message naming `names`."""
+        r = loop_with(label, "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        plant(r)
+        head_r = git(r, "rev-parse", "HEAD")[1]
+        partial = run_scorer(r, "loop", {"scenario": "loop"}, load_snapshot(r))[1].get("partial")
+        with contextlib.redirect_stderr(io.StringIO()) as e:
+            rc_r, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        return partial is False and rc_r == 2 and all(n in e.getvalue() for n in names) and git(r, "rev-parse", "HEAD")[1] == head_r, (partial, rc_r, e.getvalue()[-300:])
+
+    def append(path, text):
+        return lambda r: open(os.path.join(r, *path.split("/")), "a", encoding="utf-8").write(text)
+    for label, what, plant, names in (
+            ("loop-rename", "a staged rename of .specify/.gitignore onto .gitignore", lambda r: git(r, "mv", "-f", ".specify/.gitignore", ".gitignore"),
+             [".specify/.gitignore (deleted)"]),
+            ("loop-gone", "the deletion of .specify/.gitignore", lambda r: os.remove(os.path.join(r, ".specify", ".gitignore")), [".specify/.gitignore (deleted)"]),
+            ("loop-ignore", "a `tests/` line in .gitignore", append(".gitignore", "tests/\n"), [".gitignore", "'tests/'"]),
+            ("loop-outside", "a sentence appended outside the constitution's region", append(LOOP_CONSTITUTION, "\nA principle the seed never wrote.\n"),
+             [LOOP_CONSTITUTION, "not the seeder's skeleton"]),
+            ("loop-excluded", "a stray file hidden by the copy's .git/info/exclude and core.excludesFile",
+             lambda r: (write(os.path.join(r, ".git", "info", "exclude"), "notes.txt\n"), write(os.path.join(r, ".scratch", "excl"), "notes.txt\n"),
+                        git(r, "config", "core.excludesFile", os.path.join(r, ".scratch", "excl")), write(os.path.join(r, ".specify", "notes.txt"), "a note\n")),
+             [".specify/notes.txt (added)"]),
+            ("loop-claude", "a changed file under .claude/skills", lambda r: write(os.path.join(r, ".claude", "skills", "spec-driven-roadmap", "SKILL.md"), "x\n"),
+             [".claude/skills/spec-driven-roadmap/SKILL.md (modified)"])):
+        ok, detail = refused_wait(label, plant, names)
+        t.ck("#28 loop: %s is no change the seed makes: not partial (recorded as it lies), and commit-wait refuses, naming it, and commits nothing" % what, ok, detail)
+    fj, pc = LOOP_GITIGNORE_LINES
+    region = "\n" + BEGIN_MARK + "\nx\n" + END_MARK + "\n"
+    cases = [(loop_gitignore_problem(o, n) == "") == want for o, n, want in (
+        ("", fj + "\n", True), ("", "\n" + pc + "\n", True), ("a\n", "a\n" + fj + "\n\n" + pc + "\n", True), ("a", "a\n" + fj + "\n", True),
+        ("a", "a" + fj + "\n", False), ("a\n", "b\na\n" + fj + "\n", False), ("a\n", "a\n" + pc + "\n" + pc + "\n", False), ("a\n", "a\n" + fj, False),
+        ("a\n", "a\n\n", False), ("a\n", "a\n" + fj + " \n", False), (pc + "\n", pc + "\n\n" + pc + "\n", False), ("", "\n" + pc + "\n.pytest_cache/\n", False))]
+    cases += [(loop_constitution_problem(proj, o, n) == "") == want for o, n, want in (
+        ("Mine.\n", "Mine.\n" + region, True), ("Mine.", "Mine.\n" + region, True), ("Mine.\n", "Mine.\nMore.\n" + region, False),
+        ("Mine.\n" + region, "Mine.\n" + region.replace("\nx\n", "\ny\n"), True), ("Mine.\n" + region, "Mine!\n" + region, False),
+        ("Mine.\n" + region, "Mine.\n" + region + "Tail.\n", False), ("Mine.\n", "Mine.\n", False))]
+    R = BEGIN_MARK + "\nx\n" + END_MARK
+    ver = "**Version**: 1.0.0 | **Ratified**: 2026-12-22 | **Last Amended**: %s\n"
+    skel = "# %s Constitution\n\n" % os.path.basename(proj) + R + "\n\n" + ver % "2026-12-22"
+    cases += [(loop_constitution_problem(proj, o, n) == "") == want for o, n, want in (
+        ("A\n\n" + R + "\n\nB\n", "A\n\nB\n\n" + R + "\n", False),                      # the region moved, the outside text the same
+        ("Mine.\n", "Mine.\n" + R + "\n\n", False), ("Mine.\n", R + "\n\nMine.\n", False),   # glued to the text; before it
+        ("", skel, True), (" \n", skel, True), ("", skel.replace(ver % "2026-12-22", ver % "2026-12-23"), False),
+        ("", "# %s Constitution\n\n\n\n" % os.path.basename(proj) + ver % "2026-12-22" + R, False),   # the region after the Version line
+        ("Mine.\n", skel, False))]                                                          # the skeleton over a text that is no template
+    t.ck("#28 the seed's changes, by text: .gitignore only appends the seeder's line and the cache line, once each, on lines of their own; the constitution is the seeder's "
+         "exact layout (HEAD's region rewritten in place, the region appended after HEAD's text, or the skeleton over a blank or untouched template)", all(cases), cases)
+    q = loop_with("loop-owed", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    owed = loop_owed_paths(q)
+    t.ck("#28 loop_owed_paths: the seeder's written constitution is owed, the feature pointer never is", ".specify/memory/constitution.md" in owed and ".specify/feature.json" not in owed, owed)
+    # #28: commit-wait makes the person's commit, exactly what is owed, and refuses (exit 2, nothing committed) when nothing is owed or the Handoff is not the wait
+    head0 = git(q, "rev-parse", "HEAD")[1]
+    with contextlib.redirect_stderr(io.StringIO()):
+        rc, out = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+        files = sorted(git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
+        msg = git(q, "log", "-1", "--format=%s")[1]
+        t.ck("#28 commit-wait on a real wait commits exactly the owed paths (%d), with its one message, on top of the setup's head; nothing is owed after it, the roadmap stays uncommitted, and its record names the commit and who made it"
+             % len(owed), rc == 0 and files == owed and msg == LOOP_WAIT_MESSAGE and git(q, "rev-parse", "HEAD^")[1] == head0 and loop_owed_paths(q) == []
+             and loop_commits(q) == [{"commit": git(q, "rev-parse", "HEAD")[1], "parent": head0, "paths": owed, "made_by": LOOP_WAIT_BY}]
+             and "docs/ROADMAP.md" in git(q, "status", "--porcelain")[1], (rc, files, owed, msg))
+        head1 = git(q, "rev-parse", "HEAD")[1]
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+        t.ck("#28 commit-wait with nothing owed is exit 2 and commits nothing", rc == 2 and git(q, "rev-parse", "HEAD")[1] == head1, rc)
+        r = loop_with("loop-cw-hook", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        hooks = os.path.join(r, ".git", "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        write(os.path.join(hooks, "pre-commit"), "#!/bin/sh\ngit add docs/ROADMAP.md\n")
+        os.chmod(os.path.join(hooks, "pre-commit"), 0o755)
+        sentinel = os.path.join(tmp, "fsmonitor-ran")
+        write(os.path.join(r, ".scratch", "fsmon.sh"), "#!/bin/sh\ntouch %s\n" % sentinel)
+        os.chmod(os.path.join(r, ".scratch", "fsmon.sh"), 0o755)
+        git(r, "config", "core.fsmonitor", os.path.join(r, ".scratch", "fsmon.sh"))
+        owed_r = loop_owed_paths(r)
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        took = sorted(loop_git(r, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
+        t.ck("#28 commit-wait never runs the copy's hooks or fsmonitor: a pre-commit hook that `git add`s docs/ROADMAP.md adds nothing, and an fsmonitor writing a sentinel is not run",
+             rc == 0 and took == owed_r and "docs/ROADMAP.md" not in took and not os.path.exists(sentinel), (rc, took, owed_r, os.path.exists(sentinel)))
+        # the copy's git config that runs a program: commit signing (A), a clean filter that rewrites the bytes (B), signature display on `git log` over a
+        # commit that carries a signature (C), and a reference-transaction hook; each writes its own sentinel. A control proves every plant fires under plain git.
+        r = loop_with("loop-cw-config", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        sent = {k: os.path.join(tmp, "cw-%s-ran" % k) for k in ("gpg", "filter", "hook")}
+        for k, body in (("gpg", "touch %s\nexit 1\n" % sent["gpg"]), ("filter", "touch %s\ntr a-z A-Z\n" % sent["filter"]), ("hook", "touch %s\n" % sent["hook"])):
+            write(os.path.join(r, ".scratch", k + ".sh"), "#!/bin/sh\n" + body)
+            os.chmod(os.path.join(r, ".scratch", k + ".sh"), 0o755)
+        write(os.path.join(r, ".git", "hooks", "reference-transaction"), "#!/bin/sh\n. %s\n" % os.path.join(r, ".scratch", "hook.sh"))
+        os.chmod(os.path.join(r, ".git", "hooks", "reference-transaction"), 0o755)
+        head_c = git(r, "cat-file", "commit", "HEAD")[1]
+        signed = head_c.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\n", 1) + "\n"
+        rc_s, sig, _ = run_cmd(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=r, text_in=signed, drop=GIT_BUILD_DROP)
+        git(r, "update-ref", "HEAD", sig.strip())   # the setup's head, now carrying a signature `git log --show-signature` would verify
+        hook_fired = os.path.exists(sent["hook"])
+        for key, val in (("commit.gpgSign", "true"), ("user.signingKey", "x"), ("gpg.program", os.path.join(r, ".scratch", "gpg.sh")), ("log.showSignature", "true"),
+                         ("filter.plant.clean", os.path.join(r, ".scratch", "filter.sh")), ("filter.plant.required", "true"), ("core.attributesFile", os.path.join(r, ".scratch", "attrs"))):
+            git(r, "config", key, val)
+        write(os.path.join(r, ".scratch", "attrs"), "* filter=plant\n")
+        write(os.path.join(r, ".git", "info", "attributes"), "* filter=plant\n")
+        const_path = ".specify/memory/constitution.md"
+        controls = {"gpg": run_cmd(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=r, env=GIT_ENV, drop=GIT_BUILD_DROP),   # refused: the program fails
+                    "filter": run_cmd(["git", "hash-object", const_path], cwd=r, drop=GIT_BUILD_DROP)}
+        fired = {k: os.path.exists(sent[k]) for k in ("gpg", "filter")}
+        for f in sent.values():
+            if os.path.exists(f):
+                os.remove(f)
+        run_cmd(["git", "log", "-1", "--format=%s"], cwd=r, drop=GIT_BUILD_DROP)
+        fired["log"] = os.path.exists(sent["gpg"])
+        for f in sent.values():
+            if os.path.exists(f):
+                os.remove(f)
+        t.ck("#28 the config plants fire under plain git: update-ref runs the hook, `git commit` signs through gpg.program, hash-object runs the clean filter, `git log` verifies the signature",
+             fired == {"gpg": True, "filter": True, "log": True} and hook_fired and rc_s == 0, (fired, hook_fired, rc_s, controls))
+        with open(os.path.join(r, *const_path.split("/")), "rb") as fh:
+            const_bytes = fh.read()
+        owed_r = loop_owed_paths(r)
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        blob = subprocess.run(["git", "cat-file", "blob", "HEAD:" + const_path], cwd=r, capture_output=True).stdout
+        ran = sorted(k for k, f in sent.items() if os.path.exists(f))
+        t.ck("#28 commit-wait runs nothing of the copy's git config: no signing program, no clean filter, no signature display, no reference-transaction hook; the committed "
+             "constitution is byte-equal to the working-tree file and the commit carries no signature",
+             rc == 0 and ran == [] and blob == const_bytes and owed_r == [const_path] and "gpgsig" not in git(r, "cat-file", "commit", "HEAD")[1]
+             and loop_owed_paths(r) == [] and git(r, "diff", "--cached", "--name-only", "--", const_path)[1] == "",
+             (rc, ran, blob == const_bytes, owed_r))
+        r = loop_with("loop-cw-norecord", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        os.remove(os.path.join(KEYS, run_dir_name(r) + LOOP_RECORD))
+        head_n = git(r, "rev-parse", "HEAD")[1]
+        with contextlib.redirect_stderr(io.StringIO()) as e:
+            rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        t.ck("#28 commit-wait with no record of its own commits in the key store is exit 2 and commits nothing (it cannot count the cap)",
+             rc == 2 and "no commit-wait record" in e.getvalue() and git(r, "rev-parse", "HEAD")[1] == head_n, (rc, e.getvalue()[-200:]))
+        r = loop_with("loop-cw-other", "pending \u2014 preflight could not run: no git repository")
+        head2 = git(r, "rev-parse", "HEAD")[1]
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        t.ck("#28 commit-wait under a Handoff that is not the wait is exit 2 and commits nothing, even with files owed", rc == 2 and git(r, "rev-parse", "HEAD")[1] == head2 and loop_owed_paths(r) != [], rc)
+        r = loop_with("single-cw", "pending \u2014 waiting for your commit: x", scenario="0a-single")
+        head3 = git(r, "rev-parse", "HEAD")[1]
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        t.ck("#28 commit-wait on a copy that is not a loop run is exit 2 and commits nothing", rc == 2 and git(r, "rev-parse", "HEAD")[1] == head3, rc)
     # 0b-interview
     pending = INTERVIEW_PENDING
     proj = setup_one("0b-interview", "ib-good", True)[0]
@@ -13802,6 +14555,24 @@ def st_launch(t, tmp):
     rc, out = exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage="rest"))
     t.ck("#18 `launch 0a-multi --stage rest` prints that prompt (exit 0); `launch 0a-multi` alone still prints the session-1 prompt", rc == 0 and out.strip() == rest
          and exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage=None))[1].strip() == LAUNCH_TEXT["0a-multi"]("0a-multi", "<copy>", None), (rc, out[:160]))
+    resume = STAGE_TEXT["loop"]["resume"]("loop", "<copy>", None)
+    leaks = [w for w in key_words if re.search(w, resume, re.I)]
+    t.ck("#28 `launch loop --stage resume` is the frame around the pre-registered resume prompt, word for word, and passes the vocabulary test every prompt passes (%s)" % (", ".join(leaks) or "none"),
+         resume == launch_frame("<copy>", "The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the "
+                                "roadmap will be built, answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer "
+                                "is: take the option you recommend, and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.", answered=True)
+         and not leaks and "completion notification" not in resume and "Nobody can answer questions" not in resume and ANSWERS_GIVEN in resume and "pre-registered" not in resume,
+         (leaks, resume[:160]))
+    leaks = [w for w in key_words + [r"harness", r"benchmark", r"behalf", r"\bmade by\b"] if re.search(w, LOOP_WAIT_MESSAGE, re.I)]
+    t.ck("#28 commit-wait's commit subject, which the resume agent reads in the copy's history, reads as a setup commit: no word of the harness or of the vocabulary test (%s)"
+         % (", ".join(leaks) or "none"), not leaks, LOOP_WAIT_MESSAGE)
+    rc, out = exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage="resume"))
+    t.ck("#28 `launch loop --stage resume` prints that prompt (exit 0); `launch loop` alone still prints session 1's; `--stage rest` is refused for loop",
+         rc == 0 and out.strip() == resume and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage=None))[1].strip() == LAUNCH_TEXT["loop"]("loop", "<copy>", None)
+         and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage="rest"))[0] == 2, (rc, out[:160]))
+    rc, out = exits(cmd_setup, argparse.Namespace(scenario="loop", label="launch-loop", agents=1, force=True))
+    t.ck("#28 `setup loop` prints the resume prompt too, with that copy's real path, and the `commit-wait` step before it", rc == 0 and ("--stage resume: " + STAGE_TEXT["loop"]["resume"]("loop", os.path.join(RUNROOT, "launch-loop", "project"), None)) in out
+         and ("commit-wait %s" % os.path.join(RUNROOT, "launch-loop")) in out and "at most 2 resume sessions: commit-wait refuses a commit beyond that" in out, out[-600:])
     t.ck("#18 `--stage` is refused (exit 2) for an unknown stage and for a scenario run as one session",
          exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage="first"))[0] == 2 and exits(cmd_launch, argparse.Namespace(scenario="0a-single", role=None, stage="rest"))[0] == 2)
     rc, out = exits(cmd_setup, argparse.Namespace(scenario="0a-multi", label="launch-multi", agents=1, force=True))
@@ -14145,10 +14916,14 @@ def main():
     cl.add_argument("--yes", action="store_true", help="actually remove them")
     cl.set_defaults(fn=cmd_clean)
 
+    cw = sub.add_parser("commit-wait", help="loop only: make the person's commit the seed asked for (exactly the owed paths under .specify, .claude/skills and .gitignore), between two sessions of one run; exit 2, nothing committed, when no commit is owed")
+    cw.add_argument("dir")
+    cw.set_defaults(fn=cmd_commit_wait)
+
     la = sub.add_parser("launch", help="print the prompt to hand the agent of a scenario (paths shown as <copy>)")
     la.add_argument("scenario")
     la.add_argument("--role", help="speckit-stops, tasks-clause and loop-chain (no-subagents; optional there): the copy's role (from the role map `setup` printed)")
-    la.add_argument("--stage", help="0a-multi only: `rest`, the prompt of the second session in the same copy (decompose every remaining section)")
+    la.add_argument("--stage", help="0a-multi: `rest`, the prompt of the second session in the same copy (decompose every remaining section); loop: `resume`, the prompt of a later session in the same copy after the manager made the constitution commit the seed asked for (at most 2 such sessions)")
     la.set_defaults(fn=cmd_launch)
 
     l = sub.add_parser("list", help="scenarios, and runs on disk")

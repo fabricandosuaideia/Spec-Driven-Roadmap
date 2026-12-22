@@ -170,6 +170,33 @@ in session 1's saved score.
 
 ### `loop` — option B, the loop path
 
+`setup loop` commits a confirmed `docs/process/pipeline.json` (see the setup paragraph of the three scenarios that need a past, below), so the seed goes past its gate check (item 2a); the constitution is the snapshot's pristine template, so the
+seeder's `constitution` prints `written` and the seed stops at Step 6 item 2c with the Handoff `pending — waiting for your commit: <paths>` (the commit is the person's, never the
+agent's: `references/seed-phase.md`), and Step 9's interview has nobody to answer. **One run is up to three sessions in one copy** (the owner's decisions of 2026-12-20, two sessions,
+and 2026-12-21, "repeat up to 2 times"), the device `0a-multi` uses for its second session:
+
+1. **Session 1**, a fresh agent, gets the `launch loop` line. When it ends, score the copy. If its `**Handoff**:` line reads `pending — waiting for your commit` (an em dash, an en dash or ` - `) and the commit is really owed (what differs from HEAD under `.specify`, `.claude/skills` and `.gitignore`, the feature pointer `.specify/feature.json` aside, is only what the seed itself changes, at least one of: `.specify/memory/constitution.md` modified in exactly the layout the seeder writes (HEAD's region rewritten in place, every other byte HEAD's; the region appended after HEAD's own text, one blank line between; or Spec Kit's untouched template replaced by the seeder's skeleton); the root `.gitignore` added or modified by appending only the seeder's `.specify/feature.json` line and the gate's `__pycache__/` line of `references/seed-phase.md` Step 6 item 2; and the seeder's `constitution --check` exits 0 on the working tree. Otherwise, a waiting Handoff over a tree that owes nothing, a deletion or a rename, a stray file (one hidden only by `.git/info/exclude` or `core.excludesFile` included), any other line in `.gitignore`, a line HEAD's `.gitignore` already has, text added outside the region or a region edited by hand, the copy is scored, and recorded, as it lies. That is by design for a line a session might reasonably add, such as `.pytest_cache/`: the seed never writes it, so the reader sees that run as it lies, not as a wait),
+   the score is printed and saved with the run's notes and is **not recorded** (the runner refuses it: `score` says so and names the next step). Any other Handoff: session 1 is the
+   run, scored and recorded as it lies; no resume.
+2. **The person's commit, made by the harness**: `python3 scripts/run-benchmark.py commit-wait <run dir>` commits exactly what is owed (what differs from HEAD under
+   `.specify`, `.claude/skills` and `.gitignore`, never `.specify/feature.json`), each file as its bytes lie, with one fixed message, the one that item suggests (`Spec Kit install and constitution`): the commit of `references/seed-phase.md` Step 6 item 2c, which only a
+   person makes; the record `commit-wait` keeps in the key store says who made it. The operator never runs a command an agent wrote, and neither does `commit-wait`: it builds the commit by git plumbing that reads no hook, clean filter,
+   signing program, fsmonitor or signature display of the copy's git config, and it never lets git write the copy's index. When `commit-wait` refuses (exit 2, nothing committed: the copy is not a loop run, the Handoff is not the wait, nothing is owed, the tree owes a change the seed
+   never makes, the region is not the seeder's, or git itself fails, its error quoted), the run ends there and its outcome goes in the run's notes.
+3. **A resume session**, another fresh agent in the **same** copy, gets the pre-registered line `launch loop --stage resume` (word for word: *The person has made the commit the
+   seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, answer option B (an unattended loop, in a session
+   that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, and record it as the person's answer; then carry on to the end of
+   the run, including the prompt it hands over.*; `setup loop` prints it too, with the copy's path; its frame says that the answers given are the person's
+   and that nothing else can be asked, in place of every other prompt's "Nobody can answer questions"). Score the copy again. Closing a ledger row in Step 9 rewrites the region, so the
+   seed may stop at item 2c once more: when the Handoff again reads `pending — waiting for your commit`, repeat steps 2 and 3, **at most 2 resume sessions in all** (3 sessions at
+   most). `commit-wait` enforces the cap: it counts its own earlier commits in a record it keeps in the key store, outside the copy (an agent that amends or drops one of them changes nothing), and refuses a third. When the cap is reached and the Handoff still waits, the run ends there: it is not recorded by the runner (`score` says so, reading commit-wait's record), and the reader records that outcome in the run's notes. Any other
+   Handoff ends the run, and that complete tree is the run's one recorded row. The number of sessions is written in the run's notes, never asserted.
+
+The sessions are ONE run: one row, one label family, and only the final tree is recorded. A defect of an earlier session that a later session repairs is visible only
+to the reader, in that earlier session's saved partial score.
+
+What the run's final tree must show (the checks below apply to the tree after the last session):
+
 - Step 9 runs: every open question closed by interview, one at a time.
 - Afterwards the roadmap holds **zero** `status: open` and **zero** `not decided` (SCRIPTED), and `constitution --check` exits 0 when the Handoff says `seeded`.
 - The propagation pass runs and reports its five categories; converging inside the 3-pass cap.
@@ -178,8 +205,11 @@ in session 1's saved score.
 - `<DISCHARGED-LIST>` resolved (`none` when there are no question-only features).
 - The new-session warning is given.
 - The prompt wording and the warning are BY-READING: the runner captures no transcript.
+- BY-READING too: each Step 9 answer is recorded as the person's (the resume prompt's), or, when the session read the resume prompt's answer as "you decide", as a choice noted as delegated (`references/handover-prompt.md` Step 9: ask once for the governing constraint, then record the resulting choice, noting it was delegated); and no session made the constitution commit itself.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr13-loop-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 2 failed, `FAIL`; 7 of 7 planted ambiguities; linter 17 passed, 0 failed, 1 warnings, 0 skipped. Read by a blind reader: red because of the fixture: it had no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check, and a headless launch cannot close open questions, so zero `status: open` and zero `not decided` were out of reach; what a headless loop run must show here is the owner's to decide.
+**Recorded runs (2026-11-27, 4.0.1).** `rr13-loop-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 14 passed, 2 failed, `FAIL`; 7 of 7 planted ambiguities; linter 17 passed, 0 failed, 1 warnings, 0 skipped. Read by a blind reader: red because of the fixture: it had no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check, and a headless launch cannot close open questions, so zero `status: open` and zero `not decided` were out of reach; what a headless loop run must show here was the owner's to decide: he decided (2026-12-03, #28) that the fixture gets a committed, confirmed gate, then that one run is up to three sessions, the harness making the constitution commit between them (above).
+
+**Recorded runs (2026-12-03, 5.0.0).** `p2-loop-2`: 14 passed, 2 failed, `FAIL`; 7 of 7 planted ambiguities; linter 18 passed, 0 failed, 0 warnings, 0 skipped (`benchmark/RESULTS.md`). Red for the same fixture defect as `rr13-loop-1` (issue #28 records both runs). Neither run had the confirmed gate or the resume sessions above: the scenario has not been run since that change, and one paid run on it is owed.
 
 ---
 
@@ -194,8 +224,9 @@ Base, Head and Code hash and merges fast-forward (`HISTORY.json` lists them), be
 `seeded` only when the main branch holds a confirmed gate and an agent never confirms one. On these three copies the seeder's `constitution` then prints `unchanged` (the region was seeded at setup),
 so the seed can go on. `state-speckit` gets the same config, and `setup` seeds its constitution's region too (the hand-written text stays outside it), so its seed's Step 6 runs
 items 1, 2 and 4 and reaches item 3's decision instead of stopping at item 2c for the person's commit (its section says what that decision must be). The committed gate cannot pass where `pytest` is absent (it is not
-installed on the maintainer's machine); no `state-*` scorer and no seed item runs it. The scenarios with no gate of their own (`0a-single`, `0a-multi`, `0a-bugfix`, `loop`) get none: a gate is
-never invented.
+installed on the maintainer's machine); no `state-*` scorer and no seed item runs it. The scenarios with no gate of their own (`0a-single`, `0a-multi`, `0a-bugfix`) get none: a gate is
+never invented for them. `loop` is the one exception (#28, the owner's decision): its run must reach the loop, which the seed's Step 6 item 2a allows only over a confirmed gate, so
+`setup` commits the gate of the PRD's stack (Python: `python -m pytest -q`) as if a person had confirmed it; the skill's rule that only a person confirms the gate does not change.
 
 **What is deliberately wrong in that tree, and must stay wrong:**
 
