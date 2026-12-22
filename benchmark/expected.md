@@ -170,7 +170,7 @@ in session 1's saved score.
 
 ### `loop` — option B, the loop path
 
-`setup loop` commits a confirmed `docs/process/pipeline.json` (above), so the seed goes past its gate check (item 2a); the constitution is the snapshot's pristine template, so the
+`setup loop` commits a confirmed `docs/process/pipeline.json` (see the setup paragraph of the three scenarios that need a past, below), so the seed goes past its gate check (item 2a); the constitution is the snapshot's pristine template, so the
 seeder's `constitution` prints `written` and the seed stops at Step 6 item 2c with the Handoff `pending — waiting for your commit: <paths>` (the commit is the person's, never the
 agent's: `references/seed-phase.md`), and Step 9's interview has nobody to answer. **One run is up to three sessions in one copy** (the owner's decisions of 2026-12-20, two sessions,
 and 2026-12-21, "repeat up to 2 times"), the device `0a-multi` uses for its second session:
