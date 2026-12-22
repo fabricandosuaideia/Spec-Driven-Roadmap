@@ -276,7 +276,8 @@ is true (`constitution --check` exits 0).
   `## ` heading of the index or of the wave's section file (`scope-phase.md`, "New scope arriving at a project that already has a roadmap"; printed
   which); the pre-run names keep the build-order rules of `state-rerun` (every name survives, the started block keeps its order and comes first, a new
   name comes after it, no dependent before its dependency, each `.txt` in its `### ` order), with no exception: after the script exits 0 the run puts the planted swap right
-  in the converted section's `.txt` and `### ` entries (`index-phase.md`, "Afterwards"), so the swap left is red, and so is a new forward dependency,
+  in the converted section's `.txt` (`index-phase.md`, "Afterwards"; its `### ` entries are already in dependency order at setup, so only the
+  `.txt` changes), so the swap left is red, and so is a new forward dependency,
   in the converted `.txt` or the wave's own; after the conversion `constitution --check` exits 0 and the region's provenance names
   `ROADMAP-INDEX.md`; the `specs/` names survive and the pointer is not clobbered (work is in flight on `pauta-item-voting`). The overlay
   `fixture/state-conversion/docs/PRD-v2.md` is a byte copy of `state-rerun`'s (the selftest compares them). BY-READING: the final message reports the
