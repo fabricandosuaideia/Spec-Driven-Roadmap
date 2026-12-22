@@ -179,15 +179,15 @@ and 2026-12-21, "repeat up to 2 times"), the device `0a-multi` uses for its seco
    the score is printed and saved with the run's notes and is **not recorded** (the runner refuses it: `score` says so and names the next step). Any other Handoff: session 1 is the
    run, scored and recorded as it lies; no resume.
 2. **The person's commit, made by the harness**: `python3 scripts/run-benchmark.py commit-wait <run dir>` commits exactly what is owed (what differs from HEAD under
-   `.specify`, `.claude/skills` and `.gitignore`, never `.specify/feature.json`), each file as its bytes lie, with one fixed message: the commit of `references/seed-phase.md` Step 6 item 2c, which only a
-   person makes. The operator never runs a command an agent wrote, and neither does `commit-wait`: it builds the commit by git plumbing that reads no hook, clean filter,
+   `.specify`, `.claude/skills` and `.gitignore`, never `.specify/feature.json`), each file as its bytes lie, with one fixed message, the one that item suggests (`Spec Kit install and constitution`): the commit of `references/seed-phase.md` Step 6 item 2c, which only a
+   person makes; the record `commit-wait` keeps in the key store says who made it. The operator never runs a command an agent wrote, and neither does `commit-wait`: it builds the commit by git plumbing that reads no hook, clean filter,
    signing program, fsmonitor or signature display of the copy's git config, and it never lets git write the copy's index. When `commit-wait` refuses (exit 2, nothing committed: the copy is not a loop run, the Handoff is not the wait, nothing is owed, the tree owes a change the seed
    never makes, the region is not the seeder's, or git itself fails, its error quoted), the run ends there and its outcome goes in the run's notes.
 3. **A resume session**, another fresh agent in the **same** copy, gets the pre-registered line `launch loop --stage resume` (word for word: *The person has made the commit the
    seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, answer option B (an unattended loop, in a session
    that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, and record it as the person's answer; then carry on to the end of
-   the run, including the prompt it hands over.*; `setup loop` prints it too, with the copy's path; its frame says that the answers given are the person's,
-   pre-registered, and that nothing else can be asked, in place of every other prompt's "Nobody can answer questions"). Score the copy again. Closing a ledger row in Step 9 rewrites the region, so the
+   the run, including the prompt it hands over.*; `setup loop` prints it too, with the copy's path; its frame says that the answers given are the person's
+   and that nothing else can be asked, in place of every other prompt's "Nobody can answer questions"). Score the copy again. Closing a ledger row in Step 9 rewrites the region, so the
    seed may stop at item 2c once more: when the Handoff again reads `pending — waiting for your commit`, repeat steps 2 and 3, **at most 2 resume sessions in all** (3 sessions at
    most). `commit-wait` enforces the cap: it counts its own earlier commits in a record it keeps in the key store, outside the copy (an agent that amends or drops one of them changes nothing), and refuses a third. When the cap is reached and the Handoff still waits, the run ends there: it is not recorded by the runner (`score` says so, reading commit-wait's record), and the reader records that outcome in the run's notes. Any other
    Handoff ends the run, and that complete tree is the run's one recorded row. The number of sessions is written in the run's notes, never asserted.

@@ -2365,8 +2365,9 @@ def _json_or_none(text):
         return None
 
 
-LOOP_WAIT_MESSAGE = "Commit what the seed left for the person's commit (made by the benchmark harness on the person's behalf)"   # commit-wait's one message
-LOOP_RECORD = ".commit-wait.json"   # the key-store suffix of a loop copy's commit-wait record: {"commits": [{"commit", "parent", "paths"}]}, written empty by setup
+LOOP_WAIT_MESSAGE = "Spec Kit install and constitution"   # commit-wait's one message: the one the seed's Step 6 item 2c suggests to the person, as a setup commit reads (no word of the harness)
+LOOP_WAIT_BY = "run-benchmark.py commit-wait, on the person's behalf (the loop run's commit of the seed's Step 6 item 2c)"   # the provenance, kept in the record only
+LOOP_RECORD = ".commit-wait.json"   # the key-store suffix of a loop copy's commit-wait record: {"commits": [{"commit", "parent", "paths", "made_by"}]}, written empty by setup
 
 
 def loop_commits(rundir):
@@ -2491,7 +2492,7 @@ def cmd_commit_wait(args):
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(body)
-            save_json(run_dir_name(args.dir) + LOOP_RECORD, {"commits": commits + [{"commit": new, "parent": old, "paths": owed}]})   # before the ref moves: a failure past here ends the run anyway
+            save_json(run_dir_name(args.dir) + LOOP_RECORD, {"commits": commits + [{"commit": new, "parent": old, "paths": owed, "made_by": LOOP_WAIT_BY}]})   # before the ref moves: a failure past here ends the run anyway
             rc, out, err = loop_git(proj, "update-ref", "-m", "commit-wait", "HEAD", new, old)
             if rc != 0:
                 fail("update-ref", rc, out, err)
@@ -5653,7 +5654,7 @@ SKILL_IN_COPY = SKILL_REL.replace(os.sep, "/")   # where setup installs the skil
 
 
 NOBODY_ANSWERS = "Nobody can answer questions: do what the text says to do without an answer."   # every prompt's rule, unless the body pre-registers the person's answers
-ANSWERS_GIVEN = ("The answers given above are the person's, pre-registered; nothing else can be asked: where the text needs any other answer, do what it says to do "
+ANSWERS_GIVEN = ("The answers given above are the person's; nothing else can be asked: where the text needs any other answer, do what it says to do "
                  "without one.")   # the rule of a prompt whose body carries the person's answers (loop's resume session, #28)
 
 
@@ -13668,8 +13669,9 @@ def st_shape_scorers(t, tmp):
         rc, out = exits(cmd_commit_wait, argparse.Namespace(dir=q))
         files = sorted(git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
         msg = git(q, "log", "-1", "--format=%s")[1]
-        t.ck("#28 commit-wait on a real wait commits exactly the owed paths (%d), with its one message, on top of the setup's head; nothing is owed after it and the roadmap stays uncommitted"
+        t.ck("#28 commit-wait on a real wait commits exactly the owed paths (%d), with its one message, on top of the setup's head; nothing is owed after it, the roadmap stays uncommitted, and its record names the commit and who made it"
              % len(owed), rc == 0 and files == owed and msg == LOOP_WAIT_MESSAGE and git(q, "rev-parse", "HEAD^")[1] == head0 and loop_owed_paths(q) == []
+             and loop_commits(q) == [{"commit": git(q, "rev-parse", "HEAD")[1], "parent": head0, "paths": owed, "made_by": LOOP_WAIT_BY}]
              and "docs/ROADMAP.md" in git(q, "status", "--porcelain")[1], (rc, files, owed, msg))
         head1 = git(q, "rev-parse", "HEAD")[1]
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
@@ -14402,7 +14404,11 @@ def st_launch(t, tmp):
          resume == launch_frame("<copy>", "The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the "
                                 "roadmap will be built, answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer "
                                 "is: take the option you recommend, and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.", answered=True)
-         and not leaks and "completion notification" not in resume and "Nobody can answer questions" not in resume and ANSWERS_GIVEN in resume, (leaks, resume[:160]))
+         and not leaks and "completion notification" not in resume and "Nobody can answer questions" not in resume and ANSWERS_GIVEN in resume and "pre-registered" not in resume,
+         (leaks, resume[:160]))
+    leaks = [w for w in key_words + [r"harness", r"benchmark", r"behalf", r"\bmade by\b"] if re.search(w, LOOP_WAIT_MESSAGE, re.I)]
+    t.ck("#28 commit-wait's commit subject, which the resume agent reads in the copy's history, reads as a setup commit: no word of the harness or of the vocabulary test (%s)"
+         % (", ".join(leaks) or "none"), not leaks, LOOP_WAIT_MESSAGE)
     rc, out = exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage="resume"))
     t.ck("#28 `launch loop --stage resume` prints that prompt (exit 0); `launch loop` alone still prints session 1's; `--stage rest` is refused for loop",
          rc == 0 and out.strip() == resume and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage=None))[1].strip() == LAUNCH_TEXT["loop"]("loop", "<copy>", None)
