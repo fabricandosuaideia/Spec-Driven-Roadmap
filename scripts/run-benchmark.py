@@ -2370,7 +2370,9 @@ def cmd_commit_wait(args):
     if why:
         die("no commit is owed here: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % why, 2)
     owed = loop_owed_paths(proj)
-    loop_git(proj, "add", "-A", "--", *owed)
+    present = [p for p in owed if os.path.lexists(os.path.join(proj, *p.split("/")))]   # a path a rename removed is never a pathspec of `add` (git refuses one that matches nothing)
+    if present:
+        loop_git(proj, "add", "-A", "--", *present)
     rc, out, err = loop_git(proj, "commit", "-q", "--no-verify", "-m", LOOP_WAIT_MESSAGE, "--", *owed)
     if rc != 0:
         die("git commit failed (%s). Look at the copy before resuming." % (out + err).strip()[-200:], 2)
@@ -13317,6 +13319,23 @@ def st_shape_scorers(t, tmp):
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
     t.ck("#28 loop: a hand-edited region (constitution --check not 0) is no wait: not partial, and commit-wait refuses saying the region is not the seeder's",
          run_scorer(q, "loop", {"scenario": "loop"}, load_snapshot(q))[1].get("partial") is False and rc == 2 and "constitution --check" in err.getvalue(), (rc, err.getvalue()[-200:]))
+    q = setup_one("loop", "loop-rename", True)[0]
+    if not os.path.isfile(os.path.join(q, ".gitignore")):
+        write(os.path.join(q, ".gitignore"), "__pycache__/\n")
+    if git(q, "status", "--porcelain", "--", ".gitignore")[1]:   # tracked and unchanged before the run: the rename below moves a file the setup committed
+        git(q, "add", "--", ".gitignore")
+        git(q, "commit", "-q", "-m", "gitignore", "--", ".gitignore")
+    write(os.path.join(q, "docs", "ROADMAP.md"), re.sub(r"(?m)^\*\*Handoff\*\*:.*$", "**Handoff**: pending \u2014 waiting for your commit: .specify/memory/constitution.md .gitignore",
+                                                        read_strict(os.path.join(proj, "docs", "ROADMAP.md")), count=1))
+    for args in (("preflight", "--fix-gitignore"), ("constitution",)):
+        run_seed(q, *args)
+    git(q, "mv", "-f", ".specify/.gitignore", ".gitignore")   # a staged rename over a tracked file: .specify/.gitignore is gone from the tree, .gitignore takes its bytes
+    owed_q = loop_owed_paths(q)
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+    took = sorted(loop_git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
+    t.ck("#28 commit-wait over a staged rename (.specify/.gitignore moved onto .gitignore): one `add` of the paths that exist, and the commit takes the rename and the constitution",
+         rc == 0 and ".gitignore" in owed_q and ".specify/.gitignore" in owed_q and took == owed_q and loop_owed_paths(q) == [], (rc, owed_q, took, err.getvalue()[-200:]))
     q = loop_with("loop-owed", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
     owed = loop_owed_paths(q)
     t.ck("#28 loop_owed_paths: the seeder's written constitution is owed, the feature pointer never is", ".specify/memory/constitution.md" in owed and ".specify/feature.json" not in owed, owed)
