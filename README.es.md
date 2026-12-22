@@ -97,7 +97,7 @@ no pudo juzgar; no edita nada.
 
 Cubre dependencias hacia adelante, nombres repetidos, el presupuesto de ocho tareas, el acuerdo en
 ambos sentidos entre las preguntas abiertas de cada feature y el roll-up, una fila de ledger por
-tema, `uncovered: none`, que el nivel de riesgo de cada feature esté en su piso o por encima, que el `.txt` de orden de build coincida con el roadmap, los umbrales
+tema, `uncovered: none`, que el nivel de riesgo de cada feature esté en su piso o por encima, que el `.txt` de orden de build coincida con el roadmap y no liste ninguna feature antes de una de la que depende, los umbrales
 de tamaño, y la unicidad de nombre contra todo otro roadmap y todo directorio `specs/` —
 incluida una feature construida que ningún roadmap nombra ya —, y un aviso para dos nombres en `docs/` que solo
 difieren en mayúsculas, y, en cualquier sistema, un aviso para un nombre de feature o de sección que Windows no puede crear como directorio, y, solo en Windows nativo, una salida 2 con una línea `windows-case:` cuando el `.txt` del orden de construcción o el `ROADMAP-INDEX.md` junto a un roadmap existe con otra grafía de su nombre o de una carpeta por encima (otros ocho scripts dan la misma salida 2 para un archivo que leen por un nombre fijo, `pipeline.json` o `spec.md`, por ejemplo, siete de ellos también para una carpeta por encima). Un fallo es una pregunta para ti, no un veredicto.

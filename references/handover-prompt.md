@@ -291,24 +291,35 @@ fix forced, so there is nothing genuine to put to the user; applying an invarian
 ambiguity. Establish the movable window first: list `specs/`. **Every name with a directory
 on disk is frozen in place** — decompose-phase freezes names and relative order at directory
 existence, not at PASS, so a FAIL or a half-written spec freezes its feature too. The rest of the
-build-order file is movable (*"reordering it only among not-yet-started features is fine"*). Then:
+build-order file is movable (*"Its order may change only among not-yet-started features"* — decompose-phase.md, "When to re-run, and what is frozen"). Then:
 
 - **The edge already points backwards** — the provider is listed earlier. Nothing moves. Write the
   dependent's `depends on` field and touch no other file.
-- **Otherwise move the provider, never the dependents**, to the latest position still before every
-  feature that depends on it and still after everything it depends on. Moving one feature earlier
-  leaves every other position intact; moving dependents later cascades into their own dependents and
-  can push work across an increment boundary the user never moved.
-- **Stop if that position does not exist** — the provider is frozen, would have to cross a frozen
-  feature, or is not in this roadmap at all. Report the edge and what it collides with: something
-  already built, or already delegated elsewhere, now needs something planned after it. No reordering
-  fixes that, and renaming around it is forbidden. Option B is off the table — and so is option A:
+- **Otherwise move the provider**, not the dependents, to the latest position still before every
+  feature that depends on it and still after everything it depends on. Use this move whenever that
+  position exists: moving one feature earlier leaves every other position intact. The next bullet
+  moves the dependent later only when this position does not exist, because moving a dependent carries
+  its own dependents with it and can cross an increment boundary the user never moved.
+- **When that position does not exist** (the provider is frozen, would cross a frozen feature, or
+  something it depends on sits after the dependent) **and the dependent has no `specs/<name>/`
+  directory**, move the dependent later instead, to the earliest position still after the provider and after everything else it
+  depends on, by the same writes. Decompose-phase lets any feature not yet started move. A feature that
+  depends on the moved one and would now come before it moves after it the same way; if one of those
+  is frozen, this case is the stop below.
+- **Stop only when the dependent itself is frozen** (it has a `specs/<name>/` directory, so neither
+  move is legal), when a feature the dependent's move carries with it is frozen, or when the provider
+  is not in this roadmap at all. Report the edge and what it
+  collides with: something already built, or already delegated elsewhere, now needs something planned
+  after it. No reordering fixes that, and renaming around it is forbidden; how the edge is resolved is
+  the owner's decision. Option B is off the table — and so is option A:
   the recorded order still carries the dependency this pass just proved it cannot legally satisfy,
   so follow **What follows either re-run exit** below.
 
-A legal move writes exactly three things: the `depends on` field, the roadmap's execution-order block
-(keep its increment markers), and the `.txt` (names only, one per line). Editing anything else means
-you misread the case. Then run the pass again — the re-read is what proves rule 4 still holds
+A legal move writes exactly four things: the `depends on` field, the roadmap's execution-order block
+(keep its increment markers where they are: a feature moved across one now belongs to the other
+increment, and the report names it and the increment it moved to), the `.txt` (names only, one per line), and each moved feature's `### ` entry (the provider's, or the
+dependent's and every feature its move carries), moved to the same place among the entries, so the `.txt` keeps the order of the `### ` entries (decompose-phase.md,
+"When to re-run, and what is frozen"). Editing anything else means you misread the case. Then run the pass again — the re-read is what proves rule 4 still holds
 everywhere after the move.
 
 **Route category 5 as a stop.** Never invent the missing feature here; decompose-phase Step 7c
@@ -317,18 +328,23 @@ append one clause to its `## Open Questions` entry naming the capability that ha
 option B off the table and follow **What follows either re-run exit** below. The answer is not lost:
 that answered entry is what the re-run reads instead of putting the same question to the user twice.
 
-**What follows either re-run exit.** Two paths reach here: a category-5 stop, and a category-4
-collision no legal move repairs. Hand over no prompt — not option B, and not option A: the target
+**What follows either re-run exit.** Three paths reach here: a category-5 stop, a category-4
+collision no legal move repairs, and the same collision met after a conversion to several sections (index-phase.md,
+"Afterwards": a forward dependency the old build order carried, whose dependent, or a feature its move would carry, is already started). Hand over no prompt — not option B, and not option A: the target
 came out of a decomposition you have just proved wrong, and a re-run may reorder any feature that has
 no `specs/<name>/` directory yet, which the target by definition has not. Answers already
-written back stay on disk; they are correct and the re-run extends around them. Say explicitly that
+written back stay on disk; they are correct and the re-run extends around them. On the conversion path
+no question was asked and no answer written: what is proved wrong is the build order the conversion carried
+over, and the converted section is what stays on disk. Say explicitly that
 the `## Status` block written in Step 5 and the seed written in Step 6 describe the pre-answer decomposition
-and must not be acted on until Phase 2 re-runs and this seed runs again from Step 1 — Step 1's
+and must not be acted on until the remedy below is done and this seed runs again from Step 1 — Step 1's
 evidence test is what makes that second run safe.
 
 Make it durable before stopping — a warning that lives only in chat dies with the session (Step 5).
 Rewrite the `**Handoff**` line of the `## Status` block to its `superseded` state, naming the cause and
-`re-run Phase 2 for <ROADMAP-PATH>, then re-run this skill's seed`. Then stop.
+the remedy: for a category-5 gap, `re-run Phase 2 for <ROADMAP-PATH>, then re-run this skill's seed`; for a category-4
+collision, `the owner decides how the edge is resolved, then re-run this skill's seed` — no re-run moves a started
+feature, so a Phase 2 re-run alone cannot repair it. Then stop.
 
 **Cap it at three passes.** If a third pass still produces a new question or a category-4 move, stop
 and say so plainly: a set of answers that keeps generating more work is evidence the scope is not

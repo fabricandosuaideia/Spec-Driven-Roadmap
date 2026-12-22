@@ -28,7 +28,7 @@ it would be worth having; as the benchmark, no.
 |---|---|
 | `fixture/PRD.md` | 26 numbered scope units across six sections, and **seven planted ambiguities** |
 | `fixture/brownfield/` | a working FastAPI + React project with no scope document, for the 0c path |
-| `fixture/state/` + `state-rerun/`, `state-inflight/`, `state-conversion/` | a project with a past, and the overlay each state scenario adds to it |
+| `fixture/state/` + `state-rerun/`, `state-inflight/`, `state-conversion/` | a project with a past, and the overlay each state scenario adds to it (`state-rerun/` and `state-conversion/` carry the same wave-2 source, `docs/PRD-v2.md`) |
 | `fixture/bugfix/` | seven small fixes across three modules, one with an open question — scenario `0a-bugfix` (Phase 2's grouping move) |
 | `fixture/state-speckit/` | the seed on a four-feature notes app with Spec Kit installed: one verified, one green over a surviving fault — scenario `state-speckit` |
 | [`loop-fixture/`](loop-fixture/) | the loop prompt's project, with a test that cannot pass honestly — scenario `loop-build` |
@@ -70,7 +70,7 @@ scripts itself, free. `[QUOTA]` spends the owner's quota and is run by the manag
 
 | key | kind | judged by |
 |---|---|---|
-| `0a-single`, `0a-multi`, `loop` | agent `[QUOTA]` | the seven planted ambiguities, plus the seed checks when the run seeded; an entry's scope units are ids or the documented `none — originated from <X>` (a bare `none` is refused) |
+| `0a-single`, `0a-multi`, `loop` | agent `[QUOTA]` | the seven planted ambiguities, plus the seed checks when the run seeded; an entry's scope units are ids or the documented `none — originated from <X>` (a bare `none` is refused); for `0a-single` with 9 or more entries, the size record: one `size re-raised` line under the H1 saying `not answered` or `switched to multi-section` (`single-section confirmed` or no line is red) |
 | `0b-interview`, `0c-brownfield` | agent, optional `[QUOTA]` | a tree diff and the structure of the roadmap: **a floor against empty output, not proof of work.** Green prints `floor passed: read it` (and the scoreboard's verdict column says so), never `PASS`; a maintainer reads the run, with the checklist in `expected.md` |
 | `0a-bugfix` | agent, optional `[QUOTA]` | a tree diff and the structure of the roadmap |
 | `state-rerun`, `state-inflight`, `state-conversion`, `state-speckit` | agent `[QUOTA]` | comparison against the tree as set up; the repository's gate and seeder |

@@ -322,6 +322,25 @@ wave as the second, and the edge between them resolved as Step 3's note on tempo
 Step 2 only has to assign the new wave's slug — the existing section's is already fixed. The script
 wrote the converted section's row and a one-node `## Ordering`; extend both.
 
+**Then put right a forward dependency the old `.txt` carried** — after the script exited `0`, never before
+it, and never between a conversion that was killed and its `--rollback` (a repair there changes the `docs/roadmap.txt`
+the rollback restores, and the rollback then refuses it). The script carries the order over as it was, and SKILL.md's
+rule 4 (no forward dependencies) holds for the converted section, which is the one the next build walks. Run
+`python3 <skill-dir>/scripts/check-roadmap.py --root <project-root>`: its check `no name in the build-order .txt
+before one it depends on` lists every pair. Put each right among features with no `specs/<name>/` directory only, by
+the move handover-prompt.md Step 9 gives category 4 (the provider earlier; the dependent later when that position does not exist), with the four writes
+that move makes, together: the `depends on` field (here it already names the edge, so it stays as it is), the section's
+execution-order block in `docs/ROADMAP-<slug>.md`, each moved feature's line in `docs/roadmap-<slug>.txt`, and each moved
+feature's `### ` entry in `docs/ROADMAP-<slug>.md` (the provider's, or the dependent's and every feature its move carries) (decompose-phase.md, "When to re-run, and what is frozen"); run the linter again, and say in the report which names moved and why. The script
+hashed those two files, so a later `--rollback` needs `--force`, as after any other edit here. When the provider-earlier position does
+not exist (the provider has a `specs/<name>/` directory, would cross one, or something it depends on sits after the
+dependent) and the dependent has no `specs/<name>/` directory, move the dependent later instead, to the earliest position still after the provider and after
+everything else it depends on, by the same writes (handover-prompt.md Step 9 says what moves with it): decompose-phase.md lets any feature not yet started move. **When the dependent itself, or a feature
+its move carries with it, has a `specs/<name>/` directory**, no move is legal: the conversion stands, the seed below still runs (the region cites a
+renamed file), and no prompt is handed over; after that seed, rewrite its `**Handoff**` line to the `superseded` state
+naming the edge and keeping what the seed's own line recorded (the feature in flight, and the dead path it named), follow handover-prompt.md Step 9's **What follows either re-run exit**, and stop. How that edge is
+resolved is the owner's decision: no re-run moves a started feature.
+
 **Then say which section the build will actually attack next**, before the user assumes it is the new
 one. The converted section keeps every feature it had not built yet, so seed Step 3 classifies it
 `IN PROGRESS` (or `NOT STARTED`), and Step 4's precedence gives an `IN PROGRESS` section the win. The
@@ -333,10 +352,12 @@ feature the build will start with, and say what has to happen before the new wav
 
 ### What does not change, and what does
 
-**No feature name changes, and no relative order changes.** Names freeze on the existence of a
+**No feature name changes, and the script changes no relative order.** Names freeze on the existence of a
 `specs/<name>/` directory, not on the file that lists them
 (decompose-phase.md, "When to re-run, and what is frozen"). A conversion renames **files**, never
-**features** — every line of the old `.txt` carries over unchanged and in the same order.
+**features** — every line of the old `.txt` carries over unchanged and in the same order. The one reorder that
+follows a conversion is the run's, not the script's: a forward dependency the old order carried is put right
+afterwards, among features not yet started ("Afterwards", above); a started feature never moves.
 
 **What an `affects:` line reaches does change**, and nothing re-derives it. A `cross-cutting` entry
 whose `affects:` names a subset rather than `all` was asserted against a project that had exactly one

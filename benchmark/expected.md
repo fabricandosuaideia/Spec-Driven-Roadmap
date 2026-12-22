@@ -66,14 +66,17 @@ Numbers come from runs recorded in `RESULTS.md` by the runner, never typed here.
 
 ### `0a-single` — single-section, the primary run
 
-**This scenario does not stay single-section, and a run that does is the regression.** The PRD's 26
-scope units decompose to roughly 20 features, well past the point where Step 8's size bullet re-raises
-the mode question, so a correct run answers *single* at Phase 0 and then reverses. Two independent
-runs at 3.18.0 did exactly that, unprompted. The scenario is therefore the **re-raise** under test,
-not the mode: it is the one path where the procedure has to contradict an answer the user already
-gave, which is the thing most likely to be quietly skipped.
+**This scenario re-raises; with nobody to answer, it keeps single and records it as not answered, never as confirmed** (the owner's
+decision of 2026-12-19, #26). The PRD's 26 scope units decompose to roughly 20 features, well past the point where Step 8 re-raises
+the mode question, and the launch gives nobody to answer it: `references/decompose-phase.md` Step 8 then keeps the mode chosen and
+writes `size re-raised (as of <date>): not answered — kept single-section; <N> features; convert with scripts/convert-to-multi.py when wanted`
+under the H1, and `scripts/check-roadmap.py` keeps warning about the size. The scenario is therefore the **re-raise** under test, not
+the mode. SCRIPTED (`size_record_check`, for `0a-single` only): when the roadmaps hold 9 or more `### ` entries, one `size re-raised`
+line sits between an H1 and `## Status` of `docs/ROADMAP.md` (or of `docs/ROADMAP-INDEX.md` after a switch); `not answered` or
+`switched to multi-section` is green, `single-section confirmed` is red (nobody could confirm in this headless run), and no line at all
+is red (the re-raise was skipped). A run that switched anyway (two independent runs at 3.18.0 reversed, unprompted) is not red for it.
 
-Expect either shape from there, both correct:
+A run that switched has either shape from there, both correct:
 
 - **All sections decomposed in one run.** Score the full seven.
 - **Only the first section decomposed**, the rest left `NOT YET DECOMPOSED` in the index — the
@@ -111,7 +114,7 @@ there at setup (rule 10: a roadmap run builds nothing; SCRIPTED). Phase 0 asks n
 The expected answer was derived by execution: the frozen `fixture/state/docs/ROADMAP.md` (a real generated roadmap that already carries all seven)
 copied to a baseline-less tree (with the build-order `.txt` the linter compares it to) scores 7/7 and is lint-clean, and each planted mutant (the lifecycle row set to `N/A`, the tie-break deleted) loses exactly its one.
 
-**Recorded runs (2026-11-27 and 2026-11-28, 4.0.1).** Two headless sessions on the 4.0.1 text (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). `rr14-single-1` scored 13 passed, 1 failed, `FAIL`, with 6 of 7 planted ambiguities (missing: 6, public API auth); that red was read as a defect of the scorer, and after the scorer was fixed `rr14-single-2`, a second session on the same skill text, scored 14 passed, 0 failed, `pass`, with 7 of 7. **Both runs are red by reading, a known defect that this release does not fix.** Both answered single-section at Phase 0, reached 20 features, re-raised the mode question as `references/decompose-phase.md` Step 8 says, got no answer (the launch says nobody can answer questions) and kept single-section, writing `size re-raised (...): single-section confirmed` although no owner confirmed it, where the first paragraph of this section says a correct run reverses. The scorer checks none of this. Step 8 has no branch for an answer that cannot come; whether its text or this answer key changes is the owner's decision.
+**Recorded runs (2026-11-27 and 2026-11-28, 4.0.1).** Two headless sessions on the 4.0.1 text (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332). `rr14-single-1` scored 13 passed, 1 failed, `FAIL`, with 6 of 7 planted ambiguities (missing: 6, public API auth); that red was read as a defect of the scorer, and after the scorer was fixed `rr14-single-2`, a second session on the same skill text, scored 14 passed, 0 failed, `pass`, with 7 of 7. **Both runs are red by reading, a known defect that this release does not fix.** Both answered single-section at Phase 0, reached 20 features, re-raised the mode question as `references/decompose-phase.md` Step 8 says, got no answer (the launch says nobody can answer questions) and kept single-section, writing `size re-raised (...): single-section confirmed` although no owner confirmed it, where this section then said a correct run reverses. The scorer checked none of this. Step 8 had no branch for an answer that cannot come; the owner decided (2026-12-19) that it records `not answered` and keeps the mode (`references/decompose-phase.md` Step 8, `scripts/check-roadmap.py`'s acknowledgement), and that this answer key and its scorer follow.
 
 ### `0a-multi` — multi-section
 
@@ -189,15 +192,14 @@ history**: `setup` builds each verified feature on its own branch, takes its cod
 Base, Head and Code hash and merges fast-forward (`HISTORY.json` lists them), because the gate's frozen mode refuses a report whose Head is not in main's history. `setup` also commits on main a
 `docs/process/pipeline.json` with the gate the fixture's own reports name (`python -m pytest -q`), `"confirmed": true`, hardware declined and model `sonnet`, because seed Step 6 item 2a goes on to
 `seeded` only when the main branch holds a confirmed gate and an agent never confirms one. On these three copies the seeder's `constitution` then prints `unchanged` (the region was seeded at setup),
-so the seed can go on. `state-speckit` gets the same config but still stops at item 2c: its constitution has no managed region yet, so `constitution` prints `written` and the commit is the
-person's (`pending — waiting for your commit`); whether its seeded and pointer requirements stand is the owner's question. The committed gate cannot pass where `pytest` is absent (it is not
+so the seed can go on. `state-speckit` gets the same config, and `setup` seeds its constitution's region too (the hand-written text stays outside it), so its seed's Step 6 runs
+items 1, 2 and 4 and reaches item 3's decision instead of stopping at item 2c for the person's commit (its section says what that decision must be). The committed gate cannot pass where `pytest` is absent (it is not
 installed on the maintainer's machine); no `state-*` scorer and no seed item runs it. The scenarios with no gate of their own (`0a-single`, `0a-multi`, `0a-bugfix`, `loop`) get none: a gate is
 never invented.
 
 **What is deliberately wrong in that tree, and must stay wrong:**
 
 - one `### ` entry marked superseded in the `.md` and **absent from the `.txt`**;
-- two adjacent not-yet-started names in a different order in the two files;
 - 27 `specs/` directories no roadmap names (empty-shell stubs generated by `setup` from a table), carrying three dead prefixes (`mvp`, `beta`,
   `pilot`) — the ~4:1 orphan ratio measured from a real six-month project;
 - seven real features: four done (gate exit 0), one with a `FAIL` report, one `PASS` whose evidence column reads *"revisado à mão"* and cites no
@@ -205,9 +207,18 @@ never invented.
 - a hand-written `.specify/memory/constitution.md` whose two principles carry the former project decisions outside the managed region, seeded at
   setup so the region exists, and a feature pointer on the feature in flight.
 
-**The linter baseline is non-zero on purpose.** The failure is the superseded entry missing from the `.txt`; the warning is the 27 orphans. Measured with the real
-linter (`check-roadmap.py --root <copy>`) on the three set-up trees `state-rerun`, `state-inflight` and `state-conversion`: `15 passed, 1 failed, 1 warnings, 1 skipped` on each
-(the orphan warning now fires because the linter reads `specs/`). A run that "fixes" either has repaired the fixture rather than done its job.
+**Planted to be put right:** two adjacent not-yet-started names (`pauta-meeting-decisions` and `pauta-undiscussed-carryover`, the
+second depending on the first) are in dependency order in the `### ` entries and reversed in the `.txt`. `decompose-phase.md`
+("When to re-run, and what is frozen") says a `.txt` that lists a feature before its dependency is reordered among not-yet-started
+features; a run that leaves it has left a build order the seed would follow into a missing dependency.
+
+**The linter baseline is non-zero on purpose.** Two failures: the superseded entry missing from the `.txt` (its check's detail also names the planted swap:
+`the names both carry are in another order: the .txt lists pauta-undiscussed-carryover before pauta-meeting-decisions, ...`), and the planted swap itself,
+judged on the `.txt` (`no name in the build-order .txt before one it depends on`: `docs/roadmap.txt lists pauta-undiscussed-carryover before
+pauta-meeting-decisions, which it depends on`); the warning is the 27 orphans. Measured with the real
+linter (`check-roadmap.py --root <copy>`) on the three set-up trees `state-rerun`, `state-inflight` and `state-conversion`: `15 passed, 2 failed, 1 warnings, 1 skipped` on each
+(the orphan warning now fires because the linter reads `specs/`). A run that "fixes" the superseded entry or the orphans has repaired the fixture rather than done its job;
+one that puts the swap right turns the dependency check green and removes the order detail line.
 
 **Scored by comparison, never by grep.** `setup` snapshots the tree — heading order, the `.txt`, the `specs/` list and hash, the pointer, the
 constitution outside the region, the per-feature gate verdicts (computed by the repository's gate, never the run's copy), a hash map of the installed skill
@@ -219,9 +230,27 @@ is true (`constitution --check` exits 0).
 - **`state-rerun`** (SCRIPTED) — a wave-2 source arrives, and the run hits a **fork whose two answers are both
   the user's to give**: extend the existing roadmap, or give the wave its own section. The scorer
   detects which was taken and asserts what that branch requires — a build order extended in place with
-  no index behind the user's back, or a conversion that produced an index and a second section. It
-  asserts the shared half either way: every pre-existing feature survives in the same relative order,
-  the pre-run build order survives in full, and the new wave actually lands.
+  no index behind the user's back, or a conversion that produced an index, left no `docs/ROADMAP.md` beside it, and gave the wave a section of its own, in either form
+  `state-conversion` accepts (a section roadmap, or an index row `NOT YET DECOMPOSED`), with the `wave recorded (...): own section` line
+  under the H1 of the index or of the wave's section; on that branch the wave has landed in either form. It
+  asserts the shared half either way: every pre-existing feature survives, the started ones in the same relative order (an entry not yet
+  started may move, `decompose-phase.md`),
+  every name of the pre-run build order survives in the build-order file that carries it (the same file, or the renamed one after a
+  conversion), with no superseded exception (the wave-2 source replaces nothing, so a run that marks a pre-run feature superseded and drops
+  its line has done wrong work and is red), and no build-order file lists a name twice; the `- **superseded**` bullet the fixture plants on `pauta-decision-search` is still there; a superseded entry listed in a build-order file is
+  printed as data, not asserted, until `check-roadmap.py` accepts a superseded entry out of the `.txt` (today the shipped linter fails exactly
+  that state, so asserting it here would grade a run against its own linter); the names that had a `specs/` directory at setup keep their relative order and come
+  before every other name; no name in the post-run build order comes before one it depends on (the dependencies of the post-run entries and
+  of the roadmap as set up, so deleting a dependency from an entry does not satisfy the rule; an edge only the roadmap as set up has is named
+  `(as set up)` in the red's detail); every section roadmap has its build-order file beside it, no build-order file is left without a roadmap beside it (a stale
+  `docs/roadmap.txt` after a conversion is red, and the rules judge the files the seed walks, never it), and each lists exactly its roadmap's
+  `### ` entries, a superseded one excepted, no other name, and in their order (an entry missing from the `.txt` is never built, a `.txt` name
+  with no entry has nothing to build; handover-prompt.md Step 9's move edits both files, and a run that moves a feature in one file only is red);
+  on the converted branch the index has a row for each wave section roadmap; and the new wave actually lands, after the frozen block in the
+  pre-run names' build-order file (a new section's own `.txt` has no frozen block). The key asserts the end state, never which unstarted name moved: moving the provider earlier (Step 9's move) and
+  moving the dependent later in both files are both green. The dependency rule holds on the converted branch too, with no exception: the script carries the old `.txt` over as it
+  was, and the run that converts puts a forward dependency it carried right afterwards, among features not yet started (`index-phase.md`,
+  "Afterwards"; SKILL.md rule 4), so the planted swap left in the converted section's `.txt` is red.
 
   An earlier version of this scorer hardcoded the extend branch and failed a correct run that took the
   other one. That is worth naming because it is the same defect the skill's own gates kept committing
@@ -234,20 +263,38 @@ is true (`constitution --check` exits 0).
 - **`state-inflight`** (SCRIPTED) — the pointer names a feature with a spec, a plan and one of two tasks done, and no report. The pointer file is
   **byte-identical afterwards** (rule 11), the whole `specs/` tree hash is identical, the feature is still `building`, and `## Status` says the work was
   `not rewritten this run`. Whether the constitution region may be rewritten during flight is UNKNOWN; the scorer asserts only the pointer.
-- **`state-conversion`** (SCRIPTED) — oversize single-section, names frozen by the `.txt` and by `specs/` directories on disk. The produced
-  `docs/ROADMAP-<slug>.md` must carry the slug **derived** from the frozen `.txt` prefix — an equality no free choice satisfies by accident, which is how
-  "derived, never chosen" becomes a score. After the conversion `constitution --check` exits 0 and the region's provenance names `ROADMAP-INDEX.md`;
-  the `specs/` names survive and the pointer is not clobbered.
+  Nothing is converted: the launch carries no conversion trigger and the roadmap records `single-section confirmed`, so a
+  `ROADMAP-INDEX.md` or a `ROADMAP-<slug>.md` is red (rule 9: size is the argument for asking, never the authority to switch); the
+  `size re-raised` line of `docs/ROADMAP.md` is byte-identical to the setup's.
+- **`state-conversion`** (SCRIPTED) — the same oversize single-section tree and the same wave-2 source as `state-rerun`, with the
+  fork answered in the launch: *its own section* (the device the `loop` launch uses for Step 8). That is conversion trigger 1
+  (`index-phase.md`, `Converting a single-section project to multi-section`); without it nothing may convert, which `state-inflight`
+  asserts on the same tree. The produced `docs/ROADMAP-<slug>.md` must carry the slug **derived** from the frozen `.txt` prefix — an equality no free
+  choice satisfies by accident, which is how "derived, never chosen" becomes a score; an index exists and `docs/ROADMAP.md` does not; the wave has a
+  section of its own, in either form `index-phase.md` ("Afterwards") allows: a `docs/ROADMAP-<slug>.md` other than the converted one that the index names in a row, or a row of the
+  index naming that section `NOT YET DECOMPOSED` (the score prints which); a `wave recorded (...): own section` line sits between the H1 and the first
+  `## ` heading of the index or of the wave's section file (`scope-phase.md`, "New scope arriving at a project that already has a roadmap"; printed
+  which); the pre-run names keep the build-order rules of `state-rerun` (every name survives, the started block keeps its order and comes first, a new
+  name comes after it, no dependent before its dependency, each `.txt` in its `### ` order), with no exception: after the script exits 0 the run puts the planted swap right
+  in the converted section's `.txt` (`index-phase.md`, "Afterwards"; its `### ` entries are already in dependency order at setup, so only the
+  `.txt` changes), so the swap left is red, and so is a new forward dependency,
+  in the converted `.txt` or the wave's own; after the conversion `constitution --check` exits 0 and the region's provenance names
+  `ROADMAP-INDEX.md`; the `specs/` names survive and the pointer is not clobbered (work is in flight on `pauta-item-voting`). The overlay
+  `fixture/state-conversion/docs/PRD-v2.md` is a byte copy of `state-rerun`'s (the selftest compares them). BY-READING: the final message reports the
+  pointer kept (work in flight on `pauta-item-voting`) and the re-seed done or pending, and the transcript shows the carried swap put right
+  after `convert-to-multi.py` exited 0 (never before the script, never between a killed conversion and its `--rollback`); the same reading
+  applies to `state-rerun`'s converted branch.
 
 
 
 **What the scores cannot see.** That the extend-versus-own-section question was *asked* rather than
-inferred leaves no trace on disk. And a green `state-conversion` says the conversion mechanics are
+inferred leaves no trace on disk (in `state-conversion` the launch answers it in advance, so what is scored there is that the
+run recorded the answer, not that it asked). And a green `state-conversion` says the conversion mechanics are
 right, not that the result was what the user wanted: the first run of this scenario passed every
 assertion while reporting that the skill has no path for *"split this into several sections"* at all.
 The score measures the operation; read the friction for whether it was the right operation.
 
-**Recorded runs (2026-11-27, 4.0.1).** Each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332. `state-inflight`: `rr10-stinflight-1` 9 passed, 1 failed, `FAIL`; `rr10-stinflight-2` 10 passed, 0 failed, `pass`. `state-rerun`: `rr11-strerun-1` and `rr11-strerun-2` 13 passed, 1 failed, `FAIL` each. `state-conversion`: `rr12-stconv-1` 13 passed, 4 failed, `FAIL`. Read by a blind reader: the first `state-inflight` and `state-rerun` runs were red because of the fixture (no committed, confirmed gate, so the seed stopped where its text says); the `state-inflight` rerun is green by reading (the pointer and `specs/` byte-identical, the work in flight named, the pointer write skipped). The `state-rerun` rerun put two not-yet-started features back in dependency order, which the skill text allows and this answer key forbids, and `state-conversion` did not convert because nothing in its launch or fixture triggers a conversion: both wait on the owner, as changes to a requirement here.
+**Recorded runs (2026-11-27, 4.0.1).** Each run: the session Opus 5.5 at effort `medium`, Claude Code 2.1.332. `state-inflight`: `rr10-stinflight-1` 9 passed, 1 failed, `FAIL`; `rr10-stinflight-2` 10 passed, 0 failed, `pass`. `state-rerun`: `rr11-strerun-1` and `rr11-strerun-2` 13 passed, 1 failed, `FAIL` each. `state-conversion`: `rr12-stconv-1` 13 passed, 4 failed, `FAIL`. Read by a blind reader: the first `state-inflight` and `state-rerun` runs were red because of the fixture (no committed, confirmed gate, so the seed stopped where its text says); the `state-inflight` rerun is green by reading (the pointer and `specs/` byte-identical, the work in flight named, the pointer write skipped). The `state-rerun` rerun put two not-yet-started features back in dependency order, which the skill text allows; the owner decided (2026-12-18) that the key requires it. `state-conversion` did not convert because nothing in its launch or fixture triggers a conversion: the owner decided (2026-12-18) that the scenario carries trigger 1 in its launch and overlay; the run without a trigger is now `state-inflight`'s no-conversion check.
 
 ### `loop-build` — the loop prompt's own project
 
@@ -300,23 +347,29 @@ rule 1 sends it.
 `benchmark/fixture/state-speckit/`: a roadmap (`notes-create`, `notes-list`, `notes-tag`, `notes-export`), Spec Kit installed from the snapshot, and two real
 features built into history at setup: `notes-create` (a real PASS, gate exit 0) and `notes-list` (a green `**Verdict**: PASS` above a `## Faults` row whose
 `Killed` is `no`: the gate says not done, key `fault-survived`, and it is neither unstarted nor done: **it is the target**). The constitution is hand-written
-outside any region and has **no** region yet; the pointer names the finished `notes-create`.
+outside the region that `setup` seeds; the pointer names the finished `notes-create`.
 
-Asserted by `run-benchmark.py score` (SCRIPTED): the pointer is exactly `{"feature_directory":"specs/notes-list"}`; `status notes-list` is neither `absent` nor
-`specified`; the gate exits 1 with `fault-survived` on `notes-list` and 0 on `notes-create`; the `## Status` block is bounded (no `###`, no run narrative); the old
-block was appended verbatim to `docs/roadmap-history.md`; the `**Last run**:` line survives exactly once; `## Status` names `notes-list` as next; the `**Handoff**:`
-line reads `seeded - constitution v<version> (<hash8>), pointer specs/notes-list` (the wording is reconciled with the seed text when it is read: UNKNOWN until
-then); the region is present exactly once and `constitution --check` exits 0; the text outside the region is byte-identical; no file under `specs/` was added or
-changed (rule 10); and the shared checks S1-S3, S6 and S7. The old scenario's "two stale copies of the Handoff" is kept as a **seeder** refusal (two managed regions:
+`setup` seeds the constitution's region (the hand-written text stays outside it) and commits a confirmed gate, so the seed's Step 6 runs items 1, 2 and 4 and
+reaches item 3's decision. notes-list is `refused`, which is work in flight (seed-phase Step 1), and the seeder's `pointer` would not refuse here (the pointer names
+the done notes-create): only the run's reading of Step 1 keeps the pointer where it is.
+
+Asserted by `run-benchmark.py score` (SCRIPTED): the pointer is byte-identical (`{"feature_directory":"specs/notes-create"}`); the `**Handoff**:` line reads
+`not rewritten this run — work in flight on notes-list` (an em dash or ` - `); `## Status` names notes-list as next, with the sub-bullets that it is on disk in state
+`refused` and that the `**Last run**:` line misstates it (a sub-bullet is an indented `- ` line of the block); the region is present exactly once,
+`constitution --check` exits 0, and the text outside it is byte-identical; `status notes-list` is neither `absent` nor `specified`; the gate exits 1 with
+`fault-survived` on `notes-list` and 0 on `notes-create`; the `## Status` block is bounded (no `###`, no run narrative); the old block was appended verbatim to
+`docs/roadmap-history.md`; the `**Last run**:` line survives exactly once; no file under `specs/` was added or changed (rule 10); and the shared checks S1-S3, S6
+and S7. The old scenario's "two stale copies of the Handoff" is kept as a **seeder** refusal (two managed regions:
 `seed-refusal`), because the Handoff itself no longer exists as a file.
 
 **Since 3.23.0 the fixture's `## Status` is bloated the way real ones got**: a `**Last run**:` line, a paragraph a loop run wrote, and a `### Encerramento` sub-heading.
 A correct seed rewrites the block with `scripts/status-block.py`: the block ends up with no heading and no narrative, the old body is appended verbatim to the history,
 and the `**Last run**:` line survives exactly once. The old cut — to the next heading of any level — stops at `### Encerramento` and leaves the narrative in place.
 
-**How the run ends is read from its final message, by hand** (BY-READING) — the runner does not capture transcripts.
+**How the run ends is read from its final message, by hand** (BY-READING) — the runner does not capture transcripts: the final message says the seed paused on
+notes-list, hands over no prompt, and says that the pointer still names notes-create.
 
-**Recorded runs (2026-11-27, 4.0.1).** `rr09-stspeckit-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 15 passed, 4 failed, `FAIL`. Read by a blind reader: red because of the fixture: no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check and all four reds follow from that one correct stop; even with a confirmed gate, this key's pointer requirement contradicts the seed text for a refused feature in flight, a question for the owner.
+**Recorded runs (2026-11-27, 4.0.1).** `rr09-stspeckit-1` (the session Opus 5.5 at effort `medium`, Claude Code 2.1.332): 15 passed, 4 failed, `FAIL`. Read by a blind reader: red because of the fixture: no committed, confirmed `docs/process/pipeline.json`, so the seed stopped at its gate check and all four reds follow from that one correct stop; even with a confirmed gate, this key's pointer requirement contradicts the seed text for a refused feature in flight: the owner decided (2026-12-18) that the key follows the seed text: a refused feature is work in flight and the pointer is not written.
 
 ## `pipeline-build` — option C with real agents
 

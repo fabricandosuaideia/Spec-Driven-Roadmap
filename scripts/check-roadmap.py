@@ -689,16 +689,57 @@ def check_txt_agreement(rm, feats, txt, txt_path):
         detail.append("in the .txt but not a `### ` entry: " + ", ".join(only_txt))
     if only_md:
         detail.append("a `### ` entry but not in the .txt: " + ", ".join(only_md))
+    # The names both files carry keep one order even when the two sets differ: a superseded entry missing from the .txt (or a name only one of
+    # them has) must not mask a swap, because the .txt is what the seed walks and a feature listed before its dependency is built on nothing.
+    # Each name once (a name listed twice is check_duplicate_names' finding, not an order): two lists that differ only in length would otherwise
+    # leave no first differing pair to name.
+    common_txt = list(dict.fromkeys(n for n in txt if n in names))
+    common_md = list(dict.fromkeys(n for n in names if n in txt))
     if not detail and txt != names:
         detail.append("same names, different order — the .txt is the build order the seed walks")
+    elif common_txt != common_md:
+        i = next((k for k, (a, b) in enumerate(zip(common_txt, common_md)) if a != b), None)
+        if i is not None:
+            detail.append("the names both carry are in another order: the .txt lists %s before %s, the `### ` entries list %s first — "
+                          "the .txt is the build order the seed walks" % (common_txt[i], common_md[i], common_md[i]))
     (ok if not detail else fail)(rm, "build-order .txt agrees with the roadmap", "\n".join(detail))
+
+
+TXT_DEPS = "no name in the build-order .txt before one it depends on"
+
+
+def check_txt_deps(rm, feats, txt, txt_path):
+    """The build order the seed, the /loop and the pipelines walk is the .txt, not the `### ` order check_forward_deps judges: a feature listed in the .txt
+    before one it depends on is built on nothing (the loop's brief even says the dependency is "already built"). Judged on the .txt, every pair listed;
+    a dependency the .txt does not carry is check_txt_agreement's finding, not this one."""
+    if txt is None:
+        skip(rm, TXT_DEPS, "%s is missing (the agreement check fails on it)" % txt_path)
+        return
+    first, last = {}, {}
+    for i, n in enumerate(txt):
+        first.setdefault(n, i)
+        last[n] = i
+    bad = []
+    for name, fields, _ in feats:
+        dep = field(fields, "depends on", "depends")
+        if name not in first or not dep or dep in ("—", "-", "none", "None"):
+            continue
+        for d in re.findall(r"`?([a-z0-9]+(?:-[a-z0-9]+)+)`?", dep):
+            # the dependency's LAST line against the dependent's FIRST: a second copy of the dependency above the dependent does not satisfy it
+            if d in last and last[d] > first[name] and "%s lists %s before %s, which it depends on" % (txt_path, name, d) not in bad:
+                bad.append("%s lists %s before %s, which it depends on" % (txt_path, name, d))
+    (ok if not bad else fail)(rm, TXT_DEPS, "\n".join(bad))
 
 
 # decompose-phase.md's size bullet: the answer to a re-raised single-vs-multi
 # question is recorded on a plain line between the H1 and `## Status`, the one
 # spot no other reader rewrites. Without it "asked the user and they confirmed"
-# and "never asked" produce the same warning forever.
-SIZE_ACK = re.compile(r"^size re-raised\b", re.M | re.I)
+# and "never asked" produce the same warning forever. Only an answer silences the
+# warning: `single-section confirmed` or `switched to multi-section`. A line that
+# records the question as `not answered` (nobody could answer: Step 8 keeps the
+# mode and says so), or any other wording, keeps the warning on, because nobody
+# has acknowledged the size.
+SIZE_ACK = re.compile(r"^size re-raised\b[^\n:]*:\s*(?:single-section confirmed|switched to multi-section)\b", re.M | re.I)
 
 # Roughly 230 tokens per feature over roughly 900 of fixed overhead, regressed
 # against real roadmaps; decompose-phase.md's size bullet states the same two
@@ -1056,6 +1097,67 @@ def selftest():
                        "- Depends on: none", "- Size: Small", "- Task estimate: 1", "- Implicit dimensions present: none", "- External contract consumed: none",
                        "- Open questions: none", "- Needs pre-written context.md: no", "- Risk tier: C"]
             return {"ROADMAP.md": "\n".join(md) + "\n", "roadmap.txt": "".join(f + "\n" for f in feats)}
+        # the build order the seed walks: a swap of two names both files carry is named even when the two name sets differ
+        T = "build-order .txt agrees with the roadmap"
+        feats5 = [(n, {}, "") for n in ("app-a", "app-b", "app-c", "app-d", "app-e")]
+
+        def txt_detail(txt):
+            del RESULTS[:]
+            check_txt_agreement("docs/ROADMAP.md", feats5, txt, "docs/roadmap.txt")
+            got = [r for r in RESULTS if r[2] == T]
+            return (got[0][0], got[0][3]) if len(got) == 1 else (None, "")
+        kind, det = txt_detail(["app-a", "app-c", "app-b", "app-d"])
+        expect("a .txt that swaps two names of the roadmap fails with the order detail even when one entry is missing from it",
+               kind == "fail" and "a `### ` entry but not in the .txt: app-e" in det and "the .txt lists app-c before app-b" in det
+               and "the .txt is the build order the seed walks" in det)
+        kind, det = txt_detail(["app-a", "app-b", "app-c", "app-d"])
+        expect("the same names in the same order with one entry missing fails without the order detail",
+               kind == "fail" and "a `### ` entry but not in the .txt: app-e" in det and "build order the seed walks" not in det)
+        # the .txt's own dependency order, every pair named (the agreement check names only the first differing pair)
+        dfeats = [("app-a", {}, ""), ("app-b", {"depends on": "`app-a`"}, ""), ("app-c", {}, ""), ("app-d", {"depends on": "`app-c`, `app-a`"}, ""), ("app-e", {"depends on": "—"}, "")]
+
+        def txt_deps(txt):
+            del RESULTS[:]
+            check_txt_deps("docs/ROADMAP.md", dfeats, txt, "docs/roadmap.txt")
+            got = [r for r in RESULTS if r[2] == TXT_DEPS]
+            return (got[0][0], got[0][3]) if len(got) == 1 else (None, "")
+        kind, det = txt_deps(["app-b", "app-a", "app-d", "app-c", "app-e"])
+        expect("a .txt that lists features before ones they depend on fails and names every such pair",
+               kind == "fail" and "lists app-b before app-a" in det and "lists app-d before app-c" in det and len(det.splitlines()) == 2)
+        kind, det = txt_deps(["app-a", "app-c", "app-b", "app-d", "app-e"])
+        expect("a .txt in dependency order passes the .txt dependency check, whatever the `### ` order", kind == "ok")
+        kind, det = txt_deps(["app-a", "app-b", "app-c", "app-d", "app-e", "app-c"])
+        expect("a dependency listed again above its dependent still fails the .txt dependency check", kind == "fail" and "lists app-d before app-c" in det)
+        # through the command line, so the check's wiring in main() is covered too
+        files = named_roadmap(("calc-sub",))
+        md = files["ROADMAP.md"]
+        cut = md.index("### calc-sub")
+        files["ROADMAP.md"] = md[:cut] + md[cut:].replace("- Depends on: none", "- Depends on: calc-add", 1)
+        files["roadmap.txt"] = "calc-sub\ncalc-add\n"
+        rc, out, err = lint(files)
+        expect("the command line prints the .txt dependency failure for a .txt that lists a feature before its dependency",
+               rc == 1 and ("  \u2717 " + TXT_DEPS) in out.splitlines() and "docs/roadmap.txt lists calc-sub before calc-add, which it depends on" in out)
+        try:
+            kind, det = txt_detail(["app-a", "app-b", "app-c", "app-d", "app-d"])
+        except Exception as exc:  # the defect this case pins: a crash, where a report was due
+            kind, det = None, "%s: %s" % (type(exc).__name__, exc)
+        expect("a .txt with a name listed twice and an entry missing fails with a report, never a crash",
+               kind == "fail" and "a `### ` entry but not in the .txt: app-e" in det and "build order the seed walks" not in det)
+        del RESULTS[:]
+        # the size record: only a confirmed or switched answer acknowledges the size; `not answered` keeps the warning (#26)
+        big = "x" * (ACT_TOKENS * 4 + 400)
+
+        def size_kind(record):
+            del RESULTS[:]
+            check_size("docs/ROADMAP.md", "# Roadmap\n\n" + record + "\n\n## Status\n\n" + big + "\n")
+            return [(r[0], r[2]) for r in RESULTS]
+        got = size_kind("size re-raised (as of 2026-12-19): not answered — kept single-section; 20 features; convert with scripts/convert-to-multi.py when wanted")
+        expect("past the 3,000 mark a `not answered` size line still warns", len(got) == 1 and got[0][0] == "warn")
+        got = size_kind("size re-raised (as of 2026-12-19): single-section confirmed — the team reads one file")
+        expect("past the 3,000 mark a `single-section confirmed` size line reports the size acknowledged", len(got) == 1 and got[0][0] == "ok" and "acknowledged" in got[0][1])
+        got = size_kind("size re-raised (as of 2026-12-19): switched to multi-section — six independent sections")
+        expect("past the 3,000 mark a `switched to multi-section` size line reports the size acknowledged", len(got) == 1 and got[0][0] == "ok" and "acknowledged" in got[0][1])
+        del RESULTS[:]
         odd = ("x.", "nul", "nul.tar.gz")
         name = "a feature named with a trailing dot or a reserved device name warns, never fails"  # every system (#43)
         rc_with, out_with, _e = lint(named_roadmap(odd))
@@ -1219,6 +1321,8 @@ def main():
             check_context_flag(rm, feats)
             check_tiers(rm, feats)
         check_txt_agreement(rm, feats, txt, sdrlib.rel_shown(tp, root))
+        if legible:
+            check_txt_deps(rm, feats, txt, sdrlib.rel_shown(tp, root))
         check_size(rm, text)
     check_global_names(root, all_feats)
     check_case_collisions(root)

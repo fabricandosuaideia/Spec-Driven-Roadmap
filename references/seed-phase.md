@@ -421,12 +421,15 @@ state that is actually true:
 - `not seeded — every decomposed feature is done`
 - `blocked — <question>` — seeded, but the target's blocker (Step 6, item 4) must be answered first
 - `superseded — decomposition invalidated this run (<category-5 gap on X | category-4 collision on Y>); do not act
-  on this block until Phase 2 re-runs and this skill's seed runs again from Step 1` — Step 9 writes this one at
-  its re-run exit
+  on this block until <the remedy>` — Step 9 writes this one at its re-run exit, and index-phase.md's conversion writes it
+  when a forward dependency the old build order carried has a started dependent, or a started feature the dependent's move would carry (`Converting a single-section project to
+  multi-section`, `Afterwards`), keeping in it the feature in flight and the dead path the replaced line named. The remedy for a category-5 gap is `Phase 2 re-runs and this skill's seed runs again from
+  Step 1`; for a category-4 collision it is `the owner decides how the edge is resolved, then this skill's seed runs again
+  from Step 1`: no re-run moves a started feature
 
 **When two of these hold, write the first of them in this order:** `not rewritten this run — work in flight on <feature>`, then
-`not seeded — every decomposed feature is done` (Step 6 does not run then), then a `pending —` state of Step 6, then `blocked — <question>`, then `seeded — ...` (`superseded` and the conversion's line are written by
-Step 9 and by `convert-to-multi.py`, as their items say). This order wins over the state an item of Step 6 names. Step 7's report names
+`not seeded — every decomposed feature is done` (Step 6 does not run then), then a `pending —` state of Step 6, then `blocked — <question>`, then `seeded — ...` (`superseded` is written by
+Step 9 and by index-phase.md's conversion collision exit, and the conversion's line by `convert-to-multi.py`, as their items say). This order wins over the state an item of Step 6 names. Step 7's report names
 every other state that held: a gate still to confirm, or a blocker found while work is in flight, is the next action once that feature closes.
 
 Step 6's commands tell you which of these is true: take `<ver>` and `<hash8>` from the line
@@ -614,9 +617,14 @@ procedure ends here:
 
 - **Nothing was seeded** (work in flight, or every feature already done). There is no target to build; offering
   a prompt would point at nothing. When the cause is work in flight, add that this is a pause rather than the end
-  of the line: once that feature closes and this seed runs again, the user gets a choice between a command that
-  builds one feature, a single `/loop` run across a whole roadmap, and — in Claude Code — a pipeline run over
-  that roadmap. Say only that the choice will be there — no command and no template is handed over at this exit,
+  of the line. When `.specify/feature.json` names a feature other than the one in flight, say so by name: Spec Kit's
+  commands run in this tree still open that feature, because they read `SPECIFY_FEATURE_DIRECTORY` first and the
+  pointer file second, so whoever resumes the work in flight ends every Spec Kit command's argument with the line
+  `SPECIFY_FEATURE_DIRECTORY=specs/<feature in flight>` and exports it in shell calls (`references/speckit-cycle.md`);
+  Spec Kit's scripts then record it in `.specify/feature.json` themselves. This skill does not move the pointer while
+  work is in flight (Step 1). Once that feature closes and this seed runs again, the user gets a choice between a
+  command that builds one feature, a single `/loop` run across a whole roadmap, and — in Claude Code — a pipeline run
+  over that roadmap. Say only that the choice will be there — no command and no template is handed over at this exit,
   because the prompt is Step 10's to emit and only after Step 8 has asked which one the user wants.
 - **Spec Kit is not installed or its preflight refused, or Step 6 is waiting for the person** (`pending — gate not confirmed`, `pending — waiting for your commit`: say what they do, and the commit's paths and suggested message). Say the roadmap is complete and usable as it stands,
   name the target feature, point at Step 5's `## Status` for the backlog position, print the install command the

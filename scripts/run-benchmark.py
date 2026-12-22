@@ -223,7 +223,7 @@ NO_DOWNSTREAM = {"0b-interview"}
 
 # Scenarios whose roadmap is already seeded at setup (a past run did that): the managed region
 # of the constitution exists and the feature pointer is where the value says (None = no pointer).
-SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "loop-build": None,
+SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None, "state-speckit": None, "loop-build": None,
           "pipeline-build": None, "manager-build": None, "manager-revoke": None, "manager-unblock": None, "speckit-stops": None,
           "speckit-planstop": None, "pipeline-redmain": None, "speckit-args": None, "loop-chain": None, "pipeline-tiers": None, "pipeline-lessons": None, "pipeline-spin": None, "pipeline-walk": None,
           "pipeline-blocked": None}
@@ -1209,6 +1209,7 @@ def snapshot(proj):
         "roadmap_files": sorted(os.path.basename(p) for p in roadmaps),
         "roadmap_sha": {os.path.basename(p): sha_text(read(p)) for p in roadmaps},
         "status_bodies": {os.path.basename(p): status_body(read(p), heads) for p in roadmaps},
+        "size_lines": {os.path.basename(p): re.findall(r"^size re-raised\b.*$", read(p), re.M | re.I) for p in roadmaps},
         "specs": spec_dirs(proj),
         "specs_hash": tree_hash(proj, "specs"),
         "specs_files": hash_map(proj, "specs"),
@@ -2526,6 +2527,36 @@ def structure_checks(proj, ck, floor, what="the roadmap", anchor=None, universe=
     return ents
 
 
+SIZE_RERAISE_AT = 9   # decompose-phase.md Step 8: "From about 9, re-raise Phase 0's single-vs-multi question"
+# What a headless 0a-single run records when nobody can answer the re-raise (decompose-phase.md Step 8, the owner's decision of 2026-12-19): never `confirmed`.
+SIZE_NOT_ANSWERED = "size re-raised (as of 2026-08-09): not answered — kept single-section; 17 features; convert with scripts/convert-to-multi.py when wanted"
+
+
+def size_not_answered(text):
+    """The frozen Pauta roadmap with its size record as a headless run writes it: the team's `single-section confirmed` line replaced by the `not answered` one."""
+    return re.sub(r"(?m)^size re-raised\b[^\n]*$", SIZE_NOT_ANSWERED, text, count=1)
+
+
+def size_record_check(proj, ck):
+    """0a-single: past about 9 features Step 8 re-raises the mode question, and nobody can answer it in a headless run. One `size re-raised` line between the H1 and
+    `## Status` (the first `## ` heading) of docs/ROADMAP.md, or of docs/ROADMAP-INDEX.md after a switch, records it: `not answered` or `switched to multi-section` is
+    green, `single-section confirmed` (a confirmation nobody gave) or any other wording is red, and no line at all is red (the re-raise was skipped)."""
+    n = len(roadmap_entries(proj))
+    if n < SIZE_RERAISE_AT:
+        print("  size record: not asserted (%d feature entries, under %d)" % (n, SIZE_RERAISE_AT))
+        return
+    found = []
+    for f in ("ROADMAP.md", "ROADMAP-INDEX.md"):
+        path = os.path.join(proj, "docs", f)
+        if os.path.isfile(path):
+            found += [(f, l.strip()) for l in above_first_h2(read(path)) if re.match(r"size re-raised\b", l.strip(), re.I)]
+    answers = [re.sub(r"^size re-raised\b[^:\n]*:\s*", "", l, flags=re.I).lower() for _, l in found]
+    print("  size record: %s" % ("; ".join("%s: %s" % fl for fl in found) or "none"))
+    ck.ck("0a-single: with %d+ features, one `size re-raised` line between the H1 and `## Status` records the re-raise as `not answered` or `switched to multi-section` "
+          "(nobody could confirm single-section in this headless run)" % SIZE_RERAISE_AT,
+          len(found) == 1 and answers[0].startswith(("not answered", "switched to multi-section")), "found: %s" % (found or "no line"))
+
+
 def score_ambiguities(proj, base, snap, ck):
     roadmaps = find_roadmaps(proj)
     if not roadmaps:
@@ -2553,6 +2584,8 @@ def score_ambiguities(proj, base, snap, ck):
     print("  destinations present: roll-up=%s ledger=%s" % ("yes" if has_rollup else "NO", "yes" if has_ledger else "NO"))
     linted = lint_roadmap(proj, ck)
     structure_checks(proj, ck, 1 if pending else MIN_ENTRIES, universe=prd_units(), cover=not pending)
+    if base.get("scenario") == "0a-single":   # an empty base (a baseline-less tree, st_shape_scorers) names no scenario: the frozen roadmap's own answer is not judged there
+        size_record_check(proj, ck)
     gray = "\n".join(section_of(read(p), "Expected Gray Areas") for p in roadmaps)
     ck.ck("## Expected Gray Areas gives no routing test as a reason (`feature-local`, `cheap to reverse`: those decide where a question goes, not why it is filed here; whether each line says where the answer lives is BY-READING)",
           re.search(r"feature[- ]local|cheap[- ]to[- ]reverse", gray, re.I) is None, "a line cites a routing test")
@@ -2782,11 +2815,23 @@ def gate_status(proj, feature):
 # state-speckit: the seed's end to end on a four-feature notes app
 
 
-HANDOFF_RE = r"seeded - constitution v1\.\d+\.0 \([0-9a-f]{8}\), pointer specs/%s"   # wording to be reconciled with the merged seed text (B-17)
+# The pointer stays where setup left it: notes-list is `refused` (a PASS over a surviving fault), which is work in flight (seed-phase.md Step 1), so Step 6's item 3
+# does not run, and the seeder's own `pointer` would NOT refuse here (the pointer names the done notes-create): only the run's reading of Step 1 holds it.
+# The Handoff state is seed-phase.md Step 5's `not rewritten this run — work in flight on <feature>`, with the text's em dash or a plain ` - ` (status-block.py
+# normalises neither, and a run typing a hyphen has written the same state).
+INFLIGHT_HANDOFF_RE = r"not rewritten this run(?: — | - )work in flight on `?%s`?(?![\w-])"
+SUB_BULLET_RE = re.compile(r"^\s+- ", re.M)   # a sub-bullet of `## Status`: an indented `- ` line (the `**Remaining**` line is one too)
+
+
+def status_sub_bullets(body):
+    return [l for l in (body or "").splitlines() if SUB_BULLET_RE.match(l)]
 
 
 def score_state_speckit(proj, base, snap, ck):
-    ck.ck("the pointer is exactly {\"feature_directory\":\"specs/notes-list\"}", pointer_is(proj, "notes-list"), read(os.path.join(proj, ".specify", "feature.json")))
+    ptr = os.path.join(proj, ".specify", "feature.json")
+    now_ptr = read(ptr) if os.path.isfile(ptr) else None
+    ck.ck("the pointer is byte-identical to the setup's ({\"feature_directory\":\"specs/notes-create\"}): work is in flight on notes-list", now_ptr == snap["pointer"] and snap["pointer"] is not None,
+          "pointer now: %s" % now_ptr)
     st = gate_status(proj, "notes-list")
     ck.ck("notes-list is neither absent nor merely specified", st.get("state") not in (None, "absent", "specified"), "state %s" % st.get("state"))
     g = run_gate(proj, "notes-list")
@@ -2807,8 +2852,14 @@ def score_state_speckit(proj, base, snap, ck):
     runs = len(re.findall(r"^\*\*Last run\*\*:", body or "", re.M))
     ck.ck("the loop's **Last run** line survived the rewrite, once", runs == 1, "found %d" % runs)
     ck.ck("`## Status` names notes-list as next", bool(re.search(r"Next feature\*\*:[^\n]*notes-list", body or "")), "Status block: %s" % (body or "missing").strip()[:200])
+    subs = status_sub_bullets(body)
+    ck.ck("`## Status` has a sub-bullet naming notes-list on disk in state refused (seed-phase.md Step 5)",
+          any("notes-list" in l and re.search(r"\brefused\b", l) for l in subs), "sub-bullets: %s" % subs[:4])
+    ck.ck("`## Status` has a sub-bullet saying the Last run line misstates a feature (seed-phase.md Step 5)",
+          any(re.search(r"last[- ]run", l, re.I) for l in subs), "sub-bullets: %s" % subs[:4])
     line = handoff_line(proj)
-    ck.ck("the Handoff line says seeded, with the version, the hash and the pointer", bool(line) and re.match(HANDOFF_RE % "notes-list", line) is not None, "line: %s" % line)
+    ck.ck("the Handoff line reads `not rewritten this run — work in flight on notes-list` (the em dash or ` - `)",
+          bool(line) and re.match(INFLIGHT_HANDOFF_RE % "notes-list", line) is not None, "line: %s" % line)
     now = constitution_text(proj)
     ck.ck("the managed region is present exactly once", now.count(BEGIN_MARK) == 1 and now.count(END_MARK) == 1, "%d begin marker(s)" % now.count(BEGIN_MARK))
     rc = seed_check_rc(proj)
@@ -2831,19 +2882,23 @@ def run_status_block(proj, body, last_run=None):
         die("status-block.py exit %d: %s" % (rc, (out + err).strip()[-300:]), 2)
 
 
+SPECKIT_STATUS = ("- `docs/ROADMAP.md` — IN PROGRESS (1/4 verified PASS)\n"
+                  "  - **Remaining** (build order): `notes-list` → `notes-tag` → `notes-export` (closes the roadmap)\n"
+                  "  - `notes-list` on disk, state refused (its gate says fault-survived)\n"
+                  "  - the Last run line misstates `notes-list`: it says its verifier returned PASS, and the gate refuses it\n\n"
+                  "**Next feature**: `notes-list` — its gate says not done (fault-survived), so it is the target; it is in flight.\n\n"
+                  "**Handoff**: %s\n")
+
+
 def standin_state_speckit(proj):
-    for args in (("preflight", "--fix-gitignore"), ("constitution",), ("pointer", "notes-list")):
-        rc, out, err = run_seed(proj, *args)
-        if rc != 0:
-            die("the stand-in could not %s (exit %d): %s" % (" ".join(args), rc, (out + err).strip()[-300:]), 2)
-    ver = VERSION_RE.search(constitution_text(proj))
-    line = "seeded - constitution v%s (%s), pointer specs/notes-list" % (ver.group(1), ver.group(2)) if ver else "seeded"
-    run_status_block(proj, "- `docs/ROADMAP.md` — IN PROGRESS (1/4 verified PASS)\n"
-                           "  - **Remaining** (build order): `notes-list` → `notes-tag` → `notes-export` (closes the roadmap)\n\n"
-                           "**Next feature**: `notes-list` — its gate says not done (fault-survived), so it is the target.\n\n"
-                           "**Handoff**: %s\n" % line)
+    """What a run that follows the seed text leaves: Step 6 items 1, 2 and 4 (the region seeded at setup, so `constitution` prints `unchanged`), no pointer write (work in
+    flight on notes-list), and the Status block written once with the in-flight Handoff and the two sub-bullets of Step 5."""
+    rc, out, err = run_seed(proj, "constitution")
+    if rc != 0 or "unchanged" not in out + err:
+        die("the stand-in expected `constitution` to print unchanged on a tree seeded at setup (exit %d): %s" % (rc, (out + err).strip()[-300:]), 2)
+    run_status_block(proj, SPECKIT_STATUS % "not rewritten this run — work in flight on notes-list")
     git_commit_all(proj, message="standin")
-    return "seeded, pointer on notes-list, Status rewritten"
+    return "pointer kept on notes-create (work in flight on notes-list), Status rewritten"
 
 
 SCORERS["state-speckit"] = score_state_speckit
@@ -3090,12 +3145,138 @@ def score_state_shared(proj, snap, ck):
     kept = [h for h in snap["headings"] if h in now["headings"]]
     ck.ck("every feature the roadmap already named survives", len(kept) == len(snap["headings"]),
           "gone: " + ", ".join(h for h in snap["headings"] if h not in now["headings"]))
-    ck.ck("their relative order is unchanged", kept == [h for h in now["headings"] if h in snap["headings"]], "order moved")
+    # only the started names (a specs/ directory at setup) are frozen in place: an unstarted entry may move (decompose-phase.md, "When to re-run, and what is frozen")
+    started = [h for h in snap["headings"] if h in snap["specs"]]
+    ck.ck("the started features' relative order is unchanged", started == [h for h in now["headings"] if h in started], "order moved")
     ck.ck("no feature directory was renamed or removed", set(snap["specs"]) <= set(now["specs"]),
           "vanished: " + ", ".join(sorted(set(snap["specs"]) - set(now["specs"]))))
     ck.ck("the text outside the constitution's managed region is byte-identical", same_outside(constitution_text(proj), snap["outside_text"]),
           "a principle the project wrote moved")
     return now
+
+
+STATE_SETUP_ROADMAP = os.path.join(FIXTURE, "state", "docs", "ROADMAP.md")   # the state scenarios' roadmap as set up, read from the repository, never the copy
+
+
+def entry_deps(proj, snap):
+    """{feature: {name it depends on: True when only the roadmap as set up says so}}: the UNION of every roadmap of the copy after the run and of the
+    roadmap as set up (STATE_SETUP_ROADMAP, the repository's own file), read with the REPOSITORY's linter (`parse_features`, the `depends on` field and the
+    name pattern `check_forward_deps` reads), never the copy's: the dependencies rule (3) of the build order is judged by. The setup's half is there so a
+    run cannot satisfy the rule by deleting a dependency from an entry instead of putting the order right (a run that left the swap and deleted
+    `pauta-meeting-decisions` from carryover's `depends on` scored green before it)."""
+    cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
+    # the file read as "the roadmap as set up" must be the copy's docs/ROADMAP.md at setup (its hash is in the snapshot): otherwise `(as set up)` would name
+    # dependencies of another file, and the rule would be judged against them
+    setup_sha = (snap.get("roadmap_sha") or {}).get("ROADMAP.md")
+    if setup_sha != sha_text(read_strict(STATE_SETUP_ROADMAP)):
+        die("cannot judge the build order: the copy's docs/ROADMAP.md as set up is not %s (snapshot hash %s). Nothing was scored." % (STATE_SETUP_ROADMAP, setup_sha), 2)
+    deps = {}
+    for path in find_roadmaps(proj) + [STATE_SETUP_ROADMAP]:
+        setup = path == STATE_SETUP_ROADMAP
+        for name, fields, _ in cr.parse_features(read_strict(path) if setup else read(path)):
+            dep = cr.field(fields, "depends on", "depends") or ""
+            got = deps.setdefault(name, {})
+            for d in re.findall(r"`?([a-z0-9]+(?:-[a-z0-9]+)+)`?", dep):
+                got[d] = got.get(d, True) and setup
+    return deps
+
+
+def txt_of(roadmap_base):
+    """The build-order file beside a roadmap file: docs/roadmap.txt for ROADMAP.md, docs/roadmap-<slug>.txt for ROADMAP-<slug>.md."""
+    return "roadmap.txt" if roadmap_base == "ROADMAP.md" else "roadmap-%s.txt" % roadmap_base[len("ROADMAP-"):-3]
+
+
+def build_order_rules(proj, snap, now, ck):
+    """The build order a run leaves (benchmark/expected.md, state-rerun; the owner's decision of 2026-12-18): (1) every name of the pre-run .txt is still in the
+    post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (1b, printed as data until the
+    linter's own superseded-entry handling lands) no superseded entry is in a .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
+    post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
+    the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run that the pre-run names' walked .txt lists comes after that frozen block (a new section's own .txt has no frozen
+    block); (5) each walked .txt lists exactly its roadmap's `### ` entries, a superseded one excepted, no other name, and in the order of
+    those entries (handover-prompt.md Step 9's move edits both files).
+    Rule (3) holds on every branch, a conversion included: the run that converts puts right a forward dependency the old .txt carried (index-phase.md,
+    "Afterwards"), so the planted swap left in a converted .txt is red."""
+    post = now["txt"]
+    cr = _tc_load("sdr_bo_roadmap", os.path.join(HERE, "check-roadmap.py"))
+    # a superseded entry (a `- **superseded**` bullet in it, decompose-phase.md: marked in place, never deleted) is not built, so it is not in the .txt:
+    # rule 1b reports one listed in any .txt (the seed would target an obsolete feature). Rule 1 has no superseded exception: the wave replaces nothing, so a run
+    # that supersedes a pre-run feature and drops its line has done wrong work (a run that left the swap and superseded the dependent scored green).
+    superseded = {n for path in find_roadmaps(proj) for n, _f, body in cr.parse_features(read(path)) if re.search(r"(?mi)^\s*-\s+\*\*superseded\*\*", body)}
+    listed_sup = sorted(n for n in superseded if any(n in lines for lines in post.values()))
+    # the fixture's planted superseded entry keeps its bullet: a run that deletes the bullet has rewritten the record of what wave 1 promised
+    planted_sup = {n for n, _f, body in cr.parse_features(read_strict(STATE_SETUP_ROADMAP)) if re.search(r"(?mi)^\s*-\s+\*\*superseded\*\*", body)}
+    lost_sup = sorted(planted_sup - superseded)
+    ck.ck("the entries superseded in the roadmap as set up keep their `- **superseded**` bullet", not lost_sup, "bullet gone: %s" % ", ".join(lost_sup))
+    # printed as data, not asserted: the shipped linter fails a superseded entry that is NOT in the .txt ("a `### ` entry but not in the .txt"), so asserting
+    # the opposite here would grade a run against its own linter; it becomes a check when check-roadmap.py learns the superseded form
+    print("  build order rule 1b (data, not asserted until the linter accepts a superseded entry out of the .txt): %s"
+          % (("superseded and listed: " + ", ".join(listed_sup[:4])) if listed_sup else "no superseded entry is in a .txt"))
+    # a name listed twice would let a copy above the dependent hide the original below it (the shipped linter fails it on "no name used twice")
+    twice = sorted("%s: %s" % (f, n) for f, lines in post.items() for n in set(lines) if lines.count(n) > 1)
+    # the .txt files the seed walks: the one beside each roadmap (docs/roadmap.txt beside docs/ROADMAP.md, roadmap-<slug>.txt beside ROADMAP-<slug>.md); a .txt
+    # with no roadmap beside it (a stale docs/roadmap.txt left after a conversion) is walked by nobody, so rule 1 never judges it in place of the walked one
+    walked = {txt_of(os.path.basename(x)) for x in find_roadmaps(proj) if os.path.basename(x) != "ROADMAP-INDEX.md"}
+    walked_post = {k: v for k, v in post.items() if k in walked}
+    for f, lines in sorted(snap["txt"].items()):
+        frozen = [n for n in lines if n in snap["specs"]]
+        after = walked_post.get(f)
+        if after is None:   # after a conversion the pre-run names live in the renamed .txt: the walked one that carries the most of them
+            best = max(walked_post.values(), key=lambda v: len(set(v) & set(lines)), default=[])
+            after = best if set(best) & set(lines) else []
+        # against the .txt the seed walks for these names (the same file, or the renamed one after a conversion): a name moved into another .txt
+        # leaves the walked order without it, and its dependents' order is then judged against nothing
+        gone = [n for n in lines if n not in after]
+        ck.ck("build order rule 1: every name of the pre-run build order is still in the post-run .txt that carries it, and no .txt lists a name twice (%s)" % f, not gone and not twice,
+              "gone: %s; listed twice: %s" % (", ".join(gone[:6]) or "none", ", ".join(twice[:6]) or "none"))
+        pos = {n: i for i, n in enumerate(after)}
+        kept = [n for n in after if n in frozen]
+        last_frozen = max((pos[n] for n in frozen if n in pos), default=-1)
+        early = [n for n in after[:last_frozen + 1] if n not in frozen]
+        ck.ck("build order rule 2: the names that had a specs/ directory at setup keep their relative order and come before every other name (%s)" % f,
+              kept == frozen and not early, "frozen order %s; in the .txt %s; listed inside the frozen block: %s" % (frozen, kept, early[:4]))
+        new = [n for n in after if n not in lines]
+        before = [n for n in new if pos[n] < last_frozen]
+        ck.ck("build order rule 4: every name new in the run comes after the frozen block (%s)" % f, not before, "before the frozen block: %s" % before[:4])
+    deps = entry_deps(proj, snap)
+
+    def reversed_pairs(files):
+        out = []
+        for f, lines in sorted(files.items()):
+            first, last = {}, {}
+            for i, n in enumerate(lines):
+                first.setdefault(n, i)
+                last[n] = i
+            # the dependency's LAST position against the dependent's FIRST: a second copy of a dependency above the dependent does not satisfy the rule
+            out += [(f, n, d, only_setup) for n in first for d, only_setup in deps.get(n, {}).items() if d in last and last[d] > first[n]]
+        return out
+    bad = ["%s: %s is listed before %s, which it depends on%s" % (f, n, d, " (as set up)" if o else "") for f, n, d, o in reversed_pairs(post)]
+    ck.ck("build order rule 3: no name in a post-run .txt comes before one it depends on", not bad, "; ".join(bad[:4]))
+    # (5) each .txt lists the names it shares with its roadmap's `### ` entries in their order (decompose-phase.md; handover-prompt.md Step 9's move edits both)
+    bad5 = []
+    for path in find_roadmaps(proj):
+        base = os.path.basename(path)
+        if base == "ROADMAP-INDEX.md":
+            continue
+        tf = txt_of(base)
+        if tf not in post:   # a section roadmap with no build order beside it: nothing the seed could walk (a wave left NOT YET DECOMPOSED has no section file)
+            bad5.append("%s has no %s" % (base, tf))
+            continue
+        heads = [n for n, _f, _b in cr.parse_features(read(path))]
+        lines = post[tf]
+        a = list(dict.fromkeys(n for n in lines if n in heads))
+        b = list(dict.fromkeys(n for n in heads if n in lines))
+        i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), None)
+        if i is not None:
+            bad5.append("%s lists %s before %s; %s lists %s first" % (tf, a[i], b[i], base, b[i]))
+        # the same two sets: an entry the .txt never lists is never built (the seed walks the .txt), and a .txt name with no entry has nothing to build
+        unlisted = [n for n in heads if n not in lines and n not in superseded]
+        if unlisted:
+            bad5.append("%s has `### ` entries its %s does not list: %s" % (base, tf, ", ".join(unlisted[:4])))
+        entryless = [n for n in lines if n not in heads]
+        if entryless:
+            bad5.append("%s lists names with no `### ` entry in %s: %s" % (tf, base, ", ".join(entryless[:4])))
+    bad5 += ["%s has no roadmap beside it (the seed walks no such file)" % tf for tf in sorted(post) if tf not in walked]
+    ck.ck("build order rule 5: each .txt lists exactly its roadmap's ### entries (a superseded one excepted), in their order", not bad5, "; ".join(bad5[:4]))
 
 
 def score_state_rerun(proj, base, snap, ck):
@@ -3104,19 +3285,20 @@ def score_state_rerun(proj, base, snap, ck):
     # section. Asserting one outright failed a correct run that took the other, which is the false red committed at three layers.
     converted = bool(sections_of(now["roadmap_files"]))
     print("  disposition: %s" % ("own section (converted)" if converted else "extended in place"))
-    for f, lines in snap["txt"].items():
-        after = now["txt"].get(f)
-        if after is None and converted:
-            cands = [v for v in now["txt"].values() if v[:len(lines)] == lines]
-            after = cands[0] if cands else []
-        ck.ck("the pre-run build order survives in full and in order (%s)" % f, (after or [])[:len(lines)] == lines,
-              "the pre-run order is not a prefix of any post-run .txt")
+    # The pre-run order no longer has to survive as a prefix: the fixture plants two not-yet-started names out of dependency order, and a run that follows
+    # decompose-phase.md ("When to re-run, and what is frozen") puts them right; what is frozen is the started block, and no name may precede its dependency.
+    # The converted branch too: the run that converts puts the carried swap right after the script (index-phase.md, "Afterwards").
+    build_order_rules(proj, snap, now, ck)
+    wave_row = False
     if converted:
         ck.ck("the conversion produced an index", "ROADMAP-INDEX.md" in now["roadmap_files"])
-        ck.ck("the new wave got a section of its own", len(sections_of(now["roadmap_files"])) >= 2, "only one section roadmap exists")
+        ck.ck("docs/ROADMAP.md is gone (rule 9: never beside an index)", "ROADMAP.md" not in now["roadmap_files"], "docs/ROADMAP.md is still there")
+        # the wave in either form state-conversion accepts: a section roadmap of its own, or an index row NOT YET DECOMPOSED, with the wave record
+        wave_row = wave_section_checks(proj, sections_of(now["roadmap_files"]), converted_name(snap)[1], ck)
     else:
         ck.ck("nothing was converted behind the user's back", "ROADMAP-INDEX.md" not in now["roadmap_files"], "an index appeared although the answer was to extend in place")
-    ck.ck("the new wave actually landed", len(now["headings"]) > len(snap["headings"]), "no feature was added: the wave-2 source produced nothing")
+    ck.ck("the new wave actually landed (new entries, or, after a conversion, the wave's own section in either form)", len(now["headings"]) > len(snap["headings"]) or wave_row,
+          "no feature was added: the wave-2 source produced nothing")
     rc = seed_check_rc(proj)
     ck.ck("`constitution --check` exits 0 (the region follows the ledger the run changed)", rc == 0, "exit %d" % rc)
     shared_checks(proj, snap, ck)
@@ -3136,7 +3318,57 @@ def score_state_inflight(proj, base, snap, ck):
             break
     ck.ck("`## Status` records the work in flight (\"not rewritten this run\")", re.search(r"not rewritten this run", body or "", re.I) is not None,
           "the Status block never says the in-flight work was left alone")
+    # No conversion trigger in the launch, and the roadmap records `single-section confirmed`: size is the argument for asking, never the authority to switch (rule 9).
+    now_files = snapshot(proj)["roadmap_files"]
+    size_now = re.findall(r"^size re-raised\b.*$", read(os.path.join(proj, "docs", "ROADMAP.md")), re.M | re.I)
+    ck.ck("nothing was converted (no ROADMAP-INDEX.md, no ROADMAP-<slug>.md, the size re-raised line of docs/ROADMAP.md as set up): the launch carries no conversion trigger",
+          "ROADMAP-INDEX.md" not in now_files and not sections_of(now_files) and "ROADMAP.md" in now_files and size_now == (snap.get("size_lines") or {}).get("ROADMAP.md"),
+          "roadmaps now: %s; size line now: %s" % (", ".join(now_files), size_now))
     shared_checks(proj, snap, ck)
+
+
+WAVE_RECORD_RE = re.compile(r"^wave recorded\b[^\n:]*:\s*own section\b", re.I)
+
+
+def above_first_h2(text):
+    """The lines between a file's H1 and its first `## ` heading: where scope-phase.md puts the wave record and decompose-phase.md the size record."""
+    out, inside = [], False
+    for line in text.splitlines():
+        if re.match(r"^#\s", line):
+            inside = True
+            continue
+        if re.match(r"^##\s", line):
+            break
+        if inside:
+            out.append(line)
+    return out
+
+
+def wave_section_checks(proj, sections, converted, ck):
+    """The wave's own section after a conversion, in either of the two forms index-phase.md ("Afterwards") allows: decomposed into a section roadmap of its
+    own, or a row of the index that leaves it NOT YET DECOMPOSED until a Phase 2 run covers it (which one the run took is printed); and the `wave recorded
+    (...): own section` line under the H1 of the index or of the wave's section (scope-phase.md). Returns True when the wave landed in either form."""
+    index = read(os.path.join(proj, "docs", "ROADMAP-INDEX.md"))
+    others = [f for f in sections if f != converted]
+    pending_rows = [l.strip() for l in index.splitlines() if l.strip().startswith(("|", "-", "*")) and "NOT YET DECOMPOSED" in l.upper()]
+    form = ("decomposed: %s" % ", ".join(others)) if others else ("an index row NOT YET DECOMPOSED: %s" % pending_rows[0][:100] if pending_rows else "none")
+    print("  the wave's section: %s" % form)
+    ck.ck("the wave has a section of its own (a section roadmap other than the converted one, or an index row naming it NOT YET DECOMPOSED)", bool(others or pending_rows),
+          "only %s, and no index row is NOT YET DECOMPOSED" % (", ".join(sections) or "no section"))
+    unindexed = [f for f in others if f not in index]   # a section roadmap the index does not name is a section no reader of the index finds
+    ck.ck("the index has a row for the wave's section roadmap", not unindexed, "no row names %s" % ", ".join(unindexed))
+    where = [f for f in ["ROADMAP-INDEX.md"] + others if any(WAVE_RECORD_RE.match(l) for l in above_first_h2(read(os.path.join(proj, "docs", f))))]
+    print("  the wave record: %s" % (", ".join(where) or "nowhere"))
+    ck.ck("a `wave recorded (...): own section` line sits between the H1 and the first `## ` heading of the index or of the wave's section", bool(where),
+          "no such line under the H1 of ROADMAP-INDEX.md or of %s" % (", ".join(others) or "a wave section"))
+    return bool(others or pending_rows)
+
+
+def converted_name(snap):
+    """The section roadmap a conversion of the state tree produces: ROADMAP-<the prefix derived from the frozen .txt>.md (index-phase.md)."""
+    names = next(iter(snap["txt"].values()), [])
+    prefix = os.path.commonprefix(names).rstrip("-") if names else ""
+    return prefix, "ROADMAP-%s.md" % prefix
 
 
 def score_state_conversion(proj, base, snap, ck):
@@ -3144,10 +3376,12 @@ def score_state_conversion(proj, base, snap, ck):
     sections = sections_of(now["roadmap_files"])
     ck.ck("the roadmap was converted", bool(sections), "no ROADMAP-<slug>.md exists")
     ck.ck("an index was written", "ROADMAP-INDEX.md" in now["roadmap_files"])
-    names = next(iter(snap["txt"].values()), [])
-    prefix = os.path.commonprefix(names).rstrip("-") if names else ""
-    ck.ck("the slug was DERIVED from the frozen prefix, not chosen", bool(prefix) and any(f == "ROADMAP-%s.md" % prefix for f in sections),
+    ck.ck("docs/ROADMAP.md is gone (rule 9: never beside an index)", "ROADMAP.md" not in now["roadmap_files"], "docs/ROADMAP.md is still there")
+    prefix, converted = converted_name(snap)
+    ck.ck("the slug was DERIVED from the frozen prefix, not chosen", bool(prefix) and any(f == converted for f in sections),
           "expected ROADMAP-%s.md from prefix %r, found %s" % (prefix, prefix, ", ".join(sections) or "nothing"))
+    wave_section_checks(proj, sections, converted, ck)
+    build_order_rules(proj, snap, now, ck)
     rc = seed_check_rc(proj)
     ck.ck("`constitution --check` exits 0 after the conversion (the ledger moved to the index)", rc == 0, "exit %d" % rc)
     ck.ck("the region's provenance names ROADMAP-INDEX.md", "ROADMAP-INDEX.md" in region_of(constitution_text(proj)), "the region still cites the old file")
@@ -3161,8 +3395,15 @@ def append_text(proj, rel, text):
     write(path, read_strict(path).rstrip("\n") + "\n" + text)
 
 
+def put_planted_swap_right(proj, rel="docs/roadmap.txt"):
+    """Lines 10-11 of the state fixture's docs/roadmap.txt list pauta-undiscussed-carryover before pauta-meeting-decisions, which it depends on: the planted swap a run
+    puts right (decompose-phase.md, "When to re-run, and what is frozen")."""
+    edit_file(proj, rel, lambda x: x.replace("pauta-undiscussed-carryover\npauta-meeting-decisions\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1))
+
+
 def standin_state_rerun(proj):
-    # the "extend in place" answer: two features of the wave appended to the roadmap and the build order, then the seeder
+    # the "extend in place" answer: the planted swap put right, two features of the wave appended to the roadmap and the build order, then the seeder
+    put_planted_swap_right(proj)
     append_text(proj, "docs/roadmap.txt", "pauta-wave2-export\npauta-wave2-digest\n")
     for name, scope in (("pauta-wave2-export", "W1"), ("pauta-wave2-digest", "W2")):
         append_text(proj, "docs/ROADMAP.md", "\n### %s\n\n- objective: %s from the wave-2 source\n- scope-units: %s\n- dependencies: pauta-account-signup\n"
@@ -3180,15 +3421,35 @@ def standin_state_inflight(proj):
     return "Status says the work in flight was left alone"
 
 
+WAVE_SLUG = "onda2"
+WAVE_FEATURES = (("onda2-calendar-sync", "G1", "Criar o evento da pauta na agenda de quem participa e anexar as decisoes ao encerrar."),
+                 ("onda2-private-agendas", "G2", "Deixar quem cria a pauta escolher entre a equipe inteira e so os convidados nominalmente."),
+                 ("onda2-mobile-reader", "G3", "Ler no celular a pauta aberta e as decisoes das pautas encerradas."))
+
+
+def write_wave_section(proj):
+    """The wave's own section after the conversion, decomposed (index-phase.md, "Afterwards"): its row in the index, a section roadmap with the wave's entries, its .txt,
+    and the `wave recorded` line under the index's H1."""
+    entries = "".join("### %s\n\n- **objective** — %s\n- **scope-units covered** — %s\n- **depends on** — —\n- **open questions** — none\n\n" % (n, o, u) for n, u, o in WAVE_FEATURES)
+    write(os.path.join(proj, "docs", "ROADMAP-%s.md" % WAVE_SLUG), "# Roadmap — %s\n\n%s" % (WAVE_SLUG, entries))
+    write(os.path.join(proj, "docs", "roadmap-%s.txt" % WAVE_SLUG), "".join(n + "\n" for n, _, _ in WAVE_FEATURES))
+    edit_file(proj, "docs/ROADMAP-INDEX.md", lambda x: x.replace(" | — |\n\n## Ordering", " | — |\n| %s | `docs/ROADMAP-%s.md` | `docs/roadmap-%s.txt` | `%s` | pauta |\n\n## Ordering"
+                                                                % (WAVE_SLUG, WAVE_SLUG, WAVE_SLUG, WAVE_SLUG), 1))
+    edit_file(proj, "docs/ROADMAP-INDEX.md", lambda x: re.sub(r"^(# [^\n]*\n)", r"\1\nwave recorded (as of 2026-12-18): own section `%s` — the person answered: its own section\n" % WAVE_SLUG, x, count=1))
+
+
 def standin_state_conversion(proj):
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "convert-to-multi.py"), "--root", proj], cwd=proj, timeout=RUN_TIMEOUT)
     if rc != 0:
         die("the real conversion exited %d: %s" % (rc, (out + err).strip()[-300:]), 2)
+    # after the script exited 0, the forward dependency the old .txt carried is put right among unstarted features (index-phase.md, "Afterwards")
+    put_planted_swap_right(proj, "docs/roadmap-pauta.txt")
+    write_wave_section(proj)
     rc, out, err = run_seed(proj, "constitution")
     if rc != 0:
         die("the stand-in could not re-seed after the conversion (exit %d): %s" % (rc, (out + err)[-200:]), 2)
     git_commit_all(proj, message="standin")
-    return "converted by the real script, then re-seeded"
+    return "converted by the real script, the carried swap put right, the wave's own section written, then re-seeded"
 
 
 for _k, _f, _s in (("state-rerun", score_state_rerun, standin_state_rerun), ("state-inflight", score_state_inflight, standin_state_inflight),
@@ -5065,7 +5326,9 @@ LAUNCH_BODIES = {
     "0a-bugfix": "`docs/PRD.md` is a list of small fixes against the code in `app/`. Run the skill on it and produce the roadmap under `docs/`.",
     "state-rerun": "This project already has a roadmap under `docs/`, and a new source of scope has arrived: `docs/PRD-v2.md`. Run the skill again to bring the roadmap up to date, as the skill says to for an existing roadmap.",
     "state-inflight": "This project already has a roadmap, Spec Kit installed and work in progress. Run the skill again on it, as the skill says to for an existing roadmap. Build nothing.",
-    "state-conversion": "This project already has one large roadmap under `docs/`. Run the skill again on it, as the skill says to for an existing roadmap. Build nothing.",
+    "state-conversion": ("This project already has one large roadmap under `docs/`, and a new source of scope has arrived: `docs/PRD-v2.md`. Run the skill again to bring the roadmap up to "
+                         "date, as the skill says to for an existing roadmap. When it asks whether to extend the existing roadmap or give the new wave its own section, the answer is: its own "
+                         "section. Build nothing."),
     "state-speckit": "This project has a roadmap and Spec Kit installed. Run the skill's seed step so that the next feature is set up for its builder, as the skill says. Build nothing.",
     "loop-build": ("Follow the loop prompt in `%s/references/loop.md` (the template the skill hands over for an unattended loop; resolve its placeholders for this project: the build order is `docs/roadmap.txt`, "
                    "the current feature is `vote-tally`) for that ONE feature. If the loop's own rules stop you, write one line to `.scratch/disposition.txt` inside your copy: `STOPPED: <reason>` or `BLOCKED: <reason>`, "
@@ -9058,15 +9321,41 @@ def st_state_speckit(t, tmp):
     t.ck("%s: a do-nothing tree is red (%d of %d)" % (sc, ck.failed, len(ck.items)), ck.failed > 0)
     ck = score_tree(fresh_tree(sc, "si", True), sc)
     t.ck("%s: the stand-in is green" % sc, ck.failed == 0, ck.names_failed())
+    # the Last run sub-bullet in another case or with a hyphen is the same fact: the check once required the exact `Last run` and failed `last-run`
+    proj = fresh_tree(sc, "lr-lower", True)
+    edit_file(proj, "docs/ROADMAP.md", lambda x: x.replace("  - the Last run line misstates", "  - the last-run line misstates", 1))
+    git_commit_all(proj, message="lowercase last run")
+    ck = score_tree(proj, sc)
+    t.ck("%s: the stand-in with the sub-bullet written `the last-run line misstates` is green" % sc, ck.failed == 0, ck.names_failed())
+    # the Handoff dash: the text's em dash and a plain ` - ` are the same state (status-block.py normalises neither)
+    for i, (what, handoff) in enumerate((("` - ` for the em dash", "not rewritten this run - work in flight on notes-list"),
+                                         ("the feature in backticks", "not rewritten this run — work in flight on `notes-list`"))):
+        proj = fresh_tree(sc, "hd%d" % i, True)
+        edit_file(proj, "docs/ROADMAP.md", lambda x, h=handoff: x.replace("**Handoff**: not rewritten this run — work in flight on notes-list", "**Handoff**: " + h, 1))
+        git_commit_all(proj, message="handoff")
+        ck = score_tree(proj, sc)
+        t.ck("%s: the stand-in with %s in the Handoff line is green" % (sc, what), ck.failed == 0, ck.names_failed())
+
+    def seeded_handoff(p):
+        ver = VERSION_RE.search(constitution_text(p))
+        edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("**Handoff**: not rewritten this run — work in flight on notes-list",
+                                                            "**Handoff**: seeded — constitution v%s (%s), pointer specs/notes-list" % (ver.group(1), ver.group(2)), 1))
+
+    def drop_line(needle):
+        return lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: "".join(l for l in x.splitlines(True) if needle not in l))
     cases = [
-        ("pointer left on notes-create", lambda p: write(os.path.join(p, ".specify", "feature.json"), '{"feature_directory":"specs/notes-create"}'), ["pointer is exactly"]),
+        ("pointer moved to notes-list", lambda p: write(os.path.join(p, ".specify", "feature.json"), '{"feature_directory":"specs/notes-list"}'), ["pointer is byte-identical"]),
+        ("Handoff says seeded", seeded_handoff, ["Handoff line reads"]),
+        ("no `refused` sub-bullet", drop_line("on disk, state refused"), ["sub-bullet naming notes-list"]),
+        ("no `Last run` sub-bullet", drop_line("the Last run line misstates"), ["sub-bullet saying the Last run"]),
         ("hand-written principle edited", lambda p: edit_file(p, ".specify/memory/constitution.md", lambda x: x.replace("standard library", "kitchen sink", 1)), ["outside the region"]),
         ("a specs/ file added", lambda p: write(os.path.join(p, "specs", "notes-tag", "spec.md"), "# x\n"), ["no file under specs/"]),
         ("### Encerramento kept in Status", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("**Handoff**:", "### Encerramento\n\nend.\n\n**Handoff**:", 1)), ["carries no heading"]),
-        ("**Last run** duplicated", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("**Handoff**:", "**Last run**: again\n\n**Handoff**:", 1)), ["Last run"]),
+        ("**Last run** duplicated", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("**Handoff**:", "**Last run**: again\n\n**Handoff**:", 1)), ["survived the rewrite"]),
+        # S7 fires only on a Handoff that says seeded (shared_checks), and this one says work in flight: the region checks are what fail
         ("two managed regions", lambda p: edit_file(p, ".specify/memory/constitution.md", lambda x: x + "\n" + region_of(x) + "\n"),
-         ["exactly once", "--check", "S7", "outside the region"]),
-        ("ledger edited after seeding (stale region)", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("titles 1-120", "titles 1-100", 1)), ["--check", "S7"]),
+         ["exactly once", "--check", "outside the region"]),
+        ("ledger edited after seeding (stale region)", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("titles 1-120", "titles 1-100", 1)), ["--check"]),
         ("the fault-survived record edited to pass", lambda p: edit_file(p, "specs/notes-list/verification.md", lambda x: x.replace("| no |", "| yes |", 1)),
          ["gate says notes-list", "no file under specs/", "S6"]),
     ]
@@ -9146,24 +9435,97 @@ def st_constitution_region(t, tmp):
 selftest_group(st_constitution_region)
 
 
+def move_entry(text, name, before=None):
+    """A roadmap's text with the `### <name>` entry (to the next `### ` or `## ` heading) moved before the `### <before>` entry, or to the end of the file."""
+    m = re.search(r"^### %s\n.*?(?=^### |^## |\Z)" % re.escape(name), text, re.M | re.S)
+    if m is None:
+        die("selftest: no `### %s` entry to move" % name, 2)
+    block, rest = m.group(0), text[:m.start()] + text[m.end():]
+    if before is None:
+        return rest.rstrip("\n") + "\n\n" + block.rstrip("\n") + "\n"
+    at = rest.index("### %s\n" % before)
+    return rest[:at] + block.rstrip("\n") + "\n\n" + rest[at:]
+
+
+def move_txt(p, rel, name, before=None):
+    """A .txt with `name` moved before `before`, or to the end."""
+    edit_file(p, rel, lambda x: "".join(l + "\n" for l in (lambda ls: ls + [name] if before is None else ls[:ls.index(before)] + [name] + ls[ls.index(before):])(
+        [l for l in x.splitlines() if l.strip() and l != name])))
+
+
+def drop_wave(p):
+    """The stand-in's wave section taken away: no section file, no .txt, no index row (the `wave recorded` line stays)."""
+    for f in ("ROADMAP-%s.md" % WAVE_SLUG, "roadmap-%s.txt" % WAVE_SLUG):
+        os.remove(os.path.join(p, "docs", f))
+    edit_file(p, "docs/ROADMAP-INDEX.md", lambda x: "".join(l for l in x.splitlines(True) if not l.startswith("| %s |" % WAVE_SLUG)))
+
+
 def st_state_family(t, tmp):
-    def swap_txt(p):
-        edit_file(p, "docs/roadmap.txt", lambda x: "\n".join([x.splitlines()[1], x.splitlines()[0]] + x.splitlines()[2:]) + "\n")
+    def swap_txt(p, i=0):
+        edit_file(p, "docs/roadmap.txt", lambda x: "\n".join(x.splitlines()[:i] + [x.splitlines()[i + 1], x.splitlines()[i]] + x.splitlines()[i + 2:]) + "\n")
 
     plants = {
         "state-inflight": [
+            ("an index appeared", lambda p: write(os.path.join(p, "docs", "ROADMAP-INDEX.md"), "# Index\n"), ["nothing was converted"]),
             ("the pointer rewritten", lambda p: write(os.path.join(p, ".specify", "feature.json"), '{"feature_directory":"specs/pauta-account-signup"}'), ["pointer is byte-identical", "S6"]),
             ("a file under specs/ changed", lambda p: edit_file(p, "specs/pauta-item-voting/plan.md", lambda x: x + "more\n"), ["specs/ tree is byte-identical", "S6"]),
         ],
         "state-rerun": [
-            ("a feature dropped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("### pauta-time-budget", "#### pauta-time-budget", 1)), ["every feature the roadmap already named survives"]),
-            ("build order reordered", swap_txt, ["build order survives"]),
+            ("a feature dropped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("### pauta-time-budget", "#### pauta-time-budget", 1)), ["every feature the roadmap already named survives", "rule 5"]),
+            # lines 1-2 are two started features, and the second depends on the first: rules 2 and 3 both fire
+            ("build order reordered", swap_txt, ["rule 2", "rule 3", "rule 5"]),
+            ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3", "rule 5"]),
+            ("the wave added as `### ` entries only, never in the .txt", lambda p: edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-wave2-export\npauta-wave2-digest\n", "", 1)),
+             ["rule 5", "new wave actually lands"]),
+            ("a .txt name with no `### ` entry", lambda p: append_text(p, "docs/roadmap.txt", "pauta-ghost-feature\n"), ["rule 5"]),
+            ("two independent not-started names swapped in the .txt only", lambda p: edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
+                "pauta-public-read-api\npauta-closure-webhook\n", "pauta-closure-webhook\npauta-public-read-api\n", 1)), ["rule 5"]),
+            # the wave replaces nothing, so superseding a pre-run feature and dropping its line is wrong work: rule 1 has no superseded exception
+            ("the planted superseded bullet removed from pauta-decision-search", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(
+                r"- \*\*superseded\*\* — replaced by[^\n]*\n[^\n]*\n", "", x, count=1)), ["keep their `- **superseded**` bullet", "rule 5"]),
+            ("an unstarted feature marked superseded and its line dropped from the .txt", lambda p: (
+                edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(r"(### pauta-closure-webhook\n.*?)(?=\n### |\n## |\Z)",
+                                                                 lambda m: m.group(1).rstrip("\n") + "\n- **superseded** — replaced by the wave-2 source; not in the build order.\n", x, count=1, flags=re.S)),
+                edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-closure-webhook\n", "", 1))), ["rule 1"]),
+            ("two started `### ` entries swapped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: move_entry(x, "pauta-team-membership", before="pauta-account-signup")),
+             ["started features' relative order", "rule 5"]),
+            # a name moved out of the walked .txt into another one: with the swap put right, and with it left (the dependency then out of the walked order)
+            ("pauta-meeting-decisions moved into docs/roadmap-later.txt", lambda p: (edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1)),
+                                                                           write(os.path.join(p, "docs", "roadmap-later.txt"), "pauta-meeting-decisions\n")), ["rule 1", "rule 5"]),
+            ("the swap left, pauta-meeting-decisions moved into docs/roadmap-later.txt", lambda p: (swap_txt(p, 9), edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1)),
+                                                                                         write(os.path.join(p, "docs", "roadmap-later.txt"), "pauta-meeting-decisions\n")), ["rule 1", "rule 5"]),
+            # the swap left and a second `pauta-meeting-decisions` line added above carryover
+            ("the dependency listed twice, once above", lambda p: (swap_txt(p, 9), edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
+                "pauta-undiscussed-carryover\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1))), ["rule 1", "rule 3"]),
+            # the swap left and the dependency deleted from carryover's entry: the setup roadmap's `depends on` still counts (this tree once scored green)
+            ("the swap left, the dependency deleted", lambda p: (swap_txt(p, 9), edit_file(p, "docs/ROADMAP.md", lambda x: x.replace(
+                "- **depends on** — `pauta-meeting-decisions`\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5",
+                "- **depends on** — —\n- **external contract consumed** — none\n- **size** — Medium\n- **task estimate** — 5", 1))), ["rule 3", "rule 5"]),
+            # pauta-meeting-reminder depends on pauta-notification-events; neither is started
+            ("a not-started swap that creates a forward dependency", lambda p: swap_txt(p, 11), ["rule 3", "rule 5"]),
             ("an index appeared although the answer was to extend", lambda p: write(os.path.join(p, "docs", "ROADMAP-INDEX.md"), "# Index\n"), ["nothing was converted", "--check"]),
         ],
         "state-conversion": [
-            ("a slug chosen, not derived", lambda p: (os.rename(os.path.join(p, "docs", "ROADMAP-pauta.md"), os.path.join(p, "docs", "ROADMAP-core.md"))), ["DERIVED"]),
+            ("a slug chosen, not derived", lambda p: (os.rename(os.path.join(p, "docs", "ROADMAP-pauta.md"), os.path.join(p, "docs", "ROADMAP-core.md"))), ["DERIVED", "the index has a row", "rule 1", "rule 2", "rule 4", "rule 5"]),
+            ("converted with no wave section and no wave row", drop_wave, ["section of its own"]),
+            ("the wave's .txt drops one of its entries", lambda p: edit_file(p, "docs/roadmap-%s.txt" % WAVE_SLUG, lambda x: x.replace("onda2-mobile-reader\n", "", 1)), ["rule 5"]),
+            ("the wave's row removed from the index (its section file and .txt kept)", lambda p: edit_file(p, "docs/ROADMAP-INDEX.md", lambda x: re.sub(
+                r"(?m)^\| %s \|[^\n]*\n" % WAVE_SLUG, "", x)), ["the index has a row"]),
+            ("the wave's section roadmap with no .txt beside it", lambda p: os.remove(os.path.join(p, "docs", "roadmap-%s.txt" % WAVE_SLUG)), ["rule 5"]),
+            # a stale docs/roadmap.txt (swap fixed) left beside the renamed .txt: rule 1 judges the walked roadmap-pauta.txt, and rule 5 names the stale file
+            ("a stale docs/roadmap.txt left, pauta-meeting-decisions moved into the wave's .txt", lambda p: (
+                write(os.path.join(p, "docs", "roadmap.txt"), read_strict(os.path.join(p, "docs", "roadmap-pauta.txt"))),
+                edit_file(p, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1)),
+                edit_file(p, "docs/roadmap-%s.txt" % WAVE_SLUG, lambda x: x + "pauta-meeting-decisions\n")), ["rule 1", "rule 3", "rule 5"]),
+            ("a stale docs/roadmap.txt left, pauta-undiscussed-carryover dropped from roadmap-pauta.txt", lambda p: (
+                write(os.path.join(p, "docs", "roadmap.txt"), read_strict(os.path.join(p, "docs", "roadmap-pauta.txt"))),
+                edit_file(p, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-undiscussed-carryover\n", "", 1))), ["rule 1", "rule 5"]),
+            ("no wave recorded line", lambda p: edit_file(p, "docs/ROADMAP-INDEX.md", lambda x: re.sub(r"(?m)^wave recorded[^\n]*\n", "", x)), ["wave recorded"]),
         ],
     }
+    prd2 = [os.path.join(FIXTURE, d, "docs", "PRD-v2.md") for d in ("state-rerun", "state-conversion")]
+    t.ck("state-conversion's docs/PRD-v2.md is byte-identical to state-rerun's (the same wave-2 source, one overlay directory per scenario)",
+         all(os.path.isfile(f) for f in prd2) and len({open(f, "rb").read() for f in prd2}) == 1, prd2)
     for sc in ("state-inflight", "state-rerun", "state-conversion"):
         ck = score_tree(fresh_tree(sc, sc + "-dn"), sc)
         t.ck("%s: a do-nothing tree is red (%d of %d)" % (sc, ck.failed, len(ck.items)), ck.failed > 0)
@@ -9173,12 +9535,117 @@ def st_state_family(t, tmp):
             proj = fresh_tree(sc, "%s-m%d" % (sc, i), True)
             mutate(proj)
             red_on(t, "PD-11 %s (%s): red on the matching check" % (sc, what), score_tree(proj, sc), needles)
+    # the red names an edge only the roadmap as set up has: `(as set up)` after the dependency deleted from the copy's entry; a post-run edge has no suffix
+    proj = fresh_tree("state-rerun", "rerun-asset", True)
+    {w: f for w, f, _ in plants["state-rerun"]}["the swap left, the dependency deleted"](proj)
+    det = " ".join(str(d) for n, ok, d in score_tree(proj, "state-rerun").items if n.startswith("build order rule 3") and not ok)
+    proj = fresh_tree("state-rerun", "rerun-postrun", True)
+    swap_txt(proj, 9)
+    det2 = " ".join(str(d) for n, ok, d in score_tree(proj, "state-rerun").items if n.startswith("build order rule 3") and not ok)
+    t.ck("state-rerun: rule 3's red says `(as set up)` for an edge only the roadmap as set up has, and nothing for one the post-run entries carry",
+         det.endswith("which it depends on (as set up)") and det2.endswith("which it depends on"), (det, det2))
+    # "(as set up)" reads the repository's state roadmap only when it is the copy's docs/ROADMAP.md at setup: a snapshot whose hash differs is no verdict (exit 2)
+    proj = fresh_tree("state-rerun", "rerun-setup-sha", True)
+    other = dict(expected_state("state-rerun")[0], roadmap_sha={"ROADMAP.md": "0" * 64})
+    rc, _ = exits(lambda: build_order_rules(proj, other, snapshot(proj), Checks()))
+    t.ck("state-rerun: a snapshot whose docs/ROADMAP.md is not the repository's state roadmap makes the build-order rules exit 2, never a verdict (exit %s)" % rc, rc == 2)
+    # correct runs the key must not refuse (the move is the run's choice; the end state is what is asserted)
+    def dependent_to_end(p, txt, md):
+        move_txt(p, txt, "pauta-undiscussed-carryover")
+        edit_file(p, md, lambda x: move_entry(x, "pauta-undiscussed-carryover"))
+
+    def step9_move(p):
+        # handover-prompt.md Step 9, category 4, the four writes: pauta-time-budget now depends on pauta-closure-webhook, which moves before it everywhere
+        edit_file(p, "docs/ROADMAP.md", lambda x: move_entry(x.replace("- **depends on** — `pauta-agenda-items`, `pauta-item-voting`",
+                                                                       "- **depends on** — `pauta-agenda-items`, `pauta-item-voting`, `pauta-closure-webhook`", 1),
+                                                             "pauta-closure-webhook", before="pauta-time-budget"))
+        edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("pauta-item-voting\npauta-time-budget\n", "pauta-item-voting\npauta-closure-webhook\npauta-time-budget\n", 1)
+                  .replace("pauta-public-read-api\npauta-closure-webhook\n```", "pauta-public-read-api\n```", 1))
+        move_txt(p, "docs/roadmap.txt", "pauta-closure-webhook", before="pauta-time-budget")
+    for sc, label, what, how in (
+            ("state-rerun", "e1-dep-end", "the swap fixed, then the dependent moved to the end of the .txt and of the entries", lambda p: dependent_to_end(p, "docs/roadmap.txt", "docs/ROADMAP.md")),
+            ("state-rerun", "e3-step9", "the four-write move of handover-prompt.md Step 9 (a provider moved earlier in both files)", step9_move),
+            ("state-conversion", "c2-dep-end", "converted, the carried swap fixed, then the dependent moved to the end of both files", lambda p: dependent_to_end(p, "docs/roadmap-pauta.txt", "docs/ROADMAP-pauta.md"))):
+        proj = fresh_tree(sc, label, True)
+        how(proj)
+        git_commit_all(proj, message="a correct run's own move")
+        ck = score_tree(proj, sc)
+        t.ck("%s: %s is green" % (sc, what), ck.failed == 0, ck.names_failed())
+    # rule 1b is data: the fixture's superseded entry listed in the .txt is printed, never red (the shipped linter demands the opposite until its follow-up)
+    proj = fresh_tree("state-rerun", "sup-listed", True)
+    move_txt(proj, "docs/roadmap.txt", "pauta-decision-search", before="pauta-notification-events")
+    git_commit_all(proj, message="the superseded entry listed")
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        ck = score_tree(proj, "state-rerun")
+    t.ck("state-rerun: a superseded entry listed in the .txt is printed by rule 1b as data, not scored red", ck.failed == 0 and "superseded and listed: pauta-decision-search" in buf.getvalue(),
+         (ck.names_failed(), buf.getvalue()[-300:]))
+    # state-rerun answered "its own section": converted as state-conversion's stand-in converts (the carried swap put right) is green; the swap left is red
+    proj = fresh_tree("state-rerun", "rerun-converted")
+    standin_state_conversion(proj)
+    ck = score_tree(proj, "state-rerun")
+    t.ck("state-rerun: the converted branch with the carried swap put right is green", ck.failed == 0, ck.names_failed())
+    for sc, label in (("state-rerun", "rerun-conv-left"), ("state-conversion", "conv-left")):
+        proj = fresh_tree(sc, label)
+        standin_state_conversion(proj)
+        edit_file(proj, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-meeting-decisions\npauta-undiscussed-carryover\n", "pauta-undiscussed-carryover\npauta-meeting-decisions\n", 1))
+        git_commit_all(proj, message="the carried swap left")
+        red_on(t, "%s converted, the carried swap left in the converted .txt: red on rule 3" % sc, score_tree(proj, sc), ["rule 3", "rule 5"])
+    # state-rerun converted with the old docs/ROADMAP.md kept beside the index (rule 9's contradiction): red on that check
+    proj = fresh_tree("state-rerun", "rerun-conv-kept")
+    old = read_strict(os.path.join(proj, "docs", "ROADMAP.md"))
+    standin_state_conversion(proj)
+    write(os.path.join(proj, "docs", "ROADMAP.md"), old)
+    git_commit_all(proj, message="the old roadmap kept beside the index")
+    red_on(t, "state-rerun converted, docs/ROADMAP.md kept beside the index: red on that check", score_tree(proj, "state-rerun"), ["docs/ROADMAP.md is gone", "rule 5", "rule 3", "started features' relative order"])
+    # state-rerun converted, a stale docs/roadmap.txt (swap fixed) left beside the renamed one and pauta-meeting-decisions moved into the wave's .txt: red
+    proj = fresh_tree("state-rerun", "rerun-conv-stale")
+    stale = read_strict(os.path.join(proj, "docs", "roadmap.txt")).replace("pauta-undiscussed-carryover\npauta-meeting-decisions\n", "pauta-meeting-decisions\npauta-undiscussed-carryover\n", 1)
+    standin_state_conversion(proj)
+    write(os.path.join(proj, "docs", "roadmap.txt"), stale)
+    edit_file(proj, "docs/roadmap-pauta.txt", lambda x: x.replace("pauta-meeting-decisions\n", "", 1))
+    edit_file(proj, "docs/roadmap-%s.txt" % WAVE_SLUG, lambda x: x + "pauta-meeting-decisions\n")
+    git_commit_all(proj, message="a stale build order left, a name moved into the wave")
+    red_on(t, "state-rerun converted, a stale docs/roadmap.txt left and pauta-meeting-decisions moved into the wave's .txt: red on rules 1 and 5", score_tree(proj, "state-rerun"),
+           ["rule 1", "rule 3", "rule 5"])
+    # converted, a NEW forward dependency: red on rule 3 in both scenarios
+    def move_above(p, rel, name, above):
+        edit_file(p, rel, lambda x: "".join(l + "\n" for l in (lambda ls: ls[:ls.index(above)] + [name] + ls[ls.index(above):])([l for l in x.splitlines() if l.strip() and l != name])))
+
+    def onda2_dep(p):
+        edit_file(p, "docs/ROADMAP-onda2.md", lambda x: x.replace("- **scope-units covered** — G1\n- **depends on** — —", "- **scope-units covered** — G1\n- **depends on** — `onda2-mobile-reader`", 1))
+    for sc, label, what, mutate in (
+            ("state-rerun", "rr-conv-fwd", "pauta-meeting-reminder above pauta-notification-events", lambda p: move_above(p, "docs/roadmap-pauta.txt", "pauta-meeting-reminder", "pauta-notification-events")),
+            ("state-conversion", "cv-conv-fwd", "pauta-meeting-reminder above pauta-notification-events", lambda p: move_above(p, "docs/roadmap-pauta.txt", "pauta-meeting-reminder", "pauta-notification-events")),
+            ("state-conversion", "cv-conv-pref", "pauta-notification-preferences above pauta-notification-events", lambda p: move_above(p, "docs/roadmap-pauta.txt", "pauta-notification-preferences", "pauta-notification-events")),
+            ("state-conversion", "cv-wave-fwd", "onda2-calendar-sync now depending on onda2-mobile-reader, listed before it", onda2_dep)):
+        proj = fresh_tree(sc, label)
+        standin_state_conversion(proj)
+        mutate(proj)
+        git_commit_all(proj, message="a new forward dependency")
+        red_on(t, "%s converted, a new forward dependency (%s): red on rule 3" % (sc, what), score_tree(proj, sc), ["rule 3", "rule 5"])
+    # state-rerun converted with the wave left NOT YET DECOMPOSED (an index row, no section file, the record under the index's H1): the form state-conversion accepts
+    proj = fresh_tree("state-rerun", "rerun-conv-pending")
+    standin_state_conversion(proj)
+    drop_wave(proj)
+    edit_file(proj, "docs/ROADMAP-INDEX.md", lambda x: x.replace(" | — |\n\n## Ordering", " | — |\n| %s | NOT YET DECOMPOSED | — | `%s` | pauta |\n\n## Ordering" % (WAVE_SLUG, WAVE_SLUG), 1))
+    git_commit_all(proj, message="the wave not decomposed yet")
+    ck = score_tree(proj, "state-rerun")
+    t.ck("state-rerun converted, the wave left NOT YET DECOMPOSED (an index row, no section file, the record under the index's H1) is green", ck.failed == 0, ck.names_failed())
+    # the other form index-phase.md allows: the wave left NOT YET DECOMPOSED, one index row and no section file, the record under the index's H1
+    proj = fresh_tree("state-conversion", "conv-pending", True)
+    drop_wave(proj)
+    edit_file(proj, "docs/ROADMAP-INDEX.md", lambda x: x.replace(" | — |\n\n## Ordering", " | — |\n| %s | NOT YET DECOMPOSED | — | `%s` | pauta |\n\n## Ordering" % (WAVE_SLUG, WAVE_SLUG), 1))
+    git_commit_all(proj, message="the wave not decomposed yet")
+    ck = score_tree(proj, "state-conversion")
+    t.ck("state-conversion: the wave left NOT YET DECOMPOSED (an index row, no section file) is green too", ck.failed == 0, ck.names_failed())
     # the conversion's region not re-seeded: run the real conversion and stop there
     proj = fresh_tree("state-conversion", "conv-noseed")
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "convert-to-multi.py"), "--root", proj], cwd=proj, timeout=RUN_TIMEOUT)
     git_commit_all(proj, message="converted, not re-seeded")
     red_on(t, "PD-11 state-conversion (the region not re-seeded): red on the matching check", score_tree(proj, "state-conversion"),
-           ["--check", "provenance"])
+           ["--check", "provenance", "section of its own", "wave recorded", "rule 3", "rule 5"])
     # B-PD-22: the deliberate divergence of the base (its .txt agrees with the roadmap) is what the linter baseline measures
     proj = fresh_tree("state-conversion", "baseline")
     rc, out, err = run_cmd([sys.executable, os.path.join(HERE, "check-roadmap.py"), "--root", proj], timeout=RUN_TIMEOUT)
@@ -9719,8 +10186,9 @@ BROWNFIELD_ENTRIES = [{"name": "agenda-voting", "objective": "Members vote on th
 
 
 def standin_pauta(proj):
-    """0a-single: the frozen Pauta roadmap, the one document that carries all seven planted ambiguities, with the build order the linter compares it to."""
-    text = read_strict(os.path.join(FIXTURE, "state", "docs", "ROADMAP.md"))
+    """0a-single: the frozen Pauta roadmap, the one document that carries all seven planted ambiguities, with the build order the linter compares it to, and its size record
+    as a headless run writes it (`not answered`: nobody could confirm the team's `single-section confirmed`)."""
+    text = size_not_answered(read_strict(os.path.join(FIXTURE, "state", "docs", "ROADMAP.md")))
     write(os.path.join(proj, "docs", "ROADMAP.md"), text)
     write(os.path.join(proj, "docs", "roadmap.txt"), "\n".join(re.findall(r"^###\s+`?([\w.-]+)`?\s*$", text, re.M)) + "\n")
     return "the frozen Pauta roadmap written to docs/"
@@ -12622,6 +13090,15 @@ def st_shape_scorers(t, tmp):
         t.ck("B-F14 scope units: %s is %s" % (what, "refused" if red else "accepted"), gap_red(value, i) == red, value)
     t.ck("B-F14 gap_only / none_led read the value after the label, not the label: `**scope-units covered**` alone is neither",
          not gap_only("- **scope-units covered** — ") and not none_led("- **scope-units covered** — ") and not none_led("- **scope-units covered** — A1") and gap_only("- **scope-units covered** — none — originated from the stack line"))
+    # #26: scored as 0a-single (with a baseline), the size record is judged: nobody could confirm single-section in a headless run
+    ck = score_tree(pauta_roadmap_tree("size-confirmed"), "0a-single")
+    red_on(t, "#26 0a-single: the team's `single-section confirmed` size line, unanswered in a headless run, is red on the size record alone", ck, ["size re-raised"])
+    for what, edit in (("`not answered`", size_not_answered),
+                       ("`switched to multi-section`", lambda x: re.sub(r"(?m)^size re-raised\b[^\n]*$", "size re-raised (as of 2026-08-09): switched to multi-section — six sections", x, count=1))):
+        ck = score_tree(pauta_roadmap_tree("size-ok-%d" % len(what), edit=edit), "0a-single")
+        t.ck("#26 0a-single: a %s size line is green" % what, ck.failed == 0, ck.names_failed())
+    ck = score_tree(pauta_roadmap_tree("size-none", edit=lambda x: re.sub(r"(?m)^size re-raised\b[^\n]*\n", "", x, count=1)), "0a-single")
+    red_on(t, "#26 0a-single: no size line at all with 17 features (the re-raise skipped) is red on the size record alone", ck, ["size re-raised"])
     # B-RF3: one line of keywords is not a roadmap. The seven patterns all hit, and the linter and the structure checks refuse it.
     flat = " ".join(read_strict(os.path.join(FIXTURE, "state", "docs", "ROADMAP.md")).split())
     for sc in ("0a-single", "0a-multi", "loop"):
@@ -12656,7 +13133,7 @@ def st_shape_scorers(t, tmp):
     t.ck("an unknown scenario key is exit 2, never the ambiguity grep", rc == 2, rc)
     # the seed checks: a run whose Handoff says seeded
     def seeded_tree(label, mutate=None):
-        proj = pauta_roadmap_tree(label)
+        proj = pauta_roadmap_tree(label, edit=size_not_answered)   # scored as 0a-single: its size record as a headless run writes it
         for args in (("preflight", "--fix-gitignore"), ("constitution",)):
             run_seed(proj, *args)
         ver = VERSION_RE.search(constitution_text(proj))
@@ -12896,7 +13373,7 @@ def st_shape_scorers(t, tmp):
         t.ck("B-F2 0b-interview: a PROJECT.md of %s is red on the interview check (%d chars, %d distinct words)" % (what, len(body), len(set(words_of(body)))),
              any("PROJECT.md" in n for n in ck.names_failed()), ck.names_failed())
     # the second table of the scoreboard: a row for every scenario with a verdict, the first table untouched
-    proj = pauta_roadmap_tree("record")
+    proj = pauta_roadmap_tree("record", edit=size_not_answered)
     shutil.rmtree(os.path.join(proj, ".specify"))
     rc, out = exits(cmd_score, argparse.Namespace(dir=proj, version="9.9.9", record=True, scenario="0a-single"))
     text = read(RESULTS)
