@@ -422,7 +422,7 @@ state that is actually true:
 - `blocked — <question>` — seeded, but the target's blocker (Step 6, item 4) must be answered first
 - `superseded — decomposition invalidated this run (<category-5 gap on X | category-4 collision on Y>); do not act
   on this block until <the remedy>` — Step 9 writes this one at its re-run exit, and index-phase.md's conversion writes it
-  when a forward dependency the old build order carried has a started dependent (`Converting a single-section project to
+  when a forward dependency the old build order carried has a started dependent, or a started feature the dependent's move would carry (`Converting a single-section project to
   multi-section`, `Afterwards`), keeping in it the feature in flight and the dead path the replaced line named. The remedy for a category-5 gap is `Phase 2 re-runs and this skill's seed runs again from
   Step 1`; for a category-4 collision it is `the owner decides how the edge is resolved, then this skill's seed runs again
   from Step 1`: no re-run moves a started feature

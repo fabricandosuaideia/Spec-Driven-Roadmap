@@ -330,7 +330,7 @@ that answered entry is what the re-run reads instead of putting the same questio
 
 **What follows either re-run exit.** Three paths reach here: a category-5 stop, a category-4
 collision no legal move repairs, and the same collision met after a conversion to several sections (index-phase.md,
-"Afterwards": a forward dependency the old build order carried, whose dependent is already started). Hand over no prompt — not option B, and not option A: the target
+"Afterwards": a forward dependency the old build order carried, whose dependent, or a feature its move would carry, is already started). Hand over no prompt — not option B, and not option A: the target
 came out of a decomposition you have just proved wrong, and a re-run may reorder any feature that has
 no `specs/<name>/` directory yet, which the target by definition has not. Answers already
 written back stay on disk; they are correct and the re-run extends around them. On the conversion path
