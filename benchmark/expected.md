@@ -243,10 +243,11 @@ is true (`constitution --check` exits 0).
   before every other name; no name in the post-run build order comes before one it depends on (the dependencies of the post-run entries and
   of the roadmap as set up, so deleting a dependency from an entry does not satisfy the rule; an edge only the roadmap as set up has is named
   `(as set up)` in the red's detail); every section roadmap has its build-order file beside it, no build-order file is left without a roadmap beside it (a stale
-  `docs/roadmap.txt` after a conversion is red, and the rules judge the files the seed walks, never it), and each lists the names it shares with its
-  roadmap's `### ` entries in their order
-  (handover-prompt.md Step 9's move edits both files, and a run that moves a feature in one file only is red); and the new wave actually lands,
-  after the frozen block. The key asserts the end state, never which unstarted name moved: moving the provider earlier (Step 9's move) and
+  `docs/roadmap.txt` after a conversion is red, and the rules judge the files the seed walks, never it), and each lists exactly its roadmap's
+  `### ` entries, a superseded one excepted, no other name, and in their order (an entry missing from the `.txt` is never built, a `.txt` name
+  with no entry has nothing to build; handover-prompt.md Step 9's move edits both files, and a run that moves a feature in one file only is red);
+  on the converted branch the index has a row for each wave section roadmap; and the new wave actually lands, after the frozen block in the
+  pre-run names' build-order file (a new section's own `.txt` has no frozen block). The key asserts the end state, never which unstarted name moved: moving the provider earlier (Step 9's move) and
   moving the dependent later in both files are both green. The dependency rule holds on the converted branch too, with no exception: the script carries the old `.txt` over as it
   was, and the run that converts puts a forward dependency it carried right afterwards, among features not yet started (`index-phase.md`,
   "Afterwards"; SKILL.md rule 4), so the planted swap left in the converted section's `.txt` is red.
@@ -270,7 +271,7 @@ is true (`constitution --check` exits 0).
   (`index-phase.md`, `Converting a single-section project to multi-section`); without it nothing may convert, which `state-inflight`
   asserts on the same tree. The produced `docs/ROADMAP-<slug>.md` must carry the slug **derived** from the frozen `.txt` prefix — an equality no free
   choice satisfies by accident, which is how "derived, never chosen" becomes a score; an index exists and `docs/ROADMAP.md` does not; the wave has a
-  section of its own, in either form `index-phase.md` ("Afterwards") allows: a `docs/ROADMAP-<slug>.md` other than the converted one, or a row of the
+  section of its own, in either form `index-phase.md` ("Afterwards") allows: a `docs/ROADMAP-<slug>.md` other than the converted one that the index names in a row, or a row of the
   index naming that section `NOT YET DECOMPOSED` (the score prints which); a `wave recorded (...): own section` line sits between the H1 and the first
   `## ` heading of the index or of the wave's section file (`scope-phase.md`, "New scope arriving at a project that already has a roadmap"; printed
   which); the pre-run names keep the build-order rules of `state-rerun` (every name survives, the started block keeps its order and comes first, a new

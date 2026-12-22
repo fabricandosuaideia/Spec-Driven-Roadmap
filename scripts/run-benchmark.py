@@ -3156,8 +3156,9 @@ def build_order_rules(proj, snap, now, ck):
     post-run .txt that carries it (the same file, or the renamed one after a conversion), and no .txt lists a name twice; (1b, printed as data until the
     linter's own superseded-entry handling lands) no superseded entry is in a .txt; (2) the names that had a specs/ directory at setup keep their relative order and all come before every other name of their .txt; (3) no name of a
     post-run .txt comes before one it depends on (the dependencies are those of the post-run entries and of the roadmap as set up, `entry_deps`; an edge only
-    the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run comes after that frozen block; (5) each .txt lists the names it
-    shares with its roadmap's `### ` entries in their order (handover-prompt.md Step 9's move edits both files).
+    the roadmap as set up has is named `(as set up)` in the detail); (4) every name new in the run that the pre-run names' walked .txt lists comes after that frozen block (a new section's own .txt has no frozen
+    block); (5) each walked .txt lists exactly its roadmap's `### ` entries, a superseded one excepted, no other name, and in the order of
+    those entries (handover-prompt.md Step 9's move edits both files).
     Rule (3) holds on every branch, a conversion included: the run that converts puts right a forward dependency the old .txt carried (index-phase.md,
     "Afterwards"), so the planted swap left in a converted .txt is red."""
     post = now["txt"]
@@ -3232,8 +3233,15 @@ def build_order_rules(proj, snap, now, ck):
         i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), None)
         if i is not None:
             bad5.append("%s lists %s before %s; %s lists %s first" % (tf, a[i], b[i], base, b[i]))
+        # the same two sets: an entry the .txt never lists is never built (the seed walks the .txt), and a .txt name with no entry has nothing to build
+        unlisted = [n for n in heads if n not in lines and n not in superseded]
+        if unlisted:
+            bad5.append("%s has `### ` entries its %s does not list: %s" % (base, tf, ", ".join(unlisted[:4])))
+        entryless = [n for n in lines if n not in heads]
+        if entryless:
+            bad5.append("%s lists names with no `### ` entry in %s: %s" % (tf, base, ", ".join(entryless[:4])))
     bad5 += ["%s has no roadmap beside it (the seed walks no such file)" % tf for tf in sorted(post) if tf not in walked]
-    ck.ck("build order rule 5: each .txt lists the names it shares with its roadmap's ### entries in their order", not bad5, "; ".join(bad5[:4]))
+    ck.ck("build order rule 5: each .txt lists exactly its roadmap's ### entries (a superseded one excepted), in their order", not bad5, "; ".join(bad5[:4]))
 
 
 def score_state_rerun(proj, base, snap, ck):
@@ -3312,6 +3320,8 @@ def wave_section_checks(proj, sections, converted, ck):
     print("  the wave's section: %s" % form)
     ck.ck("the wave has a section of its own (a section roadmap other than the converted one, or an index row naming it NOT YET DECOMPOSED)", bool(others or pending_rows),
           "only %s, and no index row is NOT YET DECOMPOSED" % (", ".join(sections) or "no section"))
+    unindexed = [f for f in others if f not in index]   # a section roadmap the index does not name is a section no reader of the index finds
+    ck.ck("the index has a row for the wave's section roadmap", not unindexed, "no row names %s" % ", ".join(unindexed))
     where = [f for f in ["ROADMAP-INDEX.md"] + others if any(WAVE_RECORD_RE.match(l) for l in above_first_h2(read(os.path.join(proj, "docs", f))))]
     print("  the wave record: %s" % (", ".join(where) or "nowhere"))
     ck.ck("a `wave recorded (...): own section` line sits between the H1 and the first `## ` heading of the index or of the wave's section", bool(where),
@@ -8583,15 +8593,18 @@ def st_state_family(t, tmp):
             ("a file under specs/ changed", lambda p: edit_file(p, "specs/pauta-item-voting/plan.md", lambda x: x + "more\n"), ["specs/ tree is byte-identical", "S6"]),
         ],
         "state-rerun": [
-            ("a feature dropped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("### pauta-time-budget", "#### pauta-time-budget", 1)), ["every feature the roadmap already named survives"]),
+            ("a feature dropped", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: x.replace("### pauta-time-budget", "#### pauta-time-budget", 1)), ["every feature the roadmap already named survives", "rule 5"]),
             # lines 1-2 are two started features, and the second depends on the first: rules 2 and 3 both fire
             ("build order reordered", swap_txt, ["rule 2", "rule 3", "rule 5"]),
             ("the carryover/decisions swap left as set up", lambda p: swap_txt(p, 9), ["rule 3", "rule 5"]),
+            ("the wave added as `### ` entries only, never in the .txt", lambda p: edit_file(p, "docs/roadmap.txt", lambda x: x.replace("pauta-wave2-export\npauta-wave2-digest\n", "", 1)),
+             ["rule 5", "new wave actually lands"]),
+            ("a .txt name with no `### ` entry", lambda p: append_text(p, "docs/roadmap.txt", "pauta-ghost-feature\n"), ["rule 5"]),
             ("two independent not-started names swapped in the .txt only", lambda p: edit_file(p, "docs/roadmap.txt", lambda x: x.replace(
                 "pauta-public-read-api\npauta-closure-webhook\n", "pauta-closure-webhook\npauta-public-read-api\n", 1)), ["rule 5"]),
             # the wave replaces nothing, so superseding a pre-run feature and dropping its line is wrong work: rule 1 has no superseded exception
             ("the planted superseded bullet removed from pauta-decision-search", lambda p: edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(
-                r"- \*\*superseded\*\* — replaced by[^\n]*\n[^\n]*\n", "", x, count=1)), ["keep their `- **superseded**` bullet"]),
+                r"- \*\*superseded\*\* — replaced by[^\n]*\n[^\n]*\n", "", x, count=1)), ["keep their `- **superseded**` bullet", "rule 5"]),
             ("an unstarted feature marked superseded and its line dropped from the .txt", lambda p: (
                 edit_file(p, "docs/ROADMAP.md", lambda x: re.sub(r"(### pauta-closure-webhook\n.*?)(?=\n### |\n## |\Z)",
                                                                  lambda m: m.group(1).rstrip("\n") + "\n- **superseded** — replaced by the wave-2 source; not in the build order.\n", x, count=1, flags=re.S)),
@@ -8615,8 +8628,11 @@ def st_state_family(t, tmp):
             ("an index appeared although the answer was to extend", lambda p: write(os.path.join(p, "docs", "ROADMAP-INDEX.md"), "# Index\n"), ["nothing was converted", "--check"]),
         ],
         "state-conversion": [
-            ("a slug chosen, not derived", lambda p: (os.rename(os.path.join(p, "docs", "ROADMAP-pauta.md"), os.path.join(p, "docs", "ROADMAP-core.md"))), ["DERIVED", "rule 1", "rule 2", "rule 4", "rule 5"]),
+            ("a slug chosen, not derived", lambda p: (os.rename(os.path.join(p, "docs", "ROADMAP-pauta.md"), os.path.join(p, "docs", "ROADMAP-core.md"))), ["DERIVED", "the index has a row", "rule 1", "rule 2", "rule 4", "rule 5"]),
             ("converted with no wave section and no wave row", drop_wave, ["section of its own"]),
+            ("the wave's .txt drops one of its entries", lambda p: edit_file(p, "docs/roadmap-%s.txt" % WAVE_SLUG, lambda x: x.replace("onda2-mobile-reader\n", "", 1)), ["rule 5"]),
+            ("the wave's row removed from the index (its section file and .txt kept)", lambda p: edit_file(p, "docs/ROADMAP-INDEX.md", lambda x: re.sub(
+                r"(?m)^\| %s \|[^\n]*\n" % WAVE_SLUG, "", x)), ["the index has a row"]),
             ("the wave's section roadmap with no .txt beside it", lambda p: os.remove(os.path.join(p, "docs", "roadmap-%s.txt" % WAVE_SLUG)), ["rule 5"]),
             # a stale docs/roadmap.txt (swap fixed) left beside the renamed .txt: rule 1 judges the walked roadmap-pauta.txt, and rule 5 names the stale file
             ("a stale docs/roadmap.txt left, pauta-meeting-decisions moved into the wave's .txt", lambda p: (
