@@ -322,13 +322,6 @@ wave as the second, and the edge between them resolved as Step 3's note on tempo
 Step 2 only has to assign the new wave's slug — the existing section's is already fixed. The script
 wrote the converted section's row and a one-node `## Ordering`; extend both.
 
-**Then say which section the build will actually attack next**, before the user assumes it is the new
-one. The converted section keeps every feature it had not built yet, so seed Step 3 classifies it
-`IN PROGRESS` (or `NOT STARTED`), and Step 4's precedence gives an `IN PROGRESS` section the win. The
-new wave is `NOT YET DECOMPOSED` until a Phase 2 run covers it, and Step 4 can never pick a target
-from that state — so either way the next seed points at the **old** section. Name it, name the
-feature the build will start with, and say what has to happen before the new wave comes up.
-
 **Then put right a forward dependency the old `.txt` carried** — after the script exited `0`, never before
 it, and never between a conversion that was killed and its `--rollback` (a repair there changes the `docs/roadmap.txt`
 the rollback restores, and the rollback then refuses it). The script carries the order over as it was, and SKILL.md's
@@ -347,6 +340,13 @@ its move carries with it, has a `specs/<name>/` directory**, no move is legal: t
 renamed file), and no prompt is handed over; after that seed, rewrite its `**Handoff**` line to the `superseded` state
 naming the edge and keeping what the seed's own line recorded (the feature in flight, and the dead path it named), follow handover-prompt.md Step 9's **What follows either re-run exit**, and stop. How that edge is
 resolved is the owner's decision: no re-run moves a started feature.
+
+**Then say which section the build will actually attack next**, before the user assumes it is the new
+one. The converted section keeps every feature it had not built yet, so seed Step 3 classifies it
+`IN PROGRESS` (or `NOT STARTED`), and Step 4's precedence gives an `IN PROGRESS` section the win. The
+new wave is `NOT YET DECOMPOSED` until a Phase 2 run covers it, and Step 4 can never pick a target
+from that state — so either way the next seed points at the **old** section. Name it, name the
+feature the build will start with, and say what has to happen before the new wave comes up.
 
 **Then re-run the seed**, Steps 1-7 in full ([seed-phase.md](seed-phase.md)). The constitution's region cites the ledger's path, which changed, so it is stale until the seed's Step 6 item 2b rewrites it: **Step 6 is not skipped by a conversion**; with work in flight only its item 3 (the pointer) is skipped, and item 2b still rewrites the region. Adding a section still never triggers the seed by itself: what triggers it here is that an already-written constitution cites a renamed file. With work in flight, the seed reports the `## Status` pointers as dead and names the deleted path: the second seed, once that feature is done, repairs them.
 
