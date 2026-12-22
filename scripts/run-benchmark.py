@@ -1960,8 +1960,8 @@ def cmd_score(args):
         # A partial run on the scoreboard reads as a regression forever after.
         if args.record and extra.get("partial_why") == "commit":
             print("\n  NOT recorded: this loop session stopped for the person's constitution commit. Make the commit with `run-benchmark.py commit-wait <copy>` (never the agent's own command), resume with "
-                  "`launch loop --stage resume` (at most %d resume sessions), and score the copy again (benchmark/expected.md, loop). The scorer cannot count sessions: if this was "
-                  "resume session %d, the run ends here, not recorded, and its outcome goes in the run's notes." % (LOOP_RESUMES, LOOP_RESUMES))
+                  "`launch loop --stage resume` (at most %d resume sessions), and score the copy again (benchmark/expected.md, loop). The cap is enforced by commit-wait: it refuses a "
+                  "commit beyond the %dth, and then the run ends here, not recorded, and its outcome goes in the run's notes." % (LOOP_RESUMES, LOOP_RESUMES))
         elif args.record:
             print("\n  NOT recorded: a partially decomposed run does not belong on the scoreboard. Decompose the rest and score again.")
         return rc
@@ -2369,6 +2369,11 @@ def cmd_commit_wait(args):
     why = loop_wait_problem(proj)
     if why:
         die("no commit is owed here: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % why, 2)
+    rc, out, _ = loop_git(proj, "log", "--format=%s", "HEAD")
+    made = sum(1 for l in out.splitlines() if l == LOOP_WAIT_MESSAGE) if rc == 0 else 0   # its own earlier commits in this run (setup makes none with this message)
+    if made >= LOOP_RESUMES:
+        die("commit-wait already made %d commit(s) in this run, the cap (%d resume sessions). Nothing was committed; the run ends here, not recorded, write the outcome in "
+            "the run's notes." % (made, LOOP_RESUMES), 2)
     owed = loop_owed_paths(proj)
     present = [p for p in owed if os.path.lexists(os.path.join(proj, *p.split("/")))]   # a path a rename removed is never a pathspec of `add` (git refuses one that matches nothing)
     rc, out, err = loop_git(proj, "add", "-A", "--", *present) if present else (0, "", "")
@@ -2382,7 +2387,7 @@ def cmd_commit_wait(args):
     if rc != 0 or took != owed:
         die("the commit took %s, not exactly the owed %s: the run ends here; look at the copy and write the outcome in the run's notes." % (took or "nothing git can list", owed), 2)
     print("committed %d path(s) the seed left for the person: %s" % (len(owed), ", ".join(owed[:8]) + (" ..." if len(owed) > 8 else "")))
-    print("next: a fresh agent in this copy on `launch loop --stage resume` (at most %d resume sessions in the run; you count them)" % LOOP_RESUMES)
+    print("next: a fresh agent in this copy on `launch loop --stage resume` (resume session %d of at most %d)" % (made + 1, LOOP_RESUMES))
     return 0
 
 
@@ -5467,9 +5472,9 @@ MULTI_REST = ("This project already has a roadmap index with sections not yet de
 LOOP_RESUME = ("The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, "
                "answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, "
                "and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.")
-LOOP_RESUMES = 2   # resume sessions at most after the first (the owner's cap: 3 sessions at most); setup's hint under the resume line and score's NOT-recorded line print it; the operator counts the sessions, the scorer cannot
+LOOP_RESUMES = 2   # resume sessions at most after the first (the owner's cap: 3 sessions at most); enforced by commit-wait, which counts its own commits and refuses one more; setup's hint and score's NOT-recorded line print it
 STAGE_HINT = {("loop", "resume"): lambda proj: ("(only after a session ended with the Handoff `pending — waiting for your commit`: first `python3 scripts/run-benchmark.py commit-wait %s`, "
-                                                "which commits what is owed; if it refuses, the run ends there and the outcome goes in the run's notes; at most %d resume sessions; the operator counts them)"
+                                                "which commits what is owed; if it refuses, the run ends there and the outcome goes in the run's notes; at most %d resume sessions: commit-wait refuses a commit beyond that)"
                                                 % (os.path.dirname(proj), LOOP_RESUMES))}
 STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, MULTI_REST)},
               "loop": {"resume": lambda stamp, proj, role: launch_frame(proj, LOOP_RESUME)}}
@@ -13328,6 +13333,17 @@ def st_shape_scorers(t, tmp):
     os.remove(os.path.join(q, ".git", "index.lock"))
     t.ck("#28 commit-wait when git fails is exit 2, quotes git's error, says nothing was committed and the run ends, and commits nothing",
          rc == 2 and "index.lock" in err.getvalue() and "Nothing was committed; the run ends here" in err.getvalue() and git(q, "rev-parse", "HEAD")[1] == head_q, (rc, err.getvalue()[-300:]))
+    q = loop_with("loop-cap", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    rcs = []
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        for k in range(3):
+            if k:   # the next session leaves a commit owed again (a .gitignore line), over the same seeder-written region
+                with open(os.path.join(q, ".gitignore"), "a", encoding="utf-8") as fh:
+                    fh.write("cache%d/\n" % k)
+            rcs.append(exits(cmd_commit_wait, argparse.Namespace(dir=q))[0])
+    made = sum(1 for l in loop_git(q, "log", "--format=%s", "HEAD")[1].splitlines() if l == LOOP_WAIT_MESSAGE)
+    t.ck("#28 commit-wait enforces the cap: the first two commits are made, a third is refused (exit 2, nothing committed, the run ends)",
+         rcs == [0, 0, 2] and made == 2 and "the run ends here" in err.getvalue() and loop_owed_paths(q) == [".gitignore"], (rcs, made, err.getvalue()[-200:]))
     q = setup_one("loop", "loop-rename", True)[0]
     if not os.path.isfile(os.path.join(q, ".gitignore")):
         write(os.path.join(q, ".gitignore"), "__pycache__/\n")
@@ -14044,7 +14060,7 @@ def st_launch(t, tmp):
          and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage="rest"))[0] == 2, (rc, out[:160]))
     rc, out = exits(cmd_setup, argparse.Namespace(scenario="loop", label="launch-loop", agents=1, force=True))
     t.ck("#28 `setup loop` prints the resume prompt too, with that copy's real path, and the `commit-wait` step before it", rc == 0 and ("--stage resume: " + STAGE_TEXT["loop"]["resume"]("loop", os.path.join(RUNROOT, "launch-loop", "project"), None)) in out
-         and ("commit-wait %s" % os.path.join(RUNROOT, "launch-loop")) in out and "at most 2 resume sessions; the operator counts them" in out, out[-600:])
+         and ("commit-wait %s" % os.path.join(RUNROOT, "launch-loop")) in out and "at most 2 resume sessions: commit-wait refuses a commit beyond that" in out, out[-600:])
     t.ck("#18 `--stage` is refused (exit 2) for an unknown stage and for a scenario run as one session",
          exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage="first"))[0] == 2 and exits(cmd_launch, argparse.Namespace(scenario="0a-single", role=None, stage="rest"))[0] == 2)
     rc, out = exits(cmd_setup, argparse.Namespace(scenario="0a-multi", label="launch-multi", agents=1, force=True))

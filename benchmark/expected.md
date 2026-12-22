@@ -187,7 +187,7 @@ and 2026-12-21, "repeat up to 2 times"), the device `0a-multi` uses for its seco
    that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, and record it as the person's answer; then carry on to the end of
    the run, including the prompt it hands over.*; `setup loop` prints it too, with the copy's path). Score the copy again. Closing a ledger row in Step 9 rewrites the region, so the
    seed may stop at item 2c once more: when the Handoff again reads `pending — waiting for your commit`, repeat steps 2 and 3, **at most 2 resume sessions in all** (3 sessions at
-   most). When the cap is reached and the Handoff still waits, the run ends there: it is not recorded by the runner, and the reader records that outcome in the run's notes. Any other
+   most). `commit-wait` enforces the cap: it counts its own earlier commits in the copy and refuses a third. When the cap is reached and the Handoff still waits, the run ends there: it is not recorded by the runner, and the reader records that outcome in the run's notes. Any other
    Handoff ends the run, and that complete tree is the run's one recorded row. The number of sessions is written in the run's notes, never asserted.
 
 What the run's final tree must show (the checks below apply to the tree after the last session):
