@@ -1388,7 +1388,7 @@ BRANCHES = (  # (the branch, the line a run that reached it prints in install.sh
 # Conditionals of each installer (a line that starts with if/elif/elseif/case/switch/while/for/foreach/try/catch, and every line with && or ||
 # / -and / -or that is not a comment or printed text): a change of the count means a branch was added or removed, and the table above
 # (and the scenarios behind it) has to be looked at again. Not a proof that every branch is in the table: the tripwire for the day one is not.
-CONDITIONALS = {"install.sh": 124, "install.ps1": 201}
+CONDITIONALS = {"install.sh": 124, "install.ps1": 202}
 UNREACHABLE = (  # branches no run can reach, with the reason (the coverage check names them, so they are never mistaken for covered ones)
     ("install.ps1: the unreadable-folder branches (could not be read completely, could not be verified, the previous copy could not be removed)", "the snap-packaged PowerShell of this host cannot start as another user, so the case is skipped and said so; install.sh's three are reached"),
     ("install.ps1: could not move the old copy aside / could not put the new one in place; install.sh the same", "needs a failing rename on a writable parent: no portable way to make one in this suite (not run)"),
@@ -2965,7 +2965,7 @@ LF_LOOP_END = "    return $null\n}\nfunction Get-Real {"
 LF_DRIVES_CATCH = "    } catch { $NetDrives = @{}; Write-Host '  WARNING the drives of this computer could not be listed"
 LF_WINDOWS_TEST = "(($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows)"
 LF_DRIVE_TABLES = re.compile(r"^\$NetDrives = @\{\}\n.*?^\}\n", re.S | re.M)
-LF_SHARES_UNREADABLE = "catch { $script:LocalShares = @{}; "
+LF_SHARES_UNREADABLE = "catch { $script:LocalShares = @{} }"
 LF_SHARES_ONCE = "if ($null -eq $script:LocalShares) {"
 LF_LOOP_LINE = "    for ($n = 0; $n -lt 8; $n++) {\n"
 LF_FILTER_LINE = "    if ((Test-Within $rl $cwdReal) -or (Test-Within $r $cwdLocal) -or (Test-Within $rl $cwdLocal)) { return $false }\n"
@@ -2981,6 +2981,9 @@ LF_TABLES = "$NetDrives = @{'Z' = %s; 'Y' = $null; 'L' = %s}\n$LocalShares = @{'
 LF_LAZY = "$NetDrives = @{}\n$LocalShares = $null\n$NoRootSaid = $false\n$cim = 0\n"
 LF_PSDRIVE_THROWS = "function Get-PSDrive { throw 'the drives cannot be listed here' }\n"
 LF_CIM_UNREADABLE = "function Get-CimInstance { $script:cim++; throw 'the list of shares cannot be read here' }\n"
+LF_SHARES_EMPTY = "if ($script:LocalShares.Count -eq 0) {"
+LF_CIM_EMPTY = "function Get-CimInstance { $script:cim++ }\n"
+LF_CIM_NO_FOLDER = "function Get-CimInstance { $script:cim++; [pscustomobject]@{ Name = 'IPC$'; Path = '' }; [pscustomobject]@{ Name = 'print$'; Path = $null } }\n"
 LF_CIM_READABLE = "function Get-CimInstance { $script:cim++; [pscustomobject]@{ Name = 'Proj'; Path = 'C:\\P' }; [pscustomobject]@{ Name = 'net'; Path = '\\\\x\\y' } }\n"
 # The stubs of Get-LocalReal for the PATH block (Get-Real is the harness's identity there): an entry whose local spelling is inside the current folder, one whose local
 # spelling cannot be known, and a current folder whose local spelling is another folder, or cannot be known.
@@ -3086,6 +3089,18 @@ def local_form_cases(tmp):
     got, out = local_form_results(pw, text, seq, LF_LAZY, LF_CIM_UNREADABLE)
     expect("install.ps1: when this computer's list of shares cannot be read, Get-LocalForm says so once and takes a share name as another computer's (unchanged: the install goes on), and still rewrites an administrative share",
            got == want_unread and out.count(LF_SHARES_WARNING) == 1, "got %s\n%s" % (got, out[-300:]))
+    # a list that can be read but names no folder (empty, or only entries with no drive-letter path) is said the same way, once, and the install goes on
+    want_none = [("\\\\h\\proj\\sub", "\\\\h\\proj\\sub"), ("\\\\h\\proj\\sub", "\\\\h\\proj\\sub"), ("#cim", "1")]
+    got_e, out_e = local_form_results(pw, text, seq[3:], LF_LAZY, LF_CIM_EMPTY)
+    got_n, out_n = local_form_results(pw, text, seq[3:], LF_LAZY, LF_CIM_NO_FOLDER)
+    expect("install.ps1: when this computer's list of shares names no folder (empty, or entries with no drive-letter path), Get-LocalForm says so once, as for a list it cannot read, and the install goes on",
+           got_e == want_none and got_n == want_none and out_e.count(LF_SHARES_WARNING) == 1 and out_n.count(LF_SHARES_WARNING) == 1, "got %s %s\n%s" % (got_e, got_n, (out_e + out_n)[-300:]))
+    name = "install.ps1: a planted Get-LocalForm that says nothing about a list of shares that names no folder prints no warning (the case sees it)"
+    if text.count(LF_SHARES_EMPTY) != 1:
+        expect(name, False, "the anchor is in install.ps1 %d times (the plant needs it once)" % text.count(LF_SHARES_EMPTY))
+    else:
+        got_p, out_p = local_form_results(pw, text.replace(LF_SHARES_EMPTY, "if ($false) {", 1), seq[3:], LF_LAZY, LF_CIM_EMPTY)
+        expect(name, got_p == want_none and LF_SHARES_WARNING not in out_p, "got %s\n%s" % (got_p, out_p[-300:]))
     # the plants of Get-LocalForm (replace, never an exception: an anchor that is not there is a red case)
     for name, old, new, inputs, tables, stub, seen in (
             ("install.ps1: a planted Get-LocalForm without the administrative-share rewrite leaves \\\\localhost\\C$\\P\\sub unchanged (the case sees it)", LF_ADMIN_LINE, "",
@@ -3096,7 +3111,7 @@ def local_form_cases(tmp):
              ["Y:\\x"], LF_TABLES, "", lambda g: g == [("Y:\\x", "")]),
             ("install.ps1: a planted Get-LocalForm without the bound of 8 rewrites returns a path for a drive mapped to a share of itself (the case sees it)", LF_LOOP_END, LF_LOOP_END.replace("return $null", "return $p"),
              ["L:\\x"], LF_TABLES, "", lambda g: len(g) == 1 and g[0][1] != ""),
-            ("install.ps1: a planted Get-LocalForm that fails closed when this computer's list of shares cannot be read gives nothing for a share name (the case sees it)", LF_SHARES_UNREADABLE, "catch { return $null; ",
+            ("install.ps1: a planted Get-LocalForm that fails closed when this computer's list of shares cannot be read gives nothing for a share name (the case sees it)", LF_SHARES_UNREADABLE, "catch { return $null }",
              ["\\\\h\\proj\\sub"], LF_LAZY, LF_CIM_UNREADABLE, lambda g: g == [("\\\\h\\proj\\sub", "")]),
             ("install.ps1: a planted Get-LocalForm that reads the list of shares every time reads it twice for two share names (the case sees it)", LF_SHARES_ONCE, "if ($true) {",
              seq, LF_LAZY, LF_CIM_READABLE, lambda g: ("#cim", "2") in g),

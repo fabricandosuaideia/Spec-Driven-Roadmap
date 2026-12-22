@@ -198,7 +198,7 @@ $DestShown = Get-Shown $Dest
 # prerequisite report say a program is missing). It returns $null, and the guard FAILS CLOSED (the entry is dropped, a current folder stops the installer), only after
 # 8 rewrites (a drive mapped to a share of itself). A read that fails never stops the install: one warning line says so and the path is taken as itself (unchanged)
 # when this computer's drives could not be listed, for a network drive whose share is not known (no DisplayRoot), and for a share name when this computer's list of
-# shares could not be read. NOT covered: a drive made by `subst` (no cmdlet maps it back to its folder); another computer's share reached under two host names (a NAS
+# shares could not be read or named no folder (none of its entries has a drive-letter path). NOT covered: a drive made by `subst` (no cmdlet maps it back to its folder); another computer's share reached under two host names (a NAS
 # alias, a DFS path: the host name is never read, so the two spellings stay apart); the \\?\Volume{GUID}\ and \\?\GLOBALROOT\ forms; a volume mounted in a folder (one more
 # spelling no link explains); and, each with its warning line, the three reads above that fail. The drive tables are read once, on Windows only, before the
 # current folder is resolved: Get-PSDrive (the DisplayRoot of a network drive) and [IO.DriveInfo] (which letters are network drives). This computer's list of shares
@@ -233,7 +233,8 @@ function Get-LocalForm {
             if ($null -eq $script:LocalShares) {
                 $script:LocalShares = @{}
                 try { foreach ($s in @(Get-CimInstance -ClassName Win32_Share -ErrorAction Stop)) { if ([string]$s.Path -match '^[A-Za-z]:\\') { $script:LocalShares[[string]$s.Name] = [string]$s.Path } } }
-                catch { $script:LocalShares = @{}; Write-Host '  WARNING the list of shares of this computer could not be read: a folder reached through a share of this computer by its name is not recognised as the local folder it is, and a program there may stay on PATH.' }
+                catch { $script:LocalShares = @{} }
+                if ($script:LocalShares.Count -eq 0) { Write-Host '  WARNING the list of shares of this computer could not be read or named no folder: a folder reached through a share of this computer by its name is not recognised as the local folder it is, and a program there may stay on PATH.' }
             }
             if (-not $script:LocalShares.ContainsKey($share)) { return $p }
             $p = $script:LocalShares[$share].TrimEnd('\') + '\' + $rest
