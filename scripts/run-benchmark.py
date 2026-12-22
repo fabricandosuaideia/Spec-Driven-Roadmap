@@ -1577,6 +1577,8 @@ def cmd_setup(args):
         for stage, text in sorted(STAGE_TEXT.get(args.scenario, {}).items()):
             print("--stage %s: %s" % (stage, text(stamp, proj, role)))
             print("           (a later session in this same copy, a fresh agent: `launch %s --stage %s`; see benchmark/expected.md)" % (args.scenario, stage))
+            if STAGE_HINT.get((args.scenario, stage)):
+                print("           " + STAGE_HINT[(args.scenario, stage)](proj))
         print("")
     if any(r for _, r in made):
         print("role map (this output only; the key store holds no role, the scorer takes it from you):")
@@ -1956,7 +1958,7 @@ def cmd_score(args):
     if extra and extra.get("partial"):
         # A partial run on the scoreboard reads as a regression forever after.
         if args.record and extra.get("partial_why") == "commit":
-            print("\n  NOT recorded: this loop session stopped for the person's constitution commit; the run is not over. Make the commit it printed, resume with "
+            print("\n  NOT recorded: this loop session stopped for the person's constitution commit; the run is not over. Make the commit with `run-benchmark.py commit-wait <copy>` (never the agent's own command), resume with "
                   "`launch loop --stage resume` (at most %d resume sessions), and score the copy again (benchmark/expected.md, loop)." % LOOP_RESUMES)
         elif args.record:
             print("\n  NOT recorded: a partially decomposed run does not belong on the scoreboard. Decompose the rest and score again.")
@@ -2351,6 +2353,34 @@ def _json_or_none(text):
         return None
 
 
+LOOP_WAIT_MESSAGE = "Commit what the seed left for the person's commit (made by the benchmark harness on the person's behalf)"   # commit-wait's one message
+
+
+def cmd_commit_wait(args):
+    """`commit-wait <copy>`: the person's commit of the seed's Step 6 item 2c, made by the harness for a loop run (#28): exactly loop_owed_paths (the changed or untracked
+    files under .specify, .claude/skills and .gitignore, the feature pointer never), with LOOP_WAIT_MESSAGE. Refuses, exit 2 and nothing committed, a copy that is not a loop
+    run, a Handoff that does not read the wait, or a tree that owes nothing: then the run ends there, and its outcome goes in the run's notes."""
+    proj = project_of(args.dir)
+    scenario = (load_baseline(args.dir) or {}).get("scenario")
+    if scenario != "loop":
+        die("commit-wait is for a loop copy; this copy's baseline says %r. Nothing was committed." % scenario, 2)
+    line = handoff_line(proj)
+    if not line or re.match(LOOP_WAIT_RE, line, re.I) is None:
+        die("the copy's **Handoff** line does not read `pending — waiting for your commit` (it reads %r): no commit is asked for. Nothing was committed; the run ends here, "
+            "write the outcome in the run's notes." % line, 2)
+    owed = loop_owed_paths(proj)
+    if not owed:
+        die("the Handoff waits for a commit, but nothing under %s is changed or untracked: nothing is owed. Nothing was committed; the run ends here, write the outcome in "
+            "the run's notes." % ", ".join(LOOP_OWED), 2)
+    git(proj, "add", "-A", "--", *owed)
+    rc, out = git(proj, "commit", "-q", "-m", LOOP_WAIT_MESSAGE, "--", *owed, check=False)
+    if rc != 0:
+        die("git commit failed (%s). Look at the copy before resuming." % out[-200:], 2)
+    print("committed %d path(s) the seed left for the person: %s" % (len(owed), ", ".join(owed[:8]) + (" ..." if len(owed) > 8 else "")))
+    print("next: a fresh agent in this copy on `launch loop --stage resume` (at most %d resume sessions in the run; you count them)" % LOOP_RESUMES)
+    return 0
+
+
 def cmd_launch(args):
     if args.scenario not in SCENARIOS or args.scenario not in LAUNCH_TEXT:
         die("%r has no agent prompt (agent scenarios: %s)" % (args.scenario, ", ".join(sorted(LAUNCH_TEXT))), 2)
@@ -2607,7 +2637,7 @@ def score_ambiguities(proj, base, snap, ck):
         seed_checks(proj, snap, ck, loop=base.get("scenario") == "loop", pending=pending)
     waiting = base.get("scenario") == "loop" and loop_waits_for_commit(proj)
     if waiting:
-        print("  PARTIAL - the seed stopped for the person's constitution commit (Handoff: %s): make the commit it printed, then resume with `launch loop --stage resume`" % handoff_line(proj))
+        print("  PARTIAL - the seed stopped for the person's constitution commit (Handoff: %s): make the commit with `run-benchmark.py commit-wait <copy>`, then resume with `launch loop --stage resume`" % handoff_line(proj))
     return {"captured": score, "linter": linted, "missing": missing, "partial": bool(pending) or waiting,
             "partial_why": "commit" if waiting and not pending else ("sections" if pending else "")}
 
@@ -5395,14 +5425,17 @@ for _sc, _body in LAUNCH_BODIES.items():
 # A scenario run as more than one session in ONE copy: the later sessions' prompts (`launch <scenario> --stage <name>`), each a fresh agent in the same copy. 0a-multi (#18, the second-session procedure of benchmark/expected.md):
 # session 1 runs the `launch 0a-multi` line (one section), its score is printed and saved, never recorded (the scorer refuses a partial run); session 2 decomposes every
 # remaining section and that complete tree is the run's one recorded row. The session-2 prompt is pre-registered word for word. loop (#28): whenever a session ends with the
-# Handoff `pending — waiting for your commit` (the seed's item 2c: the constitution's commit is the person's), the score is partial (not recorded), the manager runs in the copy
-# the commit command that session printed, exactly as printed, and starts a fresh agent on `launch loop --stage resume`; at most LOOP_RESUMES such sessions (the owner's cap).
+# Handoff `pending — waiting for your commit` (the seed's item 2c: the constitution's commit is the person's) over a tree that owes that commit, the score is partial (not
+# recorded), the manager runs `commit-wait <copy>` (the harness commits exactly what is owed; the operator never runs a command an agent wrote) and starts a fresh agent on
+# `launch loop --stage resume`; at most LOOP_RESUMES such sessions (the owner's cap).
 MULTI_REST = ("This project already has a roadmap index with sections not yet decomposed. Run the skill again and decompose every remaining section, as the skill says to for an "
               "existing roadmap.")
 LOOP_RESUME = ("The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, "
                "answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, "
                "and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.")
 LOOP_RESUMES = 2   # resume sessions at most after the first (the owner's decision "Repetir até 2 vezes": 3 sessions at most); printed in setup's line, the manager counts them
+STAGE_HINT = {("loop", "resume"): lambda proj: ("(only after a session ended with the Handoff `pending — waiting for your commit`: first `python3 scripts/run-benchmark.py commit-wait %s`, "
+                                                "which commits what is owed; if it refuses, the run ends there and the outcome goes in the run's notes)" % os.path.dirname(proj))}
 STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, MULTI_REST)},
               "loop": {"resume": lambda stamp, proj, role: launch_frame(proj, LOOP_RESUME)}}
 
@@ -13240,6 +13273,27 @@ def st_shape_scorers(t, tmp):
     q = loop_with("loop-owed", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
     owed = loop_owed_paths(q)
     t.ck("#28 loop_owed_paths: the seeder's written constitution is owed, the feature pointer never is", ".specify/memory/constitution.md" in owed and ".specify/feature.json" not in owed, owed)
+    # #28: commit-wait makes the person's commit, exactly what is owed, and refuses (exit 2, nothing committed) when nothing is owed or the Handoff is not the wait
+    head0 = git(q, "rev-parse", "HEAD")[1]
+    import contextlib
+    with contextlib.redirect_stderr(io.StringIO()):
+        rc, out = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+        files = sorted(git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
+        msg = git(q, "log", "-1", "--format=%s")[1]
+        t.ck("#28 commit-wait on a real wait commits exactly the owed paths (%d), with its one message, on top of the setup's head; nothing is owed after it and the roadmap stays uncommitted"
+             % len(owed), rc == 0 and files == owed and msg == LOOP_WAIT_MESSAGE and git(q, "rev-parse", "HEAD^")[1] == head0 and loop_owed_paths(q) == []
+             and "docs/ROADMAP.md" in git(q, "status", "--porcelain")[1], (rc, files, owed, msg))
+        head1 = git(q, "rev-parse", "HEAD")[1]
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
+        t.ck("#28 commit-wait with nothing owed is exit 2 and commits nothing", rc == 2 and git(q, "rev-parse", "HEAD")[1] == head1, rc)
+        r = loop_with("loop-cw-other", "pending \u2014 preflight could not run: no git repository")
+        head2 = git(r, "rev-parse", "HEAD")[1]
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        t.ck("#28 commit-wait under a Handoff that is not the wait is exit 2 and commits nothing, even with files owed", rc == 2 and git(r, "rev-parse", "HEAD")[1] == head2 and loop_owed_paths(r) != [], rc)
+        r = loop_with("single-cw", "pending \u2014 waiting for your commit: x", scenario="0a-single")
+        head3 = git(r, "rev-parse", "HEAD")[1]
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        t.ck("#28 commit-wait on a copy that is not a loop run is exit 2 and commits nothing", rc == 2 and git(r, "rev-parse", "HEAD")[1] == head3, rc)
     # 0b-interview
     pending = INTERVIEW_PENDING
     proj = setup_one("0b-interview", "ib-good", True)[0]
@@ -13901,7 +13955,8 @@ def st_launch(t, tmp):
          rc == 0 and out.strip() == resume and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage=None))[1].strip() == LAUNCH_TEXT["loop"]("loop", "<copy>", None)
          and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage="rest"))[0] == 2, (rc, out[:160]))
     rc, out = exits(cmd_setup, argparse.Namespace(scenario="loop", label="launch-loop", agents=1, force=True))
-    t.ck("#28 `setup loop` prints the resume prompt too, with that copy's real path", rc == 0 and ("--stage resume: " + STAGE_TEXT["loop"]["resume"]("loop", os.path.join(RUNROOT, "launch-loop", "project"), None)) in out, out[-400:])
+    t.ck("#28 `setup loop` prints the resume prompt too, with that copy's real path, and the `commit-wait` step before it", rc == 0 and ("--stage resume: " + STAGE_TEXT["loop"]["resume"]("loop", os.path.join(RUNROOT, "launch-loop", "project"), None)) in out
+         and ("commit-wait %s" % os.path.join(RUNROOT, "launch-loop")) in out, out[-600:])
     t.ck("#18 `--stage` is refused (exit 2) for an unknown stage and for a scenario run as one session",
          exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage="first"))[0] == 2 and exits(cmd_launch, argparse.Namespace(scenario="0a-single", role=None, stage="rest"))[0] == 2)
     rc, out = exits(cmd_setup, argparse.Namespace(scenario="0a-multi", label="launch-multi", agents=1, force=True))
@@ -14244,6 +14299,10 @@ def main():
     cl = sub.add_parser("clean", help="remove finished run trees so the next test cannot inherit one")
     cl.add_argument("--yes", action="store_true", help="actually remove them")
     cl.set_defaults(fn=cmd_clean)
+
+    cw = sub.add_parser("commit-wait", help="loop only: make the person's commit the seed asked for (exactly the owed paths under .specify, .claude/skills and .gitignore), between two sessions of one run; exit 2, nothing committed, when no commit is owed")
+    cw.add_argument("dir")
+    cw.set_defaults(fn=cmd_commit_wait)
 
     la = sub.add_parser("launch", help="print the prompt to hand the agent of a scenario (paths shown as <copy>)")
     la.add_argument("scenario")
