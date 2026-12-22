@@ -2489,19 +2489,23 @@ def cmd_commit_wait(args):
         except OSError as exc:
             die("the copy's index cannot be locked (%s: %s; another git process holds it?). Nothing was committed; the run ends here, write the outcome in the run's notes."
                 % (lock, exc.strerror or exc), 2)
+        moved = placed = False   # HEAD moved to the new commit; the new index placed over the copy's
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(body)
             rc, out, err = loop_git(proj, "update-ref", "-m", "commit-wait", "HEAD", new, old)
             if rc != 0:
                 fail("update-ref", rc, out, err)
+            moved = True
             try:
                 os.replace(lock, live)
+                placed = True
             except OSError as exc:
                 brc, bout, berr = loop_git(proj, "update-ref", "-m", "commit-wait: put back", "HEAD", old, new)
                 if brc != 0:
                     die("the commit %s was made, but the copy's index could not be replaced (%s) and putting HEAD back to %s failed too (%s): look at the copy; the run ends here."
                         % (new, exc.strerror or exc, old, " ".join((berr or bout).split())[:200]), 2)
+                moved = False
                 die("the copy's index could not be replaced (%s): HEAD was put back. Nothing was committed; the run ends here, write the outcome in the run's notes." % (exc.strerror or exc), 2)
             try:   # only now, the commit made and its index in place: score never counts a commit-wait that failed
                 save_json(run_dir_name(args.dir) + LOOP_RECORD, {"commits": commits + [{"commit": new, "parent": old, "paths": owed, "made_by": LOOP_WAIT_BY}]})
@@ -2509,7 +2513,19 @@ def cmd_commit_wait(args):
                 die("the commit %s was made, but commit-wait's record in the key store could not be written (%s), so the cap cannot be counted: the run ends here, "
                     "write the outcome in the run's notes." % (new, exc.strerror or exc), 2)
         finally:
-            if os.path.isfile(lock) and not os.path.islink(lock):
+            if moved and not placed and os.path.isfile(lock) and not os.path.islink(lock):
+                # interrupted between the ref and the rename: HEAD is the new commit and the lock holds its index, so the lock goes in, never away
+                placed, kept = loop_place_index(lock, live), False
+                if placed:
+                    try:
+                        save_json(run_dir_name(args.dir) + LOOP_RECORD, {"commits": commits + [{"commit": new, "parent": old, "paths": owed, "made_by": LOOP_WAIT_BY}]})
+                        kept = True
+                    except OSError:
+                        pass
+                print("commit-wait was interrupted after it made the commit %s: %s. The run ends here; write the outcome in the run's notes."
+                      % (new, ("its index was put in place" + (" and its record written" if kept else ", but its record could not be written")) if placed
+                         else "its index is still in %s (move it over %s)" % (lock, live)), file=sys.stderr)
+            elif not moved and os.path.isfile(lock) and not os.path.islink(lock):
                 os.remove(lock)
     finally:
         for f in temps + [t + ".lock" for t in temps]:
@@ -2825,6 +2841,19 @@ def loop_file(proj, path):
             return fh.read().decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def loop_place_index(lock, live):
+    """Move a finished index from git's lock file over the live index (git's own last step), even when os.replace itself is interrupted: True when it is in place."""
+    for move in (os.replace, os.rename if os.name != "nt" else None):
+        if move is None:
+            continue
+        try:
+            move(lock, live)
+            return True
+        except BaseException:   # an interrupt or an OSError: try the next way, then leave the lock for the person
+            continue
+    return False
 
 
 def loop_head_files(proj):
@@ -13655,6 +13684,12 @@ def st_shape_scorers(t, tmp):
         finally:
             g["loop_git"], os.replace = orig_git, orig_replace
         return r, head_r, rc_r, e.getvalue()
+    r, head_r, rc_r, msg = crash_at("loop-fail-interrupt", "interrupt")
+    new_r = git(r, "rev-parse", "HEAD")[1]
+    staged_c = loop_git(r, "ls-files", "-s", "--", LOOP_CONSTITUTION)[1].split()
+    t.ck("#28 commit-wait interrupted between moving HEAD and placing the index: the lock is moved in, never deleted, so the copy's index matches the new HEAD; its record "
+         "counts the commit made", rc_r == "interrupted" and new_r != head_r and git(r, "rev-parse", "HEAD^")[1] == head_r and not os.path.exists(os.path.join(r, ".git", "index.lock"))
+         and staged_c[1:2] == [git(r, "rev-parse", "HEAD:" + LOOP_CONSTITUTION)[1]] and [c["commit"] for c in loop_commits(r) or []] == [new_r], (rc_r, msg[-300:], staged_c))
     for point in ("update-ref", "replace"):
         r, head_r, rc_r, msg = crash_at("loop-fail-" + point, point)
         sc = exits(cmd_score, argparse.Namespace(dir=r, version="9.9.9", record=True, scenario=None))[1]
