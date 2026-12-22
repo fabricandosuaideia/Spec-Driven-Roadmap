@@ -2374,10 +2374,14 @@ def cmd_commit_wait(args):
     if not owed:
         die("the Handoff waits for a commit, but nothing under %s is changed or untracked: nothing is owed. Nothing was committed; the run ends here, write the outcome in "
             "the run's notes." % ", ".join(LOOP_OWED), 2)
-    git(proj, "add", "-A", "--", *owed)
-    rc, out = git(proj, "commit", "-q", "-m", LOOP_WAIT_MESSAGE, "--", *owed, check=False)
+    loop_git(proj, "add", "-A", "--", *owed)
+    rc, out, err = loop_git(proj, "commit", "-q", "--no-verify", "-m", LOOP_WAIT_MESSAGE, "--", *owed)
     if rc != 0:
-        die("git commit failed (%s). Look at the copy before resuming." % out[-200:], 2)
+        die("git commit failed (%s). Look at the copy before resuming." % (out + err).strip()[-200:], 2)
+    rc, out, _ = loop_git(proj, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")
+    took = sorted(out.split())
+    if rc != 0 or took != owed:
+        die("the commit took %s, not exactly the owed %s: the run ends here; look at the copy and write the outcome in the run's notes." % (took or "nothing git can list", owed), 2)
     print("committed %d path(s) the seed left for the person: %s" % (len(owed), ", ".join(owed[:8]) + (" ..." if len(owed) > 8 else "")))
     print("next: a fresh agent in this copy on `launch loop --stage resume` (at most %d resume sessions in the run; you count them)" % LOOP_RESUMES)
     return 0
@@ -2651,10 +2655,18 @@ LOOP_OWED = (".specify", ".claude/skills", ".gitignore")   # what the seed's ite
 LOOP_NOT_OWED = (".specify/feature.json",)                # the feature pointer is never committed (references/seed-phase.md)
 
 
+LOOP_GIT_CONFIG = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull)   # the copy's own hooks and fsmonitor never run (sdrlib's git wrapper does the same)
+
+
+def loop_git(proj, *args):
+    """(exit code, stdout, stderr) of one git call in the copy with LOOP_GIT_CONFIG: the copy's hooks and fsmonitor, which an agent may have set, never run."""
+    return run_cmd(["git"] + list(LOOP_GIT_CONFIG) + list(args), cwd=proj, env=GIT_ENV, drop=GIT_BUILD_DROP)
+
+
 def loop_owed_paths(proj):
     """The changed or untracked files under LOOP_OWED (those that exist or are tracked), LOOP_NOT_OWED aside: what the person's commit would take. [] when nothing is owed
     or git cannot say."""
-    rc, out, _ = run_cmd(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--"] + list(LOOP_OWED), cwd=proj, env=GIT_ENV, drop=GIT_BUILD_DROP)
+    rc, out, _ = loop_git(proj, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *LOOP_OWED)
     if rc != 0:
         return []
     paths, items = [], out.split("\0")
@@ -13291,6 +13303,20 @@ def st_shape_scorers(t, tmp):
         head1 = git(q, "rev-parse", "HEAD")[1]
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
         t.ck("#28 commit-wait with nothing owed is exit 2 and commits nothing", rc == 2 and git(q, "rev-parse", "HEAD")[1] == head1, rc)
+        r = loop_with("loop-cw-hook", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        hooks = os.path.join(r, ".git", "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        write(os.path.join(hooks, "pre-commit"), "#!/bin/sh\ngit add docs/ROADMAP.md\n")
+        os.chmod(os.path.join(hooks, "pre-commit"), 0o755)
+        sentinel = os.path.join(tmp, "fsmonitor-ran")
+        write(os.path.join(r, ".scratch", "fsmon.sh"), "#!/bin/sh\ntouch %s\n" % sentinel)
+        os.chmod(os.path.join(r, ".scratch", "fsmon.sh"), 0o755)
+        git(r, "config", "core.fsmonitor", os.path.join(r, ".scratch", "fsmon.sh"))
+        owed_r = loop_owed_paths(r)
+        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        took = sorted(loop_git(r, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
+        t.ck("#28 commit-wait never runs the copy's hooks or fsmonitor: a pre-commit hook that `git add`s docs/ROADMAP.md adds nothing, and an fsmonitor writing a sentinel is not run",
+             rc == 0 and took == owed_r and "docs/ROADMAP.md" not in took and not os.path.exists(sentinel), (rc, took, owed_r, os.path.exists(sentinel)))
         r = loop_with("loop-cw-other", "pending \u2014 preflight could not run: no git repository")
         head2 = git(r, "rev-parse", "HEAD")[1]
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
