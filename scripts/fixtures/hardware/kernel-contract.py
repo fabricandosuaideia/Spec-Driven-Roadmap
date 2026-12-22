@@ -290,6 +290,12 @@ def probe_answers(mod, names, base, quick=False):
         finally:
             del mod.open
     A["loadavg real"] = _plain(P.loadavg() is None or isinstance(P.loadavg(), float), base)
+    rt = os.path.join(base, "rt")  # remove_tree: a tree holding a read-only file is gone, and a missing path is True
+    os.makedirs(os.path.join(rt, "d"))
+    with open(os.path.join(rt, "d", "f"), "w") as fh:
+        fh.write("x")
+    os.chmod(os.path.join(rt, "d", "f"), 0o444)
+    A["remove_tree"] = _plain((P.remove_tree(rt, "t"), os.path.lexists(rt), P.remove_tree(os.path.join(base, "absent"), "t")), base)
     A["returncode_of"] = _plain([P.returncode_of(s) for s in (0, 3 << 8, 9, 15, 139, 0x137f, 1 << 8, 255 << 8)], base)
 
     seven = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_WORK_TREE", "GIT_COMMON_DIR")
@@ -498,7 +504,7 @@ def probe_answers(mod, names, base, quick=False):
     A["git_dir outside"] = _plain(_capture(P.git_dir, os.path.join(base, "plain"))[0], base)
     A["git stderr"] = _plain((P.git(repo, "nope").err, P.git(repo, "nope").rc, P.git(repo, "rev-parse", "--verify", "-q", "no-such-ref").err), base)
     A["git input"] = _plain((P.git(repo, "hash-object", "--stdin", input="\u00e9\u4e2d").text, P.git(repo, "hash-object", "--stdin", input=b"abc").text,
-                             P.git(repo, "hash-object", "--stdin").text), base)
+                             P.git(repo, "hash-object", "--stdin", input=b"").text), base)  # never the caller's stdin: a live one blocks
     A["git too long an argument"] = _plain(_capture(P.git, repo, "log", "x" * 300000)[0], base)
     A["git_dir not a repository"] = _plain(_capture(P.git_dir, os.path.join(base, "plain", "deeper-absent"))[0], base)
     # what the wrapper hands to git: the environment seen from inside it (an alias that prints it), with variables that must not reach it set here

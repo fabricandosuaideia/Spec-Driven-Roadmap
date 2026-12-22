@@ -345,6 +345,44 @@ def is_link(st_or_path):
     return stat.S_ISLNK(st.st_mode)
 
 
+def remove_tree(path, who):
+    """Remove a tree, and say on stderr when any of it is left (`shutil.rmtree(..., ignore_errors=True)` once left the self-tests' folders
+    behind on native Windows, in silence).
+
+    On native Windows git writes the object files of a repository read-only, and `rmtree` cannot delete a read-only file: a failed unlink
+    or rmdir clears the read-only bit (never through a symbolic link or a junction: `is_link`) and is retried once. Any other failed step is
+    not retried. True when nothing is left (or nothing was there); False, after one stderr line `<who>: could not remove <path> entirely:
+    <why>`, when something is."""
+    if not os.path.lexists(path):
+        return True
+    seen = {"first": None, "retry": None}
+
+    def handler(func, p, exc):
+        try:
+            if seen["first"] is None:
+                seen["first"] = exc if sys.version_info >= (3, 12) else exc[1]
+            if func in (os.unlink, os.remove, os.rmdir):  # compared at call time, so a patched os.unlink still matches
+                st = os.lstat(p)
+                if not is_link(st):  # a symbolic link, or on native Windows any reparse point (a junction too)
+                    os.chmod(p, st.st_mode | stat.S_IWRITE)
+                try:
+                    func(p)
+                except Exception as retry_exc:
+                    if seen["retry"] is None:  # the first failing retry names the cause; a later "Directory not empty" does not
+                        seen["retry"] = retry_exc
+        except Exception:  # never re-raised: the removal goes on, and what is left is said below
+            pass
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=handler)
+    else:
+        shutil.rmtree(path, onerror=handler)
+    if os.path.lexists(path):
+        why = seen["retry"] if seen["retry"] is not None else seen["first"]
+        print("%s: could not remove %s entirely: %s" % (who, path, why if why is not None else "unknown"), file=sys.stderr)
+        return False
+    return True
+
+
 
 # The native Windows layer as POSIX sees it (the four hardware scripts dispatch on WINDOWS and mark their POSIX-only selftest cases): the real
 # library's POSIX answers, restated. Its Windows half is not restated (lane H's probes run on POSIX).
