@@ -190,6 +190,9 @@ and 2026-12-21, "repeat up to 2 times"), the device `0a-multi` uses for its seco
    most). `commit-wait` enforces the cap: it counts its own earlier commits in the copy and refuses a third. When the cap is reached and the Handoff still waits, the run ends there: it is not recorded by the runner, and the reader records that outcome in the run's notes. Any other
    Handoff ends the run, and that complete tree is the run's one recorded row. The number of sessions is written in the run's notes, never asserted.
 
+The sessions are ONE run: one row, one label family, and only the final tree is recorded. A defect of an earlier session that a later session repairs is visible only
+to the reader, in that earlier session's saved partial score.
+
 What the run's final tree must show (the checks below apply to the tree after the last session):
 
 - Step 9 runs: every open question closed by interview, one at a time.
