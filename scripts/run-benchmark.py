@@ -2373,14 +2373,14 @@ def cmd_commit_wait(args):
     scenario = (load_baseline(args.dir) or {}).get("scenario")
     if scenario != "loop":
         die("commit-wait is for a loop copy; this copy's baseline says %r. Nothing was committed." % scenario, 2)
-    why = loop_wait_problem(proj)
-    if why:
-        die("no commit is owed here: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % why, 2)
     rc, out, _ = loop_git(proj, "log", "--format=%s", "HEAD")
     made = sum(1 for l in out.splitlines() if l == LOOP_WAIT_MESSAGE) if rc == 0 else 0   # its own earlier commits in this run (setup makes none with this message)
     if made >= LOOP_RESUMES:
         die("commit-wait already made %d commit(s) in this run, the cap (%d resume sessions). Nothing was committed; the run ends here, not recorded, write the outcome in "
             "the run's notes." % (made, LOOP_RESUMES), 2)
+    why = loop_wait_problem(proj)
+    if why:
+        die("no commit is owed here: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % why, 2)
     entries = loop_owed_entries(proj) or []
     owed = [p for p, _k in entries]
     odd = ["%s (%s)" % (p, k) for p, k in entries if k not in "MAD"]
@@ -2775,6 +2775,26 @@ def loop_git(proj, *args, env=None, text_in=None):
     return run_cmd(["git"] + list(LOOP_GIT_CONFIG) + list(args), cwd=proj, env=dict(GIT_ENV, **(env or {})), text_in=text_in, drop=drop)
 
 
+def loop_blob(proj, rev_path):
+    """The text of one blob (`<rev>:<path>`) decoded from its exact bytes (no newline translation), or None when git has no such blob or it is not UTF-8."""
+    full = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    full.update(GIT_ENV)
+    try:
+        r = subprocess.run(["git"] + list(LOOP_GIT_CONFIG) + ["cat-file", "blob", rev_path], cwd=proj, env=full, capture_output=True, timeout=RUN_TIMEOUT)
+        return r.stdout.decode("utf-8") if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
+        return None
+
+
+def loop_file(proj, path):
+    """The text of a working-tree file decoded from its exact bytes, or None when it cannot be read or is not UTF-8."""
+    try:
+        with open(os.path.join(proj, *path.split("/")), "rb") as fh:
+            return fh.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def loop_head_files(proj):
     """{path: (mode, sha)} of HEAD's files under LOOP_OWED (ls-tree: no filter, no attribute), or None when git cannot say."""
     rc, out, _ = loop_git(proj, "ls-tree", "-r", "-z", "HEAD", "--", *LOOP_OWED)
@@ -2831,22 +2851,85 @@ def loop_owed_paths(proj):
     return [p for p, _k in (loop_owed_entries(proj) or [])]
 
 
-LOOP_WAIT_PATHS = (".specify/memory/constitution.md", ".gitignore", ".specify/.gitignore")   # the only files the seed's item 2c leaves for the person's commit
+LOOP_CONSTITUTION = ".specify/memory/constitution.md"
+LOOP_WAIT_PATHS = {LOOP_CONSTITUTION: "M", ".gitignore": "MA"}   # the only changes the seed's item 2c leaves for the person's commit: the constitution modified, the root .gitignore added or modified
+LOOP_GITIGNORE_LINES = (".specify/feature.json",   # speckit-seed.py's fix_gitignore (GITIGNORE_LINE): `preflight --fix-gitignore`
+                        "__pycache__/")            # references/seed-phase.md Step 6 item 2, the gate's cache: `printf '\n__pycache__/\n' >> .gitignore`
+LOOP_KINDS = {"M": "modified", "A": "added", "D": "deleted", "T": "not a regular file"}
+
+
+def loop_gitignore_problem(old, new):
+    """'' when the root .gitignore went from `old` (HEAD's text, '' when HEAD has none) to `new` only by what the seed appends: lines of LOOP_GITIGNORE_LINES, each at
+    most once, blank lines between them, every byte HEAD had kept in place; else why not."""
+    if not new.startswith(old):
+        return "it changes text HEAD's .gitignore has, where the seed only appends"
+    add = new[len(old):]
+    if old and not old.endswith("\n") and not add.startswith("\n"):
+        return "it extends HEAD's last line, where the seed starts a new line"
+    if not add.endswith("\n"):
+        return "what it appends does not end with a newline, as everything the seed appends does"
+    lines = add[:-1].split("\n")
+    extra = [l for l in lines if l and l not in LOOP_GITIGNORE_LINES]
+    real = [l for l in lines if l]
+    if extra:
+        return "it appends lines the seed never writes: %s" % ", ".join(repr(l) for l in extra[:4])
+    if not real or len(real) != len(set(real)):
+        return "it appends no line the seed writes, or one twice"
+    return ""
+
+
+def loop_normalised(text):
+    """speckit-seed.py's `normalised`: CRLF and CR as LF, trailing whitespace off every line, trailing blank lines off the end (how it tells the untouched template)."""
+    return "\n".join(ln.rstrip() for ln in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).rstrip("\n")
+
+
+def loop_constitution_problem(proj, old, new):
+    """'' when the constitution went from `old` (HEAD's) to `new` the way speckit-seed.py's `constitution` writes it (plan_constitution), whatever the region holds
+    (`constitution --check` judges that): HEAD has the region, and every byte outside it is HEAD's; or HEAD has none, and either HEAD's text stays byte for byte with
+    the region appended after it, or HEAD's text was Spec Kit's untouched template (HEAD's own copy of it, compared as the seeder compares) or blank and the seeder's
+    skeleton replaced it. Else why not: a sentence added, removed or changed outside the region is no write of the seeder's."""
+    outside = outside_region(new)
+    if BEGIN_MARK not in new or END_MARK not in new:
+        return "it holds no managed region"
+    if BEGIN_MARK in old:
+        return "" if outside == outside_region(old) else "its text outside the managed region differs from HEAD's"
+    eol = "\r\n" if old.count("\r\n") * 2 > old.count("\n") else "\n"
+    if old.strip() and outside == old + ("" if old.endswith(("\n", "\r")) else eol) + eol + eol:
+        return ""
+    tpl = loop_blob(proj, "HEAD:.specify/templates/constitution-template.md")
+    pristine = not old.strip() or (tpl is not None and loop_normalised(old) == loop_normalised(tpl))
+    skeleton = (re.escape("# %s Constitution" % os.path.basename(proj)) + re.escape(eol) * 4 + r"\*\*Version\*\*: 1\.0\.0 \| \*\*Ratified\*\*: (\d{4}-\d{2}-\d{2}) \| "
+                r"\*\*Last Amended\*\*: \1" + re.escape(eol))
+    if pristine and re.fullmatch(skeleton, outside):
+        return ""
+    return "its text outside the managed region is neither HEAD's nor the seeder's skeleton over Spec Kit's untouched template"
 
 
 def loop_wait_problem(proj):
     """'' when a loop copy really waits for the person's commit of the seed's Step 6 item 2c (#28), else why not. All must hold: the `**Handoff**:` line reads
-    `pending — waiting for your commit`; something is owed (loop_owed_paths); every owed path is one of LOOP_WAIT_PATHS (the constitution, a .gitignore), so a stray
-    file under .specify or .claude/skills is no wait; and the seeder's `constitution --check` exits 0 on the working tree (the region is the seeder's, not edited by hand)."""
+    `pending — waiting for your commit`; something is owed (loop_owed_entries); every owed change is one LOOP_WAIT_PATHS allows (the constitution modified, the root
+    .gitignore added or modified: any deletion, rename, stray file or other path is no wait); the .gitignore change is only the seed's appended lines
+    (loop_gitignore_problem); the constitution changed only as the seeder writes it (loop_constitution_problem); and the seeder's `constitution --check` exits 0 on
+    the working tree (the region follows the ledger)."""
     line = handoff_line(proj)
     if not line or re.match(LOOP_WAIT_RE, line, re.I) is None:
         return "the Handoff line does not read `pending — waiting for your commit` (it reads %r)" % line
-    owed = loop_owed_paths(proj)
-    if not owed:
-        return "nothing under %s is changed or untracked: nothing is owed" % ", ".join(LOOP_OWED)
-    odd = [p for p in owed if p not in LOOP_WAIT_PATHS]
+    entries = loop_owed_entries(proj)
+    if entries is None:
+        return "git cannot say what differs from HEAD under %s" % ", ".join(LOOP_OWED)
+    if not entries:
+        return "nothing under %s differs from HEAD: nothing is owed" % ", ".join(LOOP_OWED)
+    odd = ["%s (%s)" % (p, LOOP_KINDS.get(k, k)) for p, k in entries if k not in LOOP_WAIT_PATHS.get(p, "")]
     if odd:
-        return "the tree owes paths the seed never leaves for the person's commit: %s" % ", ".join(odd[:6])
+        return "the tree owes changes the seed never leaves for the person's commit: %s" % ", ".join(odd[:6])
+    for path, kind in entries:
+        old = loop_blob(proj, "HEAD:" + path) if kind == "M" else ""
+        new = loop_file(proj, path)
+        if old is None or new is None:
+            return "%s cannot be read as UTF-8 text, here or at HEAD" % path
+        why = loop_gitignore_problem(old, new) if path == ".gitignore" else loop_constitution_problem(proj, old, new)
+        if why:
+            return "%s is no change the seed makes: %s" % (path, why)
     rc = run_seed(proj, "constitution", "--check")[0]
     if rc != 0:
         return "the constitution's region does not follow the roadmap's ledger (`speckit-seed.py constitution --check` exit %d): it is not the seeder's" % rc
@@ -13484,33 +13567,61 @@ def st_shape_scorers(t, tmp):
     t.ck("#28 commit-wait when git fails is exit 2, quotes git's error, says nothing was committed and the run ends, and commits nothing",
          rc == 2 and "index.lock" in err.getvalue() and "Nothing was committed; the run ends here" in err.getvalue() and git(q, "rev-parse", "HEAD")[1] == head_q, (rc, err.getvalue()[-300:]))
     q = loop_with("loop-cap", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
-    rcs = []
+    rcs, took2 = [], []
     with contextlib.redirect_stderr(io.StringIO()) as err:
         for k in range(3):
-            if k:   # the next session leaves a commit owed again (a .gitignore line), over the same seeder-written region
+            if k == 1:   # the next session closes a ledger row (the region is rewritten over the committed one) and writes the gate's cache line
+                edit_file(q, "docs/ROADMAP.md", lambda x: x.replace("t\u00edtulo at\u00e9 120 caracteres", "t\u00edtulo at\u00e9 100 caracteres", 1))
+                run_seed(q, "constitution")
                 with open(os.path.join(q, ".gitignore"), "a", encoding="utf-8") as fh:
-                    fh.write("cache%d/\n" % k)
+                    fh.write("\n__pycache__/\n")
+            if k == 2:   # a third commit owed: the cap refuses it, whatever it holds
+                with open(os.path.join(q, ".gitignore"), "a", encoding="utf-8") as fh:
+                    fh.write("cache2/\n")
             rcs.append(exits(cmd_commit_wait, argparse.Namespace(dir=q))[0])
+            if k == 1:
+                took2 = sorted(loop_git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
     made = sum(1 for l in loop_git(q, "log", "--format=%s", "HEAD")[1].splitlines() if l == LOOP_WAIT_MESSAGE)
-    t.ck("#28 commit-wait enforces the cap: the first two commits are made, a third is refused (exit 2, nothing committed, the run ends)",
-         rcs == [0, 0, 2] and made == 2 and "the run ends here" in err.getvalue() and loop_owed_paths(q) == [".gitignore"], (rcs, made, err.getvalue()[-200:]))
-    q = setup_one("loop", "loop-rename", True)[0]
-    if not os.path.isfile(os.path.join(q, ".gitignore")):
-        write(os.path.join(q, ".gitignore"), "__pycache__/\n")
-    if git(q, "status", "--porcelain", "--", ".gitignore")[1]:   # tracked and unchanged before the run: the rename below moves a file the setup committed
-        git(q, "add", "--", ".gitignore")
-        git(q, "commit", "-q", "-m", "gitignore", "--", ".gitignore")
-    write(os.path.join(q, "docs", "ROADMAP.md"), re.sub(r"(?m)^\*\*Handoff\*\*:.*$", "**Handoff**: pending \u2014 waiting for your commit: .specify/memory/constitution.md .gitignore",
-                                                        read_strict(os.path.join(proj, "docs", "ROADMAP.md")), count=1))
-    for args in (("preflight", "--fix-gitignore"), ("constitution",)):
-        run_seed(q, *args)
-    git(q, "mv", "-f", ".specify/.gitignore", ".gitignore")   # a staged rename over a tracked file: .specify/.gitignore is gone from the tree, .gitignore takes its bytes
-    owed_q = loop_owed_paths(q)
-    with contextlib.redirect_stderr(io.StringIO()) as err:
-        rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
-    took = sorted(loop_git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
-    t.ck("#28 commit-wait over a staged rename (.specify/.gitignore moved onto .gitignore): the commit takes the rename and the constitution",
-         rc == 0 and ".gitignore" in owed_q and ".specify/.gitignore" in owed_q and took == owed_q and loop_owed_paths(q) == [], (rc, owed_q, took, err.getvalue()[-200:]))
+    t.ck("#28 commit-wait enforces the cap: the first two commits are made (the second a region rewritten over the committed one, and the gate's cache line), a third is "
+         "refused (exit 2, nothing committed, the run ends)",
+         rcs == [0, 0, 2] and took2 == [".gitignore", ".specify/memory/constitution.md"] and made == 2 and "the run ends here" in err.getvalue() and loop_owed_paths(q) == [".gitignore"],
+         (rcs, took2, made, err.getvalue()[-300:]))
+
+    def refused_wait(label, plant, names):
+        """A real wait, then `plant(copy)`: not partial (scored and recorded as it lies), and commit-wait exit 2, nothing committed, its message naming `names`."""
+        r = loop_with(label, "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        plant(r)
+        head_r = git(r, "rev-parse", "HEAD")[1]
+        partial = run_scorer(r, "loop", {"scenario": "loop"}, load_snapshot(r))[1].get("partial")
+        with contextlib.redirect_stderr(io.StringIO()) as e:
+            rc_r, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        return partial is False and rc_r == 2 and all(n in e.getvalue() for n in names) and git(r, "rev-parse", "HEAD")[1] == head_r, (partial, rc_r, e.getvalue()[-300:])
+
+    def append(path, text):
+        return lambda r: open(os.path.join(r, *path.split("/")), "a", encoding="utf-8").write(text)
+    for label, what, plant, names in (
+            ("loop-rename", "a staged rename of .specify/.gitignore onto .gitignore", lambda r: git(r, "mv", "-f", ".specify/.gitignore", ".gitignore"),
+             [".specify/.gitignore (deleted)"]),
+            ("loop-gone", "the deletion of .specify/.gitignore", lambda r: os.remove(os.path.join(r, ".specify", ".gitignore")), [".specify/.gitignore (deleted)"]),
+            ("loop-ignore", "a `tests/` line in .gitignore", append(".gitignore", "tests/\n"), [".gitignore", "'tests/'"]),
+            ("loop-outside", "a sentence appended outside the constitution's region", append(LOOP_CONSTITUTION, "\nA principle the seed never wrote.\n"),
+             [LOOP_CONSTITUTION, "outside the managed region"]),
+            ("loop-claude", "a changed file under .claude/skills", lambda r: write(os.path.join(r, ".claude", "skills", "spec-driven-roadmap", "SKILL.md"), "x\n"),
+             [".claude/skills/spec-driven-roadmap/SKILL.md (modified)"])):
+        ok, detail = refused_wait(label, plant, names)
+        t.ck("#28 loop: %s is no change the seed makes: not partial (recorded as it lies), and commit-wait refuses, naming it, and commits nothing" % what, ok, detail)
+    fj, pc = LOOP_GITIGNORE_LINES
+    region = "\n" + BEGIN_MARK + "\nx\n" + END_MARK + "\n"
+    cases = [(loop_gitignore_problem(o, n) == "") == want for o, n, want in (
+        ("", fj + "\n", True), ("", "\n" + pc + "\n", True), ("a\n", "a\n" + fj + "\n\n" + pc + "\n", True), ("a", "a\n" + fj + "\n", True),
+        ("a", "a" + fj + "\n", False), ("a\n", "b\na\n" + fj + "\n", False), ("a\n", "a\n" + pc + "\n" + pc + "\n", False), ("a\n", "a\n" + fj, False),
+        ("a\n", "a\n\n", False), ("a\n", "a\n" + fj + " \n", False))]
+    cases += [(loop_constitution_problem(proj, o, n) == "") == want for o, n, want in (
+        ("Mine.\n", "Mine.\n" + region, True), ("Mine.", "Mine.\n" + region, True), ("Mine.\n", "Mine.\nMore.\n" + region, False),
+        ("Mine.\n" + region, "Mine.\n" + region.replace("\nx\n", "\ny\n"), True), ("Mine.\n" + region, "Mine!\n" + region, False),
+        ("Mine.\n" + region, "Mine.\n" + region + "Tail.\n", False), ("Mine.\n", "Mine.\n", False))]
+    t.ck("#28 the seed's changes, by text: .gitignore only appends the seeder's line and the cache line, once each, on lines of their own; the constitution keeps every "
+         "byte outside the region (HEAD's region rewritten, or the region appended after HEAD's text)", all(cases), cases)
     q = loop_with("loop-owed", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
     owed = loop_owed_paths(q)
     t.ck("#28 loop_owed_paths: the seeder's written constitution is owed, the feature pointer never is", ".specify/memory/constitution.md" in owed and ".specify/feature.json" not in owed, owed)
