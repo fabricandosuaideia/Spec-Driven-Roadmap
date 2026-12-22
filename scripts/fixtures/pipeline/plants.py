@@ -416,6 +416,7 @@ SLOW = [
     ("P-INS-IDi", "install.sh", sub('if [[ "$up" -ef "$cwd_real" ]] || [[ -e "$DEST" && "$up" -ef "$DEST" ]]; then', 'if [[ "$up" -ef "$cwd_real" ]]; then'), [PY, "-B", "scripts/check-installers.py"], None),
     ("P-INS-LRi", "install.ps1", sub("            if ($l -ne $q) { $m = Get-Real $l; if ($m) { return $m } }\n", ""), [PY, "-B", "scripts/check-installers.py"], None),
     ("P-INS-L3i", "install.ps1", sub("(Test-Within $r $cwdLocal) -or (Test-Within $rl $cwdLocal))", "(Test-Within $r $cwdLocal))"), [PY, "-B", "scripts/check-installers.py"], None),
+    ("P-INS-LBi", "install.ps1", sub("foreach ($q in @($p, $r)) {", "foreach ($q in @($p)) {"), [PY, "-B", "scripts/check-installers.py"], None),
 ]
 
 

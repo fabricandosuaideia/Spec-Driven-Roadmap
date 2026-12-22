@@ -1057,7 +1057,9 @@
    "install.ps1: a planted Get-LocalReal without its rewrite-and-resolve step keeps C:\\P\\sub from the current folder \\\\localhost\\C$\\P (the case sees it)",
    "install.ps1: a planted filter that does not compare the entry's local spelling with the current folder's keeps Z:\\sub from \\\\localhost\\C$\\P (the case sees it)",
    "install.ps1: when this computer's list of shares names no folder (empty, or entries with no drive-letter path), Get-LocalForm says so once, as for a list it cannot read, and the install goes on",
-   "install.ps1: a planted Get-LocalForm that says nothing about a list of shares that names no folder prints no warning (the case sees it)"
+   "install.ps1: a planted Get-LocalForm that says nothing about a list of shares that names no folder prints no warning (the case sees it)",
+   "install.ps1: on Windows paths, from the current folder C:\\P an entry C:\\link that resolves to \\\\localhost\\C$\\P\\sub is dropped (the local form of the resolved path is compared too) and C:\\Q is kept",
+   "install.ps1: a planted Get-LocalReal that looks only at the entry as written keeps C:\\link, a link to \\\\localhost\\C$\\P\\sub, from C:\\P (the case sees it)"
   ],
   "needsVocabulary": [
    "install.ps1: a planted run of the package runner is caught by the sentinel",
