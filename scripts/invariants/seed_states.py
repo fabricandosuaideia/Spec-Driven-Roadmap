@@ -36,6 +36,13 @@ Two readings of the seeder's and the gate's own words, each of which fails in th
    `not in flight` and `counts as done` must occur as often as when they were written, in their paragraph and in their step. It judges those words
    and nothing else: a release written in other words, or in another step or file, passes it. Executing the procedure is what finds those.
 
+5. The Spec Kit setup commit, which the person makes: Step 6 item 2c and section 2a step 5 of `references/speckit-cycle.md` must give the same rule.
+   The owed paths are read from `git -C <root> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore` (`OWED_CALL`, with
+   each text's own root placeholder), a line for `.specify/feature.json` owes nothing (`OWED_SKIP`), the command is `OWED_COMMIT` with `OWED_POINTER`
+   in front for a tracked pointer, each text says what happens when nothing is owed (`OWED_NONE`), and neither text may still suggest the fixed list
+   `FIXED_ADD`: in a project with no root .gitignore it made `git add` exit 128 and nothing was committed. The check reads those fragments, not the
+   reasoning around them.
+
 Run alone: `python3 scripts/check-consistency.py --only seed_states`.
 """
 
@@ -59,6 +66,18 @@ STATE_OF = {"preflight": "pending — Spec Kit not installed or refused:", "cons
 COULD_NOT_RUN = "could not run:"
 FIX_CALL = "speckit-seed.py preflight --root <PROJECT-ROOT> --fix-gitignore"
 STATE_CALL = "speckit-seed.py pointer <feature> --root <root> --state"
+# the setup commit (Step 6 item 2c, and section 2a step 5 of the cycle): the paths are read from git, never written out; the fixed list failed on a project
+# with no root .gitignore (`git add` exits 128 on a path that matches nothing, and nothing is committed)
+# the root is the placeholder of each text (`<PROJECT-ROOT>` in seed-phase.md, `<P>` in the cycle); `-C` and `--untracked-files=normal` keep a new root .gitignore
+# from being left out (a subdirectory, or `status.showUntrackedFiles=no`)
+OWED_CALL = "`git -C %s status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore`"
+OWED_COMMIT = '`git add <the owed paths> && git commit -m "Spec Kit install and constitution"`'
+OWED_POINTER = "`git rm --cached .specify/feature.json && `"
+FIXED_ADD = "git add .specify .claude/skills .gitignore"
+OWED_SKIP = "(a line whose path is `.specify/feature.json` owes nothing)"
+# what each text says when nothing is owed (the seed goes on to item d; the cycle's step 5 has nothing to commit)
+OWED_NONE = {"Step 6 item 2c": "With no owed path and no tracked pointer file there is nothing to commit: go on to d.",
+             "speckit-cycle.md section 2a step 5": "with neither, there is nothing to commit."}
 # (#4) Where the rule is written: Step 1's paragraph (P1), Step 2's (P2), and the two steps whole. The marks are the first words of a paragraph.
 P1_MARKS = ("**A `refused` read on a feature branch is asked once more, of the main branch.**", "**Before the first `status`:**")
 P2_MARKS = ("**From a feature branch, a feature that is already merged into the main branch exits `1` here**", "**Every tie breaks toward `not done`, on purpose.**")
@@ -283,6 +302,13 @@ def run(ctx):
     ctx.check("seed_states: (P-23) the cycle still states that step (the two files give the same command)", "printf '\\n__pycache__/\\n' >> .gitignore" in cycle, "speckit-cycle.md section 2a no longer has the command")
     ctx.check("seed_states: (P-23) Step 6 says what the person does about `no-main-branch` (make the first commit, or `git branch -m <name> main`) and that the seeder reads only main and master",
               "`no-main-branch`" in step6n and "first commit" in step6n and "git branch -m <name> main" in step6n and "`main` or `master`" in step6n and "no-main-branch" in seeder, "the action is missing from Step 6")
+    item2c = section(step6n, "**c. The commit", "**d. Preflight again**")
+    setup5 = section(" ".join(cycle.split()), "5. **Commit it all**", "6. **Preflight again.**")
+    bad = ["%s lacks %s" % (where, what) for where, part, root in (("Step 6 item 2c", item2c, "<PROJECT-ROOT>"), ("speckit-cycle.md section 2a step 5", setup5, "<P>"))
+           for what in (OWED_CALL % root, OWED_COMMIT, OWED_POINTER, OWED_SKIP, OWED_NONE[where], "pathspec '.gitignore' did not match any files") if what not in part]
+    bad += ["%s still suggests the fixed `%s`" % (where, FIXED_ADD) for where, whole in (("seed-phase.md", step6n), ("speckit-cycle.md", " ".join(cycle.split()))) if FIXED_ADD in whole]
+    ctx.check("seed_states: the setup commit names only the owed paths, read from `git status`, with the same command in Step 6 item 2c and in section 2a step 5 of the cycle",
+              not bad, "; ".join(bad))
 
 
 def _edit(rel, old, new):
@@ -345,6 +371,15 @@ def plants(ctx):
         ("(P-23) Step 5 goes back to skipping Step 6 for work in flight", _edit(SEED_PHASE, "When Step 6 is\nskipped (nothing to seed), there is nothing to wait for: write the block now. With work in flight Step 6 still runs\n(items 1, 2 and 4); only item 3, the pointer, is skipped.", "When Step 6 is\nskipped (nothing to seed, or work in flight), there is nothing to wait for: write the block now."), True, "Step 5 does not say"),
         ("(P-23) Step 6 loses the __pycache__ step", _edit(SEED_PHASE, "`printf '\\n__pycache__/\\n' >> .gitignore` for Python.", "`touch .gitignore` for Python."), True, "__pycache__"),
         ("(P-23) Step 6 puts the __pycache__ step after the gate", _edit(SEED_PHASE, "**The gate's cache, once (`speckit-cycle.md` section 2a, step 2).**", "**The gate's cache, once (`speckit-cycle.md` section 2a, step 2).** (it comes after the gate)\n\n   **a. The gate.** x\n\n   **The gate's cache, again.**"), True, "__pycache__"),
+        ("Step 6 item 2c goes back to the fixed path list (fails with no root .gitignore)", _reword(SEED_PHASE, "Suggest `git add <the owed paths> && git commit", "Suggest `git add .specify .claude/skills .gitignore && git commit"), True, "the setup commit names only the owed paths"),
+        ("the cycle's setup commit stops reading the paths from git status", _reword("references/speckit-cycle.md", "with `git -C <P> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore`", "from the list `.specify .claude/skills .gitignore`"), True, "the setup commit names only the owed paths"),
+        ("Step 6 item 2c's status call loses --untracked-files=normal (status.showUntrackedFiles=no hides a new root .gitignore)", _reword(SEED_PHASE, "`git -C <PROJECT-ROOT> status --porcelain --untracked-files=normal --", "`git -C <PROJECT-ROOT> status --porcelain --"), True, "the setup commit names only the owed paths"),
+        ("the cycle's status call loses -C <P> (from a subdirectory it prints nothing)", _reword("references/speckit-cycle.md", "`git -C <P> status --porcelain --untracked-files=normal --", "`git status --porcelain --untracked-files=normal --"), True, "the setup commit names only the owed paths"),
+        ("Step 6 item 2c owes .specify for a line that names only the pointer file", _reword(SEED_PHASE, "(a line whose path is `.specify/feature.json` owes nothing)", "(a line whose path is `.specify/feature.json` counts like any other)"), True, "the setup commit names only the owed paths"),
+        ("the cycle's setup commit owes .specify for a line that names only the pointer file", _reword("references/speckit-cycle.md", "(a line whose path is `.specify/feature.json` owes nothing)", "(every line counts)"), True, "the setup commit names only the owed paths"),
+        ("Step 6 item 2c loses what to do when nothing is owed", _reword(SEED_PHASE, "With no owed path and no tracked pointer file there is nothing to commit: go on to d.", "With no owed path and no tracked pointer file, suggest the commit anyway."), True, "the setup commit names only the owed paths"),
+        ("the cycle's setup commit loses what to do when nothing is owed", _reword("references/speckit-cycle.md", "with neither, there is nothing to commit.", "with neither, commit anyway."), True, "the setup commit names only the owed paths"),
+        ("Step 6 item 2c drops the tracked-pointer prefix", _reword(SEED_PHASE, "put `git rm --cached .specify/feature.json && ` in front of it", "ask for `git rm --cached .specify/feature.json`"), True, "the setup commit names only the owed paths"),
         ("(P-23) Step 6 loses the no-main-branch action", _edit(SEED_PHASE, "The person makes the first commit, or renames the branch (`git branch -m <name> main`)", "The person fixes the branch"), True, "no-main-branch"),
         # (#4) every plant is a rewording in the dangerous direction (failed work read as finished), or says `must pass`
         ("(#4) Step 1 loses the `pointer --state` command (a refused feature is told from a merged one by a guess)", _reword(SEED_PHASE, "python3 <skill-dir>/scripts/speckit-seed.py pointer <feature> --root <root> --state", "ask the main branch whether the feature is merged"), True, "(#4)"),
