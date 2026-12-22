@@ -512,9 +512,15 @@ leaves for that write:
 
    **c. The commit — the person's, never yours.** When item 1 kept any line, or b printed `written`, the install and
    the constitution are not in a commit yet, and a builder's worktree is cut from commits. Say exactly which paths
-   and a message to suggest: `git add .specify .claude/skills .gitignore && git commit -m "Spec Kit install and
-   constitution"` (never `.specify/feature.json`), and, when item 1 said the pointer file is tracked,
-   `git rm --cached .specify/feature.json` before that commit. The state is `pending — waiting for your commit:
+   and a message to suggest. Find the paths now, after b, with `git status --porcelain -- .specify .claude/skills .gitignore`:
+   each of `.specify`, `.claude/skills` and `.gitignore` that a path it lists starts with is owed, and only those (a
+   line whose path is `.specify/feature.json` owes nothing). Never name a path that is not owed: a project with no
+   `.gitignore` at its root (Spec Kit's own `.specify/.gitignore` can already ignore the pointer, so item 1 writes
+   none) makes `git add` exit 128 with `pathspec '.gitignore' did not match any files`, and nothing is committed.
+   Suggest `git add <the owed paths> && git commit -m "Spec Kit install and constitution"` (never
+   `.specify/feature.json`), and, when item 1 said the pointer file is tracked, put
+   `git rm --cached .specify/feature.json && ` in front of it (with no owed path, that and the commit alone). With
+   no owed path and no tracked pointer file there is nothing to commit: go on to d. The state is `pending — waiting for your commit:
    <the paths>`: stop Step 6 here and write Step 5's block with it. When the person answers in this same session that
    it is committed, go on to d; otherwise the next run of this seed starts again at item 1 and finds the commit.
 
