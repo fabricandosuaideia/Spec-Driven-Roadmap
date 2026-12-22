@@ -5433,9 +5433,10 @@ MULTI_REST = ("This project already has a roadmap index with sections not yet de
 LOOP_RESUME = ("The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the roadmap will be built, "
                "answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer is: take the option you recommend, "
                "and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.")
-LOOP_RESUMES = 2   # resume sessions at most after the first (the owner's decision "Repetir até 2 vezes": 3 sessions at most); printed in setup's line, the manager counts them
+LOOP_RESUMES = 2   # resume sessions at most after the first (the owner's cap: 3 sessions at most); setup's hint under the resume line and score's NOT-recorded line print it; the operator counts the sessions, the scorer cannot
 STAGE_HINT = {("loop", "resume"): lambda proj: ("(only after a session ended with the Handoff `pending — waiting for your commit`: first `python3 scripts/run-benchmark.py commit-wait %s`, "
-                                                "which commits what is owed; if it refuses, the run ends there and the outcome goes in the run's notes)" % os.path.dirname(proj))}
+                                                "which commits what is owed; if it refuses, the run ends there and the outcome goes in the run's notes; at most %d resume sessions; the operator counts them)"
+                                                % (os.path.dirname(proj), LOOP_RESUMES))}
 STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, MULTI_REST)},
               "loop": {"resume": lambda stamp, proj, role: launch_frame(proj, LOOP_RESUME)}}
 
@@ -13956,7 +13957,7 @@ def st_launch(t, tmp):
          and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage="rest"))[0] == 2, (rc, out[:160]))
     rc, out = exits(cmd_setup, argparse.Namespace(scenario="loop", label="launch-loop", agents=1, force=True))
     t.ck("#28 `setup loop` prints the resume prompt too, with that copy's real path, and the `commit-wait` step before it", rc == 0 and ("--stage resume: " + STAGE_TEXT["loop"]["resume"]("loop", os.path.join(RUNROOT, "launch-loop", "project"), None)) in out
-         and ("commit-wait %s" % os.path.join(RUNROOT, "launch-loop")) in out, out[-600:])
+         and ("commit-wait %s" % os.path.join(RUNROOT, "launch-loop")) in out and "at most 2 resume sessions; the operator counts them" in out, out[-600:])
     t.ck("#18 `--stage` is refused (exit 2) for an unknown stage and for a scenario run as one session",
          exits(cmd_launch, argparse.Namespace(scenario="0a-multi", role=None, stage="first"))[0] == 2 and exits(cmd_launch, argparse.Namespace(scenario="0a-single", role=None, stage="rest"))[0] == 2)
     rc, out = exits(cmd_setup, argparse.Namespace(scenario="0a-multi", label="launch-multi", agents=1, force=True))
