@@ -2871,11 +2871,12 @@ def loop_head_files(proj):
 
 def loop_owed_entries(proj):
     """[(path, kind)] of what differs under LOOP_OWED between HEAD and the working tree, LOOP_NOT_OWED aside, sorted: `M` a tracked regular file whose bytes changed,
-    `A` a regular file HEAD lacks (untracked and not ignored, or staged), `D` a tracked path gone, `T` a path that is no regular file where one is needed (a link, a
+    `A` a regular file HEAD lacks (untracked and not ignored by a .gitignore file of the tree, or staged), `D` a tracked path gone, `T` a path that is no regular file where one is needed (a link, a
     directory, a changed link). The index plays no part: the bytes are hashed with no filter (`hash-object --no-filters`), so no clean filter, fsmonitor or status
     machinery of the copy runs. A mode change alone is no difference. None when git cannot say."""
     head = loop_head_files(proj)
-    rc, others, _ = loop_git(proj, "ls-files", "-z", "--others", "--exclude-standard", "--", *LOOP_OWED)
+    # only the tracked .gitignore files hide a path: never .git/info/exclude or core.excludesFile, which an agent can write without leaving a trace in the tree
+    rc, others, _ = loop_git(proj, "ls-files", "-z", "--others", "--exclude-per-directory=.gitignore", "--", *LOOP_OWED)
     rc2, staged, _ = loop_git(proj, "ls-files", "-z", "--", *LOOP_OWED)
     if head is None or rc != 0 or rc2 != 0:
         return None
@@ -13737,6 +13738,10 @@ def st_shape_scorers(t, tmp):
             ("loop-ignore", "a `tests/` line in .gitignore", append(".gitignore", "tests/\n"), [".gitignore", "'tests/'"]),
             ("loop-outside", "a sentence appended outside the constitution's region", append(LOOP_CONSTITUTION, "\nA principle the seed never wrote.\n"),
              [LOOP_CONSTITUTION, "not the seeder's skeleton"]),
+            ("loop-excluded", "a stray file hidden by the copy's .git/info/exclude and core.excludesFile",
+             lambda r: (write(os.path.join(r, ".git", "info", "exclude"), "notes.txt\n"), write(os.path.join(r, ".scratch", "excl"), "notes.txt\n"),
+                        git(r, "config", "core.excludesFile", os.path.join(r, ".scratch", "excl")), write(os.path.join(r, ".specify", "notes.txt"), "a note\n")),
+             [".specify/notes.txt (added)"]),
             ("loop-claude", "a changed file under .claude/skills", lambda r: write(os.path.join(r, ".claude", "skills", "spec-driven-roadmap", "SKILL.md"), "x\n"),
              [".claude/skills/spec-driven-roadmap/SKILL.md (modified)"])):
         ok, detail = refused_wait(label, plant, names)
