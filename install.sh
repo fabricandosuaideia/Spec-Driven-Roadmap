@@ -28,7 +28,8 @@
 # (and `$0` is never run when it is not the file bash read: a file named `bash` in a hostile folder is not executed by `bash -c`). Those forms fall back to unsetting every exported
 # function, BASH_ENV, ENV, CDPATH, the six named PYTHON* variables and the six named LD_* ones. One limit stays: a function exported with the name `exec` would run before the clean
 # environment exists (it needs a hostile environment, which already has BASH_ENV). PATH keeps only absolute entries that are not the current folder or inside it, and not inside the installed copy, by identity (device and inode) of the resolved path and of each parent of it: a bind mount of the
-# current folder or of the copy is seen; a bind mount of a folder inside either, mounted elsewhere, is not (only the mount table says where it comes from, and it is not read).
+# current folder or of the copy is seen; a bind mount of a folder inside either, mounted elsewhere, is not (only the mount table says where it comes from, and it is not read),
+# nor is a mount that does not keep device and inode (a loopback NFS or SMB mount, a FUSE view such as bindfs, an overlay whose lower layer is the folder).
 # When no entry is left PATH is the fixed /usr/bin:/bin. From `/` or `/usr` that fallback is itself inside the current folder and is kept (reasoned from the code, not run:
 # no test runs from the real `/`): from `/` every entry is dropped, /usr/local/bin with the rest, and PATH is /usr/bin:/bin.
 # No path, folder name, version or archive text that this installer prints itself goes out except through `shown` (printable ASCII only) or after a strict pattern check; the messages of the programs it starts (tar, cp, mkdir, curl) are NOT filtered by it (GNU tools quote odd names; BSD/macOS untested), and none is put into a command
@@ -176,7 +177,8 @@ DEST_SHOWN="$(shown "$DEST")"
 # The PATH is cleaned HERE, once DEST is known: an entry survives only when it is an absolute path that is not the current folder or inside it, and not inside the
 # installed copy, compared by identity (device and inode) of the resolved path and of each parent of it (so `$PWD/.`, `$PWD//`, `$PWD/sub/..`, a symbolic link to it and a
 # bind mount of it are the same folder; the entry's text is also compared with the installed copy's path, which may not exist yet). NOT seen: a bind mount of a folder
-# INSIDE the current folder or the copy, mounted elsewhere (no parent of its mount point is either folder; only the mount table says where it comes from, and it is not read).
+# INSIDE the current folder or the copy, mounted elsewhere (no parent of its mount point is either folder; only the mount table says where it comes from, and it is not read),
+# and a mount that does not keep device and inode (a loopback NFS or SMB mount, a FUSE view such as bindfs, an overlay whose lower layer is the folder).
 cwd_real="$(cd -P . && printf '%sx' "$PWD")"; cwd_real="${cwd_real%x}"
 safe_path=""; rest="${PATH-}:"
 while [[ -n "$rest" ]]; do
