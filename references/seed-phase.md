@@ -410,7 +410,9 @@ state that is actually true:
   `region-malformed` or any other key it prints)
 - `pending — gate not confirmed: <what the person does>` — Step 6 item 2a: `docs/process/pipeline.json` on the main branch has
   no `gate` or no `"confirmed": true`; the person confirms and commits it, then the seed runs again
-- `pending — waiting for your commit: <the paths>` — Step 6 item 2c: the install and the constitution are not committed
+- `pending — waiting for your commit: <the paths>` — Step 6 item 2c: the install and the constitution are not committed;
+  `<the paths>` are the owed paths, then `.specify/feature.json (git rm --cached)` when the pointer file is tracked
+  (that alone when no path is owed)
 - `pending — pointer refused: <first refused: line>` — Step 6 item 3 refused with a key other than `pointer-busy`
   (`pointer-busy` is the `not rewritten` state below)
 - `pending — <preflight|constitution|pointer> could not run: <the line it printed>` — exit `2` of any of the three
@@ -517,14 +519,14 @@ leaves for that write:
    options keep a new file from being left out: run from a subdirectory the paths would not match, and
    `status.showUntrackedFiles=no` hides an untracked root `.gitignore`):
    each of `.specify`, `.claude/skills` and `.gitignore` that a path it lists starts with is owed, and only those (a
-   line whose path is `.specify/feature.json` owes nothing). Never name a path that is not owed: a project with no
+   line whose path is `.specify/feature.json` owes nothing). A path git prints in quotes (`core.quotePath`: a name with a space, a quote or a non-ASCII character) starts with `"`: read the path inside the quotes. Never name a path that is not owed: a project with no
    `.gitignore` at its root (Spec Kit's own `.specify/.gitignore` can already ignore the pointer, so item 1 writes
    none) makes `git add` exit 128 with `pathspec '.gitignore' did not match any files`, and nothing is committed.
    Suggest `git add <the owed paths> && git commit -m "Spec Kit install and constitution"` (never
    `.specify/feature.json`), and, when item 1 said the pointer file is tracked, put
    `git rm --cached .specify/feature.json && ` in front of it (with no owed path, that and the commit alone). With
-   no owed path and no tracked pointer file there is nothing to commit: go on to d. The state is `pending — waiting for your commit:
-   <the paths>`: stop Step 6 here and write Step 5's block with it. When the person answers in this same session that
+   no owed path and no tracked pointer file there is nothing to commit: go on to d. The state is `pending — waiting for your commit: <the paths>`, `<the paths>` being the owed paths, then
+   `.specify/feature.json (git rm --cached)` when the pointer file is tracked (that alone when no path is owed): stop Step 6 here and write Step 5's block with it. When the person answers in this same session that
    it is committed, go on to d; otherwise the next run of this seed starts again at item 1 and finds the commit.
 
    **d. Preflight again**, with no flag:
