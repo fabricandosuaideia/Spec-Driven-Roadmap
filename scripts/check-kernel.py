@@ -4005,15 +4005,19 @@ def case_capped_timeout_kills_the_group():
     run_checks(CAP_TIMEOUT_CHECKS, CAP_TIMEOUT_PLANTS)
 
 
-ALLOC = "python3 -c \"x = bytearray(120*1024*1024); x[::4096] = b'a' * len(x[::4096])\""
+ALLOC = "python3 -c \"x = bytearray(%d*1024); x[::4096] = b'a' * len(x[::4096])\""  # %d: KiB to allocate
 
 
 def _peak_and_load(L):
+    """A child's peak never reads below this process's resident size at the fork (wait_child's floor), and this process grows as the
+    replay goes on (it once hid a fixed 120 MB allocation entirely). So the floor is measured first, with an empty command, and the
+    allocation is the floor plus 120 MB: its peak must clear the floor by more than 100000 KiB."""
     d = Tmp.new("peak")
-    res = L.run_capped(ALLOC, d, None, None, 60, os.path.join(d, "log"))
     quiet = L.run_capped("true", d, None, None, 60, os.path.join(d, "log2"))
+    floor = quiet["peakRssKiB"] if isinstance(quiet["peakRssKiB"], int) else 0
+    res = L.run_capped(ALLOC % (floor + 120 * 1024), d, None, None, 60, os.path.join(d, "log"))
     load = res["load"]
-    return (res["rc"] == 0 and isinstance(res["peakRssKiB"], int) and res["peakRssKiB"] > 100000 and res["peakRssKiB"] > (quiet["peakRssKiB"] or 0)
+    return (res["rc"] == 0 and isinstance(res["peakRssKiB"], int) and res["peakRssKiB"] > 100000 and res["peakRssKiB"] > floor + 100000
             and isinstance(load, list) and len(load) == 2 and all(isinstance(v, float) for v in load) and L.loadavg() is not None)
 
 
@@ -4029,16 +4033,18 @@ def _loadavg_reader(L):
     return isinstance(L.loadavg(), float) and L.loadavg() >= 0 and (L.returncode_of(0) == 0) and first_field
 
 
+PEAK_RECORDED = ("the peak resident set is recorded (an empty command's peak is the floor; an allocation of the floor plus 120 MB reads"
+                 " above 100000 KiB and more than 100000 KiB above the floor) and the load is [before, after]")
 PEAK_CHECKS = (
-    ("the peak resident set is recorded (a 120 MB allocation reads above 100000 KiB, above an empty command's) and the load is [before, after]", _peak_and_load),
+    (PEAK_RECORDED, _peak_and_load),
     ("loadavg() reads /proc/loadavg as a float", _loadavg_reader),
 )
 PEAK_PLANTS = (
     ("loadavg() reads the 5-minute field (s29)", [("float(fh.read().split()[0])", "float(fh.read().split()[1])")], "loadavg() reads /proc/loadavg as a float"),
     ("the peak is never recorded (K-PD-61)", [("            return proc.returncode, int(usage.ru_maxrss)", "            return proc.returncode, None")],
-     "the peak resident set is recorded (a 120 MB allocation reads above 100000 KiB, above an empty command's) and the load is [before, after]"),
+     PEAK_RECORDED),
     ("the load is never recorded", [('"load": [load0, load1] if load0 is not None and load1 is not None else None', '"load": None')],
-     "the peak resident set is recorded (a 120 MB allocation reads above 100000 KiB, above an empty command's) and the load is [before, after]"),
+     PEAK_RECORDED),
 )
 
 
