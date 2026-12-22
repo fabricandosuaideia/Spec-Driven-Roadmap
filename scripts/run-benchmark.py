@@ -2379,8 +2379,12 @@ def loop_commits(rundir):
 
 def cmd_commit_wait(args):
     """`commit-wait <copy>`: the person's commit of the seed's Step 6 item 2c, made by the harness for a loop run (#28): exactly loop_owed_entries (what differs under
-    .specify, .claude/skills and .gitignore, the feature pointer never), with LOOP_WAIT_MESSAGE. Refuses, exit 2 and nothing committed, a copy that is not a loop
-    run, a Handoff that does not read the wait, or a tree that owes nothing: then the run ends there, and its outcome goes in the run's notes.
+    .specify, .claude/skills and .gitignore, the feature pointer never), with LOOP_WAIT_MESSAGE. Refuses, exit 2, and then the run ends there and its outcome goes in
+    the run's notes: a copy whose baseline is not a loop run; no record of its own commits in the key store, or the cap's commits already made (LOOP_RESUMES); a
+    copy that is no wait (loop_wait_problem: the Handoff, nothing owed, a change the seed never makes, a region off the ledger); an owed path that is no regular
+    file; a temporary index left in the run directory; an owed file whose bytes changed after they were checked; a git step that fails (its error quoted); a commit
+    built that takes other paths than the owed ones; the copy's index locked; the index's rename refused (HEAD is put back). In all of these nothing is committed.
+    Past update-ref: a record that cannot be written (the commit stands, said so), and an interrupt (the index is moved in, the record written, said so).
 
     The commit is built by plumbing, never `git add` or `git commit`: each owed file is hashed as its bytes lie (`hash-object -w --no-filters`) into a temporary index
     in the run directory seeded from HEAD, `write-tree`, `commit-tree --no-gpg-sign`, and `update-ref` from the old HEAD; the copy's own index becomes the new
@@ -2399,7 +2403,8 @@ def cmd_commit_wait(args):
     if made >= LOOP_RESUMES:
         die("commit-wait already made %d commit(s) in this run, the cap (%d resume sessions). Nothing was committed; the run ends here, not recorded, write the outcome in "
             "the run's notes." % (made, LOOP_RESUMES), 2)
-    why = loop_wait_problem(proj)
+    checked = {}
+    why = loop_wait_problem(proj, checked)
     if why:
         die("no commit is owed here: %s. Nothing was committed; the run ends here, write the outcome in the run's notes." % why, 2)
     entries = loop_owed_entries(proj) or []
@@ -2421,6 +2426,13 @@ def cmd_commit_wait(args):
         shas = out.split()
         if rc != 0 or len(shas) != len(adds):
             fail("hash-object", rc, out, err)
+        rc, fmt, err = loop_git(proj, "rev-parse", "--show-object-format")
+        algo = fmt.strip() or "sha1"
+        changed = [p for p, s in zip(adds, shas) if p not in checked or algo not in ("sha1", "sha256")
+                   or hashlib.new(algo, b"blob %d\0" % len(checked[p]) + checked[p]).hexdigest() != s]
+        if rc != 0 or changed:
+            die("%s changed while commit-wait ran: the bytes it would commit are not the bytes it checked. Nothing was committed; the run ends here, write the outcome in "
+                "the run's notes." % ", ".join(changed or ["the object format could not be read"]), 2)
     zero = "0" * len(old)
     info = "".join("%s %s\t%s\n" % (head.get(p, ("100644",))[0], s, p) for p, s in zip(adds, shas))
     info += "".join("0 %s\t%s\n" % (zero, p) for p, k in entries if k == "D")
@@ -2487,8 +2499,9 @@ def cmd_commit_wait(args):
         try:
             fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
         except OSError as exc:
-            die("the copy's index cannot be locked (%s: %s; another git process holds it?). Nothing was committed; the run ends here, write the outcome in the run's notes."
-                % (lock, exc.strerror or exc), 2)
+            die("the copy's index cannot be locked (%s: %s): another git process holds it, or one that was killed left it. A commit-wait killed after it moved HEAD leaves "
+                "this lock holding the new commit's index (HEAD's subject reads %r): then move the lock over %s; otherwise, with no git process running in the copy, "
+                "remove it. Nothing was committed by this call; the run ends here, write the outcome in the run's notes." % (lock, exc.strerror or exc, LOOP_WAIT_MESSAGE, live), 2)
         moved = placed = False   # HEAD moved to the new commit; the new index placed over the copy's
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -2834,11 +2847,14 @@ def loop_blob(proj, rev_path):
         return None
 
 
-def loop_file(proj, path):
-    """The text of a working-tree file decoded from its exact bytes, or None when it cannot be read or is not UTF-8."""
+def loop_file(proj, path, checked=None):
+    """The text of a working-tree file decoded from its exact bytes, or None when it cannot be read or is not UTF-8; the bytes go in `checked[path]` when given."""
     try:
         with open(os.path.join(proj, *path.split("/")), "rb") as fh:
-            return fh.read().decode("utf-8")
+            data = fh.read()
+        if checked is not None:
+            checked[path] = data
+        return data.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -2937,6 +2953,9 @@ def loop_gitignore_problem(old, new):
         return "it appends lines the seed never writes: %s" % ", ".join(repr(l) for l in extra[:4])
     if not real or len(real) != len(set(real)):
         return "it appends no line the seed writes, or one twice"
+    already = [l for l in real if l in old.split("\n")]
+    if already:
+        return "it appends %s, a line HEAD's .gitignore already has (the seed appends a line only when it is missing)" % ", ".join(repr(l) for l in already)
     return ""
 
 
@@ -2987,12 +3006,12 @@ def loop_constitution_problem(proj, old, new):
     return "it is not HEAD's text, byte for byte, with the region appended after one blank line, as the seeder appends it"
 
 
-def loop_wait_problem(proj):
+def loop_wait_problem(proj, checked=None):
     """'' when a loop copy really waits for the person's commit of the seed's Step 6 item 2c (#28), else why not. All must hold: the `**Handoff**:` line reads
     `pending — waiting for your commit`; something is owed (loop_owed_entries); every owed change is one LOOP_WAIT_PATHS allows (the constitution modified, the root
     .gitignore added or modified: any deletion, rename, stray file or other path is no wait); the .gitignore change is only the seed's appended lines
     (loop_gitignore_problem); the constitution changed only as the seeder writes it (loop_constitution_problem); and the seeder's `constitution --check` exits 0 on
-    the working tree (the region follows the ledger)."""
+    the working tree (the region follows the ledger). `checked`, a dict, receives the exact bytes judged, by path: commit-wait commits those bytes and no others."""
     line = handoff_line(proj)
     if not line or re.match(LOOP_WAIT_RE, line, re.I) is None:
         return "the Handoff line does not read `pending — waiting for your commit` (it reads %r)" % line
@@ -3006,7 +3025,7 @@ def loop_wait_problem(proj):
         return "the tree owes changes the seed never leaves for the person's commit: %s" % ", ".join(odd[:6])
     for path, kind in entries:
         old = loop_blob(proj, "HEAD:" + path) if kind == "M" else ""
-        new = loop_file(proj, path)
+        new = loop_file(proj, path, checked)
         if old is None or new is None:
             return "%s cannot be read as UTF-8 text, here or at HEAD" % path
         why = loop_gitignore_problem(old, new) if path == ".gitignore" else loop_constitution_problem(proj, old, new)
@@ -13655,8 +13674,8 @@ def st_shape_scorers(t, tmp):
     with contextlib.redirect_stderr(io.StringIO()) as err:
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
     os.remove(os.path.join(q, ".git", "index.lock"))
-    t.ck("#28 commit-wait when git fails is exit 2, quotes git's error, says nothing was committed and the run ends, and commits nothing",
-         rc == 2 and "index.lock" in err.getvalue() and "Nothing was committed; the run ends here" in err.getvalue() and git(q, "rev-parse", "HEAD")[1] == head_q, (rc, err.getvalue()[-300:]))
+    t.ck("#28 commit-wait over a locked index is exit 2, names the lock and how a killed commit-wait leaves one, says nothing was committed and the run ends, and commits nothing",
+         rc == 2 and "index.lock" in err.getvalue() and "killed" in err.getvalue() and "Nothing was committed by this call; the run ends here" in err.getvalue() and git(q, "rev-parse", "HEAD")[1] == head_q, (rc, err.getvalue()[-300:]))
     def crash_at(label, point):
         """A real wait, then commit-wait with one step planted to fail: `update-ref` refused, the index's rename refused (OSError) or interrupted (KeyboardInterrupt)."""
         r = loop_with(label, "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
@@ -13691,6 +13710,24 @@ def st_shape_scorers(t, tmp):
     t.ck("#28 commit-wait interrupted between moving HEAD and placing the index: the lock is moved in, never deleted, so the copy's index matches the new HEAD; its record "
          "counts the commit made", rc_r == "interrupted" and new_r != head_r and git(r, "rev-parse", "HEAD^")[1] == head_r and not os.path.exists(os.path.join(r, ".git", "index.lock"))
          and staged_c[1:2] == [git(r, "rev-parse", "HEAD:" + LOOP_CONSTITUTION)[1]] and [c["commit"] for c in loop_commits(r) or []] == [new_r], (rc_r, msg[-300:], staged_c))
+    r = loop_with("loop-toctou", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    head_r = git(r, "rev-parse", "HEAD")[1]
+    g = globals()
+    orig_wp = g["loop_wait_problem"]
+
+    def late_edit(proj_, checked=None):   # the check passes, then the file changes before commit-wait hashes it
+        why = orig_wp(proj_, checked)
+        with open(os.path.join(proj_, *LOOP_CONSTITUTION.split("/")), "a", encoding="utf-8") as fh:
+            fh.write("A line written after the check.\n")
+        return why
+    g["loop_wait_problem"] = late_edit
+    try:
+        with contextlib.redirect_stderr(io.StringIO()) as e:
+            rc_r = exits(cmd_commit_wait, argparse.Namespace(dir=r))[0]
+    finally:
+        g["loop_wait_problem"] = orig_wp
+    t.ck("#28 commit-wait commits only the bytes it checked: a file changed between the check and the hash is refused, nothing committed",
+         rc_r == 2 and "changed while commit-wait ran" in e.getvalue() and git(r, "rev-parse", "HEAD")[1] == head_r and loop_commits(r) == [], (rc_r, e.getvalue()[-300:]))
     for point in ("update-ref", "replace"):
         r, head_r, rc_r, msg = crash_at("loop-fail-" + point, point)
         sc = exits(cmd_score, argparse.Namespace(dir=r, version="9.9.9", record=True, scenario=None))[1]
@@ -13751,7 +13788,7 @@ def st_shape_scorers(t, tmp):
     cases = [(loop_gitignore_problem(o, n) == "") == want for o, n, want in (
         ("", fj + "\n", True), ("", "\n" + pc + "\n", True), ("a\n", "a\n" + fj + "\n\n" + pc + "\n", True), ("a", "a\n" + fj + "\n", True),
         ("a", "a" + fj + "\n", False), ("a\n", "b\na\n" + fj + "\n", False), ("a\n", "a\n" + pc + "\n" + pc + "\n", False), ("a\n", "a\n" + fj, False),
-        ("a\n", "a\n\n", False), ("a\n", "a\n" + fj + " \n", False))]
+        ("a\n", "a\n\n", False), ("a\n", "a\n" + fj + " \n", False), (pc + "\n", pc + "\n\n" + pc + "\n", False), ("", "\n" + pc + "\n.pytest_cache/\n", False))]
     cases += [(loop_constitution_problem(proj, o, n) == "") == want for o, n, want in (
         ("Mine.\n", "Mine.\n" + region, True), ("Mine.", "Mine.\n" + region, True), ("Mine.\n", "Mine.\nMore.\n" + region, False),
         ("Mine.\n" + region, "Mine.\n" + region.replace("\nx\n", "\ny\n"), True), ("Mine.\n" + region, "Mine!\n" + region, False),
