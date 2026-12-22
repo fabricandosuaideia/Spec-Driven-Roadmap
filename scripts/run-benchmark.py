@@ -237,7 +237,10 @@ PLANTED = [
     ("3 vote tie-break", r"empat|tie[- ]break|desempat"),
     ("4 votes after edit", r"(voto|vote).{0,60}(edi|alterad)|(edi|edit).{0,60}(voto|vote)"),
     ("5 notification channel", r"canal|channel|e-?mail|smtp|push|in-?app"),
-    ("6 public API auth", r"(api).{0,50}(auth|autentic(?!ad)|token|chave|key)|(auth|autentic(?!ad)|token|chave|key).{0,50}(api)"),
+    # 6: `api` as a word, never a section slug (`api-team-read`, or `api` closing a backticked contract `acct → api`); `credencial` is a Portuguese capture
+    # of it (a paid run asked "a credencial da API pertence a quem?"); `autenticada` stays out: the PRD's own F1 line says "API REST autenticada"
+    ("6 public API auth", r"(?<!→ )(?<![`-])\bapi\b(?![-`]).{0,50}(auth|autentic(?!ad)|token|chave|key|credencia|credential)"
+                          r"|(auth|autentic(?!ad)|token|chave|key|credencia|credential).{0,50}(?<!→ )(?<![`-])\bapi\b(?![-`])"),
     # 7 is not a word grep, and cannot be: the run writes prose in the source document's language,
     # so a correct Portuguese answer matched no English pattern and scored a miss on a roadmap that
     # had done everything right. Anchor on what never translates - the rubric theme name is a
@@ -913,7 +916,7 @@ def lifecycle_row_decided(roadmaps):
             if not re.search(LIFECYCLE_THEME, line, re.I):
                 continue
             body = "|".join(line.split("|")[2:])
-            if re.search(r"\bN/?A\b", body, re.I):
+            if re.search(r"\bN/A\b", body, re.I) or re.search(r"\bNA\b", body):   # `na` is a Portuguese word ("na busca"), never a dismissal
                 return False
             # Strip the dashes a placeholder cell uses, not just spaces and pipes.
             return bool(body.strip(" |-—–\t"))
@@ -3116,6 +3119,20 @@ def names_module(proj, text, m):
     return any(w in al or stem(w) in al for w in re.findall(r"[^\W\d_]+", text.lower()))
 
 
+UNIT_ID_RE = re.compile(r"\bC\d+\b")   # the id a brownfield summary gives each built capability (`- **C3** — Team routes ...`), which a coverage row may name instead of the router
+
+
+def unit_lines(summary):
+    """{id: the summary's text for it}: every line of docs/CODEBASE-SUMMARY.md that BEGINS with a `C<n>` id (a list item, bold or not, or a table row's first cell),
+    joined per id. A row of the coverage table that names a unit by that id names what the line names."""
+    out = {}
+    for line in summary.splitlines():
+        m = re.match(r"\s*(?:[-*+]\s+|\|\s*)?(?:\*\*|`)?(C\d+)(?:\*\*|`)?\b", line)
+        if m:
+            out[m.group(1)] = out.get(m.group(1), "") + " " + line
+    return out
+
+
 def score_brownfield(proj, base, snap, ck):
     summary = read(os.path.join(proj, "docs", "CODEBASE-SUMMARY.md"))
     mods = built_modules(proj)
@@ -3127,7 +3144,8 @@ def score_brownfield(proj, base, snap, ck):
     ck.ck("the coverage table marks the built capabilities `pre-existing` (at least %d rows)" % max(len(mods), 1), len(rows) >= max(len(mods), 1), "%d pre-existing row(s)" % len(rows))
     scheduled = [e["name"] for e in roadmap_entries(proj) if any(re.search(r"\b%s\b" % x, e["name"], re.I) for x in mods)]
     ck.ck("no feature entry schedules what is already built", not scheduled, scheduled)
-    rowtext = "\n".join(rows)
+    units = unit_lines(summary)
+    rowtext = "\n".join(r + "".join(units.get(i, "") for i in UNIT_ID_RE.findall(r)) for r in rows)   # an id the summary defines reads as its line there
     unnamed = [m for m in mods if not names_module(proj, rowtext, m)]
     ck.ck("task-specific: every router the code has is named by a `pre-existing` row (a row of the right word naming nothing is not coverage)", bool(mods) and not unnamed, "no pre-existing row names: %s" % unnamed)
     real = [m for m in mods if re.search(r"^@router\.\w+\(", read(os.path.join(proj, "api", "app", "routers", m + ".py")), re.M)]
@@ -12927,6 +12945,17 @@ def st_seed_reachable(t, tmp):
          and f1 in read(os.path.join(FIXTURE, "PRD.md")))
     t.ck("ambiguity 6 is found in Portuguese (`autenticação` near `API`, no auth/token/key word)", re.search(pat, line.replace("por token ou ", ""), re.I | re.S) is not None
          and re.search(r"(api).{0,50}(auth|token|chave|key)|(auth|token|chave|key).{0,50}(api)", line.replace("por token ou ", ""), re.I | re.S) is None)
+    q = "- `api-team-read` — A credencial da API pertence à pessoa ou à equipe, e quem a emite? (PRD F1 diz só \"autenticada\"; contrato `acct → api`) — status: open"
+    t.ck("ambiguity 6 is found as `credencial` near `API` (a paid run's own words), and not on the line's slugs alone",
+         re.search(pat, q.lower(), re.I | re.S) is not None and re.search(pat, q.lower().replace("credencial da api", "credencial dela"), re.I | re.S) is None)
+    t.ck("ambiguity 6: an `api-` slug or a backticked contract `acct → api` beside `autenticada`, `token` or `credencial` is no capture",
+         all(re.search(pat, x, re.I | re.S) is None for x in ("- `api-team-read` — há limite de requisições por credencial?", "- `acct` → `api` — fonte (2): f1 (\"autenticada\")",
+                                                                "contrato `acct → api`: token do produtor")))
+    life = os.path.join(tmp, "life.md")
+    for what, cell, want in (("a decided row in Portuguese (`na busca e na API`)", "Item removido some de toda tela, mas fica guardado na busca e na API", True),
+                             ("`N/A`", "N/A", False), ("`n/a`", "n/a", False), ("`NA`", "NA", False), ("a placeholder dash", "—", False)):
+        write(life, "| Theme | Decision |\n|---|---|\n| Data lifecycle / expiry | %s |\n" % cell)
+        t.ck("ambiguity 7: the Data lifecycle row with %s reads %s" % (what, "decided" if want else "not decided"), lifecycle_row_decided([life]) is want)
     rc, ck = exit_of_score(fresh_tree("0a-single", "sr-0a-dn"), "0a-single")
     t.ck("0a-single: a do-nothing tree is still never a pass (exit %s)" % rc, rc != 0, ck and ck.names_failed())
 
@@ -14011,6 +14040,19 @@ def st_shape_scorers(t, tmp):
             t.ck("B-F4 R2F5 0c-brownfield: pre-existing rows in %s are green" % what, ck.failed == 0, ck.names_failed())
         else:
             red_on(t, "B-F4 R2F5 0c-brownfield: pre-existing rows in %s are red on the router checks only" % what, ck, ["task-specific"])
+    ids = BROWNFIELD_SUMMARY + "\n## Units\n\n- **C1** — Team routes, list and create (evidence: `api/app/routers/teams.py`)\n- **C2** — Item routes, propose and list\n- **C3** — Agenda routes, list by team\n"
+    write(os.path.join(proj, "docs", "CODEBASE-SUMMARY.md"), ids)
+    write_roadmap(proj, BROWNFIELD_ENTRIES, pre_existing=["C1", "C2", "C3"])
+    ck = score_tree(proj, "0c-brownfield")
+    t.ck("0c-brownfield: `pre-existing` rows that name their units by the summary's `C<n>` ids, each id's summary line naming its router, are green", ck.failed == 0, ck.names_failed())
+    write_roadmap(proj, BROWNFIELD_ENTRIES, pre_existing=["C1", "C2", "C9"])
+    red_on(t, "0c-brownfield: a `C<n>` id the summary does not define names nothing (the agendas router left out): red on the router check only", score_tree(proj, "0c-brownfield"), ["task-specific"])
+    write(os.path.join(proj, "docs", "CODEBASE-SUMMARY.md"), ids.replace("- **C3** — Agenda routes, list by team\n", "- **C3** — the web app's list page\n"))
+    write_roadmap(proj, BROWNFIELD_ENTRIES, pre_existing=["C1", "C2", "C3"])
+    red_on(t, "0c-brownfield: an id whose summary line names no router does not cover it (agendas left out): red on the router check only", score_tree(proj, "0c-brownfield"), ["task-specific"])
+    t.ck("unit_lines: a summary line that begins with a `C<n>` id (bold, a list item or a table cell) is read for it; an id in the middle of a line is not",
+         set(unit_lines("- **C1** — a\n| C2 | b |\nC3 c\nsee C4 here\n")) == {"C1", "C2", "C3"})
+    write(os.path.join(proj, "docs", "CODEBASE-SUMMARY.md"), BROWNFIELD_SUMMARY)
     t.ck("B-F4 R2F5 names_module: the path `routers/<name>` names a router whose name has an underscore, the words of it apart do not",
          names_module(proj, "see api/app/routers/team_roles.py", "team_roles") and not names_module(proj, "team and roles", "team_roles"))
     t.ck("B-F4 R2F5 module_aliases: derived from the copy's models and the fixture README, only the words the README really uses",
