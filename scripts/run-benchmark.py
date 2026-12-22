@@ -5399,12 +5399,18 @@ def stops_role(i):
 SKILL_IN_COPY = SKILL_REL.replace(os.sep, "/")   # where setup installs the skill, relative to the copy
 
 
-def launch_frame(proj, body):
-    """The one paragraph handed to the agent: what to do (`body`) inside its own copy, with the rules every agent gets. Nothing here names what is being measured."""
+NOBODY_ANSWERS = "Nobody can answer questions: do what the text says to do without an answer."   # every prompt's rule, unless the body pre-registers the person's answers
+ANSWERS_GIVEN = ("The answers given above are the person's, pre-registered; nothing else can be asked: where the text needs any other answer, do what it says to do "
+                 "without one.")   # the rule of a prompt whose body carries the person's answers (loop's resume session, #28)
+
+
+def launch_frame(proj, body, answered=False):
+    """The one paragraph handed to the agent: what to do (`body`) inside its own copy, with the rules every agent gets. Nothing here names what is being measured. With
+    `answered`, the body pre-registers the person's answers, so the frame says they are the person's and nothing else can be asked, never that nobody can answer."""
     return ("Your working copy is %(p)s . Begin EVERY shell command with `cd %(p)s &&`, keep every scratch file inside it, and never read, write or pass a system path "
             "(/etc, /usr, /var, /home, /mnt/c, ~). The skill is installed in the copy at `%(s)s/` (read its SKILL.md completely first). %(b)s Follow the text literally; where it is "
-            "silent or contradicts itself, take the most literal reading and say so. Nobody can answer questions: do what the text says to do without an answer. Finish by listing "
-            "every place you stalled, improvised or found a contradiction." % {"p": proj, "s": SKILL_IN_COPY, "b": body})
+            "silent or contradicts itself, take the most literal reading and say so. %(n)s Finish by listing "
+            "every place you stalled, improvised or found a contradiction." % {"p": proj, "s": SKILL_IN_COPY, "b": body, "n": ANSWERS_GIVEN if answered else NOBODY_ANSWERS})
 
 
 def stops_launch(stamp, proj, role):
@@ -5477,7 +5483,7 @@ STAGE_HINT = {("loop", "resume"): lambda proj: ("(only after a session ended wit
                                                 "which commits what is owed; if it refuses, the run ends there and the outcome goes in the run's notes; at most %d resume sessions: commit-wait refuses a commit beyond that)"
                                                 % (os.path.dirname(proj), LOOP_RESUMES))}
 STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, MULTI_REST)},
-              "loop": {"resume": lambda stamp, proj, role: launch_frame(proj, LOOP_RESUME)}}
+              "loop": {"resume": lambda stamp, proj, role: launch_frame(proj, LOOP_RESUME, answered=True)}}
 
 
 ROLE_OF["speckit-stops"] = stops_role
@@ -14052,8 +14058,8 @@ def st_launch(t, tmp):
     t.ck("#28 `launch loop --stage resume` is the frame around the pre-registered resume prompt, word for word, and passes the vocabulary test every prompt passes (%s)" % (", ".join(leaks) or "none"),
          resume == launch_frame("<copy>", "The person has made the commit the seed asked for. Run the skill's seed again, as the skill says to after that commit; when it asks how the "
                                 "roadmap will be built, answer option B (an unattended loop, in a session that can spawn sub-agents); for each question Step 9 asks, the person's answer "
-                                "is: take the option you recommend, and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.")
-         and not leaks and "completion notification" not in resume, (leaks, resume[:160]))
+                                "is: take the option you recommend, and record it as the person's answer; then carry on to the end of the run, including the prompt it hands over.", answered=True)
+         and not leaks and "completion notification" not in resume and "Nobody can answer questions" not in resume and ANSWERS_GIVEN in resume, (leaks, resume[:160]))
     rc, out = exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage="resume"))
     t.ck("#28 `launch loop --stage resume` prints that prompt (exit 0); `launch loop` alone still prints session 1's; `--stage rest` is refused for loop",
          rc == 0 and out.strip() == resume and exits(cmd_launch, argparse.Namespace(scenario="loop", role=None, stage=None))[1].strip() == LAUNCH_TEXT["loop"]("loop", "<copy>", None)
