@@ -733,6 +733,7 @@ STUB_MUTANTS = (
     ("project_env scrubs nothing (the repository variables reach the command)", "    for name in _GIT_ENV_DROP:\n        out.pop(name, None)", "    for name in ():\n        out.pop(name, None)"),
     ("run_capped does not call project_env", "    env = project_env(env)\n    env.pop(LOCK_ENV", "    env.pop(LOCK_ENV"),
     ("the variable tuple loses GIT_COMMON_DIR", '"GIT_NAMESPACE", "GIT_COMMON_DIR")', '"GIT_NAMESPACE")'),
+    ("git_env inherits the caller's pathspec mode again", " and k not in _GIT_PATHSPEC_ENV and ", " and "),
     ("lock_wait accepts 0", "or n <= 0:", "or n < 0:"),
     ("lock timeout state", '"lock-timeout"', '"lock-time"'),
     ("git without --no-replace-objects", '[git_bin(), "--no-replace-objects", "-C", str(root)]', '[git_bin(), "-C", str(root)]'),

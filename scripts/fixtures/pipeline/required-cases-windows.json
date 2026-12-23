@@ -363,7 +363,8 @@
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {},
-  "ceilingS": 780
+  "ceilingS": 1860,
+  "ceilingRow": "native Windows walls 2026-12-23: py 3.13 709.2 s, py 3.12 739.4 s"
  },
  "windows-status-block": {
   "command": [
@@ -2588,7 +2589,9 @@
    "preflight_pin_takes_one_v_only",
    "preflight_specs_collision",
    "the pointer worktree holds only what the gate needs",
-   "no speckit-seed-selftest folder is left"
+   "no speckit-seed-selftest folder is left",
+   "owed_skips_a_roadmap_changed_only_in_its_status_block",
+   "owed_never_lists_a_nested_docs_path"
   ],
   "posixOnlyCases": {
    "on POSIX a Windows device name is still a feature name": "POSIX output",
@@ -2652,14 +2655,16 @@
    "preflight_untracked_constitution_and_skill_even_when_ignored",
    "preflight_untracked_junk_is_refused_with_its_name_and_the_choice",
    "preflight_warns_when_the_template_copy_is_unusable",
-   "no speckit-seed-selftest folder is left"
+   "no speckit-seed-selftest folder is left",
+   "owed_reads_a_staged_rename_as_a_deletion_and_a_new_file"
   ],
   "posixOnlyCases": {
    "a_rewritten_file_keeps_its_permission_bits": "POSIX permission bits",
    "planted G-PD-175": "POSIX permission bits",
    "planted G-PD-176": "POSIX permission bits",
    "planted P30-PD-4": "SIGHUP",
-   "pointer_handler_is_removed_after_a_normal_run": "SIGHUP"
+   "pointer_handler_is_removed_after_a_normal_run": "SIGHUP",
+   "owed_never_waits_on_a_build_order_that_is_a_fifo": "fifo"
   },
   "machineDependentCases": {
    "preflight_specify_is_a_link": "symlink privilege"
@@ -2724,7 +2729,9 @@
    "preflight_specify_gitignore_exempts_only_its_four_patterns",
    "seed_takes_the_lock",
    "usage_errors_are_exit_2",
-   "no speckit-seed-selftest folder is left"
+   "no speckit-seed-selftest folder is left",
+   "owed_outside_a_repository_is_exit_2",
+   "owed_prints_only_the_paths_on_stdout"
   ],
   "posixOnlyCases": {
    "constitution_refuses_unsafe_files": "fifo",
@@ -2794,13 +2801,17 @@
    "preflight_pin_mismatch_is_a_warning_never_a_refusal",
    "no speckit-seed-selftest folder is left",
    "a_sharded_run_runs_each_plant_with_all_its_killers",
-   "shard_refusals_are_exit_2"
+   "shard_refusals_are_exit_2",
+   "owed_refuses_a_build_order_it_cannot_read",
+   "owed_ignores_the_callers_pathspec_variables"
   ],
   "posixOnlyCases": {
    "planted P30-PD-11": "POSIX permission bits",
    "planted P30-PD-12": "POSIX permission bits",
    "planted P30-PD-13": "POSIX permission bits",
-   "pointer_worktree_holds_only_what_the_gate_needs_and_is_private": "POSIX permission bits"
+   "pointer_worktree_holds_only_what_the_gate_needs_and_is_private": "POSIX permission bits",
+   "owed_refuses_a_roadmap_name_with_a_control_character": "Win32 file name: tab",
+   "owed_refuses_a_roadmap_name_that_is_not_utf8": "Win32 file name: bytes that are not UTF-16"
   },
   "machineDependentCases": {
    "constitution_removes_its_own_stale_temporaries_only": "symlink privilege",
@@ -2865,7 +2876,9 @@
    "preflight_specify_untracked",
    "the lock child writes no bytecode cache",
    "no speckit-seed-selftest folder is left",
-   "shards_partition_the_cases_and_the_plants"
+   "shards_partition_the_cases_and_the_plants",
+   "owed_lists_the_install_and_the_new_roadmap_files",
+   "owed_never_rewrites_the_index"
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {

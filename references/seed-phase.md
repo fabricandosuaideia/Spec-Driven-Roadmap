@@ -410,12 +410,12 @@ state that is actually true:
   `region-malformed` or any other key it prints)
 - `pending — gate not confirmed: <what the person does>` — Step 6 item 2a: `docs/process/pipeline.json` on the main branch has
   no `gate` or no `"confirmed": true`; the person confirms and commits it, then the seed runs again
-- `pending — waiting for your commit: <the paths>` — Step 6 item 2c: the install and the constitution are not committed;
-  `<the paths>` are the owed paths, then `.specify/feature.json (git rm --cached)` when the pointer file is tracked
-  (that alone when no path is owed)
+- `pending — waiting for your commit: <the paths>` — Step 6 item 2c: what `speckit-seed.py owed` lists is not committed (Spec
+  Kit's install, the constitution, the roadmap files that differ from HEAD outside `## Status`); `<the paths>` are the owed
+  paths, then `.specify/feature.json (git rm --cached)` when the pointer file is tracked (that alone when no path is owed)
 - `pending — pointer refused: <first refused: line>` — Step 6 item 3 refused with a key other than `pointer-busy`
   (`pointer-busy` is the `not rewritten` state below)
-- `pending — <preflight|constitution|pointer> could not run: <the line it printed>` — exit `2` of any of the three
+- `pending — <preflight|constitution|pointer|owed> could not run: <the line it printed>` — exit `2` of any of the four
 - `not rewritten this run — work in flight on <feature>` — and when the cause of the skip is a single-to-multi
   conversion, name the dead path too (`index-phase.md`, `Converting a single-section project to multi-section`, `Afterwards`)
 - `not rewritten this run - conversion in progress; re-seed after it` — written by `convert-to-multi.py` itself (never by the seed) while a
@@ -495,7 +495,9 @@ leaves for that write:
    the file does not exist run `python3 <this-skill-dir>/scripts/plan-pipeline.py --root <PROJECT-ROOT> --init` (it
    writes a guess only when it finds a test runner, otherwise an empty gate the person fills in; either way unconfirmed, and it refuses to overwrite a file); then tell the person the gate command the file
    holds, that they read it, correct it, set `"confirmed": true` themselves (an agent never does), and commit the file
-   on the main branch (suggested message `Confirm the gate command`). The state is `pending — gate not confirmed:
+   on the main branch, with the roadmap files that `python3 <this-skill-dir>/scripts/speckit-seed.py owed --root <PROJECT-ROOT>`
+   lists (its lines that start with `docs/`; `.specify`, `.claude/skills` and `.gitignore` wait for item c) (suggested message
+   `Confirm the gate command`). The state is `pending — gate not confirmed:
    <what the person does>`; stop Step 6 here (b to d and items 3 and 4 do not run), then write Step 5's block with
    that state. Running this skill's seed again after the commit goes on from here.
 
@@ -512,14 +514,18 @@ leaves for that write:
    edit the file by hand, and stop Step 6 here (items 3 and 4 do not run), then write Step 5's block with that state.
    Exit `2` leaves `pending — constitution could not run: <the line it printed>` and stops the same way.
 
-   **c. The commit — the person's, never yours.** When item 1 kept any line, or b printed `written`, the install and
-   the constitution are not in a commit yet, and a builder's worktree is cut from commits. Say exactly which paths
-   and a message to suggest. Find the paths now, after b, with
-   `git -C <PROJECT-ROOT> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore` (the two
-   options keep a new file from being left out: run from a subdirectory the paths would not match, and
-   `status.showUntrackedFiles=no` hides an untracked root `.gitignore`):
-   each of `.specify`, `.claude/skills` and `.gitignore` that a path it lists starts with is owed, and only those (a
-   line whose path is `.specify/feature.json` owes nothing). A path git prints in quotes (`core.quotePath`: a name with a space, a quote or a non-ASCII character) starts with `"`: read the path inside the quotes. Never name a path that is not owed: a project with no
+   **c. The commit — the person's, never yours.** A builder's worktree is cut from commits, so Spec Kit's install, the
+   constitution and the roadmap files must all be in a commit before a builder starts: a roadmap left uncommitted makes the
+   builder's `pointer` refuse (`pointer-no-roadmap`). Say exactly which paths and a message to suggest. Find the paths now,
+   after b, and every time this item runs (a run whose item 1 kept nothing and whose b printed `unchanged` can still owe a
+   roadmap file), with `python3 <this-skill-dir>/scripts/speckit-seed.py owed --root <PROJECT-ROOT>`. It writes nothing and
+   prints the owed paths, one per line, and nothing when nothing is owed: each of `.specify`, `.claude/skills` and `.gitignore`
+   under which git lists a change (`.specify/feature.json` alone owes nothing), and each roadmap file at the top of `docs/`
+   (`docs/ROADMAP.md`, `docs/ROADMAP-<section>.md`, `docs/ROADMAP-INDEX.md`, `docs/roadmap.txt`, `docs/roadmap-<slug>.txt`)
+   that is new, deleted, or differs from HEAD outside its `## Status` block (Step 5 rewrites that block on every run, and a
+   change there alone owes nothing; `docs/roadmap-history.md` is never listed). Exit `2` leaves `pending — owed could not run:
+   <the line it printed>` and stops Step 6 the same way. The owed paths are exactly the lines it printed, each as it is
+   spelled on disk (quote one that holds a space or a quote when you write the command). Never name a path that is not owed: a project with no
    `.gitignore` at its root (Spec Kit's own `.specify/.gitignore` can already ignore the pointer, so item 1 writes
    none) makes `git add` exit 128 with `pathspec '.gitignore' did not match any files`, and nothing is committed.
    Suggest `git add <the owed paths> && git commit -m "Spec Kit install and constitution"` (never
@@ -527,7 +533,7 @@ leaves for that write:
    `git rm --cached .specify/feature.json && ` in front of it (with no owed path, that and the commit alone). With
    no owed path and no tracked pointer file there is nothing to commit: go on to d. The state is `pending — waiting for your commit: <the paths>`, `<the paths>` being the owed paths, then
    `.specify/feature.json (git rm --cached)` when the pointer file is tracked (that alone when no path is owed): stop Step 6 here and write Step 5's block with it. When the person answers in this same session that
-   it is committed, go on to d; otherwise the next run of this seed starts again at item 1 and finds the commit.
+   it is committed, run `owed` again: when it prints nothing, go on to d; otherwise the next run of this seed starts again at item 1 and finds the commit.
 
    **d. Preflight again**, with no flag:
 
@@ -640,7 +646,10 @@ procedure ends here:
 - **Spec Kit is not installed or its preflight refused, or Step 6 is waiting for the person** (`pending — gate not confirmed`, `pending — waiting for your commit`: say what they do, and the commit's paths and suggested message). Say the roadmap is complete and usable as it stands,
   name the target feature, point at Step 5's `## Status` for the backlog position, print the install command the
   preflight printed, and say that re-running this skill's seed afterwards completes the chain without re-running
-  Phase 2. Name only the existence of the later choice — there is no prompt to hand over before Spec Kit is there.
+  Phase 2. Name only the existence of the later choice — no prompt is handed over while Step 6 waits, even when Spec
+  Kit is installed: not before the commit is made and not marked to be pasted after it (`references/handover-prompt.md`,
+  Step 9 point 5, says the same for a re-run). When the person says in this same session that the commit is made, item 2c
+  goes on from there (it runs `owed` again), and this exit no longer applies.
 
 A blocker recorded in Step 6 does **not** end it here — Step 8 is still offered, because option B exists
 precisely to close blocking questions.

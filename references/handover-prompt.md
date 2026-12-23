@@ -376,6 +376,15 @@ re-block here, which is the check working, not a new problem. **A blocker surviv
 option B off the table** — emit no loop prompt, name the question and the file its entry lives in,
 and fall back to option A's blocker branch (Step 10).
 
+**A re-run that leaves Step 6 waiting for the person hands over no prompt at all.** When the re-run stops at
+Step 6 item 2a or 2c (`pending — gate not confirmed`, or `pending — waiting for your commit: <the paths>`, as it does
+when it rewrote the constitution's region or found a roadmap file owed), Step 10 does not run while it waits:
+emit no option A, B or C prompt, not even one marked to be pasted after the commit, because a run pasted before the
+commit starts from commits that lack what the commit adds. Say what the person does (the paths and the message item 2c
+printed, or the gate to confirm). When the person says in this same session that the commit is made, item 2c goes on
+(it runs `speckit-seed.py owed` again) and Step 10 follows once Step 6 is done; otherwise running this skill's seed
+again afterwards completes Step 6 and hands over the prompt then (`references/seed-phase.md`, Step 7).
+
 **If that re-run reaches Step 4's "nothing to seed", there is no loop to hand over.** Discharging the
 last unbuilt feature finishes the backlog. Say so plainly: the questions just closed are written into
 the roadmap, Step 5's `## Status` block is current, and no prompt follows — Step 6 is skipped along

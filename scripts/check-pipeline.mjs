@@ -3031,7 +3031,7 @@ Object.assign(scenarios, {
   'a builder that replies with a stop ends the feature after one build, and the account names the question': async src => {
     const r = await run(src, { features: [feat('a', 'A')] }, pass({ build: () => ({ ready: false, summary: '', blockers: ['BLOCKED: ' + Q40], stop: Q40 }) }))
     return !r.error && roleCount(r, 'build') === 1 && !r.calls.some(c => ['prove', 'verify', 'review', 'merge'].includes(c.role)) &&
-      line(r.out, 'a') === 'a: blocked — the builder stopped on a question only the owner can answer: ' + Q40 && r.out.filter(l => l.startsWith('a:')).length === 1
+      line(r.out, 'a') === 'a: blocked (attempt 1) — the builder stopped on a question only the owner can answer: ' + Q40 && r.out.filter(l => l.startsWith('a:')).length === 1
   },
   'a stop inside a reply that is no verdict is spared, never a stop': async src => {
     let n = 0
@@ -3044,18 +3044,29 @@ Object.assign(scenarios, {
     return !!b && !!b.schema.properties.stop && b.schema.properties.stop.type === 'string' && JSON.stringify(b.schema.required) === '["ready","summary","blockers"]' &&
       b.prompt.includes("in your reply's stop field") && b.prompt.includes('reply ready=false with the question in the stop field') &&
       b.prompt.includes("(reply ready=false with W3's BLOCKED: line, naming the principle, in the stop field)") && b.prompt.includes('stop with ready=false and name it in the stop field') &&
-      b.prompt.includes('a stop of the SPEC KIT CYCLE above goes in stop, never only in blockers; leave stop out otherwise')
+      b.prompt.includes('a stop of the SPEC KIT CYCLE above, a BLOCKED: reply or an owner-only decision met in any phase, goes in stop, never only in blockers; leave stop out otherwise') &&
+      b.prompt.includes('The same holds for a decision only the project owner can make that you meet in ANY phase (specify, plan or implement) with no BLOCKED: reply')
+  },
+  'a builder that stops at a later attempt is blocked at that attempt, and no builder follows it': async src => {
+    let n = 0
+    const r = await run(src, { features: [feat('a', 'A')] }, pass({ build: () => (n++ === 0 ? { ready: false, summary: '', blockers: ['tests fail'] } : { ready: false, summary: '', blockers: [], stop: Q40 }) }))
+    const b = r.calls.filter(c => c.role === 'build')
+    return !r.error && b.length === 2 && !r.calls.some(c => ['prove', 'verify', 'review', 'merge'].includes(c.role)) &&
+      line(r.out, 'a') === 'a: blocked (attempt 2) — the builder stopped on a question only the owner can answer: ' + Q40
   },
   'in manager mode an owner-only question of specify is decided, not a stop': async src => {
     const m = BUILD_OF(await run(src, { managerMode: true, features: [feat('a')] }, pass()))
     const o = BUILD_OF(await run(src, { features: [feat('a')] }, pass()))
-    return m.includes('In manager mode one BLOCKED: is not a stop') && m.includes('a constitution principle (W3) or a hook is still a stop') && !o.includes('In manager mode one BLOCKED: is not a stop')
+    return m.includes('In manager mode one BLOCKED: is not a stop') && m.includes('a constitution principle (W3) or a hook is still a stop') && !o.includes('In manager mode one BLOCKED: is not a stop') &&
+      !m.includes('meet in ANY phase') && !m.includes('an owner-only decision met in any phase') && o.includes('meet in ANY phase')
   },
 })
 Object.assign(mutants, {
   '#40 the builder\'s stop is ignored': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (false) {'],
   '#40 the stop is read before the no-verdict check': ['if (spare(built0)) { attempt--; continue }', "if (built0 && typeof built0.stop === 'string' && built0.stop.trim()) { blocked.add(f.name); outcomes.push({ name: f.name, result: 'blocked', because: 'stopped' }); return }\n      if (spare(built0)) { attempt--; continue }"],
   '#40 every not-ready reply is read as a stop': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (built && !built.ready) {'],
+  '#40 an owner-only decision met outside a BLOCKED: reply has no route to stop': ["${MANAGED ? '' : ' The same holds for a decision only the project owner can make that you meet in ANY phase", "${MANAGED ? '' : ' Also: a decision only the project owner can make that you meet in ANY phase"],
+  '#40 the account hides the attempt a builder stopped at': ["result: 'blocked', attempt, because: why, lastIssues: [{ severity: 'blocker', where: 'build'", "result: 'blocked', because: why, lastIssues: [{ severity: 'blocker', where: 'build'"],
   '#40 manager mode stops on an owner-only question': ["${MANAGED ? ' In manager mode one BLOCKED: is not a stop: an owner-only question from speckit-specify (W1) is decided as [stop:specify-markers] says, marked, and you go on; a constitution principle (W3) or a hook is still a stop.' : ''}", ''],
 })
 // #31 and #32: silence is not an answer. The ancestor check prints its exit and is read from that number; every clean-tree check prints CLEAN,

@@ -60,6 +60,9 @@ The receipt commit, and your own commit of this report, come AFTER Head and touc
    `Holds` = `no` with a finding naming it. A requirement about the code's shape ("the helper is shared", "one place parses the date") is held
    only by a test that would fail if the shape were broken, such as one asserting that both callers reach the same function object; a
    behavioural test passes on a copy too, so alone it is `Holds` = `no`. Its `Evidence` cites the definition and every call site.
+   `Holds` answers that question for the named test as a whole, never for one mutant: a V5 mutant that survives on this requirement's code is a `no` row of
+   `## Faults` and a finding naming this `FR-###` (V5, item 7), and it refuses there (`fault-survived`) unless the owner's `--survivors minor` lever makes it
+   minor; it never turns this row to `no` by itself, because a row `no` refuses under that lever too (`criteria-not-holding`), and the lever would be dead.
 4. **V4 Two examples of your own** per cluster of requirements that neither the spec nor the tests name: the other side of a boundary, an empty
    value, a large one. Run them from a scratch script under `<R>/.scratch/`. Report any assertion looser than the criterion.
 5. **V5 The mutation step** (the next section).

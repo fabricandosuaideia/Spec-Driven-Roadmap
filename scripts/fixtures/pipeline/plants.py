@@ -297,6 +297,8 @@ PLANTS = [
      [PY, "-B", "scripts/speckit-gate.py", "--selftest", "--only", "tasks_open_names_the_line_it_reads_as_a_task"], "no speckit-gate-selftest folder is left"),
     ("W25-SS-1", "scripts/speckit-seed.py", sub("        sdrlib.remove_tree(self.path, NAME)\n", "        pass\n"),
      [PY, "-B", "scripts/speckit-seed.py", "--selftest", "--only", "the lock child writes no bytecode cache"], "no speckit-seed-selftest folder is left"),
+    ("OW-SS-1", "scripts/speckit-seed.py", sub('    return "\\n".join(lines if start is None else lines[:start] + lines[end:])', '    return "\\n".join(lines)'),
+     [PY, "-B", "scripts/speckit-seed.py", "--selftest", "--only", "owed_skips"], "owed_skips_a_roadmap_changed_only_in_its_status_block"),
     ("W26-FB-1", "scripts/feature-brief.py", sub("        sdrlib.remove_tree(tmp, NAME)\n", "        pass\n"),
      [PY, "-B", "scripts/feature-brief.py", "--selftest"], "no feature-brief-selftest folder is left"),
     ("W26-BG-1", "scripts/bench-gate.py", sub("    _selftest_refusal(expect, t, tmp, slow, fx)\n    sdrlib.remove_tree(tmp, NAME)\n", "    _selftest_refusal(expect, t, tmp, slow, fx)\n    pass\n"),
@@ -438,6 +440,8 @@ _GET_REAL_LAST_PART = r"""function Get-Real {
 # which the 600 s of the exit row does not hold): run with --full only. So are the two rows whose check is bench-workers.py's whole selftest (319 s alone on
 # Linux, close to TIMEOUT_S, beside the other controls): the owner's choice, 2026-12-21; TIMEOUT_S is not raised for them.
 SLOW = [
+    ("BO-RB-1", "scripts/run-benchmark.py", sub('            order = data.decode("utf-8")\n', '            order = data.decode("utf-8", "replace")\n'),
+     [PY, "-B", "scripts/run-benchmark.py", "--selftest", "--only", "st_shape_scorers"], "#28 a build order that is not UTF-8"),
     ("W26-BW-1", "scripts/bench-workers.py", sub("            sdrlib.remove_tree(tmp, NAME)\n", "            pass\n"),
      [PY, "-B", "scripts/bench-workers.py", "--selftest"], "no bench-workers-selftest folder is left"),
     ("W26-QC-1", "scripts/bench-workers.py", sub('[sys.executable, "-B", "-c", QUIET_CHILD', '[sys.executable, "-c", QUIET_CHILD'),
