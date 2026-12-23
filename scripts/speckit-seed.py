@@ -38,13 +38,14 @@ never touched, byte for byte; a file that holds anything but a clean pair of mar
 a directory, a FIFO) is refused and left alone. A pristine Spec Kit template is replaced by a skeleton with no placeholder token.
 It reads nothing but the roadmap, `pipeline.json` as main has it, and the pack.
 
-`owed` writes nothing: it prints on stdout only the paths the person's setup commit owes, one per line (nothing when nothing is owed;
-its summary line goes to stderr), read from `git status` over Spec Kit's install, the root `.gitignore` and the roadmap files. Each of `.specify`, `.claude/skills` and `.gitignore`
+`owed` writes nothing: on exit 0, stdout holds only the paths the person's setup commit owes, one per line (nothing when nothing is
+owed; its summary line goes to stderr), read from `git status` over Spec Kit's install, the root `.gitignore` and the roadmap files. Each of `.specify`, `.claude/skills` and `.gitignore`
 that a listed path starts with is owed (`.specify/feature.json` never is); a roadmap file at the top of `docs/` (`ROADMAP.md`,
 `ROADMAP-<name>.md`, `roadmap.txt`, `roadmap-<name>.txt`) is owed by its own path when it is new, deleted, or differs from HEAD outside its
 `## Status` block, the block the seed's Step 5 and the loop's record step rewrite on every run and never commit (status-block.py's own cut).
 A build order (`docs/roadmap*.txt`, read for the feature names that end the block) that is not a regular UTF-8 file is exit 2, never a
-partial list.
+partial list, and so is a roadmap file whose name holds a control character (a newline included) or is not UTF-8: a printed line could
+not name it.
 """
 
 # --- sdrlib bootstrap: byte-identical in every script that imports it, compared by check-consistency.py ---
@@ -149,6 +150,7 @@ IN_FLIGHT_FREE = ("absent", "done")  # a feature in any other state has work in 
 OWED_TOPS = (SPECIFY_DIR, SKILLS_DIR, ".gitignore")
 OWED_ROADMAP_SPECS = ("docs/ROADMAP.md", "docs/ROADMAP-*.md", "docs/roadmap.txt", "docs/roadmap-*.txt")
 OWED_ROADMAP_RE = re.compile(r"docs/(?:ROADMAP(?:-[^/]+)?\.md|roadmap(?:-[^/]+)?\.txt)")
+OWED_NAME_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")   # a control character, a newline and a tab included: one printed line per path cannot hold it
 
 
 # ---------------------------------------------------------------------------
@@ -1216,7 +1218,15 @@ def owed_paths(root):
         top = next((t for t in OWED_TOPS if rel == t or rel.startswith(t + "/")), None)
         if top is not None:
             tops.add(top)
-        elif OWED_ROADMAP_RE.fullmatch(rel) and roadmap_owed(root, rel, code):
+            continue
+        if not OWED_ROADMAP_RE.fullmatch(rel):
+            continue
+        shown = clean(rel.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace").replace("\n", "\\n").replace("\t", "\\t"))
+        if any("\udc80" <= ch <= "\udcff" for ch in rel):
+            raise seed_cannot("cannot list what is owed: the roadmap file %s has a name that is not UTF-8: rename it" % shown)
+        if OWED_NAME_CTRL_RE.search(rel):
+            raise seed_cannot("cannot list what is owed: the roadmap file %s has a control character in its name: rename it" % shown)
+        if roadmap_owed(root, rel, code):
             roadmaps.add(rel)
     return [t for t in OWED_TOPS if t in tops] + sorted(roadmaps)
 
@@ -1277,7 +1287,7 @@ def build_parser():
     p.add_argument("--root", default=".")
     p.add_argument("--json", action="store_true")
     p.add_argument("--state", action="store_true", help="write no file of the project: print the state the pointer rule reads for the feature (a feature merged into the main branch and done there is `done`, even from a feature branch); while it runs it may hold a throwaway git worktree in the temporary folder, removed before it ends unless it is killed or git cannot remove it")
-    p = sub.add_parser("owed", help="write nothing: print on stdout only the paths the person's setup commit owes, one per line (Spec Kit's install, the root .gitignore, the roadmap files that differ from HEAD outside ## Status); the summary line goes to stderr")
+    p = sub.add_parser("owed", help="write nothing: on exit 0, stdout holds only the paths the person's setup commit owes, one per line (Spec Kit's install, the root .gitignore, the roadmap files that differ from HEAD outside ## Status); the summary line goes to stderr")
     p.add_argument("--root", default=".")
     p.add_argument("--json", action="store_true")
     return ap
@@ -4249,6 +4259,34 @@ def case_owed_ignores_the_callers_pathspec_variables():
             expect(code == 0 and got == ["docs/ROADMAP-pay.md"], "%s=1 gave %r %r %r" % (var, code, got, err[-200:]))
 
 
+def case_owed_refuses_a_roadmap_name_with_a_control_character():
+    """A roadmap file whose name holds a newline or a tab is exit 2 before anything is printed, naming it with the character escaped: one
+    printed line per path could not name it."""
+    if sdrlib.posix_only("Win32 file name: tab", "owed_refuses_a_roadmap_name_with_a_control_character"):
+        return
+    for name in ("ROADMAP-a\nb.md", "roadmap-a\tb.txt"):
+        with Tmp() as tmp:
+            root = project(tmp)
+            put(root, "docs/" + name, "x\n")
+            code, got, err = owed(root)
+            want = "docs/" + name.replace("\n", "\\n").replace("\t", "\\t")
+            expect(code == sdrlib.EXIT_CANNOT and not [ln for ln in got if not ln.startswith(NAME + ":")] and want in err and "control character" in err,
+                   "%r gave %r %r %r" % (name, code, got, err[-300:]))
+
+
+def case_owed_refuses_a_roadmap_name_that_is_not_utf8():
+    """A roadmap file whose name is not UTF-8 is exit 2 before anything is printed, naming it with the bytes escaped."""
+    if sdrlib.posix_only("Win32 file name: bytes that are not UTF-16", "owed_refuses_a_roadmap_name_that_is_not_utf8"):
+        return
+    with Tmp() as tmp:
+        root = project(tmp)
+        with open(os.path.join(os.fsencode(root), b"docs", b"ROADMAP-\xff.md"), "wb") as fh:
+            fh.write(b"x\n")
+        code, got, err = owed(root)
+        expect(code == sdrlib.EXIT_CANNOT and not [ln for ln in got if not ln.startswith(NAME + ":")] and "docs/ROADMAP-\\xff.md" in err and "not UTF-8" in err,
+               "a non-UTF-8 name gave %r %r %r" % (code, got, err[-300:]))
+
+
 def case_owed_never_rewrites_the_index():
     """`owed` reads; it never refreshes git's index (`--no-optional-locks`), even when a tracked file's stat information is stale."""
     with Tmp() as tmp:
@@ -4275,8 +4313,8 @@ def case_owed_never_rewrites_the_index():
 PLANTS = [
     ("OW-1", "owed counts a roadmap file changed only inside ## Status", "    return \"\\n\".join(lines if start is None else lines[:start] + lines[end:])",
      "    return \"\\n\".join(lines)", ("owed_skips_a_roadmap_changed_only_in_its_status_block",)),
-    ("OW-2", "owed lists a nested docs path that git's * matched", "        elif OWED_ROADMAP_RE.fullmatch(rel) and roadmap_owed(root, rel, code):",
-     "        elif re.match(r\"docs/(?:ROADMAP|roadmap)\", rel) and roadmap_owed(root, rel, code):", ("owed_never_lists_a_nested_docs_path",)),
+    ("OW-2", "owed lists a nested docs path that git's * matched", "        if not OWED_ROADMAP_RE.fullmatch(rel):\n            continue\n",
+     "        if not re.match(r\"docs/(?:ROADMAP|roadmap)\", rel):\n            continue\n", ("owed_never_lists_a_nested_docs_path",)),
     ("OW-3", "owed lists the pointer file's top for a pointer-only change", "        if rel == FEATURE_JSON:\n            continue\n", "",
      ("owed_lists_the_install_and_the_new_roadmap_files",)),
     ("OW-4", "owed lets git pair a rename and reads its second field as an entry", '"--untracked-files=normal", "--no-renames", "--", *(OWED_TOPS', '"--untracked-files=normal", "--", *(OWED_TOPS',
@@ -4285,6 +4323,10 @@ PLANTS = [
      '    say("%s: %s" % (NAME, "owed: %d path(s)" % len(owed) if owed else "owed: nothing"))', ("owed_prints_only_the_paths_on_stdout",)),
     ("OW-6", "owed skips a build order it cannot read and lists on a guess", '            raise seed_cannot("cannot list what is owed: the build order %s %s" % (clean(rel), why))', "            continue",
      ("owed_refuses_a_build_order_it_cannot_read",)),
+    ("OW-8", "owed prints a roadmap name that holds a newline", "        if OWED_NAME_CTRL_RE.search(rel):\n", "        if False:\n",
+     ("owed_refuses_a_roadmap_name_with_a_control_character",)),
+    ("OW-9", "owed prints a roadmap name that is not UTF-8", '        if any("\\udc80" <= ch <= "\\udcff" for ch in rel):\n', "        if False:\n",
+     ("owed_refuses_a_roadmap_name_that_is_not_utf8",)),
     ("OW-7", "owed lets git status refresh the index", 'sdrlib.git(root, "--no-optional-locks", "status",', 'sdrlib.git(root, "status",', ("owed_never_rewrites_the_index",)),
     ("W43-S1", "a feature name Windows cannot create is pointed at", "    problem = sdrlib.win_name_problem(feature)\n    if problem:\n        raise seed_cannot(",
      "    problem = None\n    if problem:\n        raise seed_cannot(", (WINDOWS_FEATURE_NAME,)),

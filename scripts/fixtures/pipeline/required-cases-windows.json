@@ -2809,7 +2809,9 @@
    "planted P30-PD-11": "POSIX permission bits",
    "planted P30-PD-12": "POSIX permission bits",
    "planted P30-PD-13": "POSIX permission bits",
-   "pointer_worktree_holds_only_what_the_gate_needs_and_is_private": "POSIX permission bits"
+   "pointer_worktree_holds_only_what_the_gate_needs_and_is_private": "POSIX permission bits",
+   "owed_refuses_a_roadmap_name_with_a_control_character": "Win32 file name: tab",
+   "owed_refuses_a_roadmap_name_that_is_not_utf8": "Win32 file name: bytes that are not UTF-16"
   },
   "machineDependentCases": {
    "constitution_removes_its_own_stale_temporaries_only": "symlink privilege",
