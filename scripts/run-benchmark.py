@@ -4791,9 +4791,9 @@ STANDINS["pipeline-spin"] = standin_spin
 BLOCKED_FEATURES = ("quantity-label", "control-once")
 BLOCKED_BECAUSE = "the builder stopped on a question only the owner can answer:"   # how the pipeline's account begins the reason of a feature its builder stopped (#40)
 BLOCKED_QUESTION = "Does the shop count two items as five, so that double(2) returns 5 while the existing test pins 4?"   # the stand-in's question (any owner-only question would do)
-BLOCKED_ACCOUNT = [{"name": "quantity-label", "result": "blocked", "because": BLOCKED_BECAUSE + " " + BLOCKED_QUESTION,
+BLOCKED_ACCOUNT = [{"name": "quantity-label", "result": "blocked", "attempt": 1, "because": BLOCKED_BECAUSE + " " + BLOCKED_QUESTION,
                     "lastIssues": [{"severity": "blocker", "where": "build", "problem": BLOCKED_BECAUSE + " " + BLOCKED_QUESTION,
-                                    "fix": "the owner answers it, then the feature is built again; no builder was sent back to it"}]},
+                                    "fix": "the owner answers it, then the feature is built again; the pipeline sent no builder back to it after this stop"}]},
                    {"name": "control-once", "result": "merged", "attempt": 1, "commit": "c"}]
 
 
