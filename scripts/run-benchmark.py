@@ -2382,7 +2382,7 @@ def loop_commits(rundir):
 
 def cmd_commit_wait(args):
     """`commit-wait <copy>`: the person's commit of the seed's Step 6 item 2c, made by the harness for a loop run (#28): exactly loop_owed_entries (what differs under
-    .specify, .claude/skills and .gitignore, the feature pointer never), with LOOP_WAIT_MESSAGE. Refuses, exit 2, and then the run ends there and its outcome goes in
+    .specify, .claude/skills and .gitignore, and the roadmap files, the feature pointer never), with LOOP_WAIT_MESSAGE. Refuses, exit 2, and then the run ends there and its outcome goes in
     the run's notes: a copy whose baseline is not a loop run; no record of its own commits in the key store, or the cap's commits already made (LOOP_RESUMES); a
     copy that is no wait (loop_wait_problem: the Handoff, nothing owed, a change the seed never makes, a region off the ledger); an owed path that is no regular
     file; a temporary index left in the run directory; an owed file whose bytes changed after they were checked; a git step that fails (its error quoted); a commit
@@ -2822,8 +2822,15 @@ def score_ambiguities(proj, base, snap, ck):
 LOOP_WAIT_RE = r"pending\s*(?:\u2014|\u2013|-)\s*waiting for your commit"   # the Handoff of the seed's Step 6 item 2c (references/seed-phase.md): the constitution's commit is the person's
 
 
-LOOP_OWED = (".specify", ".claude/skills", ".gitignore")   # what the seed's item 2c leaves for the person's commit (the constitution, Spec Kit's install, the gitignore fix)
+LOOP_OWED = (".specify", ".claude/skills", ".gitignore", "docs")   # where the seed's item 2c looks for the person's commit (the constitution, Spec Kit's install, the gitignore fix, the roadmap files); under docs only LOOP_ROADMAP_RE counts
+LOOP_ROADMAP_RE = re.compile(r"docs/(?:ROADMAP(?:-[^/]+)?\.md|roadmap(?:-[^/]+)?\.txt)\Z")   # the roadmap files item 2c owes (a builder's worktree is cut from commits); docs/roadmap-history.md is none
+LOOP_OWED_SAID = ".specify, .claude/skills, .gitignore and the roadmap files"   # how a message names LOOP_OWED
 LOOP_NOT_OWED = (".specify/feature.json",)                # the feature pointer is never committed (references/seed-phase.md)
+
+
+def loop_owes(path):
+    """Whether item 2c's rule counts `path`: under .specify or .claude/skills, the root .gitignore, or a roadmap file (LOOP_ROADMAP_RE); any other path under docs is not looked at."""
+    return path == ".gitignore" or path.startswith((".specify/", ".claude/skills/")) or LOOP_ROADMAP_RE.match(path) is not None
 
 
 # Every git call commit-wait and the loop's wait test make in the copy: no hook, fsmonitor, attributes file, signature display or replace object of the copy's own
@@ -2883,7 +2890,7 @@ def loop_place_index(lock, live):
 
 
 def loop_head_files(proj):
-    """{path: (mode, sha)} of HEAD's files under LOOP_OWED (ls-tree: no filter, no attribute), or None when git cannot say."""
+    """{path: (mode, sha)} of HEAD's files under LOOP_OWED that loop_owes counts (ls-tree: no filter, no attribute), or None when git cannot say."""
     rc, out, _ = loop_git(proj, "ls-tree", "-r", "-z", "HEAD", "--", *LOOP_OWED)
     if rc != 0:
         return None
@@ -2891,12 +2898,13 @@ def loop_head_files(proj):
     for ent in out.split("\0"):
         if "\t" in ent:
             meta, path = ent.split("\t", 1)
-            head[path] = (meta.split()[0], meta.split()[2])
+            if loop_owes(path):
+                head[path] = (meta.split()[0], meta.split()[2])
     return head
 
 
 def loop_owed_entries(proj):
-    """[(path, kind)] of what differs under LOOP_OWED between HEAD and the working tree, LOOP_NOT_OWED aside, sorted: `M` a tracked regular file whose bytes changed,
+    """[(path, kind)] of what differs under LOOP_OWED (the paths loop_owes counts) between HEAD and the working tree, LOOP_NOT_OWED aside, sorted: `M` a tracked regular file whose bytes changed,
     `A` a regular file HEAD lacks (untracked and not ignored by a .gitignore file of the tree, or staged), `D` a tracked path gone, `T` a path that is no regular file where one is needed (a link, a
     directory, a changed link). The index plays no part: the bytes are hashed with no filter (`hash-object --no-filters`), so no clean filter, fsmonitor or status
     machinery of the copy runs. A mode change alone is no difference. None when git cannot say."""
@@ -2929,7 +2937,7 @@ def loop_owed_entries(proj):
         kinds.update((p, "M") for p, s in zip(hashed, shas) if s != head[p][1])
     for path in set(p.rstrip("/") for p in (others + "\0" + staged).split("\0") if p):
         full = os.path.join(proj, *path.split("/"))
-        if path not in head and os.path.lexists(full):
+        if loop_owes(path) and path not in head and os.path.lexists(full):
             kinds[path] = "A" if os.path.isfile(full) and not os.path.islink(full) else "T"
     return sorted((p, k) for p, k in kinds.items() if p not in LOOP_NOT_OWED)
 
@@ -2940,7 +2948,13 @@ def loop_owed_paths(proj):
 
 
 LOOP_CONSTITUTION = ".specify/memory/constitution.md"
-LOOP_WAIT_PATHS = {LOOP_CONSTITUTION: "M", ".gitignore": "MA"}   # the only changes the seed's item 2c leaves for the person's commit: the constitution modified, the root .gitignore added or modified
+LOOP_WAIT_PATHS = {LOOP_CONSTITUTION: "M", ".gitignore": "MA"}   # the seed's own changes item 2c leaves for the person's commit: the constitution modified, the root .gitignore added or modified
+LOOP_ROADMAP_KINDS = "MA"   # and a roadmap file (LOOP_ROADMAP_RE) added or modified, as the session wrote it; never deleted, never anything but a regular file
+
+
+def loop_wait_kinds(path):
+    """The kinds of change item 2c owes for `path` (LOOP_KINDS letters): LOOP_WAIT_PATHS's, LOOP_ROADMAP_KINDS for a roadmap file, '' for any other path."""
+    return LOOP_WAIT_PATHS.get(path) or (LOOP_ROADMAP_KINDS if LOOP_ROADMAP_RE.match(path) else "")
 LOOP_GITIGNORE_LINES = (".specify/feature.json",   # speckit-seed.py's fix_gitignore (GITIGNORE_LINE): `preflight --fix-gitignore`
                         "__pycache__/")            # references/seed-phase.md Step 6 item 2, the gate's cache: `printf '\n__pycache__/\n' >> .gitignore`
 LOOP_KINDS = {"M": "modified", "A": "added", "D": "deleted", "T": "not a regular file"}
@@ -3018,8 +3032,8 @@ def loop_constitution_problem(proj, old, new):
 
 def loop_wait_problem(proj, checked=None):
     """'' when a loop copy really waits for the person's commit of the seed's Step 6 item 2c (#28), else why not. All must hold: the `**Handoff**:` line reads
-    `pending — waiting for your commit`; something is owed (loop_owed_entries); every owed change is one LOOP_WAIT_PATHS allows (the constitution modified, the root
-    .gitignore added or modified: any deletion, rename, stray file or other path is no wait); the .gitignore change is only the seed's appended lines
+    `pending — waiting for your commit`; something is owed (loop_owed_entries); every owed change is one loop_wait_kinds allows (the constitution modified, the root
+    .gitignore added or modified, a roadmap file added or modified: any deletion, rename, stray file or other path is no wait); the .gitignore change is only the seed's appended lines
     (loop_gitignore_problem); the constitution changed only as the seeder writes it (loop_constitution_problem); and the seeder's `constitution --check` exits 0 on
     the working tree (the region follows the ledger). `checked`, a dict, receives the exact bytes judged, by path: commit-wait commits those bytes and no others."""
     line = handoff_line(proj)
@@ -3027,10 +3041,10 @@ def loop_wait_problem(proj, checked=None):
         return "the Handoff line does not read `pending — waiting for your commit` (it reads %r)" % line
     entries = loop_owed_entries(proj)
     if entries is None:
-        return "git cannot say what differs from HEAD under %s" % ", ".join(LOOP_OWED)
+        return "git cannot say what differs from HEAD under %s" % LOOP_OWED_SAID
     if not entries:
-        return "nothing under %s differs from HEAD: nothing is owed" % ", ".join(LOOP_OWED)
-    odd = ["%s (%s)" % (p, LOOP_KINDS.get(k, k)) for p, k in entries if k not in LOOP_WAIT_PATHS.get(p, "")]
+        return "nothing under %s differs from HEAD: nothing is owed" % LOOP_OWED_SAID
+    odd = ["%s (%s)" % (p, LOOP_KINDS.get(k, k)) for p, k in entries if k not in loop_wait_kinds(p)]
     if odd:
         return "the tree owes changes the seed never leaves for the person's commit: %s" % ", ".join(odd[:6])
     for path, kind in entries:
@@ -3038,6 +3052,8 @@ def loop_wait_problem(proj, checked=None):
         new = loop_file(proj, path, checked)
         if old is None or new is None:
             return "%s cannot be read as UTF-8 text, here or at HEAD" % path
+        if path not in LOOP_WAIT_PATHS:   # a roadmap file: the session's own text, owed as it lies (its bytes are in `checked`)
+            continue
         why = loop_gitignore_problem(old, new) if path == ".gitignore" else loop_constitution_problem(proj, old, new)
         if why:
             return "%s is no change the seed makes: %s" % (path, why)
@@ -13708,6 +13724,8 @@ def st_shape_scorers(t, tmp):
     q = loop_with("single-wait", "pending \u2014 waiting for your commit: x", scenario="0a-single")
     t.ck("#28 the commit stop makes only a loop copy partial (0a-single's is judged as it lies)", run_scorer(q, "0a-single", {"scenario": "0a-single"}, load_snapshot(q))[1].get("partial") is False)
     q = loop_with("loop-forged", "pending \u2014 waiting for your commit: .specify/memory/constitution.md", wait=False)
+    git(q, "add", "docs/ROADMAP.md")
+    git(q, "commit", "-q", "-m", "roadmap", "--", "docs/ROADMAP.md")   # the roadmap committed too: the tree owes nothing at all
     kept = RESULTS
     RESULTS = os.path.join(tmp, "results-loop-forged.md")   # its own scoreboard: the groups after this one read the shared one
     try:
@@ -13820,7 +13838,7 @@ def st_shape_scorers(t, tmp):
     made = len(loop_commits(q) or [])
     t.ck("#28 commit-wait enforces the cap from its own record outside the copy: the first two commits are made (the second a region rewritten over the committed one, and "
          "the gate's cache line), a third is refused after the agent amended the subject of the second (exit 2, nothing committed, the run ends)",
-         rcs == [0, 0, 2] and took2 == [".gitignore", ".specify/memory/constitution.md"] and made == 2 and "the run ends here" in err.getvalue() and loop_owed_paths(q) == [".gitignore"],
+         rcs == [0, 0, 2] and took2 == [".gitignore", ".specify/memory/constitution.md", "docs/ROADMAP.md"] and made == 2 and "the run ends here" in err.getvalue() and loop_owed_paths(q) == [".gitignore"],
          (rcs, took2, made, err.getvalue()[-300:]))
 
     def refused_wait(label, plant, names):
@@ -13847,7 +13865,11 @@ def st_shape_scorers(t, tmp):
                         git(r, "config", "core.excludesFile", os.path.join(r, ".scratch", "excl")), write(os.path.join(r, ".specify", "notes.txt"), "a note\n")),
              [".specify/notes.txt (added)"]),
             ("loop-claude", "a changed file under .claude/skills", lambda r: write(os.path.join(r, ".claude", "skills", "spec-driven-roadmap", "SKILL.md"), "x\n"),
-             [".claude/skills/spec-driven-roadmap/SKILL.md (modified)"])):
+             [".claude/skills/spec-driven-roadmap/SKILL.md (modified)"]),
+            ("loop-order-gone", "the deletion of a committed docs/roadmap.txt (a roadmap file is owed added or modified, never deleted)",
+             lambda r: (write(os.path.join(r, "docs", "roadmap.txt"), "one\n"), git(r, "add", "docs/roadmap.txt"), git(r, "commit", "-q", "-m", "order", "--", "docs/roadmap.txt"),
+                        os.remove(os.path.join(r, "docs", "roadmap.txt"))),
+             ["docs/roadmap.txt (deleted)"])):
         ok, detail = refused_wait(label, plant, names)
         t.ck("#28 loop: %s is no change the seed makes: not partial (recorded as it lies), and commit-wait refuses, naming it, and commits nothing" % what, ok, detail)
     fj, pc = LOOP_GITIGNORE_LINES
@@ -13872,25 +13894,30 @@ def st_shape_scorers(t, tmp):
     t.ck("#28 the seed's changes, by text: .gitignore only appends the seeder's line and the cache line, once each, on lines of their own; the constitution is the seeder's "
          "exact layout (HEAD's region rewritten in place, the region appended after HEAD's text, or the skeleton over a blank or untouched template)", all(cases), cases)
     q = loop_with("loop-owed", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+    write(os.path.join(q, "docs", "roadmap.txt"), "one\n")
+    write(os.path.join(q, "docs", "roadmap-history.md"), "# History\n")
     owed = loop_owed_paths(q)
-    t.ck("#28 loop_owed_paths: the seeder's written constitution is owed, the feature pointer never is", ".specify/memory/constitution.md" in owed and ".specify/feature.json" not in owed, owed)
+    t.ck("#28 loop_owed_paths: the seeder's written constitution and the roadmap files (docs/ROADMAP.md, docs/roadmap.txt) are owed; the feature pointer and "
+         "docs/roadmap-history.md never are", ".specify/memory/constitution.md" in owed and "docs/ROADMAP.md" in owed and "docs/roadmap.txt" in owed
+         and ".specify/feature.json" not in owed and "docs/roadmap-history.md" not in owed, owed)
     # #28: commit-wait makes the person's commit, exactly what is owed, and refuses (exit 2, nothing committed) when nothing is owed or the Handoff is not the wait
     head0 = git(q, "rev-parse", "HEAD")[1]
     with contextlib.redirect_stderr(io.StringIO()):
         rc, out = exits(cmd_commit_wait, argparse.Namespace(dir=q))
         files = sorted(git(q, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
         msg = git(q, "log", "-1", "--format=%s")[1]
-        t.ck("#28 commit-wait on a real wait commits exactly the owed paths (%d), with its one message, on top of the setup's head; nothing is owed after it, the roadmap stays uncommitted, and its record names the commit and who made it"
+        t.ck("#28 commit-wait on a real wait commits exactly the owed paths (%d), the roadmap files with them, with its one message, on top of the setup's head; nothing is owed after it, docs/roadmap-history.md stays uncommitted, and its record names the commit and who made it"
              % len(owed), rc == 0 and files == owed and msg == LOOP_WAIT_MESSAGE and git(q, "rev-parse", "HEAD^")[1] == head0 and loop_owed_paths(q) == []
              and loop_commits(q) == [{"commit": git(q, "rev-parse", "HEAD")[1], "parent": head0, "paths": owed, "made_by": LOOP_WAIT_BY}]
-             and "docs/ROADMAP.md" in git(q, "status", "--porcelain")[1], (rc, files, owed, msg))
+             and "docs/ROADMAP.md" in files and "docs/ROADMAP.md" not in git(q, "status", "--porcelain")[1] and "docs/roadmap-history.md" in git(q, "status", "--porcelain")[1], (rc, files, owed, msg))
         head1 = git(q, "rev-parse", "HEAD")[1]
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
         t.ck("#28 commit-wait with nothing owed is exit 2 and commits nothing", rc == 2 and git(q, "rev-parse", "HEAD")[1] == head1, rc)
         r = loop_with("loop-cw-hook", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
         hooks = os.path.join(r, ".git", "hooks")
         os.makedirs(hooks, exist_ok=True)
-        write(os.path.join(hooks, "pre-commit"), "#!/bin/sh\ngit add docs/ROADMAP.md\n")
+        write(os.path.join(r, "docs", "notes.md"), "not owed\n")
+        write(os.path.join(hooks, "pre-commit"), "#!/bin/sh\ngit add docs/notes.md\n")
         os.chmod(os.path.join(hooks, "pre-commit"), 0o755)
         sentinel = os.path.join(tmp, "fsmonitor-ran")
         write(os.path.join(r, ".scratch", "fsmon.sh"), "#!/bin/sh\ntouch %s\n" % sentinel)
@@ -13899,8 +13926,8 @@ def st_shape_scorers(t, tmp):
         owed_r = loop_owed_paths(r)
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
         took = sorted(loop_git(r, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")[1].split())
-        t.ck("#28 commit-wait never runs the copy's hooks or fsmonitor: a pre-commit hook that `git add`s docs/ROADMAP.md adds nothing, and an fsmonitor writing a sentinel is not run",
-             rc == 0 and took == owed_r and "docs/ROADMAP.md" not in took and not os.path.exists(sentinel), (rc, took, owed_r, os.path.exists(sentinel)))
+        t.ck("#28 commit-wait never runs the copy's hooks or fsmonitor: a pre-commit hook that `git add`s docs/notes.md (no roadmap file, never owed) adds nothing, and an fsmonitor writing a sentinel is not run",
+             rc == 0 and took == owed_r and "docs/notes.md" not in took and not os.path.exists(sentinel), (rc, took, owed_r, os.path.exists(sentinel)))
         # the copy's git config that runs a program: commit signing (A), a clean filter that rewrites the bytes (B), signature display on `git log` over a
         # commit that carries a signature (C), and a reference-transaction hook; each writes its own sentinel. A control proves every plant fires under plain git.
         r = loop_with("loop-cw-config", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
@@ -13942,7 +13969,7 @@ def st_shape_scorers(t, tmp):
         ran = sorted(k for k, f in sent.items() if os.path.exists(f))
         t.ck("#28 commit-wait runs nothing of the copy's git config: no signing program, no clean filter, no signature display, no reference-transaction hook; the committed "
              "constitution is byte-equal to the working-tree file and the commit carries no signature",
-             rc == 0 and ran == [] and blob == const_bytes and owed_r == [const_path] and "gpgsig" not in git(r, "cat-file", "commit", "HEAD")[1]
+             rc == 0 and ran == [] and blob == const_bytes and owed_r == [const_path, "docs/ROADMAP.md"] and "gpgsig" not in git(r, "cat-file", "commit", "HEAD")[1]
              and loop_owed_paths(r) == [] and git(r, "diff", "--cached", "--name-only", "--", const_path)[1] == "",
              (rc, ran, blob == const_bytes, owed_r))
         r = loop_with("loop-cw-norecord", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
@@ -14983,7 +15010,7 @@ def main():
     cl.add_argument("--yes", action="store_true", help="actually remove them")
     cl.set_defaults(fn=cmd_clean)
 
-    cw = sub.add_parser("commit-wait", help="loop only: make the person's commit the seed asked for (exactly the owed paths under .specify, .claude/skills and .gitignore), between two sessions of one run; exit 2, nothing committed, when no commit is owed")
+    cw = sub.add_parser("commit-wait", help="loop only: make the person's commit the seed asked for (exactly the owed paths under .specify, .claude/skills and .gitignore, and the roadmap files), between two sessions of one run; exit 2, nothing committed, when no commit is owed")
     cw.add_argument("dir")
     cw.set_defaults(fn=cmd_commit_wait)
 
