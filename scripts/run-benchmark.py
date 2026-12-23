@@ -40,6 +40,7 @@ import argparse
 import ast
 import copy
 import datetime
+import fnmatch
 import glob
 import hashlib
 import io
@@ -2833,15 +2834,29 @@ _STATUS_BLOCK = []   # status-block.py, loaded by path once (it imports nothing 
 
 def loop_outside_status(text, docs_dir):
     """`text` with its `## Status` block taken out by status-block.py's own cut (the rule speckit-seed.py's owed uses): what a roadmap file says
-    outside the block the seed's Step 5 and the loop's record step rewrite on every run and never commit. The whole text when it has no block."""
+    outside the block the seed's Step 5 and the loop's record step rewrite on every run and never commit. The whole text when it has no block; None
+    when a docs/roadmap*.txt (where the block's end is read) is not a regular UTF-8 file: the caller then counts the roadmap file as changed."""
     if not _STATUS_BLOCK:
         spec = _ilu.spec_from_file_location("sdr_benchmark_status_block", os.path.join(HERE, "status-block.py"))
         mod = _ilu.module_from_spec(spec)
         spec.loader.exec_module(mod)
         _STATUS_BLOCK.append(mod)
     sb = _STATUS_BLOCK[0]
+    names = set()
+    for name in sorted(os.listdir(docs_dir)) if os.path.isdir(docs_dir) else []:
+        if not fnmatch.fnmatchcase(name, "roadmap*.txt"):
+            continue
+        path = os.path.join(docs_dir, name)
+        try:   # read as speckit-seed.py's owed reads a build order: a regular UTF-8 file, judged before it is opened (a FIFO is never waited on)
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                return None
+            with open(path, "rb") as fh:
+                order = fh.read().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+        names.update(ln.strip() for ln in re.split(r"\r\n|\r|\n", order.lstrip("\ufeff")) if ln.strip() and not ln.lstrip().startswith("#"))
     lines = text.split("\n")
-    start, end = sb.locate(lines, sb.feature_names(docs_dir))
+    start, end = sb.locate(lines, names)
     return "\n".join(lines if start is None else lines[:start] + lines[end:])
 
 
@@ -2956,7 +2971,8 @@ def loop_owed_entries(proj):
     docs = os.path.join(proj, "docs")
     for p in [p for p, k in kinds.items() if k == "M" and LOOP_ROADMAP_RE.match(p)]:
         old, new = loop_blob(proj, "HEAD:" + p), loop_file(proj, p)
-        if old is not None and new is not None and loop_outside_status(old, docs) == loop_outside_status(new, docs):
+        cut = (loop_outside_status(old, docs), loop_outside_status(new, docs)) if old is not None and new is not None else (None, None)
+        if cut[0] is not None and cut[0] == cut[1]:
             del kinds[p]
     for path in set(p.rstrip("/") for p in (others + "\0" + staged).split("\0") if p):
         full = os.path.join(proj, *path.split("/"))
@@ -13979,6 +13995,19 @@ def st_shape_scorers(t, tmp):
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
         t.ck("#28 commit-wait with nothing owed is exit 2 and commits nothing: the committed roadmap rewritten only inside its ## Status block owes nothing",
              rc == 2 and git(q, "rev-parse", "HEAD")[1] == head1 and loop_owed_paths(q) == [], (rc, loop_owed_paths(q)))
+        order = os.path.join(q, "docs", "roadmap-odd.txt")
+        for what, make, undo in (("a directory", lambda: os.makedirs(order), lambda: os.rmdir(order)),
+                                 ("not UTF-8", lambda: open(order, "wb").write(b"\xff\xfedemo\n"), lambda: os.remove(order)),
+                                 ("a FIFO", lambda: os.mkfifo(order), lambda: os.remove(order))):
+            if what == "a FIFO" and not hasattr(os, "mkfifo"):
+                continue
+            make()
+            try:
+                owed_q = loop_owed_paths(q)
+            finally:
+                undo()
+            t.ck("#28 a build order that is %s (docs/roadmap-odd.txt, where the ## Status block's end is read) never blocks or crashes the wait test: the roadmap rewritten only in ## Status counts as owed" % what,
+                 "docs/ROADMAP.md" in owed_q, owed_q)
         r = loop_with("loop-cw-hook", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
         hooks = os.path.join(r, ".git", "hooks")
         os.makedirs(hooks, exist_ok=True)
