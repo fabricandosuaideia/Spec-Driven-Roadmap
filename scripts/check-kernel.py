@@ -1015,16 +1015,28 @@ def _literal_world():
 LITERAL_CHECKS = (
     ("literal=True reads `:(top)x.py` as a file name", lambda L, w: L.gitq(w[0], "ls-files", "--", w[1], literal=True) == w[1]),
     ("without it the same text is pathspec magic (the fixture is live)", lambda L, w: L.gitq(w[0], "ls-files", "--", w[1]) == "x.py"),
+    ("a caller's GIT_LITERAL_PATHSPECS or GIT_NOGLOB_PATHSPECS never reaches a call without literal: `*.py` still matches",
+     lambda L, w: all(_with_env({k: "1"}, lambda: L.gitq(w[0], "ls-files", "--", "*.py")) == ":(top)x.py\nx.py" for k in ("GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS"))),
+    ("a caller's GIT_ICASE_PATHSPECS never reaches a call: `*.PY` matches nothing",
+     lambda L, w: _with_env({"GIT_ICASE_PATHSPECS": "1"}, lambda: L.gitq(w[0], "ls-files", "--", "*.PY")) == ""),
 )
 LITERAL_PLANTS = (
     ("literal=True is ignored", [('    if literal:\n        env["GIT_LITERAL_PATHSPECS"] = "1"', "    if False:\n        env[\"GIT_LITERAL_PATHSPECS\"] = \"1\"")],
      "literal=True reads `:(top)x.py` as a file name"),
+    ("the caller's GIT_LITERAL_PATHSPECS is inherited again", [(" and k not in GIT_PATHSPEC_ENV and ", " and ")],
+     "a caller's GIT_LITERAL_PATHSPECS or GIT_NOGLOB_PATHSPECS never reaches a call without literal: `*.py` still matches"),
+    ("the caller's GIT_ICASE_PATHSPECS is inherited again", [(" and k not in GIT_PATHSPEC_ENV and ", " and ")],
+     "a caller's GIT_ICASE_PATHSPECS never reaches a call: `*.PY` matches nothing"),
 )
 
 
 @case()
 def case_git_literal_pathspec():
-    run_checks(LITERAL_CHECKS, LITERAL_PLANTS, _literal_world())
+    w = _literal_world()
+    plain = lambda var, spec: _with_env({var: "1"}, lambda: subprocess.run(["git", "-C", w[0], "ls-files", "--", spec], capture_output=True, text=True).stdout.strip())
+    verdict("the caller's pathspec variables are live (plain git under them reads `*.py` as a name, `*.PY` as `*.py`)",
+            plain("GIT_LITERAL_PATHSPECS", "*.py") == "" and plain("GIT_ICASE_PATHSPECS", "*.PY") != "")
+    run_checks(LITERAL_CHECKS, LITERAL_PLANTS, w)
 
 
 def _config_world():

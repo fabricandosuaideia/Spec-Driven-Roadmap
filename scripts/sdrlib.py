@@ -923,8 +923,13 @@ def git_bin():
     return _GIT_PATH[0]
 
 
+# How git reads a pathspec, from the caller's environment: never inherited. A caller's GIT_LITERAL_PATHSPECS turned the patterns a script
+# passes (`docs/ROADMAP-*.md`) into file names that match nothing, silently; `literal` is the script's own choice, made per call.
+GIT_PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+
+
 def git_env(literal=False):
-    env = {k: v for k, v in os.environ.items() if k not in GIT_SCRUB and not k.startswith("GIT_CONFIG")}
+    env = {k: v for k, v in os.environ.items() if k not in GIT_SCRUB and k not in GIT_PATHSPEC_ENV and not k.startswith("GIT_CONFIG")}
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
     env["GIT_GRAFT_FILE"] = os.devnull
     env["GIT_TERMINAL_PROMPT"] = "0"
