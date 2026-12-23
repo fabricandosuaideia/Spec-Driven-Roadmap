@@ -646,7 +646,9 @@ procedure ends here:
 - **Spec Kit is not installed or its preflight refused, or Step 6 is waiting for the person** (`pending — gate not confirmed`, `pending — waiting for your commit`: say what they do, and the commit's paths and suggested message). Say the roadmap is complete and usable as it stands,
   name the target feature, point at Step 5's `## Status` for the backlog position, print the install command the
   preflight printed, and say that re-running this skill's seed afterwards completes the chain without re-running
-  Phase 2. Name only the existence of the later choice — there is no prompt to hand over before Spec Kit is there.
+  Phase 2. Name only the existence of the later choice — no prompt is handed over while Step 6 waits, even when Spec
+  Kit is installed: not before the commit is made and not marked to be pasted after it (`references/handover-prompt.md`,
+  Step 9 point 5, says the same for a re-run).
 
 A blocker recorded in Step 6 does **not** end it here — Step 8 is still offered, because option B exists
 precisely to close blocking questions.
