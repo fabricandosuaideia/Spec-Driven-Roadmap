@@ -6,6 +6,7 @@ it never builds anything and never runs the install.
     speckit-seed.py constitution  --root R [--check] [--json]
     speckit-seed.py pointer <feature> --root R [--json]
     speckit-seed.py pointer <feature> --root R --state [--json]
+    speckit-seed.py owed          --root R [--json]
     speckit-seed.py --selftest [--only TEXT] [--quick] [--shard I/N]
 
 Exit codes: 0 done (or `unchanged`); 1 refused (one `refused: <key>: <detail>` line per reason, every reason, never only the
@@ -36,6 +37,12 @@ broken pack is a refusal, never an empty section), the test command, and a versi
 never touched, byte for byte; a file that holds anything but a clean pair of markers (two regions, a missing end marker, a link,
 a directory, a FIFO) is refused and left alone. A pristine Spec Kit template is replaced by a skeleton with no placeholder token.
 It reads nothing but the roadmap, `pipeline.json` as main has it, and the pack.
+
+`owed` writes nothing: it prints the paths the person's setup commit owes, one per line (nothing when nothing is owed), read from
+`git status` over Spec Kit's install, the root `.gitignore` and the roadmap files. Each of `.specify`, `.claude/skills` and `.gitignore`
+that a listed path starts with is owed (`.specify/feature.json` never is); a roadmap file at the top of `docs/` (`ROADMAP.md`,
+`ROADMAP-<name>.md`, `roadmap.txt`, `roadmap-<name>.txt`) is owed by its own path when it is new, deleted, or differs from HEAD outside its
+`## Status` block, the block the seed's Step 5 and the loop's record step rewrite on every run and never commit (status-block.py's own cut).
 """
 
 # --- sdrlib bootstrap: byte-identical in every script that imports it, compared by check-consistency.py ---
@@ -134,6 +141,12 @@ SPECIFY_LOCAL_PATTERNS = ("feature.json", "extensions/*/local-config.yml", "inte
 VERSION_LINE_RE = re.compile(r"\*\*Region version\*\*: 1\.([0-9]{1,9})\.0 \(([0-9a-f]{8})\)")
 
 IN_FLIGHT_FREE = ("absent", "done")  # a feature in any other state has work in it that a pointer move must not orphan
+
+# `owed`: what the person's setup commit takes (references/seed-phase.md Step 6 item 2c). The install's paths are owed whole; a roadmap
+# file by its own path, only at the top of docs/ (git's `*` also matches a `/`, so a nested path is filtered out here).
+OWED_TOPS = (SPECIFY_DIR, SKILLS_DIR, ".gitignore")
+OWED_ROADMAP_SPECS = ("docs/ROADMAP.md", "docs/ROADMAP-*.md", "docs/roadmap.txt", "docs/roadmap-*.txt")
+OWED_ROADMAP_RE = re.compile(r"docs/(?:ROADMAP(?:-[^/]+)?\.md|roadmap(?:-[^/]+)?\.txt)")
 
 
 # ---------------------------------------------------------------------------
@@ -1140,6 +1153,73 @@ def finish_constitution(args, refused, plan, result):
 
 
 # ---------------------------------------------------------------------------
+# owed
+# ---------------------------------------------------------------------------
+
+
+def outside_status(text, docs_dir):
+    """`text` with its `## Status` block taken out, cut by status-block.py's own rule (the block ends at the next `#`/`##` heading or at a
+    feature's `###` entry, fence-aware), the feature names read from `docs_dir`'s docs/roadmap*.txt; the whole text when it has no block."""
+    sb = sdrlib.load_sibling("status-block.py", "status_block")
+    lines = text.split("\n")
+    start, end = sb.locate(lines, sb.feature_names(docs_dir))
+    return "\n".join(lines if start is None else lines[:start] + lines[end:])
+
+
+def roadmap_owed(root, rel, code):
+    """Whether the roadmap file `rel`, which `git status` lists with the two-letter `code`, is owed: new, deleted, unreadable, or
+    different from HEAD's copy outside its `## Status` block."""
+    path = os.path.join(root, *rel.split("/"))
+    if code == "??" or kind_of(path) != "file":
+        return True
+    head = sdrlib.git(root, "show", "HEAD:" + rel, literal=True)
+    if head.rc != 0:
+        return True
+    text, why = read_small(path, root)
+    if why is not None:
+        return True
+    try:
+        old = head.out.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    docs = os.path.join(root, "docs")
+    return outside_status(old, docs) != outside_status(text, docs)
+
+
+def owed_paths(root):
+    """The paths item 2c owes, in this order: OWED_TOPS that a listed path starts with, then the owed roadmap files, sorted."""
+    r = sdrlib.git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames", "--", *(OWED_TOPS + OWED_ROADMAP_SPECS))
+    if r.rc != 0:
+        raise seed_cannot("cannot list what is owed: git status failed: %s%s" % (clean(r.err), sdrlib.repository_refusal(root)))
+    tops, roadmaps = set(), set()
+    for entry in r.out.decode("utf-8", "surrogateescape").split("\0"):
+        if len(entry) < 4:
+            continue
+        code, rel = entry[:2], entry[3:].rstrip("/")
+        if rel == FEATURE_JSON:
+            continue
+        top = next((t for t in OWED_TOPS if rel == t or rel.startswith(t + "/")), None)
+        if top is not None:
+            tops.add(top)
+        elif OWED_ROADMAP_RE.fullmatch(rel) and roadmap_owed(root, rel, code):
+            roadmaps.add(rel)
+    return [t for t in OWED_TOPS if t in tops] + sorted(roadmaps)
+
+
+def cmd_owed(args):
+    root = os.path.abspath(args.root)
+    require_repo(root, "list what is owed")
+    owed = owed_paths(root)
+    if args.json:
+        say(sdrlib.canonical({"exit": 0, "owed": owed}))
+    else:
+        for rel in owed:
+            say(rel)
+    sdrlib.summary(NAME, "owed: %d path(s)" % len(owed) if owed else "owed: nothing")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # The command line
 # ---------------------------------------------------------------------------
 
@@ -1181,6 +1261,9 @@ def build_parser():
     p.add_argument("--root", default=".")
     p.add_argument("--json", action="store_true")
     p.add_argument("--state", action="store_true", help="write no file of the project: print the state the pointer rule reads for the feature (a feature merged into the main branch and done there is `done`, even from a feature branch); while it runs it may hold a throwaway git worktree in the temporary folder, removed before it ends unless it is killed or git cannot remove it")
+    p = sub.add_parser("owed", help="write nothing: print the paths the person's setup commit owes, one per line (Spec Kit's install, the root .gitignore, the roadmap files that differ from HEAD outside ## Status)")
+    p.add_argument("--root", default=".")
+    p.add_argument("--json", action="store_true")
     return ap
 
 
@@ -1196,11 +1279,13 @@ def main(argv=None):
         with sdrlib.git_isolation():  # the selftest's repositories are its own, whatever the caller's GIT_* and TMPDIR are
             return selftest(args)
     if args.cmd is None:
-        raise seed_cannot("usage: a subcommand is required (preflight, constitution, pointer)")
+        raise seed_cannot("usage: a subcommand is required (preflight, constitution, pointer, owed)")
     if args.cmd == "preflight":
         return cmd_preflight(args)
     if args.cmd == "pointer":
         return cmd_pointer(args)
+    if args.cmd == "owed":
+        return cmd_owed(args)
     return cmd_constitution(args)
 
 
@@ -4013,12 +4098,85 @@ def case_shard_refusals_are_exit_2():
     expect(res.rc == 2 and "--shard" in res.out + res.err and "Traceback" not in res.err, "the process gave %r %r" % (res.rc, (res.out + res.err)[-300:]))
 
 
+OWED_ROADMAP = "# Roadmap\n\n## Status\n\n**Next feature**: `demo`\n\n## Features\n\n### demo\n\n- **objective** - build it.\n"
+
+
+def owed(root):
+    """(exit code, the owed paths printed on stdout, the summary line) of `owed --root root`."""
+    code, out, err = seed(root, "owed")
+    lines = [ln for ln in out.splitlines() if ln]
+    return code, [ln for ln in lines if not ln.startswith(NAME + ":")], " ".join(ln for ln in lines if ln.startswith(NAME + ":")) + err
+
+
+def case_owed_lists_the_install_and_the_new_roadmap_files():
+    """Step 6 item 2c's owed paths: the install's tops a listed path starts with, and each roadmap file at the top of docs/ by its own
+    path; never the pointer file, docs/roadmap-history.md or another file of docs/; and `owed` writes nothing."""
+    with Tmp() as tmp:
+        root = os.path.join(tmp, "proj")
+        os.makedirs(root)
+        git(root, "init", "-q", "-b", "main")
+        git(root, "commit", "-q", "--allow-empty", "-m", "empty")
+        for rel in (CONSTITUTION, SPECIFY_SKILL, ".gitignore", FEATURE_JSON, "docs/ROADMAP.md", "docs/roadmap.txt", "docs/ROADMAP-pay.md",
+                    "docs/roadmap-pay.txt", "docs/roadmap-history.md", "docs/PRD.md", "docs/process/pipeline.json"):
+            put(root, rel, "x\n")
+        before = sdrlib.git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").out
+        code, got, err = owed(root)
+        expect(code == 0 and got == [SPECIFY_DIR, SKILLS_DIR, ".gitignore", "docs/ROADMAP-pay.md", "docs/ROADMAP.md", "docs/roadmap-pay.txt", "docs/roadmap.txt"],
+               "owed gave %r %r %r" % (code, got, err[-200:]))
+        expect(sdrlib.git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").out == before, "owed changed the tree")
+        commit(root, SPECIFY_DIR, ".claude", ".gitignore", "docs")
+        put(root, FEATURE_JSON, '{"feature_directory": "specs/demo"}\n')
+        code, got, err = owed(root)
+        expect(code == 0 and got == [] and "owed: nothing" in err, "a committed tree with only the pointer file changed owed %r %r" % (got, err[-200:]))
+
+
+def case_owed_skips_a_roadmap_changed_only_in_its_status_block():
+    """A committed roadmap whose only change is inside `## Status` (Step 5 and the loop's record step rewrite it every run, and never commit
+    it) is owed nothing; a change outside the block, or a deleted roadmap file, is owed."""
+    with Tmp() as tmp:
+        root = project(tmp, roadmap=OWED_ROADMAP)
+        put(root, "docs/roadmap.txt", "demo\n")
+        commit(root, "docs")
+        put(root, "docs/ROADMAP.md", OWED_ROADMAP.replace("**Next feature**: `demo`\n", "**Next feature**: `demo`\n\n**Last run**: 2031-02-03 - demo - done\n"))
+        code, got, err = owed(root)
+        expect(code == 0 and got == [], "a change inside ## Status owed %r %r" % (got, err[-200:]))
+        put(root, "docs/ROADMAP.md", OWED_ROADMAP.replace("build it.", "build it well."))
+        code, got, _err = owed(root)
+        expect(got == ["docs/ROADMAP.md"], "a change outside ## Status owed %r" % got)
+        os.remove(os.path.join(root, "docs", "roadmap.txt"))
+        code, got, _err = owed(root)
+        expect(got == ["docs/ROADMAP.md", "docs/roadmap.txt"], "a deleted roadmap file was not owed: %r" % got)
+
+
+def case_owed_never_lists_a_nested_docs_path():
+    """git's `*` matches a `/`, so `docs/ROADMAP-*.md` also lists docs/ROADMAP-x/notes.md: only a file at the top of docs/ is a roadmap file."""
+    with Tmp() as tmp:
+        root = project(tmp)
+        put(root, "docs/ROADMAP-x/notes.md", "x\n")
+        put(root, "docs/roadmap-old/order.txt", "x\n")
+        code, got, err = owed(root)
+        expect(code == 0 and got == [], "a nested docs path was owed: %r %r" % (got, err[-200:]))
+
+
+def case_owed_outside_a_repository_is_exit_2():
+    """`owed` asks git; outside a repository it could not decide (exit 2), never an empty list read as nothing owed."""
+    with Tmp() as tmp:
+        code, got, said = owed(tmp)
+        expect(code == sdrlib.EXIT_CANNOT and got == [] and "not a git repository" in said, "outside a repository: %r %r %r" % (code, got, said[-200:]))
+
+
 # ---------------------------------------------------------------------------
 # The planted defects: (id, what is broken, text above the marker, its replacement, the cases that must FAIL). Each text occurs
 # exactly once above the marker. G-PD-n are lanes/G.md's; S-PD-n are this pass's own.
 # ---------------------------------------------------------------------------
 
 PLANTS = [
+    ("OW-1", "owed counts a roadmap file changed only inside ## Status", "    return \"\\n\".join(lines if start is None else lines[:start] + lines[end:])",
+     "    return \"\\n\".join(lines)", ("owed_skips_a_roadmap_changed_only_in_its_status_block",)),
+    ("OW-2", "owed lists a nested docs path that git's * matched", "        elif OWED_ROADMAP_RE.fullmatch(rel) and roadmap_owed(root, rel, code):",
+     "        elif re.match(r\"docs/(?:ROADMAP|roadmap)\", rel) and roadmap_owed(root, rel, code):", ("owed_never_lists_a_nested_docs_path",)),
+    ("OW-3", "owed lists the pointer file's top for a pointer-only change", "        if rel == FEATURE_JSON:\n            continue\n", "",
+     ("owed_lists_the_install_and_the_new_roadmap_files",)),
     ("W43-S1", "a feature name Windows cannot create is pointed at", "    problem = sdrlib.win_name_problem(feature)\n    if problem:\n        raise seed_cannot(",
      "    problem = None\n    if problem:\n        raise seed_cannot(", (WINDOWS_FEATURE_NAME,)),
     ("G-PD-31", "preflight accepts an untracked .specify/", '    if problems:\n        refusals.append(("specify-untracked",', '    if False:\n        refusals.append(("specify-untracked",', ("preflight_specify_untracked",)),

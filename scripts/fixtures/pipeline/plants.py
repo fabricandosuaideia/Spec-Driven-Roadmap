@@ -297,6 +297,8 @@ PLANTS = [
      [PY, "-B", "scripts/speckit-gate.py", "--selftest", "--only", "tasks_open_names_the_line_it_reads_as_a_task"], "no speckit-gate-selftest folder is left"),
     ("W25-SS-1", "scripts/speckit-seed.py", sub("        sdrlib.remove_tree(self.path, NAME)\n", "        pass\n"),
      [PY, "-B", "scripts/speckit-seed.py", "--selftest", "--only", "the lock child writes no bytecode cache"], "no speckit-seed-selftest folder is left"),
+    ("OW-SS-1", "scripts/speckit-seed.py", sub('    return "\\n".join(lines if start is None else lines[:start] + lines[end:])', '    return "\\n".join(lines)'),
+     [PY, "-B", "scripts/speckit-seed.py", "--selftest", "--only", "owed_skips"], "owed_skips_a_roadmap_changed_only_in_its_status_block"),
     ("W26-FB-1", "scripts/feature-brief.py", sub("        sdrlib.remove_tree(tmp, NAME)\n", "        pass\n"),
      [PY, "-B", "scripts/feature-brief.py", "--selftest"], "no feature-brief-selftest folder is left"),
     ("W26-BG-1", "scripts/bench-gate.py", sub("    _selftest_refusal(expect, t, tmp, slow, fx)\n    sdrlib.remove_tree(tmp, NAME)\n", "    _selftest_refusal(expect, t, tmp, slow, fx)\n    pass\n"),
