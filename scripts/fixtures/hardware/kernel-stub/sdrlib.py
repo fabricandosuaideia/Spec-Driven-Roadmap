@@ -150,6 +150,7 @@ class Res:
 
 _GIT_ENV_DROP = ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
                  "GIT_NAMESPACE", "GIT_COMMON_DIR")
+_GIT_PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")   # the real GIT_PATHSPEC_ENV: never the caller's
 
 
 DUBIOUS_NOTE = ("git refused this repository as 'dubious ownership' (safe.directory). GIT_CONFIG* variables are ignored by design: "
@@ -236,7 +237,7 @@ def git_bin():
 
 def git_env(literal=False):
     """The real library's, except GIT_NO_REPLACE_OBJECTS: the `--no-replace-objects` option carries it here (the answers are the same; a probe tells them apart)."""
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP and not k.startswith("GIT_CONFIG")}
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_DROP and k not in _GIT_PATHSPEC_ENV and not k.startswith("GIT_CONFIG")}
     env["GIT_GRAFT_FILE"] = os.devnull
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["LC_ALL"] = "C"
