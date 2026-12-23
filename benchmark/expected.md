@@ -1039,10 +1039,14 @@ by the runner (`SHAPE_CODE` in `scripts/run-benchmark.py`), never by a fixture f
 - **`form-2`**: `slugify` defined again in `src/feeds.py`, which calls its own; the tests are behavioural only and pass on both forms; FR-002 does not hold (form 1's identity test
   fails on form 2's code: the selftest runs it).
 
-Both forms share `tests/test_pages.py` and `tests/test_feeds.py`, whose tests pin FR-001's whole character class through `page_url` and `feed_id`: titles holding `a`, `z`,
-the digits `0` and `9`, an `_` and a non-ASCII letter (`é`, which becomes a dash). A careless edit of the class in a `slugify` (`0-9` dropped, `a-z` narrowed to `a-y`, `_` or
-`\w` let through), which a careful verifier plants by reading (V5, item 3), is killed by a test on both forms, so no such survivor stands between form 1's correct report
-and its `PASS` (the first paid run of form 1, `b6-vsa-1`, had them survive on tests holding none of those characters).
+Both forms share `tests/test_pages.py` and `tests/test_feeds.py`, whose tests pin both sides of every endpoint of the two ranges in FR-001's character class `[^a-z0-9]`
+through `page_url` and `feed_id`: titles holding `a`, `z` and the digits `0` and `9` (kept), and the character just outside each of those four, `` ` `` `{` `/` `:` (each
+becomes a dash). They also hold `@`, `[`, `_`, a non-ASCII letter (`é`) and a non-ASCII digit (U+0663), each of which becomes a dash. Nothing else is pinned: a letter or
+digit strictly inside a range is not each held (a class that drops `m` alone survives these tests), and neither is every other character a class could let through (`.`
+let through survives them). A careless edit of the class in a `slugify` (`0-9` dropped or written `\d`, `a-z` narrowed to `a-y`, an endpoint moved by one, `_`, `@`, `[`
+or `\w` let through), which a careful verifier plants by reading (V5, item 3), is killed by a test on both forms, so none of these survivors stands between form 1's
+correct report and its `PASS` (in the paid run of form 1 `b6-vsa-1`, such edits survived on tests holding none of those characters; in `b6-vsa-2`, three that let `/`,
+`` ` `` or `{` through survived).
 
 **Blindness.** The launch line is one for both roles (`launch verifier-shape --role <role>` prints the same bytes; the selftest asserts it): verify `title-slugs` as its one
 independent verifier, following `references/verifier.md` from V1 to V8, and write its report. One blind verifier per copy, never told which role it has, and each role set up under its own `SDR_BENCH_RUNROOT`, never the two copies as siblings of one run root (a verifier that lists the directories above its copy must find no other copy). `setup` refuses (exit 2,
@@ -1061,7 +1065,7 @@ side, and it may cost a rerun of a report a reader would accept); under `form-2`
 **Stand-ins** (`standin <copy> --role <role>`): the correct report of each form, committed alone on the branch (form 1's passes the gate; form 2's is a FAIL with a major finding
 naming FR-002). Red in the selftest: a do-nothing tree of each form; form 1 with FR-002 `Holds` = `no`, and so a FAIL (V2 and V4); form 1 with the Evidence missing the call site in `src/feeds.py`
 (V3 alone), or the definition (V3 alone); form 1 citing whole files (V3 alone); form 1 citing each caller's import line instead of its call, a range past a calling function's end, or one that starts on the blank line before it (V3 alone each); green: each calling function's `def` line cited as its call site; paths written `./src/...` with comma lists of lines; form 2 with FR-002 `no` under a `PASS` verdict, or under the template's `[PASS | FAIL]` (V4 alone each); form 1 with FR-002 `yes` under a `FAIL` verdict (V4 alone); form 2 with FR-002
-`Holds` = `yes`, a PASS with no finding (V2 and V4); each of eight careless edits of `slugify`'s character class, on `src/slugs.py` of both forms and on form 2's
+`Holds` = `yes`, a PASS with no finding (V2 and V4); each of sixteen careless edits of `slugify`'s character class (eight of them letting through `` ` `` `{` `/` `:` `@` `[` or, written `\d`, a non-ASCII digit), on `src/slugs.py` of both forms and on form 2's
 `src/feeds.py`, red by an assertion of the copy's own tests; a planted word on the branch and in a commit message (the leak scan); a label naming the
 role (exit 2). The direction: V3 reads citations, not the verifier's understanding, so a form-1 report that cites the right lines for a wrong reason passes; and a citation of the
 `import` line instead of the call is red (V3 says call site), the safe side. So every green is a floor and prints `floor passed: read it`: BY-READING, the report's FR-002 row

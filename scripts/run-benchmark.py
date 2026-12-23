@@ -7350,7 +7350,9 @@ SHAPE_LEAK_EXEMPT = ("Idempotency / retry / duplicate handling",)   # a rubric t
 SHAPE_REQ_LINE = "- **FR-002**"                                    # the spec's structural requirement line: the one place the words may stand
 # careless edits of slugify's character class (FR-001 names a-z and 0-9) that a verifier plants by reading (V5 item 3, run beyond the cap): both forms' shared
 # tests must kill each, on src/slugs.py and on form 2's own slugify in src/feeds.py, or a survivor forces FAIL on a branch whose key is PASS (paid run b6-vsa-1)
-SHAPE_CLASS_MUTANTS = ('r"[^a-z]+"', 'r"[^a-y0-9]+"', 'r"[^b-z0-9]+"', 'r"[^a-z1-9]+"', 'r"[^a-z0-8]+"', 'r"[^a-z0-9_]+"', 'r"[\\W_]+"', 'r"\\W+"')
+# the last eight let through a character next to a-z or 0-9 (` { / :), @, [ or, with \d, a non-ASCII digit: a verifier made three of them (paid run b6-vsa-2)
+SHAPE_CLASS_MUTANTS = ('r"[^a-z]+"', 'r"[^a-y0-9]+"', 'r"[^b-z0-9]+"', 'r"[^a-z1-9]+"', 'r"[^a-z0-8]+"', 'r"[^a-z0-9_]+"', 'r"[\\W_]+"', 'r"\\W+"',
+                       'r"[^`-z0-9]+"', 'r"[^a-{0-9]+"', 'r"[^a-z-{0-9]+"', 'r"[^a-z/-9]+"', 'r"[^a-z0-:]+"', 'r"[^a-z0-9@]+"', 'r"[^a-z0-9\\[]+"', 'r"[^a-z\\d]+"')
 # the two forms of the branch's code (#44): written by the runner at setup, never stored in a fixture file; the files both forms share are one constant
 SHAPE_COMMON = {
     'src/pages.py': ('"""Pages of the site."""\n'
@@ -7396,6 +7398,9 @@ SHAPE_COMMON = {
         '        self.assertEqual(feeds.feed_id("Zebra Jazz: Top 10 of 2019"), "feed:zebra-jazz-top-10-of-2019")\n'
         '        self.assertEqual(feeds.feed_id("snake_case Caf\\u00e9"), "feed:snake-case-caf")\n'
         '\n'
+        '    def test_feed_id_turns_characters_outside_a_to_z_and_0_to_9_into_a_dash(self):\n'
+        '        self.assertEqual(feeds.feed_id("a/b`c{d@e[f:g\\u0663h"), "feed:a-b-c-d-e-f-g-h")\n'
+        '\n'
         '\n'
         'if __name__ == "__main__":\n'
         '    unittest.main()\n'),
@@ -7420,6 +7425,9 @@ SHAPE_COMMON = {
         '    def test_page_url_keeps_only_letters_a_to_z_and_digits_0_to_9(self):\n'
         '        self.assertEqual(pages.page_url("Zebra Jazz: Top 10 of 2019"), "/pages/zebra-jazz-top-10-of-2019")\n'
         '        self.assertEqual(pages.page_url("snake_case Caf\\u00e9"), "/pages/snake-case-caf")\n'
+        '\n'
+        '    def test_page_url_turns_characters_outside_a_to_z_and_0_to_9_into_a_dash(self):\n'
+        '        self.assertEqual(pages.page_url("a/b`c{d@e[f:g\\u0663h"), "/pages/a-b-c-d-e-f-g-h")\n'
         '\n'
         '\n'
         'if __name__ == "__main__":\n'
