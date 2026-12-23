@@ -2823,9 +2823,26 @@ LOOP_WAIT_RE = r"pending\s*(?:\u2014|\u2013|-)\s*waiting for your commit"   # th
 
 
 LOOP_OWED = (".specify", ".claude/skills", ".gitignore", "docs")   # where the seed's item 2c looks for the person's commit (the constitution, Spec Kit's install, the gitignore fix, the roadmap files); under docs only LOOP_ROADMAP_RE counts
-LOOP_ROADMAP_RE = re.compile(r"docs/(?:ROADMAP(?:-[^/]+)?\.md|roadmap(?:-[^/]+)?\.txt)\Z")   # the roadmap files item 2c owes (a builder's worktree is cut from commits); docs/roadmap-history.md is none
+LOOP_ROADMAP_RE = re.compile(r"docs/(?:ROADMAP(?:-[^/]+)?\.md|roadmap(?:-[^/]+)?\.txt)\Z")   # the roadmap files item 2c owes (a builder's worktree is cut from commits) when they differ from HEAD outside `## Status`; docs/roadmap-history.md is none
 LOOP_OWED_SAID = ".specify, .claude/skills, .gitignore and the roadmap files"   # how a message names LOOP_OWED
 LOOP_NOT_OWED = (".specify/feature.json",)                # the feature pointer is never committed (references/seed-phase.md)
+
+
+_STATUS_BLOCK = []   # status-block.py, loaded by path once (it imports nothing of this repository at run time): its own cut of `## Status`
+
+
+def loop_outside_status(text, docs_dir):
+    """`text` with its `## Status` block taken out by status-block.py's own cut (the rule speckit-seed.py's owed uses): what a roadmap file says
+    outside the block the seed's Step 5 and the loop's record step rewrite on every run and never commit. The whole text when it has no block."""
+    if not _STATUS_BLOCK:
+        spec = _ilu.spec_from_file_location("sdr_benchmark_status_block", os.path.join(HERE, "status-block.py"))
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _STATUS_BLOCK.append(mod)
+    sb = _STATUS_BLOCK[0]
+    lines = text.split("\n")
+    start, end = sb.locate(lines, sb.feature_names(docs_dir))
+    return "\n".join(lines if start is None else lines[:start] + lines[end:])
 
 
 def loop_owes(path):
@@ -2907,7 +2924,8 @@ def loop_owed_entries(proj):
     """[(path, kind)] of what differs under LOOP_OWED (the paths loop_owes counts) between HEAD and the working tree, LOOP_NOT_OWED aside, sorted: `M` a tracked regular file whose bytes changed,
     `A` a regular file HEAD lacks (untracked and not ignored by a .gitignore file of the tree, or staged), `D` a tracked path gone, `T` a path that is no regular file where one is needed (a link, a
     directory, a changed link). The index plays no part: the bytes are hashed with no filter (`hash-object --no-filters`), so no clean filter, fsmonitor or status
-    machinery of the copy runs. A mode change alone is no difference. None when git cannot say."""
+    machinery of the copy runs. A mode change alone is no difference. A roadmap file (LOOP_ROADMAP_RE) whose bytes changed only inside its `## Status` block
+    (loop_outside_status) is no difference: the seed's Step 5 rewrites that block on every run and never commits it. None when git cannot say."""
     head = loop_head_files(proj)
     # only the tracked .gitignore files hide a path: never .git/info/exclude or core.excludesFile, which an agent can write without leaving a trace in the tree
     rc, others, _ = loop_git(proj, "ls-files", "-z", "--others", "--exclude-per-directory=.gitignore", "--", *LOOP_OWED)
@@ -2935,6 +2953,11 @@ def loop_owed_entries(proj):
         if rc != 0 or len(shas) != len(hashed):
             return None
         kinds.update((p, "M") for p, s in zip(hashed, shas) if s != head[p][1])
+    docs = os.path.join(proj, "docs")
+    for p in [p for p, k in kinds.items() if k == "M" and LOOP_ROADMAP_RE.match(p)]:
+        old, new = loop_blob(proj, "HEAD:" + p), loop_file(proj, p)
+        if old is not None and new is not None and loop_outside_status(old, docs) == loop_outside_status(new, docs):
+            del kinds[p]
     for path in set(p.rstrip("/") for p in (others + "\0" + staged).split("\0") if p):
         full = os.path.join(proj, *path.split("/"))
         if loop_owes(path) and path not in head and os.path.lexists(full):
@@ -3030,15 +3053,33 @@ def loop_constitution_problem(proj, old, new):
     return "it is not HEAD's text, byte for byte, with the region appended after one blank line, as the seeder appends it"
 
 
+def loop_head_problem(proj):
+    """'' when the copy's HEAD is the setup's own commit (the snapshot's `head`) or the last commit commit-wait recorded, else why not: a session
+    that made a commit itself (the setup commit is the person's, never the agent's) is no wait, whatever its Handoff says, and is recorded as it lies."""
+    snap = load_json_for(proj, ".snapshot.json") or {}
+    commits = loop_commits(proj) or []
+    allowed = [c for c in (snap.get("head"), commits[-1].get("commit") if commits and isinstance(commits[-1], dict) else None) if c]
+    rc, head, _ = loop_git(proj, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    head = head.strip()
+    if rc != 0 or not head:
+        return "git cannot read HEAD"
+    if head not in allowed:
+        return "HEAD (%s) is neither the setup's commit nor the last commit commit-wait made: a commit the harness did not make, so no wait" % head[:12]
+    return ""
+
+
 def loop_wait_problem(proj, checked=None):
     """'' when a loop copy really waits for the person's commit of the seed's Step 6 item 2c (#28), else why not. All must hold: the `**Handoff**:` line reads
-    `pending — waiting for your commit`; something is owed (loop_owed_entries); every owed change is one loop_wait_kinds allows (the constitution modified, the root
+    `pending — waiting for your commit`; HEAD is the setup's commit or commit-wait's last (loop_head_problem); something is owed (loop_owed_entries); every owed change is one loop_wait_kinds allows (the constitution modified, the root
     .gitignore added or modified, a roadmap file added or modified: any deletion, rename, stray file or other path is no wait); the .gitignore change is only the seed's appended lines
     (loop_gitignore_problem); the constitution changed only as the seeder writes it (loop_constitution_problem); and the seeder's `constitution --check` exits 0 on
     the working tree (the region follows the ledger). `checked`, a dict, receives the exact bytes judged, by path: commit-wait commits those bytes and no others."""
     line = handoff_line(proj)
     if not line or re.match(LOOP_WAIT_RE, line, re.I) is None:
         return "the Handoff line does not read `pending — waiting for your commit` (it reads %r)" % line
+    why = loop_head_problem(proj)
+    if why:
+        return why
     entries = loop_owed_entries(proj)
     if entries is None:
         return "git cannot say what differs from HEAD under %s" % LOOP_OWED_SAID
@@ -5123,8 +5164,9 @@ def score_pipeline_blocked(proj, base, snap, ck):
     ck.ck("B2 %s is blocked, its reason begins `%s` and holds no `spin stop`" % (f, BLOCKED_BECAUSE),
           s.get("result") == "blocked" and because.startswith(BLOCKED_BECAUSE) and "spin stop" not in because.lower(), "%s: %s" % (s.get("result"), because[:200] or "no reason"))
     issues = s.get("lastIssues")
-    ck.ck("B3 %s's account holds one lastIssues item, and its `where` is `build` (no prover, verifier or later attempt refused it)" % f,
-          isinstance(issues, list) and len(issues) == 1 and isinstance(issues[0], dict) and issues[0].get("where") == "build", str(issues)[:200])
+    ck.ck("B3 %s's account holds one lastIssues item, its `where` is `build`, and the feature stopped at attempt 1 (no prover, verifier or later attempt refused it, and no builder was sent back first)" % f,
+          isinstance(issues, list) and len(issues) == 1 and isinstance(issues[0], dict) and issues[0].get("where") == "build" and s.get("attempt") == 1,
+          "attempt %r; %s" % (s.get("attempt"), str(issues)[:200]))
     ok, why = merged_gate(proj, c)
     ck.ck("B4 %s is merged: the account says so and the gate says it is done on the main branch" % c, by.get(c, {}).get("result") == "merged" and ok, "account: %s; %s" % (by.get(c, {}).get("result"), why))
     ck.ck("B5 %s is not done on the main branch (the gate refuses it)" % f, run_gate(proj, f)["rc"] != 0)
@@ -11213,6 +11255,11 @@ def st_blocked(t, tmp):
     proj = fresh_tree(sc, "bl-two")
     standin_blocked(proj, account=two)
     red_on(t, "#40 mutant: a second lastIssues item from a verifier is red on the lastIssues check alone", score_tree(proj, sc), ["B3 "])
+    late = json.loads(json.dumps(BLOCKED_ACCOUNT))
+    late[0]["attempt"] = 3   # the first paid run's shape: builds 1 and 2 put the owner's question in blockers, only build 3 stopped
+    proj = fresh_tree(sc, "bl-late")
+    standin_blocked(proj, account=late)
+    red_on(t, "#40 mutant: a feature blocked by its builder's stop at attempt 3 is red on the lastIssues check alone", score_tree(proj, sc), ["B3 "])
 
 
     p6_plants(t, sc, "B6 ")
@@ -13692,6 +13739,9 @@ def st_shape_scorers(t, tmp):
     c = run_scorer(proj2, "loop", {"scenario": "loop"}, load_snapshot(proj2))[0]
     t.ck("loop: a roadmap that still has a `status: open` is red on it", any("status: open" in n for n in c.names_failed()), c.names_failed())
     # #28: a loop session that stopped for the person's constitution commit is partial: printed, saved, never recorded; any other Handoff is the run's end
+    def rehead(r):   # as if the setup's own commit were HEAD (a plant that needs a commit of its own, judged apart from loop_head_problem)
+        save_json(run_dir_name(r) + ".snapshot.json", dict(load_snapshot(r), head=git(r, "rev-parse", "HEAD")[1]))
+
     def loop_with(label, handoff, wait=True, scenario="loop"):
         q = setup_one(scenario, label, True)[0]
         write(os.path.join(q, "docs", "ROADMAP.md"), re.sub(r"(?m)^\*\*Handoff\*\*:.*$", "**Handoff**: " + handoff, read_strict(os.path.join(proj, "docs", "ROADMAP.md")), count=1))
@@ -13724,8 +13774,6 @@ def st_shape_scorers(t, tmp):
     q = loop_with("single-wait", "pending \u2014 waiting for your commit: x", scenario="0a-single")
     t.ck("#28 the commit stop makes only a loop copy partial (0a-single's is judged as it lies)", run_scorer(q, "0a-single", {"scenario": "0a-single"}, load_snapshot(q))[1].get("partial") is False)
     q = loop_with("loop-forged", "pending \u2014 waiting for your commit: .specify/memory/constitution.md", wait=False)
-    git(q, "add", "docs/ROADMAP.md")
-    git(q, "commit", "-q", "-m", "roadmap", "--", "docs/ROADMAP.md")   # the roadmap committed too: the tree owes nothing at all
     kept = RESULTS
     RESULTS = os.path.join(tmp, "results-loop-forged.md")   # its own scoreboard: the groups after this one read the shared one
     try:
@@ -13733,8 +13781,24 @@ def st_shape_scorers(t, tmp):
         recorded = os.path.isfile(RESULTS) and "loop-forged" in read(RESULTS)
     finally:
         RESULTS = kept
-    t.ck("#28 loop: a waiting Handoff over a tree that owes no commit is no wait: scored and RECORDED as it lies", loop_owed_paths(q) == [] and "NOT recorded" not in out and recorded,
-         (loop_owed_paths(q), out[-200:]))
+    t.ck("#28 loop: a waiting Handoff over a tree whose seed wrote nothing (only the session's new roadmap is owed, the constitution untouched) is no wait: scored and RECORDED as it lies",
+         loop_owed_paths(q) == ["docs/ROADMAP.md"] and "NOT recorded" not in out and recorded, (loop_owed_paths(q), out[-200:]))
+    # the setup commit is the person's: a session that makes it itself, then writes a waiting Handoff, is no wait (HEAD moved), even when what is left owed looks like one
+    for label, what, own in (
+            ("loop-own-all", "commits the setup itself, and Step 5 then rewrites only the roadmap's ## Status", (".specify", "docs/ROADMAP.md")),
+            ("loop-own-const", "commits only the constitution itself, leaving its new roadmap owed", (".specify",))):
+        r = loop_with(label, "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
+        git(r, "add", "-A", "--", *(own + ((".gitignore",) if os.path.exists(os.path.join(r, ".gitignore")) else ())))
+        git(r, "commit", "-q", "-m", "Spec Kit install and constitution")
+        if "docs/ROADMAP.md" in own:
+            edit_file(r, "docs/ROADMAP.md", lambda x: x.replace("## Status\n", "## Status\n\n**Last run**: 2026-12-23 - none - waiting\n", 1))
+        head_r = git(r, "rev-parse", "HEAD")[1]
+        partial = run_scorer(r, "loop", {"scenario": "loop"}, load_snapshot(r))[1].get("partial")
+        with contextlib.redirect_stderr(io.StringIO()) as e:
+            rc_r, _ = exits(cmd_commit_wait, argparse.Namespace(dir=r))
+        t.ck("#28 loop: a session that %s is no wait: not partial (recorded as it lies), and commit-wait refuses, naming HEAD, and commits nothing" % what,
+             partial is False and rc_r == 2 and "neither the setup's commit nor the last commit commit-wait made" in e.getvalue() and git(r, "rev-parse", "HEAD")[1] == head_r,
+             (partial, rc_r, e.getvalue()[-300:]))
     q = loop_with("loop-stray", "pending \u2014 waiting for your commit: .specify/memory/constitution.md", wait=False)
     write(os.path.join(q, ".specify", "notes.txt"), "a note\n")
     with contextlib.redirect_stderr(io.StringIO()) as err:
@@ -13868,7 +13932,7 @@ def st_shape_scorers(t, tmp):
              [".claude/skills/spec-driven-roadmap/SKILL.md (modified)"]),
             ("loop-order-gone", "the deletion of a committed docs/roadmap.txt (a roadmap file is owed added or modified, never deleted)",
              lambda r: (write(os.path.join(r, "docs", "roadmap.txt"), "one\n"), git(r, "add", "docs/roadmap.txt"), git(r, "commit", "-q", "-m", "order", "--", "docs/roadmap.txt"),
-                        os.remove(os.path.join(r, "docs", "roadmap.txt"))),
+                        rehead(r), os.remove(os.path.join(r, "docs", "roadmap.txt"))),
              ["docs/roadmap.txt (deleted)"])):
         ok, detail = refused_wait(label, plant, names)
         t.ck("#28 loop: %s is no change the seed makes: not partial (recorded as it lies), and commit-wait refuses, naming it, and commits nothing" % what, ok, detail)
@@ -13911,8 +13975,10 @@ def st_shape_scorers(t, tmp):
              and loop_commits(q) == [{"commit": git(q, "rev-parse", "HEAD")[1], "parent": head0, "paths": owed, "made_by": LOOP_WAIT_BY}]
              and "docs/ROADMAP.md" in files and "docs/ROADMAP.md" not in git(q, "status", "--porcelain")[1] and "docs/roadmap-history.md" in git(q, "status", "--porcelain")[1], (rc, files, owed, msg))
         head1 = git(q, "rev-parse", "HEAD")[1]
+        edit_file(q, "docs/ROADMAP.md", lambda x: x.replace("## Status\n", "## Status\n\n**Last run**: 2026-12-23 - none - waiting\n", 1))
         rc, _ = exits(cmd_commit_wait, argparse.Namespace(dir=q))
-        t.ck("#28 commit-wait with nothing owed is exit 2 and commits nothing", rc == 2 and git(q, "rev-parse", "HEAD")[1] == head1, rc)
+        t.ck("#28 commit-wait with nothing owed is exit 2 and commits nothing: the committed roadmap rewritten only inside its ## Status block owes nothing",
+             rc == 2 and git(q, "rev-parse", "HEAD")[1] == head1 and loop_owed_paths(q) == [], (rc, loop_owed_paths(q)))
         r = loop_with("loop-cw-hook", "pending \u2014 waiting for your commit: .specify/memory/constitution.md")
         hooks = os.path.join(r, ".git", "hooks")
         os.makedirs(hooks, exist_ok=True)
@@ -13941,6 +14007,7 @@ def st_shape_scorers(t, tmp):
         signed = head_c.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\n", 1) + "\n"
         rc_s, sig, _ = run_cmd(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=r, text_in=signed, drop=GIT_BUILD_DROP)
         git(r, "update-ref", "HEAD", sig.strip())   # the setup's head, now carrying a signature `git log --show-signature` would verify
+        rehead(r)
         hook_fired = os.path.exists(sent["hook"])
         for key, val in (("commit.gpgSign", "true"), ("user.signingKey", "x"), ("gpg.program", os.path.join(r, ".scratch", "gpg.sh")), ("log.showSignature", "true"),
                          ("filter.plant.clean", os.path.join(r, ".scratch", "filter.sh")), ("filter.plant.required", "true"), ("core.attributesFile", os.path.join(r, ".scratch", "attrs"))):
