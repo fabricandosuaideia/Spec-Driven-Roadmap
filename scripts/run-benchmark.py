@@ -2829,6 +2829,7 @@ LOOP_OWED_SAID = ".specify, .claude/skills, .gitignore and the roadmap files"   
 LOOP_NOT_OWED = (".specify/feature.json",)                # the feature pointer is never committed (references/seed-phase.md)
 
 
+LOOP_ORDER_BYTES = 4 * 1024 * 1024   # the largest build order read, speckit-seed.py's MAX_FILE_BYTES (a larger one makes the roadmap's change count)
 _STATUS_BLOCK = []   # status-block.py, loaded by path once (it imports nothing of this repository at run time): its own cut of `## Status`
 
 
@@ -2847,12 +2848,16 @@ def loop_outside_status(text, docs_dir):
         if not fnmatch.fnmatchcase(name, "roadmap*.txt"):
             continue
         path = os.path.join(docs_dir, name)
-        try:   # read as speckit-seed.py's owed reads a build order: a regular UTF-8 file, judged before it is opened (a FIFO is never waited on)
+        try:   # what speckit-seed.py's owed accepts as a build order (read_small): a regular file judged before it is opened (never a link; a FIFO
+               # is never waited on), at most LOOP_ORDER_BYTES, UTF-8, no NUL byte
             if not stat.S_ISREG(os.lstat(path).st_mode):
                 return None
             with open(path, "rb") as fh:
-                order = fh.read().decode("utf-8")
+                data = fh.read(LOOP_ORDER_BYTES + 1)
+            order = data.decode("utf-8")
         except (OSError, UnicodeDecodeError):
+            return None
+        if len(data) > LOOP_ORDER_BYTES or "\x00" in order:
             return None
         names.update(ln.strip() for ln in re.split(r"\r\n|\r|\n", order.lstrip("\ufeff")) if ln.strip() and not ln.lstrip().startswith("#"))
     lines = text.split("\n")
@@ -13998,7 +14003,10 @@ def st_shape_scorers(t, tmp):
         order = os.path.join(q, "docs", "roadmap-odd.txt")
         for what, make, undo in (("a directory", lambda: os.makedirs(order), lambda: os.rmdir(order)),
                                  ("not UTF-8", lambda: open(order, "wb").write(b"\xff\xfedemo\n"), lambda: os.remove(order)),
-                                 ("a FIFO", lambda: os.mkfifo(order), lambda: os.remove(order))):
+                                 ("a FIFO", lambda: os.mkfifo(order), lambda: os.remove(order)),
+                                 ("holding a NUL byte", lambda: open(order, "wb").write(b"demo\x00\n"), lambda: os.remove(order)),
+                                 ("larger than 4 MiB", lambda: open(order, "wb").write(b"#\n" * (LOOP_ORDER_BYTES // 2 + 1)), lambda: os.remove(order)),
+                                 ("a symbolic link to a readable file", lambda: os.symlink("ROADMAP.md", order), lambda: os.remove(order))):
             if what == "a FIFO" and not hasattr(os, "mkfifo"):
                 continue
             make()
