@@ -495,7 +495,9 @@ leaves for that write:
    the file does not exist run `python3 <this-skill-dir>/scripts/plan-pipeline.py --root <PROJECT-ROOT> --init` (it
    writes a guess only when it finds a test runner, otherwise an empty gate the person fills in; either way unconfirmed, and it refuses to overwrite a file); then tell the person the gate command the file
    holds, that they read it, correct it, set `"confirmed": true` themselves (an agent never does), and commit the file
-   on the main branch (suggested message `Confirm the gate command`). The state is `pending — gate not confirmed:
+   on the main branch, with every roadmap file that is not committed as it stands (the roadmap paths of item c's rule:
+   run item c's `git status` call and name only the roadmap files it lists; `.specify`, `.claude/skills` and `.gitignore`
+   wait for item c) (suggested message `Confirm the gate command`). The state is `pending — gate not confirmed:
    <what the person does>`; stop Step 6 here (b to d and items 3 and 4 do not run), then write Step 5's block with
    that state. Running this skill's seed again after the commit goes on from here.
 
@@ -512,14 +514,18 @@ leaves for that write:
    edit the file by hand, and stop Step 6 here (items 3 and 4 do not run), then write Step 5's block with that state.
    Exit `2` leaves `pending — constitution could not run: <the line it printed>` and stops the same way.
 
-   **c. The commit — the person's, never yours.** When item 1 kept any line, or b printed `written`, the install and
-   the constitution are not in a commit yet, and a builder's worktree is cut from commits. Say exactly which paths
-   and a message to suggest. Find the paths now, after b, with
-   `git -C <PROJECT-ROOT> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore` (the two
+   **c. The commit — the person's, never yours.** A builder's worktree is cut from commits, so Spec Kit's install, the
+   constitution and the roadmap files must all be in a commit before a builder starts: a roadmap left uncommitted makes the
+   builder's `pointer` refuse (`pointer-no-roadmap`). Say exactly which paths and a message to suggest. Find the paths now,
+   after b, and every time this item runs (a run whose item 1 kept nothing and whose b printed `unchanged` can still owe a
+   roadmap file), with
+   `git -C <PROJECT-ROOT> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore docs/ROADMAP.md 'docs/ROADMAP-*.md' docs/roadmap.txt 'docs/roadmap-*.txt'` (the two
    options keep a new file from being left out: run from a subdirectory the paths would not match, and
-   `status.showUntrackedFiles=no` hides an untracked root `.gitignore`):
-   each of `.specify`, `.claude/skills` and `.gitignore` that a path it lists starts with is owed, and only those (a
-   line whose path is `.specify/feature.json` owes nothing). A path git prints in quotes (`core.quotePath`: a name with a space, a quote or a non-ASCII character) starts with `"`: read the path inside the quotes. Never name a path that is not owed: a project with no
+   `status.showUntrackedFiles=no` hides an untracked root `.gitignore`; the quotes keep the shell from expanding the
+   two patterns): each of `.specify`, `.claude/skills` and `.gitignore` that a path it lists starts with is owed, and so is each
+   roadmap file it lists, by its own path (`docs/ROADMAP.md`, `docs/ROADMAP-<section>.md`, `docs/ROADMAP-INDEX.md`,
+   `docs/roadmap.txt`, `docs/roadmap-<slug>.txt`), and only those (a
+   line whose path is `.specify/feature.json` owes nothing); `docs/roadmap-history.md` is never listed. A path git prints in quotes (`core.quotePath`: a name with a space, a quote or a non-ASCII character) starts with `"`: read the path inside the quotes. Never name a path that is not owed: a project with no
    `.gitignore` at its root (Spec Kit's own `.specify/.gitignore` can already ignore the pointer, so item 1 writes
    none) makes `git add` exit 128 with `pathspec '.gitignore' did not match any files`, and nothing is committed.
    Suggest `git add <the owed paths> && git commit -m "Spec Kit install and constitution"` (never

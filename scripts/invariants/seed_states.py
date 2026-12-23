@@ -37,7 +37,7 @@ Two readings of the seeder's and the gate's own words, each of which fails in th
    and nothing else: a release written in other words, or in another step or file, passes it. Executing the procedure is what finds those.
 
 5. The Spec Kit setup commit, which the person makes: Step 6 item 2c and section 2a step 5 of `references/speckit-cycle.md` must give the same rule.
-   The owed paths are read from `git -C <root> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore` (`OWED_CALL`, with
+   The owed paths are read from `git -C <root> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore` and the roadmap files (`OWED_CALL`, with
    each text's own root placeholder), a line for `.specify/feature.json` owes nothing (`OWED_SKIP`), the command is `OWED_COMMIT` with `OWED_POINTER`
    in front for a tracked pointer, each text says what happens when nothing is owed (`OWED_NONE`), and neither text may still suggest the fixed list
    `FIXED_ADD`: in a project with no root .gitignore it made `git add` exit 128 and nothing was committed. The check reads those fragments, not the
@@ -70,7 +70,7 @@ STATE_CALL = "speckit-seed.py pointer <feature> --root <root> --state"
 # with no root .gitignore (`git add` exits 128 on a path that matches nothing, and nothing is committed)
 # the root is the placeholder of each text (`<PROJECT-ROOT>` in seed-phase.md, `<P>` in the cycle); `-C` and `--untracked-files=normal` keep a new root .gitignore
 # from being left out (a subdirectory, or `status.showUntrackedFiles=no`)
-OWED_CALL = "`git -C %s status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore`"
+OWED_CALL = "`git -C %s status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore docs/ROADMAP.md 'docs/ROADMAP-*.md' docs/roadmap.txt 'docs/roadmap-*.txt'`"
 OWED_COMMIT = '`git add <the owed paths> && git commit -m "Spec Kit install and constitution"`'
 OWED_POINTER = "`git rm --cached .specify/feature.json && `"
 FIXED_ADD = "git add .specify .claude/skills .gitignore"
@@ -372,7 +372,8 @@ def plants(ctx):
         ("(P-23) Step 6 loses the __pycache__ step", _edit(SEED_PHASE, "`printf '\\n__pycache__/\\n' >> .gitignore` for Python.", "`touch .gitignore` for Python."), True, "__pycache__"),
         ("(P-23) Step 6 puts the __pycache__ step after the gate", _edit(SEED_PHASE, "**The gate's cache, once (`speckit-cycle.md` section 2a, step 2).**", "**The gate's cache, once (`speckit-cycle.md` section 2a, step 2).** (it comes after the gate)\n\n   **a. The gate.** x\n\n   **The gate's cache, again.**"), True, "__pycache__"),
         ("Step 6 item 2c goes back to the fixed path list (fails with no root .gitignore)", _reword(SEED_PHASE, "Suggest `git add <the owed paths> && git commit", "Suggest `git add .specify .claude/skills .gitignore && git commit"), True, "the setup commit names only the owed paths"),
-        ("the cycle's setup commit stops reading the paths from git status", _reword("references/speckit-cycle.md", "with `git -C <P> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore`", "from the list `.specify .claude/skills .gitignore`"), True, "the setup commit names only the owed paths"),
+        ("the cycle's setup commit stops reading the paths from git status", _reword("references/speckit-cycle.md", "with `git -C <P> status --porcelain --untracked-files=normal -- .specify .claude/skills .gitignore docs/ROADMAP.md 'docs/ROADMAP-*.md' docs/roadmap.txt 'docs/roadmap-*.txt'`", "from the list `.specify .claude/skills .gitignore`"), True, "the setup commit names only the owed paths"),
+        ("Step 6 item 2c's status call loses the roadmap files (a builder's worktree is cut from commits: pointer-no-roadmap)", _reword(SEED_PHASE, " .gitignore docs/ROADMAP.md 'docs/ROADMAP-*.md' docs/roadmap.txt 'docs/roadmap-*.txt'` (the two", " .gitignore` (the two"), True, "the setup commit names only the owed paths"),
         ("Step 6 item 2c's status call loses --untracked-files=normal (status.showUntrackedFiles=no hides a new root .gitignore)", _reword(SEED_PHASE, "`git -C <PROJECT-ROOT> status --porcelain --untracked-files=normal --", "`git -C <PROJECT-ROOT> status --porcelain --"), True, "the setup commit names only the owed paths"),
         ("the cycle's status call loses -C <P> (from a subdirectory it prints nothing)", _reword("references/speckit-cycle.md", "`git -C <P> status --porcelain --untracked-files=normal --", "`git status --porcelain --untracked-files=normal --"), True, "the setup commit names only the owed paths"),
         ("Step 6 item 2c owes .specify for a line that names only the pointer file", _reword(SEED_PHASE, "(a line whose path is `.specify/feature.json` owes nothing)", "(a line whose path is `.specify/feature.json` counts like any other)"), True, "the setup commit names only the owed paths"),
