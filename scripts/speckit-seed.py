@@ -38,11 +38,13 @@ never touched, byte for byte; a file that holds anything but a clean pair of mar
 a directory, a FIFO) is refused and left alone. A pristine Spec Kit template is replaced by a skeleton with no placeholder token.
 It reads nothing but the roadmap, `pipeline.json` as main has it, and the pack.
 
-`owed` writes nothing: it prints the paths the person's setup commit owes, one per line (nothing when nothing is owed), read from
-`git status` over Spec Kit's install, the root `.gitignore` and the roadmap files. Each of `.specify`, `.claude/skills` and `.gitignore`
+`owed` writes nothing: it prints on stdout only the paths the person's setup commit owes, one per line (nothing when nothing is owed;
+its summary line goes to stderr), read from `git status` over Spec Kit's install, the root `.gitignore` and the roadmap files. Each of `.specify`, `.claude/skills` and `.gitignore`
 that a listed path starts with is owed (`.specify/feature.json` never is); a roadmap file at the top of `docs/` (`ROADMAP.md`,
 `ROADMAP-<name>.md`, `roadmap.txt`, `roadmap-<name>.txt`) is owed by its own path when it is new, deleted, or differs from HEAD outside its
 `## Status` block, the block the seed's Step 5 and the loop's record step rewrite on every run and never commit (status-block.py's own cut).
+A build order (`docs/roadmap*.txt`, read for the feature names that end the block) that is not a regular UTF-8 file is exit 2, never a
+partial list.
 """
 
 # --- sdrlib bootstrap: byte-identical in every script that imports it, compared by check-consistency.py ---
@@ -1157,12 +1159,26 @@ def finish_constitution(args, refused, plan, result):
 # ---------------------------------------------------------------------------
 
 
-def outside_status(text, docs_dir):
+def build_order_names(root):
+    """The feature names of docs/roadmap*.txt, read as status-block.py reads them (one per line, blank and `#` lines aside, a byte-order mark
+    dropped). A file that is not a regular UTF-8 text file (a FIFO is never opened for a wait, a directory, bytes that are not UTF-8) is
+    exit 2: a list of owed paths built on a guess at the block's end would be a partial one."""
+    names = set()
+    for path in sorted(sdrlib.names_matching(os.path.join(root, "docs"), "roadmap*.txt")):
+        rel = "docs/" + os.path.basename(path)
+        text, why = read_small(path, root) if kind_of(path) == "file" else (None, "is not a regular file")
+        if why is not None:
+            raise seed_cannot("cannot list what is owed: the build order %s %s" % (clean(rel), why))
+        names.update(ln.strip() for ln in re.split(r"\r\n|\r|\n", text.lstrip("\ufeff")) if ln.strip() and not ln.lstrip().startswith("#"))
+    return names
+
+
+def outside_status(text, root):
     """`text` with its `## Status` block taken out, cut by status-block.py's own rule (the block ends at the next `#`/`##` heading or at a
-    feature's `###` entry, fence-aware), the feature names read from `docs_dir`'s docs/roadmap*.txt; the whole text when it has no block."""
+    feature's `###` entry, fence-aware), the feature names read from root's docs/roadmap*.txt; the whole text when it has no block."""
     sb = sdrlib.load_sibling("status-block.py", "status_block")
     lines = text.split("\n")
-    start, end = sb.locate(lines, sb.feature_names(docs_dir))
+    start, end = sb.locate(lines, build_order_names(root))
     return "\n".join(lines if start is None else lines[:start] + lines[end:])
 
 
@@ -1182,13 +1198,12 @@ def roadmap_owed(root, rel, code):
         old = head.out.decode("utf-8")
     except UnicodeDecodeError:
         return True
-    docs = os.path.join(root, "docs")
-    return outside_status(old, docs) != outside_status(text, docs)
+    return outside_status(old, root) != outside_status(text, root)
 
 
 def owed_paths(root):
     """The paths item 2c owes, in this order: OWED_TOPS that a listed path starts with, then the owed roadmap files, sorted."""
-    r = sdrlib.git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames", "--", *(OWED_TOPS + OWED_ROADMAP_SPECS))
+    r = sdrlib.git(root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames", "--", *(OWED_TOPS + OWED_ROADMAP_SPECS))
     if r.rc != 0:
         raise seed_cannot("cannot list what is owed: git status failed: %s%s" % (clean(r.err), sdrlib.repository_refusal(root)))
     tops, roadmaps = set(), set()
@@ -1215,7 +1230,8 @@ def cmd_owed(args):
     else:
         for rel in owed:
             say(rel)
-    sdrlib.summary(NAME, "owed: %d path(s)" % len(owed) if owed else "owed: nothing")
+    # the summary line goes to stderr: stdout holds the owed paths and nothing else (the seed's text reads every line as one)
+    say("%s: %s" % (NAME, "owed: %d path(s)" % len(owed) if owed else "owed: nothing"), sys.stderr)
     return 0
 
 
@@ -1261,7 +1277,7 @@ def build_parser():
     p.add_argument("--root", default=".")
     p.add_argument("--json", action="store_true")
     p.add_argument("--state", action="store_true", help="write no file of the project: print the state the pointer rule reads for the feature (a feature merged into the main branch and done there is `done`, even from a feature branch); while it runs it may hold a throwaway git worktree in the temporary folder, removed before it ends unless it is killed or git cannot remove it")
-    p = sub.add_parser("owed", help="write nothing: print the paths the person's setup commit owes, one per line (Spec Kit's install, the root .gitignore, the roadmap files that differ from HEAD outside ## Status)")
+    p = sub.add_parser("owed", help="write nothing: print on stdout only the paths the person's setup commit owes, one per line (Spec Kit's install, the root .gitignore, the roadmap files that differ from HEAD outside ## Status); the summary line goes to stderr")
     p.add_argument("--root", default=".")
     p.add_argument("--json", action="store_true")
     return ap
@@ -4102,10 +4118,9 @@ OWED_ROADMAP = "# Roadmap\n\n## Status\n\n**Next feature**: `demo`\n\n## Feature
 
 
 def owed(root):
-    """(exit code, the owed paths printed on stdout, the summary line) of `owed --root root`."""
+    """(exit code, every line `owed --root root` printed on stdout, its stderr). On exit 0 stdout holds the owed paths and nothing else."""
     code, out, err = seed(root, "owed")
-    lines = [ln for ln in out.splitlines() if ln]
-    return code, [ln for ln in lines if not ln.startswith(NAME + ":")], " ".join(ln for ln in lines if ln.startswith(NAME + ":")) + err
+    return code, [ln for ln in out.splitlines() if ln], err
 
 
 def case_owed_lists_the_install_and_the_new_roadmap_files():
@@ -4162,7 +4177,94 @@ def case_owed_outside_a_repository_is_exit_2():
     """`owed` asks git; outside a repository it could not decide (exit 2), never an empty list read as nothing owed."""
     with Tmp() as tmp:
         code, got, said = owed(tmp)
-        expect(code == sdrlib.EXIT_CANNOT and got == [] and "not a git repository" in said, "outside a repository: %r %r %r" % (code, got, said[-200:]))
+        expect(code == sdrlib.EXIT_CANNOT and not [ln for ln in got if not ln.startswith(NAME + ":")] and "not a git repository" in said,
+               "outside a repository: %r %r %r" % (code, got, said[-200:]))
+
+
+def case_owed_prints_only_the_paths_on_stdout():
+    """The seed's text reads every line `owed` prints as an owed path: as a process, stdout holds the paths and nothing else (nothing at all
+    when nothing is owed), and the summary line is on stderr."""
+    with Tmp() as tmp:
+        root = project(tmp)
+        res = sdrlib.run(SELFTEST_FILE, ["owed", "--root", root], timeout=120)
+        expect(res.rc == 0 and res.out == "" and "owed: nothing" in res.err, "a clean tree gave %r %r %r" % (res.rc, res.out, res.err[-200:]))
+        code, got, err = owed(root)   # in process too, so a planted copy of this file is judged
+        expect(code == 0 and got == [] and "owed: nothing" in err, "in process, a clean tree printed %r on stdout" % got)
+        put(root, "docs/ROADMAP-pay.md", "x\n")
+        res = sdrlib.run(SELFTEST_FILE, ["owed", "--root", root], timeout=120)
+        expect(res.rc == 0 and res.out.splitlines() == ["docs/ROADMAP-pay.md"] and "owed: 1 path(s)" in res.err, "one owed file gave %r %r %r" % (res.rc, res.out, res.err[-200:]))
+
+
+def case_owed_refuses_a_build_order_it_cannot_read():
+    """A build order that is a directory or not UTF-8 is exit 2 with a line naming it, never a partial list: the block's end is read from it."""
+    for what, make in (("a directory", lambda r: os.makedirs(os.path.join(r, "docs", "roadmap-pay.txt"))),
+                       ("not UTF-8", lambda r: put(r, "docs/roadmap-pay.txt", b"\xff\xfe\x00demo\n"))):
+        with Tmp() as tmp:
+            root = project(tmp, roadmap=OWED_ROADMAP)
+            put(root, "docs/ROADMAP.md", OWED_ROADMAP.replace("build it.", "build it well."))
+            make(root)
+            code, got, err = owed(root)
+            expect(code == sdrlib.EXIT_CANNOT and not [ln for ln in got if not ln.startswith(NAME + ":")] and "docs/roadmap-pay.txt" in err,
+                   "a build order that is %s gave %r %r %r" % (what, code, got, err[-200:]))
+
+
+def case_owed_never_waits_on_a_build_order_that_is_a_fifo():
+    """A FIFO named like a build order is refused (exit 2) without being opened for a wait."""
+    if sdrlib.posix_only("fifo", "owed_never_waits_on_a_build_order_that_is_a_fifo"):  # memo 1.2: mkfifo
+        return
+    with Tmp() as tmp:
+        root = project(tmp, roadmap=OWED_ROADMAP)
+        put(root, "docs/ROADMAP.md", OWED_ROADMAP.replace("build it.", "build it well."))
+        os.mkfifo(os.path.join(root, "docs", "roadmap.txt"))
+        res = sdrlib.run(SELFTEST_FILE, ["owed", "--root", root], timeout=60)
+        expect(res.rc == 2 and "docs/roadmap.txt" in res.out + res.err and "docs/ROADMAP.md" not in res.out.splitlines(), "a FIFO build order gave %r %r %r" % (res.rc, res.out, res.err[-200:]))
+
+
+def case_owed_reads_a_staged_rename_as_a_deletion_and_a_new_file():
+    """A roadmap file renamed with `git mv` owes both paths (the old one deleted, the new one added): renames are never paired, so no path
+    is read out of git's second field."""
+    with Tmp() as tmp:
+        root = project(tmp, roadmap=OWED_ROADMAP)
+        git(root, "mv", "docs/ROADMAP.md", "docs/ROADMAP-core.md")
+        code, got, err = owed(root)
+        expect(code == 0 and got == ["docs/ROADMAP-core.md", "docs/ROADMAP.md"], "a staged rename gave %r %r %r" % (code, got, err[-200:]))
+
+
+def case_owed_ignores_the_callers_pathspec_variables():
+    """A caller's GIT_LITERAL_PATHSPECS (or NOGLOB) made `docs/ROADMAP-*.md` a file name that matches nothing, and the section roadmaps were
+    silently not owed: sdrlib's git never passes those variables on."""
+    with Tmp() as tmp:
+        root = project(tmp)
+        put(root, "docs/ROADMAP-pay.md", "x\n")
+        for var in ("GIT_LITERAL_PATHSPECS", "GIT_NOGLOB_PATHSPECS"):
+            old = os.environ.get(var)
+            os.environ[var] = "1"
+            try:
+                code, got, err = owed(root)
+            finally:
+                if old is None:
+                    os.environ.pop(var, None)
+                else:
+                    os.environ[var] = old
+            expect(code == 0 and got == ["docs/ROADMAP-pay.md"], "%s=1 gave %r %r %r" % (var, code, got, err[-200:]))
+
+
+def case_owed_never_rewrites_the_index():
+    """`owed` reads; it never refreshes git's index (`--no-optional-locks`), even when a tracked file's stat information is stale."""
+    with Tmp() as tmp:
+        root = project(tmp)
+        index = os.path.join(root, ".git", "index")
+        later = time.time() + 120
+        os.utime(os.path.join(root, "docs", "ROADMAP.md"), (later, later))
+        with open(index, "rb") as fh:
+            before = fh.read()
+        code, _got, err = owed(root)
+        with open(index, "rb") as fh:
+            after = fh.read()
+        expect(code == 0 and after == before, "owed changed .git/index (%r %r)" % (code, err[-200:]))
+        sdrlib.git(root, "status", "--porcelain")
+        with open(index, "rb") as fh:
+            expect(fh.read() != before, "the fixture is not live: a plain git status did not refresh the stale index either")
 
 
 # ---------------------------------------------------------------------------
@@ -4177,6 +4279,13 @@ PLANTS = [
      "        elif re.match(r\"docs/(?:ROADMAP|roadmap)\", rel) and roadmap_owed(root, rel, code):", ("owed_never_lists_a_nested_docs_path",)),
     ("OW-3", "owed lists the pointer file's top for a pointer-only change", "        if rel == FEATURE_JSON:\n            continue\n", "",
      ("owed_lists_the_install_and_the_new_roadmap_files",)),
+    ("OW-4", "owed lets git pair a rename and reads its second field as an entry", '"--untracked-files=normal", "--no-renames", "--", *(OWED_TOPS', '"--untracked-files=normal", "--", *(OWED_TOPS',
+     ("owed_reads_a_staged_rename_as_a_deletion_and_a_new_file",)),
+    ("OW-5", "owed prints its summary line on stdout, among the paths", '    say("%s: %s" % (NAME, "owed: %d path(s)" % len(owed) if owed else "owed: nothing"), sys.stderr)',
+     '    say("%s: %s" % (NAME, "owed: %d path(s)" % len(owed) if owed else "owed: nothing"))', ("owed_prints_only_the_paths_on_stdout",)),
+    ("OW-6", "owed skips a build order it cannot read and lists on a guess", '            raise seed_cannot("cannot list what is owed: the build order %s %s" % (clean(rel), why))', "            continue",
+     ("owed_refuses_a_build_order_it_cannot_read",)),
+    ("OW-7", "owed lets git status refresh the index", 'sdrlib.git(root, "--no-optional-locks", "status",', 'sdrlib.git(root, "status",', ("owed_never_rewrites_the_index",)),
     ("W43-S1", "a feature name Windows cannot create is pointed at", "    problem = sdrlib.win_name_problem(feature)\n    if problem:\n        raise seed_cannot(",
      "    problem = None\n    if problem:\n        raise seed_cannot(", (WINDOWS_FEATURE_NAME,)),
     ("G-PD-31", "preflight accepts an untracked .specify/", '    if problems:\n        refusals.append(("specify-untracked",', '    if False:\n        refusals.append(("specify-untracked",', ("preflight_specify_untracked",)),
