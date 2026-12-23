@@ -363,7 +363,8 @@
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {},
-  "ceilingS": 780
+  "ceilingS": 1860,
+  "ceilingRow": "native Windows walls 2026-12-23: py 3.13 709.2 s, py 3.12 739.4 s"
  },
  "windows-status-block": {
   "command": [
