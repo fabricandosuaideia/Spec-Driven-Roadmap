@@ -117,10 +117,10 @@ DEFAULT_CONFIG = {
     "noVerdict": None,
     "gateExpect": None,
     "mainGate": None,
-    # Every role that builds, runs or judges starts at medium; the builder's next attempt after a refused one runs at `retry` (the
-    # owner's choice, not a measurement of this skill: 3.51.0 to 5.1.0 had build, verify and review at xhigh at every tier).
-    # An `effort` the project names is used as it is, never merged with this one: with no `retry` in it nothing is raised.
-    "effort": {"implement": {"A": "medium", "B": "medium", "C": "medium"}, "retry": "high", "prove": "medium",
+    # No default goes above medium, at any role or attempt (the owner's choice, not a measurement of this skill: 3.51.0 to 5.1.0 had
+    # build, verify and review at xhigh at every tier). `retry`, the level of the builder's next attempts after a refused one, is an
+    # option a project switches on, never written here. An `effort` the project names is used as it is, never merged with this one.
+    "effort": {"implement": {"A": "medium", "B": "medium", "C": "medium"}, "prove": "medium",
                "verify": {"A": "medium", "B": "medium", "C": "medium"}, "review": "medium",
                "merge": "medium", "record": "low", "triage": "medium"},
     "maxAttempts": {"A": 5, "B": 4, "C": 3},
@@ -793,7 +793,7 @@ SURVIVOR_SEVERITIES = ("blocker", "major", "minor")
 ROUND_MODES = ("scoped", "full")
 TIERS = ("A", "B", "C")
 MODEL_ROLES = ("build", "prove", "verify", "review", "merge", "record", "triage", "barrier")
-# `retry` is not a role: the level of the builder's next attempt after a refused one (roadmap-pipeline.js, builderEffort).
+# `retry` is not a role: the level of the builder's next attempt after a refused one, off unless named (roadmap-pipeline.js, builderEffort).
 EFFORT_ROLES = ("implement", "prove", "verify", "review", "merge", "record", "triage", "retry")
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 # What --init wrote into every pipeline.json up to 5.1.0 (the same block in every public tag, 4.0.1 to 5.1.0): a file that still holds
@@ -828,8 +828,8 @@ def effort_warnings(cfg):
     mef = mgr.get("effort") if isinstance(mgr.get("effort"), dict) else {}
     if all(ef.get(k) == v for k, v in OLD_DEFAULT_EFFORT.items()):
         out.append("effort holds the levels --init wrote up to 5.1.0 (implement, verify and review at xhigh at every tier): an earlier version's defaults, used as they are. "
-                   "Today's defaults are medium, with effort.retry high for the builder after a refused attempt; to take them delete the effort key, or edit those three levels "
-                   "to medium and add \"retry\": \"high\" and \"triage\": \"medium\"; to keep these, change nothing")
+                   "Today's defaults are medium at every role (record low); to take them delete the effort key, or edit those three levels "
+                   "to medium and add \"triage\": \"medium\"; to keep these, change nothing. (effort.retry, a level for the builder after a refused attempt, is an option and off by default)")
     if mef.get("decompose") == OLD_DEFAULT_DECOMPOSE:
         out.append("manager.effort.decompose is xhigh, what --init wrote up to 5.1.0: an earlier version's default, used as it is. Today's is medium; to take it delete that key "
                    "or write \"medium\"; to keep this one, change nothing")
@@ -1920,6 +1920,7 @@ x
         expect("without a confirmed pipeline.json nothing is printed", rc == 1)
         rc = main(["--root", root, "--init"])
         written = json.load(open(os.path.join(root, CONFIG), encoding="utf-8"))
+        inited = json.loads(json.dumps(written))  # as --init left it: read again by the effort cases below
         expect("--init writes an unconfirmed config", rc == 0 and written["confirmed"] is False)
         expect("--init detects the real main branch", written["mainBranch"] == "master")
         expect("--init leaves the barrier and the model for the user to set",
@@ -2136,19 +2137,26 @@ x
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             rc = main(["--root", root])
         expect("once the barrier is green and recorded, nothing to build is a refusal again", rc == 1)
-        # Every role starts at medium (record at low) and the builder is raised after a refused attempt; an effort of the project's own is not merged.
+        # Every role runs at medium (record at low), a refused builder's next attempt included; an effort of the project's own is not merged.
         by_tier = {t: "medium" for t in TIERS}
-        defaults = {"implement": by_tier, "retry": "high", "prove": "medium", "verify": by_tier, "review": "medium", "merge": "medium", "record": "low",
+        defaults = {"implement": by_tier, "prove": "medium", "verify": by_tier, "review": "medium", "merge": "medium", "record": "low",
                     "triage": "medium"}
         road0 = os.path.join("docs", "ROADMAP.md")
         plans = [plan(root, road0, dict({k: v for k, v in cfg.items() if k != "effort"}, featureStatus={"n-fail": "build"}, **over))[0]["effort"]
                  for over in ({}, {"effort": None}, {"effort": {}}, {"effort": {"implement": "xhigh", "verify": "high"}},
-                              {"effort": {k: v for k, v in defaults.items() if k != "retry"}})]
-        expect("an absent, null or empty effort plans every role at medium, record at low and the builder's retry at high",
+                              {"effort": dict(defaults)}, {"effort": dict(defaults, retry="high")})]
+        expect("an absent, null or empty effort plans every role at medium, record at low, and no retry",
                plans[:3] == [defaults] * 3)
+        rank = EFFORT_LEVELS.index("medium")
+        flat = lambda e: [x for v in e.values() for x in (v.values() if isinstance(v, dict) else [v])]
+        expect("no default and nothing --init writes names a level above medium, at any role, tier or retry, manager.effort included",
+               all("retry" not in c["effort"] and set(c["effort"]) == set(EFFORT_ROLES) - {"retry"} and set(c["manager"]["effort"]) == set(MANAGER_EFFORT_KEYS)
+                   and all(x in EFFORT_LEVELS and EFFORT_LEVELS.index(x) <= rank for x in flat(c["effort"]) + flat(c["manager"]["effort"]))
+                   for c in (DEFAULT_CONFIG, inited)))
         expect("an effort that names some roles is passed as it is: no retry named, none in the args", plans[3] == {"implement": "xhigh", "verify": "high"})
         expect("an effort that names every role, triage included, and no retry is passed with no retry",
-               "retry" not in plans[4] and plans[4] == {k: v for k, v in defaults.items() if k != "retry"})
+               "retry" not in plans[4] and plans[4] == defaults)
+        expect("an effort that names a retry is passed with it", plans[5] == dict(defaults, retry="high"))
         expect("manager mode decomposes at medium unless manager.effort says otherwise",
                manager_args(root, mw)["effort"] == {"decompose": "medium", "plan": "low", "final": "medium"}
                and manager_args(root, dict(written, manager=dict(mw["manager"], effort={"decompose": "xhigh"})))["effort"]["decompose"] == "xhigh")
@@ -2177,6 +2185,8 @@ x
         expect("the levels --init wrote up to 5.1.0 are told once each, effort's and manager.effort.decompose's, and nothing is refused",
                code == 0 and out.count("WARNING  effort") == 1 and out.count("WARNING  manager.effort.decompose") == 1 and "--init wrote up to 5.1.0" in out
                and "delete the effort key" in out)
+        expect("the advice on that old block says that every default is medium and tells nobody to add a retry",
+               "medium at every role (record low)" in out and "add \"triage\": \"medium\"" in out and "\"retry\"" not in out and "off by default" in out)
         said = [check_with({"manager": dict(off, effort={"decompose": "high"}), "effort": e})[1]
                 for e in (dict(old, verify={"A": "xhigh", "B": "xhigh", "C": "high"}), dict(old, review="max"), dict(old, implement="high"), DEFAULT_CONFIG["effort"])]
         said.append(check_with({"effort": DEFAULT_CONFIG["effort"], "manager": DEFAULT_CONFIG["manager"]})[1])

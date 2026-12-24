@@ -159,8 +159,9 @@ section against the code as the previous ones left it.
    `rounds`, scoped or full) and `selfMutate` (a cap of mutants per tier that the builder breaks and kills in a scratch
    copy before it hands over; off unless set). A seventh happens by itself: Phase 2 groups small same-area units into one feature
    (decompose-phase.md Step 3), so a section of small fixes pays the per-feature cycle fewer times.
-   **Effort.** Every role of the pipeline defaults to `medium` (the recorder to `low`), and `effort.retry` (`high`) raises the builder's attempts after a
-   refused one; handover-prompt.md, Step 10, says exactly when, and what speaks for a higher level for the verifier and the reviewer. It is a default: a
+   **Effort.** Every role of the pipeline defaults to `medium` (the recorder to `low`), a builder sent back after a refusal included. `effort.retry`, a higher
+   level for that builder's next attempts, is an option, off by default; handover-prompt.md, Step 10, says when it acts, when it may be worth its time and
+   tokens, and what speaks for a higher level for the verifier and the reviewer. These are defaults: a
    `pipeline.json` with no `effort` key, or an empty one, plans with it, and one that names some roles is NOT
    merged with it, so a builder, verifier or reviewer it leaves out runs at the session's effort, and with no `retry` in it nothing is raised.
    `plan-pipeline.py --check-config` is where a manager project is told (the planner prints nothing, because the launching session reads one line from

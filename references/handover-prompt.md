@@ -479,8 +479,8 @@ python3 <this-skill-dir>/scripts/write-agents.py --root <project-root>
 It writes `.claude/agents/roadmap-builder-a.md`, `roadmap-builder.md` and `roadmap-verifier.md` —
 the agent types the loop's coordinator dispatches — each with `model: inherit`, an effort of its own
 (`medium` in all three) and the context budget in its body. Claude Code
-reads a sub-agent's effort only from that frontmatter; a prompt cannot set it, so the loop cannot raise the
-effort of a retry as option C does. It never overwrites a
+reads a sub-agent's effort only from that frontmatter; a prompt cannot set it, so the loop has no equivalent of
+option C's optional `"retry"` level. It never overwrites a
 file that differs from its template (files an earlier version wrote keep the effort they have). Tell the user it wrote them, and four things beside the
 prompt: that for features that keep being refused they can raise `effort:` in an agent's file themselves (tier A has a builder file of its
 own) and start a new session, which is when it is read; that the loop's own session only coordinates, so `/effort medium` before pasting is enough
@@ -659,8 +659,8 @@ them for an unattended run:
        choice: a hook would be one more thing for every project to get right, and the gate already
        runs at every point a lane's resources are needed.
      - **The effort of each role** (`"effort"`: a level, or one per tier, for `"implement"`, `"prove"`, `"verify"`, `"review"`, `"merge"`,
-       `"record"` and `"triage"`). By default every role runs at `"medium"` (`"record"` at `"low"`), and `"retry": "high"` raises the **builder**, and only it, from its
-       next attempt on once the prover's step (the gate, or bringing the main branch in, a conflict included), the verifier or the reviewer refused an attempt of that feature in this run. A builder that did not finish, or a role
+       `"record"` and `"triage"`). By default every role runs at `"medium"` (`"record"` at `"low"`), a builder sent back after a refusal included.
+       `"retry"` is an option, off by default (no default names it): `"retry": "high"` raises the **builder**, and only it, from its next attempt on once the prover's step (the gate, or bringing the main branch in, a conflict included), the verifier or the reviewer refused an attempt of that feature in this run. A builder that did not finish, or a role
        stopped by something that is not the work, raises nothing; a relaunched pipeline does not know what an earlier run refused, so its first builder
        runs at its own level; and `"retry"` never lowers a level. An `"effort"` the file already names is used exactly as it is, never
        merged with the defaults: without `"retry"` in it nothing is raised (`"retry"` acts only at a tier where it is above a named `"implement"`; `--check-config` names each tier where it
@@ -675,6 +675,9 @@ them for an unattended run:
        where a 24-minute gate made the prover and the merger about 60% of it), so run
        `measure-agents.py` and look before choosing. What a level does to quality and to refused attempts is not
        measured by this skill — say that, and offer to compare with `measure-agents.py` after a few features.
+       `"retry"` may be worth switching on when features keep being refused at `medium`; a higher level costs more time and tokens. Anthropic's
+       [cost page](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence), on running failed tasks again at `high` (its own
+       measurement, Opus 5.5 on a coding benchmark), says "Most of the small lift is the second attempt": failures of a `high` run tried again at `high` scored about the same.
      - **When the full gate runs** (`"gateOrder"`: `"gate-first"`, the default, or `"verify-first"`).
        Gate-first runs the whole gate before the verifier, so a feature the gate refuses never costs a
        verification. Verify-first runs the verifier first and the gate only on a feature it passed, so

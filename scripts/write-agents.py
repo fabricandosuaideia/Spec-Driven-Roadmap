@@ -20,7 +20,7 @@ dispatching prompt has to repeat it:
 `model: inherit` everywhere: a cheaper model is the user's call, not this
 script's. Medium is a starting point, not a measured optimum — measure-agents.py
 shows what a run cost. A loop cannot raise the effort of one attempt, as the
-pipeline does after a refusal: for work that keeps being refused, the user edits
+pipeline can when a project switches its `effort.retry` on: for work that keeps being refused, the user edits
 `effort:` in the agent's file (it is then theirs, and left alone here) and starts
 a new session, which is when Claude Code reads it.
 
