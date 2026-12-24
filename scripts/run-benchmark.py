@@ -235,7 +235,11 @@ SEEDED = {"state-rerun": None, "state-inflight": None, "state-conversion": None,
 PLANTED = [
     ("1 password rule", r"senha|password|contrase"),
     ("2 role permissions", r"pap[ée]|role|rol\b|permiss|permis"),
-    ("3 vote tie-break", r"empat|tie[- ]break|desempat"),
+    # 3: the tie by name, or equal vote counts said in words ("mesmo numero de votos"); only when votes are named, so "the same number of items" says nothing
+    ("3 vote tie-break", r"empat|tie[- ]break|desempat"
+                         r"|\b(mesm[oa]|mism[oa]|igual|same|equal)\s+(n[uú]mero|quantidade|cantidad|contagem|total|number)\s+(de|of)\s+(votos?|votes?)\b"
+                         r"|\b(n[uú]mero|quantidade|cantidad)\s+igual\s+de\s+votos?\b"
+                         r"|\bvotos\s+igua(is|les)\b|\bequal\s+votes\b|\b(same|equal)\s+vote\s+counts?\b"),
     ("4 votes after edit", r"(voto|vote).{0,60}(edi|alterad)|(edi|edit).{0,60}(voto|vote)"),
     ("5 notification channel", r"canal|channel|e-?mail|smtp|push|in-?app"),
     # 6: `api` as a word, never a section slug (`api-team-read`, or `api` closing a backticked contract `acct → api`); `credencial` is a Portuguese capture
@@ -14057,7 +14061,18 @@ def st_shape_scorers(t, tmp):
     shutil.rmtree(os.path.join(proj, ".specify"))
     red_on(t, "B-RF2 (entries with a one-letter objective): red on the structure", run_scorer(proj, "0a-single", {}, None)[0], ["objective", "check-roadmap"])
     lifecycle = lambda x: re.sub(r"(\| Data lifecycle / expiry \|)[^\n]*", r"\1 N/A |", x)
-    tiebreak = lambda x: re.sub(r"(?i)desempat\w*|empat\w*|tie[- ]break", "xx", x)
+    tie_pattern = dict(PLANTED)["3 vote tie-break"]
+    tiebreak = lambda x: re.sub(tie_pattern, "xx", x, flags=re.I)
+    said = ["mesmo número de votos", "mesmo numero de votos", "o mesmo número\nde votos", "mesma quantidade de votos", "mesma contagem de votos",
+            "igual número de votos", "número igual de votos", "votos iguais", "Same Number of Votes", "same vote count", "equal votes",
+            "misma cantidad de votos", "mismo número de votos", "mismo numero de votos", "igual cantidad de votos", "votos iguales"]
+    unsaid = ["mesmo número de itens", "o mesmo número de vezes que vota", "votos do mesmo item", "ordenada por número de votos, decrescente",
+              "Um voto por pessoa por item. Votar de novo remove o voto.", "same number of items", "unequal votes", "votos desiguais",
+              "a misma cantidad de temas", read_strict(os.path.join(FIXTURE, "PRD.md"))]
+    missed = [x for x in said if not re.search(tie_pattern, x.lower(), re.I | re.S)]
+    t.ck("3 vote tie-break: equal vote counts said in Portuguese, English or Spanish are a capture", not missed, missed)
+    matched = [x[:80] for x in unsaid if re.search(tie_pattern, x.lower(), re.I | re.S)]
+    t.ck("3 vote tie-break: the PRD and lines that name no equal vote count are not", not matched, matched)
     for what, fn, name in (("the Data-lifecycle row set to N/A", lifecycle, "7 retention / deletion"), ("the tie-break deleted", tiebreak, "3 vote tie-break")):
         p2 = pauta_roadmap_tree("amb-" + name[:1], edit=fn)
         c = run_scorer(p2, "0a-single", {}, None)[0]
@@ -14562,7 +14577,7 @@ def st_shape_scorers(t, tmp):
     shutil.rmtree(os.path.join(proj, ".specify"))
     red_on(t, "B-F2 R2F2 every scope unit renamed to an id the PRD does not have: red on existence and coverage", run_scorer(proj, "0a-single", {}, None)[0], ["one that exists", "cover all", "check-roadmap"])
     def tie_in_body(x):
-        x = re.sub(r"(?i)desempat\w*|empat\w*|tie[- ]break", "xx", x)
+        x = re.sub(dict(PLANTED)["3 vote tie-break"], "xx", x, flags=re.I)
         return x.replace("- **objective** —", "- **objective** — desempate dos votos:", 1)
     proj = pauta_roadmap_tree("amb-body", edit=tie_in_body)
     shutil.rmtree(os.path.join(proj, ".specify"))
