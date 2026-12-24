@@ -957,7 +957,7 @@ Object.assign(scenarios, {
   },
 })
 Object.assign(mutants, {
-  'a pass with an unmet criterion merges': ['serious(ver.issues).length === 0 && !((ver.notMet || []).length) &&', 'serious(ver.issues).length === 0 &&'],
+  'a pass with an unmet criterion merges': ['serious(ver.issues).length === 0 && !((ver.notMet || []).length))', 'serious(ver.issues).length === 0)'],
   'a partial maxAttempts drops the other tiers': ['const MAX = { A: 5, B: 4, C: 3, ...(A.maxAttempts || {}) }', 'const MAX = A.maxAttempts || { A: 5, B: 4, C: 3 }'],
   'a reviewer that returned nothing is not said': ["if (tier === 'A' && !rev) feedback.push(", 'if (false) feedback.push('],
   'a refusal with nothing to act on is left empty': ['if (!feedback.length) feedback.push({ severity: \'blocker\', where: \'verify\', problem: `the verifier refused', 'if (false) feedback.push({ severity: \'blocker\', where: \'verify\', problem: `the verifier refused'],
