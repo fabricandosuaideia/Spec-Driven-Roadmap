@@ -579,7 +579,7 @@ SECTION_PINS = {
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '556b40cd7a3f4e2ddb6e5867f357e4276d9c0cf273fcb137b228c6cb748cb58e',
         '### 2b. One feature': 'cc7b53d311ff80645a4d1718d6c84d96435aa1a5fc053265a33956854113625c',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
-        '## 3. The stop table': '26ad80357b1d7acb64dbd75a7b7a34795d45de4848c08c7221768558f2e6bf7e',
+        '## 3. The stop table': '8f01e92baf7813c6c905f2884e120019250bf8ee03b1ef66ec19119cb7ee62e8',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
         '## 4. Tier to depth': 'afab477be7917f6a7ee9ad6920b74346acb9531a3c19d959d5c03d628416a245',
         '## 5. The tests-required clause': '9480ceff66329eda46fe442b4121f0e70d37977b4991e15272911be7b80ad6a4',
