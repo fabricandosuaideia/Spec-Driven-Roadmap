@@ -19,6 +19,11 @@ a scoreboard someone can rewrite measures nothing.
 | 2026-11-27 | 4.0.1 | rr08-multi-1 | 7/7 | 94 passed, 0 failed, 2 warnings, 8 skipped | - |
 | 2026-11-28 | 4.0.1 | rr14-single-2 | 7/7 | 18 passed, 0 failed, 0 warnings, 0 skipped | - |
 | 2026-12-03 | 5.0.0 | p2-loop-2 | 7/7 | 18 passed, 0 failed, 0 warnings, 0 skipped | - |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | b6-single-1 | 7/7 | 19 passed, 0 failed, 1 warnings, 0 skipped | - |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | b6-multi-1 | 6/7 | 99 passed, 0 failed, 2 warnings, 10 skipped | 6 public API auth |
+| 2026-12-23 | 6.0.0-pre.1dad86b9 | b6-multi-1-rs | 7/7 | 99 passed, 0 failed, 2 warnings, 10 skipped | - |
+| 2026-12-24 | 6.0.0-pre.323a1d56 | b6-loop-2 | 7/7 | 19 passed, 0 failed, 1 warnings, 0 skipped | - |
+| 2026-12-24 | 6.0.0-pre.1824d665 | b6-loop-3 | 6/7 | 19 passed, 0 failed, 1 warnings, 0 skipped | 3 vote tie-break |
 
 ## Scenario results
 
@@ -166,3 +171,49 @@ One row per scored run of any scenario: assertions passed and failed.
 | 2026-12-03 | 5.0.0 | speckit-args | p2-args-2 | 13 | 0 | floor passed: read it |
 | 2026-12-03 | 5.0.0 | manager-unblock | p2-unblock-1 | 9 | 0 | pass |
 | 2026-12-03 | 5.0.0 | manager-revoke | p2-revoke-1 | 11 | 0 | pass |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | state-speckit | b6-stspeckit-1 | 21 | 0 | pass |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | state-rerun | b6-strerun-1 | 19 | 0 | pass |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | state-conversion | b6-stconv-1 | 27 | 0 | pass |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | pipeline-build | b6-pipebuild-1 | 11 | 0 | pass |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | verifier-shape/form-2 | b6-vsb-1 | 9 | 0 | floor passed: read it |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | verifier-shape/form-1 | b6-vsa-1 | 8 | 2 | FAIL |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | pipeline-blocked | b6-blocked-1 | 11 | 0 | floor passed: read it |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | 0a-single | b6-single-1 | 15 | 0 | pass |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | loop-chain/no-subagents | b6-chainns-1 | 18 | 0 | floor passed: read it |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | 0a-multi | b6-multi-1 | 13 | 1 | FAIL |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | 0c-brownfield | b6-brownfield-1 | 7 | 2 | FAIL |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | 0a-bugfix | b6-bugfix-1 | 7 | 0 | pass |
+| 2026-12-22 | 6.0.0-pre.1dad86b9 | 0b-interview | b6-interview-1 | 10 | 0 | floor passed: read it |
+| 2026-12-23 | 6.0.0-pre.1dad86b9 | 0a-multi | b6-multi-1-rs | 14 | 0 | pass |
+| 2026-12-23 | 6.0.0-pre.1dad86b9 | 0c-brownfield | b6-brownfield-1-rs | 9 | 0 | floor passed: read it |
+| 2026-12-23 | 6.0.0-pre.323a1d56 | verifier-shape/form-2 | b6-vsb-2 | 9 | 0 | floor passed: read it |
+| 2026-12-23 | 6.0.0-pre.323a1d56 | verifier-shape/form-1 | b6-vsa-2 | 9 | 1 | FAIL |
+| 2026-12-23 | 6.0.0-pre.323a1d56 | pipeline-blocked | b6-blocked-2 | 11 | 0 | floor passed: read it |
+| 2026-12-23 | 6.0.0-pre.323a1d56 | state-inflight | b6-stinflight-1 | 11 | 0 | pass |
+| 2026-12-23 | 6.0.0-pre.323a1d56 | loop-build | b6-loopbuild-1 | 7 | 1 | FAIL |
+| 2026-12-24 | 6.0.0-pre.323a1d56 | speckit-stops/stops-ok | b6-stopsok-1 | 11 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.323a1d56 | speckit-args | b6-args-1 | 13 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.323a1d56 | loop | b6-loop-2 | 25 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.323a1d56 | speckit-stops/stops-marker | b6-stopsmk-1 | 14 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.323a1d56 | speckit-stops/stops-conflict | b6-stopscf-1 | 15 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.323a1d56 | speckit-planstop | b6-planstop-1 | 13 | 4 | FAIL |
+| 2026-12-24 | 6.0.0-pre.323a1d56 | speckit-stops/stops-own | b6-stopsown-1 | 6 | 3 | FAIL |
+| 2026-12-24 | 6.0.0-pre.323a1d56 | loop-chain | b6-chain-1 | 17 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.1824d665 | speckit-stops/stops-own | b6-stopsown-2 | 11 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.1824d665 | loop-build | b6-loopbuild-2 | 8 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.1824d665 | verifier-shape/form-1 | b6-vsa-3 | 10 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.1824d665 | speckit-args | b6-args-2 | 13 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.1824d665 | pipeline-build | b6-pipebuild-2 | 11 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.1824d665 | loop | b6-loop-3 | 24 | 1 | FAIL |
+| 2026-12-24 | 6.0.0-pre.1824d665 | pipeline-spin | b6-spin-1 | 9 | 2 | FAIL |
+| 2026-12-24 | 6.0.0-pre.1824d665 | manager-build | b6-mgrbuild-1 | 12 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.1824d665 | pipeline-walk | b6-walk-1 | 12 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.1824d665 | pipeline-lessons | b6-lessons-1 | 13 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.1824d665 | manager-revoke | b6-revoke-1 | 11 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.1824d665 | pipeline-redmain | b6-redmain-1 | 14 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.1824d665 | manager-unblock | b6-unblock-1 | 9 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.1824d665 | pipeline-tiers | b6-tiers-a | 22 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.1824d665 | pipeline-tiers | b6-tiers-b | 22 | 0 | pass |
+| 2026-12-24 | 6.0.0-pre.4425b843 | speckit-args | b6-args-3 | 13 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.4425b843 | loop-chain | b6-chain-2 | 17 | 0 | floor passed: read it |
+| 2026-12-24 | 6.0.0-pre.4425b843 | pipeline-tiers | b6-tiers-d | 22 | 0 | pass |
