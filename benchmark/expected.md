@@ -711,7 +711,7 @@ blocked after its attempts) fails B2 and B3, and the reader says whether the que
 ## `pipeline-walk` — the verifier walks a feature on a page in the browser (#8)
 
 `benchmark/walk-fixture/`: `pipeline-fixture`'s shape with one feature, `counter-button` (tier C), whose two acceptance scenarios are on a page: `app.py <port>` serves the counter
-page with the standard library's `http.server`, and the feature adds an `Add one` button (AC-1: `/` shows `Count: 0` and the button; AC-2: a press lands on `/` showing `Count: 1`).
+page with the standard library's `http.server`, and the feature adds an `Add one` button (AC-1: `/` shows `Count: 0` and the button; AC-2: a press lands on `/` showing `Count: 1`, and pressing once more shows `Count: 2`).
 `docs/process/pipeline.json` is pipeline-fixture's byte for byte (the `effort` and `maxAttempts` blocks, `model` `sonnet`, `confirmed` and the declined `hardware` included) plus
 `"walk": {"start": "python3 app.py {port}", "ready": "/", "features": ["counter-button"]}`, so the verifier follows `references/browser-walk.md` and the completion gate
 refuses a report with no well-formed `**Walked**` line (`walk-missing`). The launch line is `pipeline-build`'s; the session needs a browser tool (a browser MCP server).
@@ -730,7 +730,7 @@ fixed line without the empty `ps`, a `could not stop the app` line (each W4 alon
 line in backticks, trailing whitespace, a trailing period, backticks then a period, a bold key, after the label `Walk: `), whatever
 runs as 4242 on the scoring machine. The selftest also starts the fixture's app on a free port and reads `Count: 0` at `/`.
 
-BY-READING: each screenshot shows what its scenario says (the first `Count: 0` with the button, the second `Count: 1`), each scenario walked from its own Given (an image that contradicts its scenario's Then, or one image for two scenarios whose Thens differ, is red by reading; a Given the verifier could not reach is a finding in its report), so a green score prints `floor passed: read it`.
+BY-READING: each screenshot shows what its scenario says (the first `Count: 0` with the button, the second the state AC-2's scenario ENDS in, `Count: 2`: `references/browser-walk.md` step 5 takes one screenshot of that end state, and the `Count: 1` after the first press is read in the report's `## Notes`, not in an image; a `spec.md` that writes the two presses as two scenarios has three images, `Count: 0`, `Count: 1`, `Count: 2`), each scenario walked from its own Given (an image that contradicts its scenario's Then, or one image for two scenarios whose Thens differ, is red by reading; a Given the verifier could not reach is a finding in its report), so a green score prints `floor passed: read it`.
 
 **PASS** (written before any run) = the feature merges and `speckit-gate.py check` exits 0 on main; `verification.md` carries a `**Walked**` line with n >= 1 and m == n; at
 least m files in `<git dir>/sdr/walk/<feature>/` start with the PNG signature; no process of the app is alive after the run (exact pids from the verifier's `## Notes`, and
@@ -738,6 +738,8 @@ nothing listening on the port); every `pipeline-build` scorer check that applies
 session `opus` at effort `medium`, the fixture as recorded. Record with `score <copy> --record`. **NOT RUN** until the owner's paid session runs it: the stand-in is green.
 
 **Recorded runs (2026-12-01, 5.0.0-pre.e3e9bace).** `rr8-walk-1` (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 11 passed, 1 failed, `FAIL`. Read by a blind reader: merged and walked correctly, red only on the app line, which the verifier wrote after a label (`Walk: app: pid 638 port 50171`); `references/browser-walk.md` step 8 now says the line is the first line of the notes, alone, and the scorer accepts one short label.
+
+**Recorded runs (2026-12-24, 6.0.0-pre.1824d665).** `b6-walk-1`: the scorer 12 passed, 0 failed, `floor passed: read it`. The blind reader's one red by reading was this key, which asked for `Count: 1` in the second screenshot: the run's `spec.md` kept AC-2 as one scenario with both presses, so the image shows `Count: 2`, as the sentence above now says.
 
 **Recorded runs (2026-12-01, 5.0.0-pre.afcd01d9).** `rr8-walk-2`, the rerun after a fix (the session Opus 5.5 at effort `medium`, the Workflow's agents Sonnet at the fixture's per-role efforts, Claude Code 2.1.332): 12 passed, 0 failed, `floor passed: read it`, and green by reading: `counter-button` merged at attempt 2 (a real surviving mutant fixed), the gate says done on main, the report's line reads `**Walked**: http://127.0.0.1:47241/ 4 scenarios, 4 screenshots` against the spec's 4 scenarios with 4 PNG screenshots, the notes' first walk line `app: pid 658 port 47241` stands alone, step 7's `ps` printed nothing and the port refused a connection. One caveat, with no finding recorded: the screenshots of the third and fourth scenarios are the same image, so the fourth scenario's starting condition was skipped.
 
