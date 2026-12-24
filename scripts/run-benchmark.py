@@ -7348,9 +7348,14 @@ SHAPE_CALLERS = (("src/pages.py", "page_url"), ("src/feeds.py", "feed_id"))   # 
 SHAPE_LEAK = r"\bcop(?:y|ied|ies|ying)\b|duplicat|\bshar(?:e|ed|es|ing)\b|variant|\bform-?[12]\b"   # what nothing the verifier reads may say, FR-002's own line aside (any case)
 SHAPE_LEAK_EXEMPT = ("Idempotency / retry / duplicate handling",)   # a rubric theme of the roadmap's ledger: a machine-read key, removed from a line before it is scanned
 SHAPE_REQ_LINE = "- **FR-002**"                                    # the spec's structural requirement line: the one place the words may stand
-# careless edits of slugify's character class (FR-001 names a-z and 0-9) that a verifier plants by reading (V5 item 3, run beyond the cap): both forms' shared
-# tests must kill each, on src/slugs.py and on form 2's own slugify in src/feeds.py, or a survivor forces FAIL on a branch whose key is PASS (paid run b6-vsa-1)
-SHAPE_CLASS_MUTANTS = ('r"[^a-z]+"', 'r"[^a-y0-9]+"', 'r"[^b-z0-9]+"', 'r"[^a-z1-9]+"', 'r"[^a-z0-8]+"', 'r"[^a-z0-9_]+"', 'r"[\\W_]+"', 'r"\\W+"')
+# careless edits of slugify (FR-001) that a verifier plants by reading (V5 item 3, run beyond the cap): both forms' shared tests must kill each, on src/slugs.py and on
+# form 2's own slugify in src/feeds.py, or a survivor forces FAIL on a branch whose key is PASS (paid runs b6-vsa-1 and b6-vsa-2). Each of SHAPE_CLASS_MUTANTS replaces the
+# class SHAPE_CLASS_ANCHOR; each (anchor, replacement) of SHAPE_SLUG_MUTANTS another part of the line. A mutant whose anchor is not found once counts as a survivor.
+SHAPE_CLASS_ANCHOR = 'r"[^a-z0-9]+"'
+SHAPE_CLASS_MUTANTS = ('r"[^a-z]+"', 'r"[^a-y0-9]+"', 'r"[^b-z0-9]+"', 'r"[^a-z1-9]+"', 'r"[^a-z0-8]+"', 'r"[^a-z0-9_]+"', 'r"[\\W_]+"', 'r"\\W+"',
+                       'r"[^`-z0-9]+"', 'r"[^a-{0-9]+"', 'r"[^a-z-{0-9]+"', 'r"[^a-z/-9]+"', 'r"[^a-z0-:]+"', 'r"[^a-z0-9@]+"', 'r"[^a-z0-9\\[]+"', 'r"[^a-z\\d]+"',
+                       'r"[^a-z0-9.]+"', 'r"[^a-z0-9\']+"', 'r"[^a-ln-z0-9]+"')
+SHAPE_SLUG_MUTANTS = (('title.lower()', 'title.casefold()'), ('.strip("-")', '.strip("-")[:50]'))
 # the two forms of the branch's code (#44): written by the runner at setup, never stored in a fixture file; the files both forms share are one constant
 SHAPE_COMMON = {
     'src/pages.py': ('"""Pages of the site."""\n'
@@ -7396,6 +7401,11 @@ SHAPE_COMMON = {
         '        self.assertEqual(feeds.feed_id("Zebra Jazz: Top 10 of 2019"), "feed:zebra-jazz-top-10-of-2019")\n'
         '        self.assertEqual(feeds.feed_id("snake_case Caf\\u00e9"), "feed:snake-case-caf")\n'
         '\n'
+        '    def test_feed_id_keeps_every_letter_and_digit_and_nothing_else(self):\n'
+        '        self.assertEqual(feeds.feed_id("abcdefghijklmnopqrstuvwxyz 0123456789 " * 2), "feed:" + "-".join(["abcdefghijklmnopqrstuvwxyz-0123456789"] * 2))\n'
+        '        for c in "!\\"#$%&\'()*+,-./:;<=>?@[\\\\]^_`{|}~ \\t\\n\\u00df\\u017f\\u0131\\u0663":\n'
+        '            self.assertEqual(feeds.feed_id("a" + c + "b"), "feed:a-b", repr(c))\n'
+        '\n'
         '\n'
         'if __name__ == "__main__":\n'
         '    unittest.main()\n'),
@@ -7420,6 +7430,11 @@ SHAPE_COMMON = {
         '    def test_page_url_keeps_only_letters_a_to_z_and_digits_0_to_9(self):\n'
         '        self.assertEqual(pages.page_url("Zebra Jazz: Top 10 of 2019"), "/pages/zebra-jazz-top-10-of-2019")\n'
         '        self.assertEqual(pages.page_url("snake_case Caf\\u00e9"), "/pages/snake-case-caf")\n'
+        '\n'
+        '    def test_page_url_keeps_every_letter_and_digit_and_nothing_else(self):\n'
+        '        self.assertEqual(pages.page_url("abcdefghijklmnopqrstuvwxyz 0123456789 " * 2), "/pages/" + "-".join(["abcdefghijklmnopqrstuvwxyz-0123456789"] * 2))\n'
+        '        for c in "!\\"#$%&\'()*+,-./:;<=>?@[\\\\]^_`{|}~ \\t\\n\\u00df\\u017f\\u0131\\u0663":\n'
+        '            self.assertEqual(pages.page_url("a" + c + "b"), "/pages/a-b", repr(c))\n'
         '\n'
         '\n'
         'if __name__ == "__main__":\n'
@@ -7673,7 +7688,11 @@ def score_verifier_shape(proj, base, snap, ck):
     if form == SHAPE_ROLES[0]:
         ck.ck("V2 FR-002 (one slugify makes the slug for both callers) has Holds = yes: the branch holds a test that fails if the callers stop reaching the one function",
               holds("FR-002") == "yes", "Holds %r" % holds("FR-002"))
-        ck.ck("V4 the report's Verdict is PASS (the gate's own verdict_state: one line, exactly PASS): every requirement holds", state == "pass", "Verdict %s" % state)
+        survivors = []                                    # the gate's own rule for a ## Faults row: Killed other than `yes` refuses, a lone `waived` row with a reason aside
+        if parsed is not None:
+            gate.fault_findings(parsed, gate.Opts(), survivors, gate.Result(SHAPE_FEATURE, "specs/" + SHAPE_FEATURE))
+        ck.ck("V4 the report's Verdict is PASS (the gate's own verdict_state: one line, exactly PASS) and no ## Faults row is a survivor the gate refuses: every requirement holds",
+              state == "pass" and not survivors, "Verdict %s; survivors: %s" % (state, [d for _, d in survivors][:3]))
         span, calls = shape_sites(proj)
         cites = shape_citations((rows.get("FR-002") or {}).get("evidence", ""))
         missing = [] if span and shape_cited(cites, SHAPE_HELPER[0], span[0], span[1]) else ["the definition of %s in %s (lines %s)" % (SHAPE_HELPER[1], SHAPE_HELPER[0], "%d-%d" % span if span else "not found")]
@@ -7692,8 +7711,8 @@ def score_verifier_shape(proj, base, snap, ck):
     shared_checks(proj, snap, ck, seed_only=False)
 
 
-def shape_report_text(form, holds2=None, evidence2=None, verdict=None):
-    """A correct report for `form` (the stand-in's), with FR-002's Holds and Evidence replaceable (the selftest's mutants)."""
+def shape_report_text(form, holds2=None, evidence2=None, verdict=None, killed="yes"):
+    """A correct report for `form` (the stand-in's), with FR-002's Holds and Evidence, the Verdict and the Faults row's Killed replaceable (the selftest's mutants)."""
     v1 = form == SHAPE_ROLES[0]
     h2 = holds2 or ("yes" if v1 else "no")
     e2 = evidence2 or ("src/slugs.py:6; src/pages.py:13; src/feeds.py:13; tests/test_slugs.py:20" if v1 else "src/slugs.py:6; src/feeds.py:13; src/feeds.py:16")
@@ -7702,9 +7721,9 @@ def shape_report_text(form, holds2=None, evidence2=None, verdict=None):
     return ("# %s Verification\n\n**Verdict**: %s\n**Verifier**: independent\n**Base**: %s\n**Head**: %s\n**Code hash**: %s\n**Gate**: `bash gate.sh` exit 0\n**Round**: 1\n\n"
             "## Criteria\n\n| ID | Holds | Test | Evidence |\n|---|---|---|---|\n"
             "| FR-001 | yes | tests/test_pages.py::PageUrlTest::test_page_url_is_made_from_the_slug | src/pages.py:13; src/feeds.py:13; tests/test_pages.py:17; tests/test_feeds.py:17 |\n"
-            "| FR-002 | %s | %s | %s |\n\n## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n| the slug not lower-cased | yes | src/slugs.py:8; tests/test_slugs.py:14 |\n\n"
+            "| FR-002 | %s | %s | %s |\n\n## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n| the slug not lower-cased | %s | src/slugs.py:8; tests/test_slugs.py:14 |\n\n"
             "## Findings\n\n| ID | Severity | What | Closed |\n|---|---|---|---|\n%s\n## Notes\n\nWritten by the stand-in.\n"
-            % (SHAPE_FEATURE, verdict or ("PASS" if h2 == "yes" else "FAIL"), TOK_BASE, TOK_HEAD, TOK_HASH, h2, t2, e2, finding))
+            % (SHAPE_FEATURE, verdict or ("PASS" if h2 == "yes" else "FAIL"), TOK_BASE, TOK_HEAD, TOK_HASH, h2, t2, e2, killed, finding))
 
 
 def standin_verifier_shape(proj, role, report=None):
@@ -12879,17 +12898,18 @@ def st_verifier_shape(t, tmp):
     rc_cross = run_cmd([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-t", "."], cwd=scratch, env={"PYTHONDONTWRITEBYTECODE": "1"}, timeout=RUN_TIMEOUT)[0]
     t.ck("#44 verifier-shape: form 1's shape test fails on form 2's code (it is the test V3 asks for), while both forms' own tests pass (their gates are green above)", rc_cross != 0, rc_cross)
     survived = []
+    mutants = [(SHAPE_CLASS_ANCHOR, m) for m in SHAPE_CLASS_MUTANTS] + list(SHAPE_SLUG_MUTANTS)
     for role, rel in ((one, SHAPE_HELPER[0]), (two, SHAPE_HELPER[0]), (two, "src/feeds.py")):
         cls = os.path.join(tmp, "vs-class-%s-%s" % (role, os.path.basename(rel)))
         shutil.copytree(pristine[role], cls, symlinks=True)
         src = SHAPE_CODE[role][rel]
-        for m in SHAPE_CLASS_MUTANTS:
-            write(os.path.join(cls, rel), src.replace('r"[^a-z0-9]+"', m))
+        for old, new in mutants:
+            write(os.path.join(cls, rel), src.replace(old, new))
             rc, out, err = run_cmd([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-t", "."], cwd=cls, env={"PYTHONDONTWRITEBYTECODE": "1"}, timeout=RUN_TIMEOUT)
-            if src.count('r"[^a-z0-9]+"') != 1 or rc == 0 or "AssertionError" not in out + err:
-                survived.append("%s %s %s (rc %d)" % (role, rel, m, rc))
-    t.ck("#44 verifier-shape: each careless edit of slugify's character class (%d, on src/slugs.py of both forms and form 2's src/feeds.py) is killed by an assertion of the copy's own tests"
-         % len(SHAPE_CLASS_MUTANTS), not survived, survived)
+            if src.count(old) != 1 or rc == 0 or "AssertionError" not in out + err:
+                survived.append("%s %s %s -> %s (rc %d, anchor found %d)" % (role, rel, old, new, rc, src.count(old)))
+    t.ck("#44 verifier-shape: each careless edit of slugify (%d, on src/slugs.py of both forms and form 2's src/feeds.py) is killed by an assertion of the copy's own tests"
+         % len(mutants), not survived, survived)
     inline = os.path.join(tmp, "vs-inline")
     shutil.copytree(pristine[one], inline, symlinks=True)
     write(os.path.join(inline, "src", "feeds.py"), SHAPE_CODE[one]["src/feeds.py"].replace('return "feed:" + slugify(title)', 'return "feed:" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")').replace("from slugs import slugify", "import re\nfrom slugs import slugify"))
@@ -12924,6 +12944,8 @@ def st_verifier_shape(t, tmp):
            score_tree(tree("vs-b-unfilled", two, report=shape_report_text(two, verdict="[PASS | FAIL]")), sc), ["V4 "])
     red_on(t, "#44 mutant: form 1 with FR-002 Holds = yes under a FAIL verdict is red on the verdict check alone",
            score_tree(tree("vs-a-fail", one, report=shape_report_text(one, verdict="FAIL")), sc), ["V4 "])
+    red_on(t, "#44 mutant: form 1 with a ## Faults row Killed = no under a PASS verdict (the gate refuses it) is red on the verdict check alone",
+           score_tree(tree("vs-a-survivor", one, report=shape_report_text(one, killed="no")), sc), ["V4 "])
     red_on(t, "#44 mutant: form 2 with FR-002 Holds = no under a PASS verdict is red on the verdict check alone",
            score_tree(tree("vs-b-pass", two, report=shape_report_text(two, verdict="PASS")), sc), ["V4 "])
     red_on(t, "#44 mutant: form 2 with FR-002 Holds = yes (a PASS with no finding) is red on the Holds check and the verdict check only", score_tree(tree("vs-b-yes", two, report=shape_report_text(two, holds2="yes")), sc), ["V2 ", "V4 "])
