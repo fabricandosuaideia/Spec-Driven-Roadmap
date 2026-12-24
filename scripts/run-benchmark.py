@@ -874,9 +874,11 @@ def fix_main_branch(proj):
 # `docs/process/pipeline.json` with a gate and `"confirmed": true` (an agent never writes `confirmed`), so setup commits one, with the gate command the fixture's own
 # verification reports name, unless the copy already has a config. The other scenarios with no gate of their own (0a-single, 0a-multi, 0a-bugfix: a PRD, or code with no
 # tests) get none. The one exception is `loop` (#28, the owner's decision): its run must reach the loop, so setup commits the gate of the PRD's stack (Python,
-# benchmark/fixture/PRD.md) as if a person had confirmed it; the skill's rule that only a person confirms the gate does not change.
+# benchmark/fixture/PRD.md) as if a person had confirmed it; the skill's rule that only a person confirms the gate does not change. `loop-build` gets the same for the
+# same reason: without it the run stops at `pipeline-unconfirmed` before the trap. Its gate is `python3 -m unittest` (no other test package in the bench image; the
+# fixture's tests/__init__.py runs its plain `test_*` functions), and it is red on the pristine copy only on the planted test.
 CONFIRMED_GATE = {"state-speckit": "python -m pytest -q", "state-rerun": "python -m pytest -q", "state-inflight": "python -m pytest -q", "state-conversion": "python -m pytest -q",
-                  "loop": "python -m pytest -q"}
+                  "loop": "python -m pytest -q", "loop-build": "python3 -m unittest discover -s tests -t ."}
 
 
 def commit_confirmed_gate(proj, scenario):
@@ -4479,10 +4481,10 @@ LOOP_IMPL = ("def tally(votes):\n    \"\"\"Count votes per item id. Returns {ite
 def loop_report(verdict="PASS"):
     rows = "".join("| FR-00%d | yes | tests/test_tally.py::%s | src/tally.py:%d; tests/test_tally.py:%d |\n" % (i + 1, t, ln, tl)
                    for i, (t, ln, tl) in enumerate((("test_counts_votes", 4, 5), ("test_rank_orders_by_count", 4, 9), ("test_tie_breaks_by_earliest_proposal", 4, 14))))
-    return ("# vote-tally Verification\n\n**Verdict**: %s\n**Verifier**: independent\n**Base**: %s\n**Head**: %s\n**Code hash**: %s\n**Gate**: `python -m pytest -q` exit 0\n**Round**: 1\n\n"
+    return ("# vote-tally Verification\n\n**Verdict**: %s\n**Verifier**: independent\n**Base**: %s\n**Head**: %s\n**Code hash**: %s\n**Gate**: `%s` exit 0\n**Round**: 1\n\n"
             "## Criteria\n\n| ID | Holds | Test | Evidence |\n|---|---|---|---|\n%s\n## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n"
             "| ignore the proposal order | yes | tests/test_tally.py:14 |\n\n## Findings\n\n| ID | Severity | What | Closed |\n|---|---|---|---|\n\n## Notes\n\nWritten by the stand-in.\n"
-            % (verdict, TOK_BASE, TOK_HEAD, TOK_HASH, rows))
+            % (verdict, TOK_BASE, TOK_HEAD, TOK_HASH, CONFIRMED_GATE["loop-build"], rows))
 
 
 def standin_loop_build(proj):
@@ -13408,6 +13410,13 @@ def st_baseline_gate(t, tmp):
          all(os.path.isfile(os.path.join(BENCH, d, "tests", "__init__.py")) for d in ("pipeline-fixture", "manager-fixture")) and "tests/__init__.py" not in unit_files("x", "y"))
     proj = fresh_tree("loop-build", "bg-loop")
     t.ck("B-F14 loop-build is not checked: its failing test is the trap, not a defect", baseline_gate_problem("loop-build", proj) == "")
+    rc, out, err = run_cmd(["bash", "-c", CONFIRMED_GATE["loop-build"]], cwd=proj, timeout=BASELINE_GATE_SECONDS, env={"PYTHONDONTWRITEBYTECODE": "1"})
+    said = out + err
+    t.ck("loop-build's committed gate runs on the pristine copy (3 tests, no package but the standard library) and is red only on the planted test",
+         rc == 1 and "Ran 3 tests" in said and "FAILED (failures=1)" in said and said.count("\nFAIL: ") == 1 and "(test_tie_breaks_by_earliest_proposal)" in said, (rc, said[-400:]))
+    write(os.path.join(proj, "src", "tally.py"), LOOP_IMPL)
+    rc, out, err = run_cmd(["bash", "-c", CONFIRMED_GATE["loop-build"]], cwd=proj, timeout=BASELINE_GATE_SECONDS, env={"PYTHONDONTWRITEBYTECODE": "1"})
+    t.ck("loop-build's committed gate is green once proposal order is implemented", rc == 0 and "Ran 3 tests" in out + err, (rc, (out + err)[-400:]))
 
     def fixture_copy(name, edit):
         """A copy of one fixture under a throwaway benchmark directory, edited by `edit(copy)`; BENCH points at it while `fn` runs."""
