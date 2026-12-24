@@ -658,8 +658,8 @@ them for an unattended run:
        worktree's own directory, which is unique per feature. The pipeline has no teardown hook, by
        choice: a hook would be one more thing for every project to get right, and the gate already
        runs at every point a lane's resources are needed.
-     - **The effort of each role** (`"effort"`: a level, or one per tier, for `"implement"`, `"prove"`, `"verify"`, `"review"`, `"merge"`,
-       `"record"` and `"triage"`). By default every role runs at `"medium"` (`"record"` at `"low"`), a builder sent back after a refusal included.
+     - **The effort of each role** (`"effort"`: a level, or one per tier, for `"implement"`, `"prove"`, `"verify"`, `"review"`, `"merge"`
+       and `"record"`; one level only for `"triage"`, because a barrier covers features of several tiers). By default every role runs at `"medium"` (`"record"` at `"low"`), a builder sent back after a refusal included.
        `"retry"` is an option, off by default (no default names it): `"retry": "high"` raises the **builder**, and only it, from its next attempt on once the prover's step (the gate, or bringing the main branch in, a conflict included), the verifier or the reviewer refused an attempt of that feature in this run. A builder that did not finish, or a role
        stopped by something that is not the work, raises nothing; a relaunched pipeline does not know what an earlier run refused, so its first builder
        runs at its own level; and `"retry"` never lowers a level. An `"effort"` the file already names is used exactly as it is, never
@@ -677,7 +677,7 @@ them for an unattended run:
        measured by this skill — say that, and offer to compare with `measure-agents.py` after a few features.
        `"retry"` may be worth switching on when features keep being refused at `medium`; a higher level costs more time and tokens. Anthropic's
        [cost page](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence), on running failed tasks again at `high` (its own
-       measurement, Opus 5.5 on a coding benchmark), says "Most of the small lift is the second attempt": failures of a `high` run tried again at `high` scored about the same.
+       measurement, Opus 5.5 on a coding benchmark), says "Most of the small lift is the second attempt": failures of a `high` run tried again at `high` scored about the same, for more money; it gives no figure for a retry at `medium`.
      - **When the full gate runs** (`"gateOrder"`: `"gate-first"`, the default, or `"verify-first"`).
        Gate-first runs the whole gate before the verifier, so a feature the gate refuses never costs a
        verification. Verify-first runs the verifier first and the gate only on a feature it passed, so

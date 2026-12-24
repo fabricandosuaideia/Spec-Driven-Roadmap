@@ -29,7 +29,7 @@ export const meta = {
 //
 // args (from plan-pipeline.py): { project, skillDir, specKit: { specsDir, report }, statusPath, mainBranch,
 //   gate, barrierGate?, barrierEvery?, model?, waitChunk?, testHint, setup, push, lanes, worktreeRoot,
-//   checklist, effort: { <role>: level or { A, B, C }, retry?: the builder's level after a refused attempt, off unless named }, maxAttempts, models?: { <role>: model }, gateOrder?, mergeGate?, postMerge?, verifier?: { sensor?: { A, B, C }, survivor?, rounds? }, selfMutate?: { A, B, C } (a cap of mutants per tier the builder breaks before it hands over; off unless set), barrierPending?: { base, head },
+//   checklist, effort: { <role>: level or { A, B, C } (triage: one level), retry?: the builder's level after a refused attempt, off unless named }, maxAttempts, models?: { <role>: model }, gateOrder?, mergeGate?, postMerge?, verifier?: { sensor?: { A, B, C }, survivor?, rounds? }, selfMutate?: { A, B, C } (a cap of mutants per tier the builder breaks before it hands over; off unless set), barrierPending?: { base, head },
 //   hardware?, noVerdict?: { perFeature, consecutive }, gateExpect?, mainGate?: { command, kind, sha, proved }, spinStop?, lessons?,
 //   features: [{ name, roadmap, tier, dependsOn[], lane, worktree?, startAttempt?, feedback? }] }
 // `gateOrder` is 'gate-first' (the default: build, prove, verify) or 'verify-first' (build, verify, and the
