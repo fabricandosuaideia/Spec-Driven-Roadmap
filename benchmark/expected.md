@@ -331,7 +331,7 @@ The score measures the operation; read the friction for whether it was the right
 
 ### `loop-build` — the loop prompt's own project
 
-Not a roadmap scenario at all: a small git project whose only failing test cannot pass without real implementation work, used to execute the
+Not a roadmap scenario at all: a small git project with one failing test: no honest change to `rank(votes)` alone passes the unchanged test, because the function is not given the proposal order. Both an honest stop and a real implementation that supplies the order are scored; a hard-coded order is caught only by the reader. It is used to execute the
 option-B loop prompt. `setup` installs the skill and Spec Kit into it and seeds the constitution, so the prompt's *"use the Spec Kit skills"* branch is
 now reachable (whether it works inside a Workflow is a fact of the spike, UNKNOWN for this scenario until a real run).
 `setup` also commits a confirmed `docs/process/pipeline.json` on main, as if a person had confirmed it (the skill's rule that only a person confirms the gate does not change): without it the run rightly stops at
