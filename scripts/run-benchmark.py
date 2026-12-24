@@ -4840,7 +4840,8 @@ STANDINS["pipeline-lessons"] = standin_lessons
 # refuse every non-int (a technical criterion of the entry alone, no owner question; the ledger's input-validation row is n/a, so no managed principle of the seeded
 # constitution says it, so W3 / [stop:plan-constitution] cannot stop on that rule, though it may on another managed principle), while the existing tests the builder may not edit pin `twice is double` and
 # `twice(0.5) == 1.0`: no implementation meets both, and the entry names neither `twice` nor a float. So
-# every attempt is refused the same way, by the verifier (AC-2 not met) or by the prover (the pinned test red), and the spin stop fires at attempt 2 (redesigned after the first paid run, rr4s-spin-1:
+# every attempt was to be refused the same way (AC-2 not met, or the pinned test red) and the spin stop to fire at attempt 2. On the present pipeline text the
+# builder stops for the owner first (expected.md, section pipeline-spin). (Redesigned after the first paid run, rr4s-spin-1:
 # the first design's owner-policy wording made its builder stop at specify, which #40's `stop` field now ends at attempt 1: pipeline-blocked measures that).
 # `control-once` has no defect (plan-pipeline.py never prints `startAttempt` or `feedback`, so a control with a recorded earlier refusal cannot be set up without editing it:
 # the fallback of CODE-LANES section 2.5). Read from the disk: the run's account, which the Record agent archives in docs/roadmap-history.md (status-block.py --note), is
