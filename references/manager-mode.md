@@ -152,19 +152,20 @@ section against the code as the previous ones left it.
    and a section of ten tier-A features can use up to about two hundred (five attempts of four agents each). The manager stops at the cap and says so;
    launching again continues.
 5. **Speed.** The same six levers as option C, with the same prices — handover-prompt.md, Step 10,
-   "Option C — the pipeline": `lanes` (measure first with `bench-gate.py --lanes 2`), the effort of the
-   roles that write code and judge it, `gateOrder` (whether the full gate runs before or after the verifier),
+   "Option C — the pipeline": `lanes` (measure first with `bench-gate.py --lanes 2`), the effort of each
+   role, `gateOrder` (whether the full gate runs before or after the verifier),
    `mergeGate` (whether the merge runs the gate again; `receipt` needs a `barrierGate` and a
    `barrierEvery` of at least 1) and `verifier` (a cap on the sensor's mutants, what a survivor is, and
    `rounds`, scoped or full) and `selfMutate` (a cap of mutants per tier that the builder breaks and kills in a scratch
    copy before it hands over; off unless set). A seventh happens by itself: Phase 2 groups small same-area units into one feature
    (decompose-phase.md Step 3), so a section of small fixes pays the per-feature cycle fewer times.
-   **Effort.** The roles that write code and judge tests — builder, verifier, reviewer — default to `xhigh` at every tier, whichever model runs
-   them: changing a test and judging the change is work for someone who understands the product. It is a default: a `pipeline.json` with no
-   `effort` key, or an empty one, plans with it (a file that never had one moves to `xhigh`), and one that names some roles is NOT
-   merged with it, so a role it leaves out runs at the session's effort. `plan-pipeline.py --check-config` is where a manager project is told (the
-   planner prints nothing, because the launching session reads one line from it): a WARNING for each role and tier below `xhigh` or not named
-   (the reviewer counts at tier A only, the only tier it runs at); the value stays the owner's.
+   **Effort.** Every role of the pipeline defaults to `medium` (the recorder to `low`), and `effort.retry` (`high`) raises the builder's attempts after a
+   refused one; handover-prompt.md, Step 10, says exactly when, and what speaks for a higher level for the verifier and the reviewer. It is a default: a
+   `pipeline.json` with no `effort` key, or an empty one, plans with it, and one that names some roles is NOT
+   merged with it, so a builder, verifier or reviewer it leaves out runs at the session's effort, and with no `retry` in it nothing is raised.
+   `plan-pipeline.py --check-config` is where a manager project is told (the planner prints nothing, because the launching session reads one line from
+   it): a WARNING for each of those three roles, and each tier, left out of such an `effort` (the reviewer counts at tier A only, the only tier it runs
+   at). It says nothing of a level the file names: that is the owner's. The decomposer and the classifier run at `manager.effort.decompose`, `medium` by default.
    **Four more keys the owner confirms**, each described with its price in handover-prompt.md, Step 10:
    `hardware` (what the machine may do: workers, memory cap, lanes, from the probe's proposals marked "not measured"; a launch with
    it unanswered (`null`) is refused, an owner's no is written as `{"status": "declined"}` and runs uncapped, and the numbers are the

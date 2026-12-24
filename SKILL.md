@@ -62,7 +62,9 @@ costs no turn (scope-phase.md, preamble).
 **Model and effort are a recommendation this skill states and never applies itself.** A run here
 freezes build order, scope boundaries and feature names into files Spec Kit's whole build cycle
 then obeys, and rule 1 turns on recognising a genuine ambiguity instead of filling the gap. Running
-on the best available model, at the highest effort level, is therefore recommended. The user sets
+on the strongest available model, at its default effort (`medium` on Opus 5.6 and Sonnet 5.6), is
+therefore recommended; `high` or `xhigh` is for an exceptionally hard roadmap, and the same level name
+is not the same effort on different models. The user sets
 both with `/model` and `/effort` **before** starting. This skill never switches them on its own: a
 frontmatter `model` would hold for the current turn only — *"The override applies for the rest of
 the current turn and is not saved to settings; the session model resumes on your next prompt"* — and
