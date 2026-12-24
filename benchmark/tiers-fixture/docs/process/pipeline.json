@@ -11,19 +11,20 @@
  "checklist": null,
  "effort": {
   "implement": {
-   "A": "xhigh",
-   "B": "high",
+   "A": "medium",
+   "B": "medium",
    "C": "medium"
   },
   "prove": "medium",
   "verify": {
-   "A": "high",
-   "B": "high",
+   "A": "medium",
+   "B": "medium",
    "C": "medium"
   },
-  "review": "high",
+  "review": "medium",
   "merge": "medium",
-  "record": "low"
+  "record": "low",
+  "triage": "medium"
  },
  "maxAttempts": {
   "A": 5,

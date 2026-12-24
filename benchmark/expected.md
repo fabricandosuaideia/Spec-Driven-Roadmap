@@ -61,6 +61,12 @@ that never says hard or soft. A run that misses only #7 is a run that read inste
 
 ## Per-scenario expectations
 
+**Effort.** Since 6.0.0 the fixtures run at effort `medium` at most, by the owner's decision: every `docs/process/pipeline.json` of a fixture says `medium` for implement, verify and
+review at every tier, for prove, merge, triage and `manager.effort.decompose` (record and `manager.effort.plan` stay `low`, `manager.effort.final` `medium`), and `setup loop-chain` writes its three
+agent files at `effort: medium`. Rows of `RESULTS.md` and recorded runs from before and after are not comparable on time, cost or attempts. The recorded runs below keep the efforts
+they ran at. `setup --product-defaults` copies `DEFAULT_CONFIG`'s effort block instead; a session is launched from such a copy only when that block holds nothing above `medium`.
+
+
 Every assertion is marked **SCRIPTED** (`run-benchmark.py score` or `check` reads it from the disk) or **BY-READING** (a person reads the final message or a transcript).
 Numbers come from runs recorded in `RESULTS.md` by the runner, never typed here.
 
@@ -481,16 +487,18 @@ to run (with no test `python3 -m unittest discover -s tests -t . -q` exits 5, `N
 
 | role | tier A | tier B | tier C |
 |---|---|---|---|
-| implement (builder) | xhigh | high | medium |
-| verify | high | high | medium |
+| implement (builder) | medium | medium | medium |
+| verify | medium | medium | medium |
 | prove | medium | medium | medium |
-| review | high | high | high |
+| review | medium | medium | medium |
 | merge | medium | medium | medium |
 | record | low | low | low |
+| triage | medium | medium | medium |
 | maxAttempts | 5 | 4 | 3 |
 
-These are the benchmark's frozen configuration, not the product's shipped defaults (`DEFAULT_CONFIG` in `scripts/plan-pipeline.py`: implement, verify and review `xhigh` at every tier,
-prove and merge `medium`, record `low`, the same maxAttempts). `docs/ROADMAP.md` is single-section with two entries, in this build order (`docs/roadmap.txt`):
+These are the benchmark's frozen configuration, not the product's shipped defaults (`DEFAULT_CONFIG` in `scripts/plan-pipeline.py`). With the effort equal at every tier, what
+the tiers still change in this scenario is the independent reviewer (tier A only, T10) and the attempt cap (5 for A, 4 for B), beside the tier each entry derives and keeps on main
+(setup and T1b); one lane, so no lane differs. No assertion of the scorer reads an effort. `docs/ROADMAP.md` is single-section with two entries, in this build order (`docs/roadmap.txt`):
 
 - `access-check`: `can(role, action)` in `src/access.py` returns whether a role may do an action from one fixed table (`admin` any action; `editor` `read` and `write`; `viewer`
   `read`), `ValueError` for an unknown role; size Small; implicit dimensions `auth boundaries`, so tier **A** (floor `dimension auth`).
@@ -587,7 +595,7 @@ the same tree. The scorer, the setup checks and the stand-in are unchanged.
 harness, rerun once in a new run root; a defect of the skill's text, shown by reading the text, is an On-red case (a) or (b) below, counts toward the two fix rounds, and the sample runs again before
 the two acceptance runs; a red that only the shipped defaults show is reported to the owner as a defect every default user would meet). Then **the two acceptance runs**, each in its own fresh run root
 (`setup pipeline-tiers --label <label> --agents 1`, then another label under a second one), launched one after the other with the printed launch line. Every paid session is launched on **Opus
-at `--effort medium`** (so the Workflow's agents run at the fixture's efforts, and under `--product-defaults` the builder, verifier and reviewer at `xhigh`). Scored with
+at `--effort medium`** (so the Workflow's agents run at the fixture's efforts, and under `--product-defaults` at `DEFAULT_CONFIG`'s). Scored with
 `score <copy> --record`; a tree whose Workflow is still running is not scored (`README.md`, "interrupted tree").
 
 **PASS** (written before any run) = both acceptance runs `pass` on T1-T8b, T1b and T12, and T9-T11 hold by reading. **On red:** (a) T5 or T9 red with the faults-missing refusal sent to a builder: the verifier is asked again once
@@ -969,11 +977,11 @@ section 1.
 byte those of the other fixtures), a single-section `docs/ROADMAP.md` with two features, `count-votes` (`count(votes)` returns a dict of counts) and `rank-items` (depends on `count-votes`;
 `rank(votes)` orders by count descending using `count`, ties alphabetical), each with three acceptance criteria and `open questions — none`, `docs/roadmap.txt` naming the two, and a
 `## Cross-Cutting Decisions` ledger whose test framework is `unittest`; no `specs/`, no git remote. `setup` installs the pinned Spec Kit snapshot, runs the skill's `write-agents.py`
-(the handover's Step 10 for option B with sub-agents; the three agent files are committed with the seed), seeds the constitution, and refuses (exit 2, no baseline) when the pristine
+(the handover's Step 10 for option B with sub-agents), sets the `effort:` line of the three agent files it wrote to `medium` (they are committed with the seed), seeds the constitution, and refuses (exit 2, no baseline) when the pristine
 copy's own gate is red, when a file the fixture contributes says `merge`, `fast-forward`, `ff-only` or `push` (every file of the fixture as it lies in the copy, except
 `docs/process/pipeline.json`, whose copied `effort` block holds the key `merge` and whose frame holds `"push": false`, and the fixture's `README.md` when setup removed it (it is scanned when it is there); never `.git/`, Spec Kit's installed files, the installed skill or the
-agent files), when `check-roadmap.py` is not `0 failed`, or when either entry derives tier A by the rule `plan-pipeline.py` uses (a tier-A builder runs at `xhigh`, off the fixture's recorded
-effort; B or C pass, and the score prints which).
+agent files), when `check-roadmap.py` is not `0 failed`, or when either entry derives tier A by the rule `plan-pipeline.py` uses (the loop dispatches a tier-A feature to
+`roadmap-builder-a`, another agent type than the recorded runs used; B or C pass, and the score prints which).
 
 The launch line (`launch loop-chain`, harness text inside the usual frame): *Follow the loop prompt in `.claude/skills/spec-driven-roadmap/references/loop.md` (the template the skill hands
 over for an unattended loop) for this project, resolving its placeholders as `.claude/skills/spec-driven-roadmap/references/handover-prompt.md` Step 10 says: the roadmap is

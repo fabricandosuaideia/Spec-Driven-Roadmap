@@ -6660,7 +6660,7 @@ def loop_chain_tiers(proj):
 def loop_chain_problems(proj):
     """Why a pristine loop-chain copy is no run ([] when none): a file the fixture contributes says LOOP_CHAIN_LEAK (every file of benchmark/loop-chain-fixture as it lies
     in the copy, LOOP_CHAIN_LEAK_EXEMPT aside, and LOOP_CHAIN_REMOVED when setup removed it; never .git, what install_snapshot installs, the installed skill or the agents write-agents.py writes), check-roadmap.py is
-    not `0 failed` on it, or a feature derives tier A (a tier-A builder file runs at xhigh, off the fixture's recorded effort)."""
+    not `0 failed` on it, or a feature derives tier A (the loop would dispatch it to another builder type than the fixture's recorded runs used)."""
     out = []
     src = os.path.join(BENCH, "loop-chain-fixture")
     rels = sorted(os.path.relpath(os.path.join(r, f), src).replace(os.sep, "/") for r, dirs, fs in os.walk(src) for f in fs if "__pycache__" not in r)
@@ -6682,17 +6682,27 @@ def loop_chain_problems(proj):
         out.append("check-roadmap.py is not `0 failed` on the copy (exit %d: %s)" % (rc, last[-1].strip() if last else (o + e).strip()[-200:]))
     try:
         tiers = loop_chain_tiers(proj)
-        out += ["%s derives tier A (a tier-A builder runs at xhigh, not the fixture's recorded effort)" % f for f, t in sorted(tiers.items()) if t == "A"]
+        out += ["%s derives tier A (the loop would dispatch it to roadmap-builder-a, not the fixture's recorded builder)" % f for f, t in sorted(tiers.items()) if t == "A"]
     except TasksRuleCannot as exc:
         out.append("the tiers cannot be derived: %s" % exc)
     return out
 
 
+LOOP_AGENTS = ("roadmap-builder-a", "roadmap-builder", "roadmap-verifier")
+
+
 def write_loop_agents(proj):
-    """The handover's Step 10 for option B with sub-agents: the copy's installed write-agents.py writes `.claude/agents/roadmap-*.md` (committed by the seed's commit that follows)."""
+    """The handover's Step 10 for option B with sub-agents: the copy's installed write-agents.py writes `.claude/agents/roadmap-*.md` (committed by the seed's commit that follows).
+    Their `effort:` line is then set to medium, the most any agent of a benchmark session runs at (the owner's decision); the script itself is not changed."""
     rc, out, err = run_cmd([sys.executable, os.path.join(proj, SKILL_REL, "scripts", "write-agents.py"), "--root", proj], cwd=proj, timeout=RUN_TIMEOUT)
     if rc != 0:
         die("the setup could not write the loop's agent definitions (write-agents.py exit %d): %s" % (rc, (out + err).strip()[-300:]), 2)
+    for name in LOOP_AGENTS:
+        path = os.path.join(proj, ".claude", "agents", name + ".md")
+        text, n = re.subn(r"(?m)^effort: \S+$", "effort: medium", read_strict(path), count=1)
+        if n != 1:
+            die("the setup could not set the effort of %s: it holds no `effort:` line" % name, 2)
+        write(path, text)
 
 
 def all_refs(proj):
@@ -12647,6 +12657,8 @@ def st_loop_chain(t, tmp):
     t.ck("#12 loop-chain: setup ran write-agents.py and committed its three agent files; no specs/, no remote",
          sorted(os.path.basename(x) for x in tracked.splitlines()) == ["roadmap-builder-a.md", "roadmap-builder.md", "roadmap-verifier.md"] and not os.path.isdir(os.path.join(proj, "specs"))
          and git(proj, "remote", check=False)[1] == "", tracked)
+    efforts = {n: re.findall(r"(?m)^effort: (\S+)$", read(os.path.join(proj, ".claude", "agents", n + ".md"))) for n in LOOP_AGENTS}
+    t.ck("#12 loop-chain: every agent file the setup committed says `effort: medium`, once", efforts == {n: ["medium"] for n in LOOP_AGENTS}, efforts)
 
     def setup_with(edit, label):
         global BENCH
@@ -13217,6 +13229,13 @@ def st_tasks_clause(t, tmp):
     # fixtures and arms
     K = lambda d: json.dumps({k: d.get(k) for k in ("effort", "maxAttempts")}, sort_keys=True)
     ref = K(json.loads(read(os.path.join(BENCH, "pipeline-fixture", "docs", "process", "pipeline.json"))))
+    over = []
+    for cfg_path in sorted(glob.glob(os.path.join(BENCH, "*", "docs", "process", "pipeline.json")) + glob.glob(os.path.join(BENCH, "tasks-fixture", "*", "docs", "process", "pipeline.json"))):
+        c = json.loads(read(cfg_path))
+        levels = [x for e in (c.get("effort") or {}, (c.get("manager") or {}).get("effort") or {}) for v in e.values() for x in (v.values() if isinstance(v, dict) else [v])]
+        if set(levels) - {"low", "medium"} or "triage" not in (c.get("effort") or {}):   # an unnamed triage runs at roadmap-pipeline.js's own default
+            over.append(os.path.relpath(cfg_path, BENCH))
+    t.ck("no fixture's pipeline.json names an effort above medium, and each names triage's", over == [], over)
     for f, slug in sorted(TASKS_SLUGS.items()):
         for folder in (slug, slug + "-ptbr"):
             d = os.path.join(BENCH, "tasks-fixture", folder)

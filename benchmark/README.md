@@ -68,6 +68,9 @@ recorded from execution in the corpus itself (`scripts/fixtures/speckit/EXPECTED
 scripts itself, free. `[QUOTA]` spends the owner's quota and is run by the manager, never by a builder; the default is three scenario-runs: `speckit-stops`
 (3 agent copies), `pipeline-build`, `0a-single`. What each assertion is, and whether a script or a person judges it, is in [`expected.md`](expected.md).
 
+**Effort.** Since 6.0.0 the fixtures run at effort `medium` at most, by the owner's decision (each fixture's `docs/process/pipeline.json`, and the agent files `setup loop-chain`
+writes). Rows from before and after are not comparable on time, cost or attempts.
+
 | key | kind | judged by |
 |---|---|---|
 | `0a-single`, `0a-multi`, `loop` | agent `[QUOTA]` | the seven planted ambiguities, plus the seed checks when the run seeded; an entry's scope units are ids or the documented `none — originated from <X>` (a bare `none` is refused); for `0a-single` with 9 or more entries, the size record: one `size re-raised` line under the H1 saying `not answered` or `switched to multi-section` (`single-section confirmed` or no line is red) |
