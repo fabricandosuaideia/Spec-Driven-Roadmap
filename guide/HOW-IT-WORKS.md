@@ -251,7 +251,7 @@ skill asks), each feature is built by a fresh sub-agent and then verified by ano
 builder's own child — and only one line per feature stays in the loop's conversation. That matters
 because a conversation re-reads everything in it on every turn: on a real multi-agent build,
 re-reading context was about three quarters of the cost. The skill writes the sub-agent definitions
-into `.claude/agents/` so each role runs at its own effort; the model stays yours to choose. Without
+into `.claude/agents/` so each role has its own effort setting (`medium` by default); the model stays yours to choose. Without
 sub-agents, the whole build happens in the one conversation, and the skill tells you plainly that
 option A in a fresh session per feature is then the cheaper path.
 
@@ -259,7 +259,10 @@ option A in a fresh session per feature is then the cheaper path.
 the skill deliberately left to Spec Kit — it decides each one with what the code, a setting or the
 roadmap already answers and **writes it down**: `/speckit-plan` resolves a lookup into its
 `research.md`; a product-level default the agent had to take is written under `## Assumptions` as
-`Auto-decided:`; a decision only you could make stops that feature. Reviewing those afterwards is the
+`Auto-decided:`; a decision only you could make stops that feature. A roadmap entry that contradicts a principle you wrote
+yourself in the constitution, outside its managed region, is not such a stop, in B, C or manager mode, security and data
+rules included: it is built as asked and the plan's Complexity Tracking table says which principle and why. Read it.
+A principle inside the managed region still stops the feature. Reviewing those afterwards is the
 expected step, not extra work. The count in that roadmap's `## Expected Gray Areas` block sizes the trade up front,
 and it's a **floor, not a ceiling** — it holds only what the planning sweep turned up, while each
 feature's own plan step finds more on top of it.
@@ -280,7 +283,7 @@ meets what shipped. It's a checkpoint worth keeping a human in. When a section f
 back, the skill re-seeds, and the next section gets its own loop.
 
 **C — a pipeline run, Claude Code only.** The same one roadmap, built by a Workflow script the skill
-ships: per feature a builder, a fresh prover that runs your full gate once and writes a receipt, the
+ships: per feature a builder, a fresh prover that gives your gate one verdict per tree and writes a receipt, the
 skill's own verifier, whose report the gate reads — which by default reuses that receipt instead of re-running the suite — a reviewer
 for risk-tier A features, and a merger that by default runs the gate on the exact tree before merging and refuses to merge a branch that changed `docs/process/pipeline.json` (`config-guard.py`). Attempts are
 capped by tier, and the third is told to name the invariant its predecessors kept missing before it
@@ -320,7 +323,7 @@ won't intervene again until you ask it to generate or refresh a roadmap.
 
 ## How it knows what's already built
 
-It never takes anyone's word for it, and the presence of a file proves nothing. It asks `speckit-gate.py`, a script, which reads the feature's `specs/<feature>/verification.md` and refuses (exit 1, every reason listed) when the report is missing, unfilled, failing, stale (the code changed after it was written), cites evidence that does not exist, or when a task is unchecked; exit 2 means the script could not decide, which also counts as not done. Question-only features are the one exception: producing no code, they are done when their question is answered. And real work in flight is read from `speckit-gate.py status`, never from a note: while a feature is in flight the seed refreshes its own Status block, names the feature, and stops there. None of that fires once the feature has a real PASS — finished and then paused is not work in flight.
+It never takes anyone's word for it, and the presence of a file proves nothing. It asks `speckit-gate.py`, a script, which reads the feature's `specs/<feature>/verification.md` and refuses (exit 1, every reason listed) when the report is missing, unfilled, failing, stale (the code changed after it was written), cites evidence that does not exist, or when a task is unchecked or was deleted from `tasks.md` without saying why; exit 2 means the script could not decide, which also counts as not done. Question-only features are the one exception: producing no code, they are done when their question is answered. And real work in flight is read from `speckit-gate.py status`, never from a note: while a feature is in flight the seed refreshes its own Status block, names the feature, and stops there. None of that fires once the feature has a real PASS — finished and then paused is not work in flight.
 
 ## What shows up in the file and might surprise you
 

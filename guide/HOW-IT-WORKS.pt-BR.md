@@ -265,13 +265,13 @@ pergunta), cada feature é construída por um sub-agente novo e depois verificad
 filho do próprio construtor — e só uma linha por feature fica na conversa do loop. Isso importa porque
 uma conversa relê tudo o que há nela a cada turno: em uma build multiagente real, reler contexto foi
 cerca de três quartos do custo. A skill escreve as definições de sub-agente em `.claude/agents/` para
-que cada papel rode com o próprio esforço; o modelo continua sendo escolha sua. Sem sub-agentes, a
+que cada papel tenha a própria configuração de esforço (`medium` por padrão); o modelo continua sendo escolha sua. Sem sub-agentes, a
 build inteira acontece na mesma conversa, e a skill te diz com clareza que a opção A, em uma sessão
 nova por feature, é então o caminho mais barato.
 
 **O que a opção B troca não é "não sobrou pergunta".** O loop não elimina as áreas cinzentas que a
 skill deliberadamente deixou para o Spec Kit — ele decide cada uma pelo que o código, uma configuração ou o
-roadmap já respondem e **deixa registrado**: o `/speckit-plan` resolve uma consulta no `research.md` dele; um default de produto que o agente teve de assumir vai em `## Assumptions` como `Auto-decided:`; uma decisão que só você poderia tomar faz aquela feature parar. Revisar isso depois é a etapa esperada, não trabalho extra.
+roadmap já respondem e **deixa registrado**: o `/speckit-plan` resolve uma consulta no `research.md` dele; um default de produto que o agente teve de assumir vai em `## Assumptions` como `Auto-decided:`; uma decisão que só você poderia tomar faz aquela feature parar. Uma entrada do roadmap que contradiz um princípio que você mesmo escreveu na constitution, fora da região gerenciada, não é uma parada dessas, em B, C ou no modo gestor, incluídas regras de segurança e de dados: ela é construída como pedido e a tabela Complexity Tracking do plano diz qual princípio e por quê. Leia a tabela. Um princípio dentro da região gerenciada continua parando a feature. Revisar isso depois é a etapa esperada, não trabalho extra.
 A contagem no bloco `## Expected Gray Areas` daquele roadmap já dimensiona a troca de antemão, e ela
 é um **piso, não um teto** — ali está só o que a varredura do planejamento levantou, enquanto a
 etapa de plan de cada feature levanta mais em cima disso.
@@ -292,8 +292,8 @@ outra fica provisório até aquela seção ser realmente construída, então a f
 Quando a seção termina, você volta, a skill re-semeia, e a próxima seção ganha o loop dela.
 
 **C — uma execução da esteira, só no Claude Code.** O mesmo único roadmap, construído por um script de
-Workflow que a skill traz: por feature, um construtor, um provador novo que roda o seu gate completo uma
-vez e escreve um recibo, o verificador da própria skill, cujo relatório o gate lê — que por padrão reaproveita esse recibo em
+Workflow que a skill traz: por feature, um construtor, um provador novo que dá ao seu gate um
+veredito por árvore e escreve um recibo, o verificador da própria skill, cujo relatório o gate lê — que por padrão reaproveita esse recibo em
 vez de rodar a suíte de novo —, um revisor para as features de nível de risco A, e um mesclador que por padrão
 roda o gate na árvore exata antes de mesclar e se recusa a mesclar uma branch que alterou `docs/process/pipeline.json` (`config-guard.py`). As tentativas têm teto por nível, e a terceira é instruída a nomear a
 invariante que suas antecessoras continuaram deixando passar antes de escrever código. A skill te pede
@@ -333,7 +333,7 @@ já parou. Ela não intervém de novo até você pedir para gerar ou atualizar u
 
 ## Como ela sabe o que já foi construído
 
-Ela nunca aceita a palavra de ninguém, e a existência de um arquivo não prova nada. Ela pergunta ao `speckit-gate.py`, um script, que lê o `specs/<feature>/verification.md` da feature e recusa (código de saída 1, todos os motivos listados) quando o relatório está ausente, não preenchido, reprovado, velho (o código mudou depois que ele foi escrito), cita evidência que não existe, ou quando uma task não está marcada; código de saída 2 significa que o script não conseguiu decidir, o que também conta como não feito. Features que só respondem uma pergunta são a única exceção: como não produzem código, elas se quitam quando a pergunta é respondida. E o trabalho de verdade em andamento é lido de `speckit-gate.py status`, nunca de uma anotação: enquanto uma feature está em andamento, o seed atualiza só o bloco de status dele, nomeia a feature, e para por aí. Nada disso dispara quando a feature já tem um PASS de verdade — concluída e depois pausada não é trabalho em andamento.
+Ela nunca aceita a palavra de ninguém, e a existência de um arquivo não prova nada. Ela pergunta ao `speckit-gate.py`, um script, que lê o `specs/<feature>/verification.md` da feature e recusa (código de saída 1, todos os motivos listados) quando o relatório está ausente, não preenchido, reprovado, velho (o código mudou depois que ele foi escrito), cita evidência que não existe, ou quando uma task não está marcada ou foi apagada do `tasks.md` sem dizer por quê; código de saída 2 significa que o script não conseguiu decidir, o que também conta como não feito. Features que só respondem uma pergunta são a única exceção: como não produzem código, elas se quitam quando a pergunta é respondida. E o trabalho de verdade em andamento é lido de `speckit-gate.py status`, nunca de uma anotação: enquanto uma feature está em andamento, o seed atualiza só o bloco de status dele, nomeia a feature, e para por aí. Nada disso dispara quando a feature já tem um PASS de verdade — concluída e depois pausada não é trabalho em andamento.
 
 ## O que aparece no arquivo e pode te surpreender
 
