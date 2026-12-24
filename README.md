@@ -229,7 +229,7 @@ paths already resolved. Paste it into a fresh session.
   `.claude/agents/roadmap-*.md` so each role has its own effort setting (`medium` by default). Every open question in that
   roadmap is closed with you first, because nobody is there to answer later.
 - **C — a pipeline run, Claude Code only.** A Workflow script the skill ships builds the roadmap with a
-  fresh agent per role — builder, a prover that runs your gate once, the verifier, a reviewer for
+  fresh agent per role — builder, a prover that gives your gate one verdict per tree, the verifier, a reviewer for
   risk tier A, a merger, and your batch barrier (`barrierGate`) if you keep the whole suite for one —
   and returns one line per feature. You confirm the gate commands once; a gate longer than one
   command's 10 minutes is run detached and waited for; `bench-gate.py` can time it for you. Spec Kit has no done-signal of its own: the skill ships `speckit-gate.py`, a read-only gate that refuses a feature whose report is missing, stale (the code changed after it was written), or whose tasks are not all checked, or lack a task that an earlier committed `tasks.md` had.

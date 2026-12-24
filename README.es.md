@@ -234,8 +234,8 @@ nombres y rutas ya resueltos. Pégalo en una sesión nueva.
   `.claude/agents/roadmap-*.md` para que cada rol tenga su propio ajuste de esfuerzo (`medium` por defecto). Toda pregunta abierta
   de ese roadmap se cierra contigo antes, porque después nadie estará ahí para responder.
 - **C — una ejecución en pipeline, solo Claude Code.** Un script de Workflow que la skill incluye
-  construye el roadmap con un agente nuevo por rol — constructor, un probador que ejecuta tu gate una
-  vez, el verificador, un revisor para el nivel de riesgo A, un integrador, y tu barrera del lote
+  construye el roadmap con un agente nuevo por rol — constructor, un probador que da a tu gate un
+  veredicto por árbol, el verificador, un revisor para el nivel de riesgo A, un integrador, y tu barrera del lote
   (`barrierGate`) si dejas la suite entera para ella — y devuelve una línea por feature.
   Confirmas los comandos de gate una sola vez; un gate más largo que los 10 minutos de un comando se
   ejecuta desacoplado y se espera; `bench-gate.py` puede medir su tiempo por ti. Spec Kit no tiene señal propia de "terminado": la skill incluye `speckit-gate.py`, un gate de solo lectura que rechaza una feature cuyo informe falta, está desactualizado (el código cambió después de escribirlo) o cuyas tareas no están todas marcadas, o donde falta una tarea que un `tasks.md` anterior, ya en un commit, tenía.
