@@ -283,7 +283,7 @@ meets what shipped. It's a checkpoint worth keeping a human in. When a section f
 back, the skill re-seeds, and the next section gets its own loop.
 
 **C — a pipeline run, Claude Code only.** The same one roadmap, built by a Workflow script the skill
-ships: per feature a builder, a fresh prover that runs your full gate once and writes a receipt, the
+ships: per feature a builder, a fresh prover that gives your gate one verdict per tree and writes a receipt, the
 skill's own verifier, whose report the gate reads — which by default reuses that receipt instead of re-running the suite — a reviewer
 for risk-tier A features, and a merger that by default runs the gate on the exact tree before merging and refuses to merge a branch that changed `docs/process/pipeline.json` (`config-guard.py`). Attempts are
 capped by tier, and the third is told to name the invariant its predecessors kept missing before it

@@ -290,8 +290,8 @@ mantener con un humano presente. Cuando la sección termina, vuelves, la skill v
 siguiente sección recibe su propio loop.
 
 **C — una ejecución en pipeline, solo Claude Code.** El mismo roadmap único, construido por un script
-de Workflow que la skill incluye: por feature un constructor, un probador nuevo que ejecuta tu gate
-completo una vez y escribe un recibo, el verificador de la propia skill, cuyo reporte lee el gate — que por defecto reutiliza ese
+de Workflow que la skill incluye: por feature un constructor, un probador nuevo que da a tu gate un
+veredicto por árbol y escribe un recibo, el verificador de la propia skill, cuyo reporte lee el gate — que por defecto reutiliza ese
 recibo en vez de volver a ejecutar la suite —, un revisor para las features de nivel de riesgo A, y un
 integrador que por defecto ejecuta el gate sobre el árbol exacto antes de hacer el merge y se niega a hacer el merge de una rama que cambió `docs/process/pipeline.json` (`config-guard.py`). Los intentos tienen un
 tope según el nivel, y al tercero se le pide nombrar el invariante que sus predecesores seguían

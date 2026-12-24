@@ -292,8 +292,8 @@ outra fica provisório até aquela seção ser realmente construída, então a f
 Quando a seção termina, você volta, a skill re-semeia, e a próxima seção ganha o loop dela.
 
 **C — uma execução da esteira, só no Claude Code.** O mesmo único roadmap, construído por um script de
-Workflow que a skill traz: por feature, um construtor, um provador novo que roda o seu gate completo uma
-vez e escreve um recibo, o verificador da própria skill, cujo relatório o gate lê — que por padrão reaproveita esse recibo em
+Workflow que a skill traz: por feature, um construtor, um provador novo que dá ao seu gate um
+veredito por árvore e escreve um recibo, o verificador da própria skill, cujo relatório o gate lê — que por padrão reaproveita esse recibo em
 vez de rodar a suíte de novo —, um revisor para as features de nível de risco A, e um mesclador que por padrão
 roda o gate na árvore exata antes de mesclar e se recusa a mesclar uma branch que alterou `docs/process/pipeline.json` (`config-guard.py`). As tentativas têm teto por nível, e a terceira é instruída a nomear a
 invariante que suas antecessoras continuaram deixando passar antes de escrever código. A skill te pede
