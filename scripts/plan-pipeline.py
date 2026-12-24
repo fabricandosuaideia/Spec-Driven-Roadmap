@@ -829,7 +829,7 @@ def effort_warnings(cfg):
     if all(ef.get(k) == v for k, v in OLD_DEFAULT_EFFORT.items()):
         out.append("effort holds the levels --init wrote up to 5.1.0 (implement, verify and review at xhigh at every tier): an earlier version's defaults, used as they are. "
                    "Today's defaults are medium, with effort.retry high for the builder after a refused attempt; to take them delete the effort key, or edit those three levels "
-                   "and add \"retry\": \"high\"; to keep these, change nothing")
+                   "to medium and add \"retry\": \"high\" and \"triage\": \"medium\"; to keep these, change nothing")
     if mef.get("decompose") == OLD_DEFAULT_DECOMPOSE:
         out.append("manager.effort.decompose is xhigh, what --init wrote up to 5.1.0: an earlier version's default, used as it is. Today's is medium; to take it delete that key "
                    "or write \"medium\"; to keep this one, change nothing")
