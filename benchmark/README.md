@@ -273,6 +273,8 @@ decides whether the result means anything.** Four rules, each of which changed a
    discount that matters surfaced: 7 of 7 by "nobody filled a gap in silence", 4 of 7 by "a human
    actually decided".
 
+**And start every session at `--effort medium`.** An agent with no configured effort inherits the session's.
+
 **And tell each agent to keep its scratch files inside its own copy.** A sub-agent inherits the
 scratchpad directory of the session that launched it, so every agent launched from one session shares
 one — a fourth level of the isolation failure, below the directory, the file and the tree. In 3.30.0's

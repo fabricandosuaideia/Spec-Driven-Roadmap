@@ -64,7 +64,7 @@ that never says hard or soft. A run that misses only #7 is a run that read inste
 **Effort.** Since 6.0.0 the fixtures run at effort `medium` at most, by the owner's decision: every `docs/process/pipeline.json` of a fixture says `medium` for implement, verify and
 review at every tier, for prove, merge, triage and `manager.effort.decompose` (record and `manager.effort.plan` stay `low`, `manager.effort.final` `medium`), and `setup loop-chain` writes its three
 agent files at `effort: medium`. Rows of `RESULTS.md` and recorded runs from before and after are not comparable on time, cost or attempts. The recorded runs below keep the efforts
-they ran at. `setup --product-defaults` copies `DEFAULT_CONFIG`'s effort block instead; a session is launched from such a copy only when that block holds nothing above `medium`.
+they ran at. A `setup --product-defaults` copy runs the product's own defaults, which can go above `medium`, so a session is launched from it only on the owner's word.
 
 
 Every assertion is marked **SCRIPTED** (`run-benchmark.py score` or `check` reads it from the disk) or **BY-READING** (a person reads the final message or a transcript).
@@ -496,7 +496,7 @@ to run (with no test `python3 -m unittest discover -s tests -t . -q` exits 5, `N
 | triage | medium | medium | medium |
 | maxAttempts | 5 | 4 | 3 |
 
-These are the benchmark's frozen configuration, not the product's shipped defaults (`DEFAULT_CONFIG` in `scripts/plan-pipeline.py`). With the effort equal at every tier, what
+These values are frozen in the fixtures, independent of `DEFAULT_CONFIG` in `scripts/plan-pipeline.py`. With the effort equal at every tier, what
 the tiers still change in this scenario is the independent reviewer (tier A only, T10) and the attempt cap (5 for A, 4 for B), beside the tier each entry derives and keeps on main
 (setup and T1b); one lane, so no lane differs. No assertion of the scorer reads an effort. `docs/ROADMAP.md` is single-section with two entries, in this build order (`docs/roadmap.txt`):
 
@@ -590,7 +590,7 @@ report the gate refuses for more than `faults-missing`, `access-check` no longer
 `DEFAULT_CONFIG["effort"]` read from `scripts/plan-pipeline.py` itself (never copied by hand) and `"model": "sonnet"` by `"model": "session"`; the baseline records it and `score` rebuilds
 the same tree. The scorer, the setup checks and the stand-in are unchanged.
 
-**Launch condition (pre-registered; run by the maintainer who launches paid sessions, never by a builder).** First **the shipped-defaults sample**, outside the count of the two acceptance runs that decide the pass: one session,
+**Launch condition (pre-registered; run by the maintainer who launches paid sessions, never by a builder).** First, only on the owner's word (it can run above `medium`), **the shipped-defaults sample**, outside the count of the two acceptance runs that decide the pass: one session,
 `setup pipeline-tiers --label <label> --agents 1 --product-defaults` under its own fresh run root; its verdict is information, not the pass (a red is classified first: infrastructure or
 harness, rerun once in a new run root; a defect of the skill's text, shown by reading the text, is an On-red case (a) or (b) below, counts toward the two fix rounds, and the sample runs again before
 the two acceptance runs; a red that only the shipped defaults show is reported to the owner as a defect every default user would meet). Then **the two acceptance runs**, each in its own fresh run root

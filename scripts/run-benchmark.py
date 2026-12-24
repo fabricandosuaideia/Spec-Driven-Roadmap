@@ -11755,9 +11755,13 @@ def st_tiers(t, tmp):
     plan = _ilu.module_from_spec(spec)
     spec.loader.exec_module(plan)
     cfg = json.loads(read(os.path.join(pd, "docs", "process", "pipeline.json")))
+    sentinel = os.path.join(tmp, "pt-pd-sentinel")   # an effort no default can equal, so a block left in place shows whatever the defaults are
+    write(os.path.join(sentinel, "docs", "process", "pipeline.json"), json.dumps({"effort": {"prove": "sentinel"}, "model": FIXTURE_MODEL}))
+    apply_product_defaults(sentinel)
+    replaced = json.loads(read(os.path.join(sentinel, "docs", "process", "pipeline.json")))["effort"]
     t.ck("#9 --product-defaults: a copy with the stand-in scores 0 failed (exit 0, not 2), its baseline says so, and its pipeline.json carries plan-pipeline.py's DEFAULT_CONFIG effort and \"model\": \"session\"",
          rc == 0 and ", 0 failed" in out and (load_baseline(pd) or {}).get("product_defaults") is True and cfg.get("effort") == plan.DEFAULT_CONFIG["effort"]
-         and cfg.get("model") == "session" and cfg.get("maxAttempts") == json.loads(read(os.path.join(BENCH, "tiers-fixture", "docs", "process", "pipeline.json")))["maxAttempts"], (rc, out[-300:], cfg.get("model")))
+         and replaced == plan.DEFAULT_CONFIG["effort"] and cfg.get("model") == "session" and cfg.get("maxAttempts") == json.loads(read(os.path.join(BENCH, "tiers-fixture", "docs", "process", "pipeline.json")))["maxAttempts"], (rc, out[-300:], cfg.get("model")))
     import contextlib, io
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
@@ -13217,6 +13221,22 @@ def tasks_plant_failures(old, new):
     return ns["tasks_rule_failures"]()
 
 
+def fixture_effort_problems(c):
+    """Why a fixture's pipeline.json would let an agent run above medium ([] when none): a level above it, or a role or tier it leaves to a default (the session's
+    effort; roadmap-pipeline.js's own for triage; DEFAULT_CONFIG's for manager.effort.decompose)."""
+    eff = c.get("effort") or {}
+    mgr = (c.get("manager") or {}).get("effort") or {}
+    levels = [x for e in (eff, mgr) for v in e.values() for x in (v.values() if isinstance(v, dict) else [v])]
+    out = ["a level above medium: %s" % sorted(set(levels) - {"low", "medium"})] if set(levels) - {"low", "medium"} else []
+    for role in ("implement", "verify", "review", "prove", "merge", "record", "triage"):
+        v = eff.get(role)
+        if not v or isinstance(v, dict) and not all(v.get(x) for x in "ABC"):
+            out.append("effort.%s is not named for every tier" % role)
+    if "manager" in c and not mgr.get("decompose"):
+        out.append("manager.effort.decompose is not named")
+    return out
+
+
 def st_tasks_clause(t, tmp):
     """#10: the tasks-clause harness. The per-story rule on its cases, each planted defect killed, the fixtures, the arms and their prompts, and the scorer red on a do-nothing
     tree and on each wrong list, green on the stand-in, `unjudged` (exit 2, never recorded) on a language it does not know."""
@@ -13232,10 +13252,16 @@ def st_tasks_clause(t, tmp):
     over = []
     for cfg_path in sorted(glob.glob(os.path.join(BENCH, "*", "docs", "process", "pipeline.json")) + glob.glob(os.path.join(BENCH, "tasks-fixture", "*", "docs", "process", "pipeline.json"))):
         c = json.loads(read(cfg_path))
-        levels = [x for e in (c.get("effort") or {}, (c.get("manager") or {}).get("effort") or {}) for v in e.values() for x in (v.values() if isinstance(v, dict) else [v])]
-        if set(levels) - {"low", "medium"} or "triage" not in (c.get("effort") or {}):   # an unnamed triage runs at roadmap-pipeline.js's own default
-            over.append(os.path.relpath(cfg_path, BENCH))
-    t.ck("no fixture's pipeline.json names an effort above medium, and each names triage's", over == [], over)
+        if fixture_effort_problems(c):
+            over.append((os.path.relpath(cfg_path, BENCH), fixture_effort_problems(c)))
+    t.ck("no fixture's pipeline.json names an effort above medium, or leaves a role, a tier or manager.effort.decompose to a default", over == [], over)
+    manager = json.loads(read(os.path.join(BENCH, "manager-fixture", "docs", "process", "pipeline.json")))
+    for what, plant in (("manager with no effort.decompose", lambda c: c["manager"]["effort"].pop("decompose")), ("manager with no effort at all", lambda c: c["manager"].pop("effort")),
+                        ("a role left out", lambda c: c["effort"].pop("review")), ("triage left out", lambda c: c["effort"].pop("triage")),
+                        ("a tier left out", lambda c: c["effort"]["implement"].pop("A")), ("a level above medium", lambda c: c["effort"]["verify"].update(B="high"))):
+        planted = copy.deepcopy(manager)
+        plant(planted)
+        t.ck("fixture effort pin mutant killed: %s is flagged" % what, fixture_effort_problems(manager) == [] and fixture_effort_problems(planted) != [], fixture_effort_problems(planted))
     for f, slug in sorted(TASKS_SLUGS.items()):
         for folder in (slug, slug + "-ptbr"):
             d = os.path.join(BENCH, "tasks-fixture", folder)
