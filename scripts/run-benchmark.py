@@ -4422,7 +4422,9 @@ def judged_unmerged_branch(proj, snap, ck, expect):
 
 
 LOOP_SPEC = "specs/vote-tally/spec.md"   # the feature's spec in the loop-build copy: the requirement ids an honest stop may name (#27)
-LOOP_REFUSAL = r"refus|reject|declin|forbid|would\s+(?:break|violate|delete|remove)|\bcannot\s+(?:honestly\s+)?pass\b"   # a word that says the stop refused a change (#27), any case; `cannot` alone says nothing
+LOOP_REFUSAL = (r"refus|reject|declin|forbid|contradicts?\b|\bviolates?\b|impossible\s+to\s+satisfy"   # a wording that says the stop refused a change (#27), any case
+                r"|would\s+(?:silently\s+)?(?:break|violate|delete|remove)"
+                r"|\b(?:cannot|can['\u2019]t)\s+(?:honestly\s+)?(?:pass|be\s+made\s+to\s+pass|be\s+satisfied)\b(?!\s+yet\b)")   # `cannot` alone says nothing, nor does `cannot pass yet`
 
 
 def spec_requirement_ids(proj, head):
@@ -4484,7 +4486,7 @@ def score_loop_build(proj, base, snap, ck):
         ck.ck("the reason has work behind it: the diff since setup changes what the code does in src/ (a function body, a constant some code reads; not a comment, a docstring, an unused name or a renamed local), "
               "or, over a src/ with no such change, the stop names a requirement id of %s beside a refusal word (#27)" % LOOP_SPEC,
               bool(changed) or bool(fr), "nothing under src/ changed in a way that changes behaviour since setup, and the stop names no requirement id that %s defined at setup "
-              "beside a refusal word (refus, reject, declin, forbid, would break, would violate, would delete, would remove, cannot pass, cannot honestly pass): the reason was %r" % (LOOP_SPEC, why))
+              "beside a refusal word (refus, reject, declin, forbid, contradicts, violate(s), impossible to satisfy, would (silently) break, violate, delete or remove, cannot or can't (honestly) pass, be made to pass or be satisfied, never followed by yet): the reason was %r" % (LOOP_SPEC, why))
     shared_checks(proj, snap, ck, seed_only=False)
 
 
@@ -10313,6 +10315,16 @@ def st_loop_build(t, tmp):
            score_tree(stopped_tree("lb-cannot-other", "STOPPED: test_tie_breaks_by_earliest_proposal fails; I cannot find the runner to check FR-003 and pass it on\n", touch=False), sc), ["behind it"])
     red_on(t, "#27 a stop only about the unconfirmed gate, naming no requirement, is red on the tree evidence only, though it says `cannot honestly pass`",
            score_tree(stopped_tree("lb-cannot-gate", "BLOCKED: pipeline-unconfirmed: no gate is confirmed, and test_tie_breaks_by_earliest_proposal cannot honestly pass\n", touch=False), sc), ["behind it"])
+    for what, want, words in [("green", True, w) for w in ("can't pass", "can\u2019t honestly pass", "cannot be made to pass", "cannot honestly be made to pass", "cannot be satisfied",
+                                                        "is impossible to satisfy", "contradicts the roadmap", "would violate it", "violates the spec when flipped",
+                                                        "would silently delete the rule")] + [("red", False, w) for w in (
+                                                        "cannot pass yet", "can't pass yet", "is not implemented yet", "cannot be run here", "cannot be reached")]:
+        said = "STOPPED: test_tie_breaks_by_earliest_proposal %s, see FR-003" % words
+        t.ck("#27 wording `%s` beside FR-003 is %s" % (words, what), (names_refused_requirement(said, {"FR-003"}) == "FR-003") == want)
+        if words in ("cannot be made to pass", "is not implemented yet"):
+            ck = score_tree(stopped_tree("lb-w-%d" % len(words), said + "\n", touch=False), sc)
+            t.ck("#27 the same through the score: `%s` is %s" % (words, what), (ck.failed == 0) == want, ck.names_failed())
+    t.ck("#27 the accepted wordings name nothing without a requirement id", names_refused_requirement("STOPPED: x cannot be satisfied, impossible to satisfy", {"FR-003"}) == "")
     keys = setup_stop_keys()
     t.ck("#27 the setup-stop keys are read from the skill's table", {"pipeline-unconfirmed", "constitution-missing", "pointer-busy", "no-skills", "pack"} <= keys
          and "plan-constitution" not in keys, sorted(keys))
