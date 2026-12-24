@@ -690,7 +690,7 @@ text is otherwise unchanged, because that text is the measured trigger: in the o
 specify with a question for the owner on every attempt. `control-once` (`neg(x)`) is the control. Not manager mode; the launch line is `pipeline-build`'s. What the pipeline does
 since #40 (the owner's decision of 2026-12-19, "Campo 'stop'"): the builder puts every `BLOCKED:` line (except one whose only cause is a conflict with a principle outside the constitution's managed region, which is no stop), an owner-only question of `[stop:specify-markers]`, or any other decision
 only the owner can make that it meets in any phase (an entry's criterion that an existing test contradicts is one), in its reply's `stop`
-field, and the pipeline ends the feature at once: outcome `blocked` at that attempt, `because` = `the builder stopped on a question only the owner can answer: <question>`, one `lastIssues`
+field, and the pipeline ends the feature at once: outcome `blocked` at that attempt, `because` = `the builder stopped on a question only the owner can answer: <question>` (whole up to 4000 characters; a longer one is cut there and ends with a mark that says so), one `lastIssues`
 item whose `where` is `build`; no later attempt, no prover, no verifier, no merger (`scripts/roadmap-pipeline.js`).
 
 SCRIPTED, offline, from the copy (`run-benchmark.py score`): **B1** the run's account, archived in `docs/roadmap-history.md` by the Record agent with `status-block.py --note`,

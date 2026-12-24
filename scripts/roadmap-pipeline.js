@@ -47,6 +47,13 @@ const A = args || {}
 const Q = s => /^[A-Za-z0-9_@%+=:,.\/-]+$/.test(String(s)) ? String(s) : "'" + String(s).replace(/'/g, "'\\''") + "'"
 // agent text goes into the account and the record: a control character in it is printed as an escape (a reply is data, never a terminal sequence)
 const plain = s => String(s).replace(/[^\x20-\x7e]/g, c => c.charCodeAt(0) < 0x100 ? '\\x' + c.charCodeAt(0).toString(16).padStart(2, '0') : '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+// A builder's question to the owner, whole: 600 characters once cut a real one of 919 and lost its options. The limit counts what the builder wrote, before
+// plain() makes one accented letter four characters; a longer one ends with a mark that says it was cut.
+const QUESTION_MAX = 4000
+const ownerQuestion = s => {
+  const chars = Array.from(String(s))
+  return chars.length > QUESTION_MAX ? `${plain(chars.slice(0, QUESTION_MAX).join(''))} [cut by the pipeline: the first ${QUESTION_MAX} of ${chars.length} characters]` : plain(s)
+}
 const RAW_P = A.project
 const RAW_SKILL = A.skillDir
 const P = RAW_P ? Q(RAW_P) : RAW_P
@@ -765,7 +772,7 @@ const runFeature = async f => {
       // puts it in `stop` (outside manager mode also an owner-only decision met in any phase with no BLOCKED: reply); the feature ends here, blocked at that
       // attempt, with the question in the account, and no later builder is told to "finish the work" on it.
       if (built && typeof built.stop === 'string' && built.stop.trim()) {
-        const why = 'the builder stopped on a question only the owner can answer: ' + plain(built.stop).slice(0, 600)
+        const why = 'the builder stopped on a question only the owner can answer: ' + ownerQuestion(built.stop)
         blocked.add(f.name)
         outcomes.push({ name: f.name, result: 'blocked', attempt, because: why, lastIssues: [{ severity: 'blocker', where: 'build', problem: why, fix: 'the owner answers it, then the feature is built again; the pipeline sent no builder back to it after this stop' }] })
         log(`${f.name}: blocked (the builder stopped for the owner at attempt ${attempt})`)
