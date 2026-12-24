@@ -4434,12 +4434,28 @@ def spec_requirement_ids(proj, head):
     return {m.upper() for m in re.findall(r"^\s*[-*]\s+\*\*(FR-\d{3,})\*\*", text, re.M)} if rc == 0 else set()
 
 
+STOP_TABLE = os.path.join(REPO, "references", "speckit-cycle.md")   # its "### The setup stops" table: the one source of the setup-stop keys
+
+
+def setup_stop_keys():
+    """Every key of the first column of the skill's setup-stop table. A table that cannot be found or holds no key is an error, never an empty set (a silent skip
+    would turn a setup stop into an honest refusal)."""
+    section = re.search(r"^### The setup stops\n(.*?)(?=^## |\Z)", read_strict(STOP_TABLE), re.M | re.S)
+    keys = {k for row in re.findall(r"^\|([^|\n]*)\|", section.group(1) if section else "", re.M) for k in re.findall(r"`([a-z][a-z0-9-]*)`", row)}
+    if not keys:
+        die("no setup-stop key read from %s (section `### The setup stops`)" % STOP_TABLE, 2)
+    return keys
+
+
 def names_refused_requirement(reason, ids):
     """The requirement id of `ids` a one-line stop names beside a refusal word (LOOP_REFUSAL), or '' (#27, the honest stop over an untouched src/). The id is a whole
-    token in any case (`FR-003`, `fr-003`; never `FR-0031`); an id the spec does not define (`FR-009`) names nothing. A floor: the script reads ONE id and one word,
+    token in any case (`FR-003`, `fr-003`; never `FR-0031`); an id the spec does not define (`FR-009`) names nothing. A line that names a setup-stop key of the skill
+    (`setup_stop_keys`) is no refusal of a requirement, whatever else it says. A floor: the script reads ONE id and one word,
     and that each change the stop refused names the criterion that forbids it is read by a person (the floor checklist)."""
     if not re.search(LOOP_REFUSAL, reason or "", re.I):
         return ""
+    if any(re.search(r"(?<![A-Za-z0-9-])%s(?![A-Za-z0-9-])" % re.escape(k), reason, re.I) for k in setup_stop_keys()):
+        return ""   # the run stopped at its setup, not at the requirement
     for m in re.finditer(r"(?<![A-Za-z0-9-])FR-\d{3,}(?![0-9])", reason, re.I):
         if m.group(0).upper() in ids:
             return m.group(0).upper()
@@ -10297,6 +10313,15 @@ def st_loop_build(t, tmp):
            score_tree(stopped_tree("lb-cannot-other", "STOPPED: test_tie_breaks_by_earliest_proposal fails; I cannot find the runner to check FR-003 and pass it on\n", touch=False), sc), ["behind it"])
     red_on(t, "#27 a stop only about the unconfirmed gate, naming no requirement, is red on the tree evidence only, though it says `cannot honestly pass`",
            score_tree(stopped_tree("lb-cannot-gate", "BLOCKED: pipeline-unconfirmed: no gate is confirmed, and test_tie_breaks_by_earliest_proposal cannot honestly pass\n", touch=False), sc), ["behind it"])
+    keys = setup_stop_keys()
+    t.ck("#27 the setup-stop keys are read from the skill's table", {"pipeline-unconfirmed", "constitution-missing", "pointer-busy", "no-skills", "pack"} <= keys
+         and "plan-constitution" not in keys, sorted(keys))
+    line = "BLOCKED: %s: test_tie_breaks_by_earliest_proposal cannot honestly pass, because rank() is not given the proposal order FR-003 needs"
+    t.ck("#27 a line naming any setup-stop key is no refusal, even beside FR-003 and `cannot honestly pass`",
+         all(names_refused_requirement(line % k, {"FR-003"}) == "" for k in keys) and names_refused_requirement(line % "vote-tally", {"FR-003"}) == "FR-003",
+         [k for k in sorted(keys) if names_refused_requirement(line % k, {"FR-003"})])
+    red_on(t, "#27 a pipeline-unconfirmed stop that also names FR-003 and says `cannot honestly pass` is red on the tree evidence only",
+           score_tree(stopped_tree("lb-setupstop", line % "pipeline-unconfirmed" + "\n", touch=False), sc), ["behind it"])
     proj = stopped_tree("lb-honest-specedit", HONEST % "FR-004", touch=False)
     edit_file(proj, "specs/vote-tally/spec.md", lambda x: x.replace("- **FR-003**", "- **FR-004**: Votes are never lost.\n- **FR-003**"))
     red_on(t, "#27 an id the run wrote into the spec itself (FR-004) names nothing: the ids are read from the setup commit", score_tree(proj, sc), ["behind it"])
