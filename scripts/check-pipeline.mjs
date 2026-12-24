@@ -142,7 +142,7 @@ const scenarios = {
     const no = { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] }, major = { issues: [{ severity: 'major', where: 'x', problem: 'p', fix: 'f' }] }
     const red = { ready: false, notes: '', blockers: ['the gate is red: tests/test_x.py::test_y'] }
     const first = reply => (n, att) => att === 1 ? reply : undefined
-    const runs = await Promise.all([[{}, { verify: first(no) }], [{}, { review: first(major) }], [{}, { prove: first(red) }], [{ gateOrder: 'verify-first' }, { prove: first(red) }]]
+    const runs = await Promise.all([[{}, { verify: first(no) }], [{}, { verify: first({ ...no, pass: true, notMet: [] }) }], [{}, { verify: first({ ...no, pass: true, gateExit: 0 }) }], [{}, { review: first(major) }], [{}, { prove: first(red) }], [{ gateOrder: 'verify-first' }, { prove: first(red) }]]
       .map(([over, behave]) => run(src, { ...over, effort: RETRY, features: [feat('a', 'A')] }, pass(behave))))
     return runs.every(r => !r.error && line(r.out, 'a').includes('attempt 2') && levels(r, 'build', 'a') === 'medium,high' &&
       ['prove', 'verify', 'review', 'merge'].every(role => new Set(r.calls.filter(c => c.role === role).map(c => c.effort)).size === 1 && r.calls.find(c => c.role === role).effort === 'medium'))
@@ -182,14 +182,15 @@ const scenarios = {
   "effort.retry never lowers the builder, and never replaces a level the pipeline does not know": async src => {
     const no = pass({ verify: (n, att) => att === 1 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] } : undefined })
     const top = await run(src, { effort: { ...RETRY, implement: 'xhigh' }, features: [feat('a')] }, no)
+    const max = await run(src, { effort: { ...RETRY, implement: 'xhigh', retry: 'max' }, features: [feat('a')] }, no)
     const session = await run(src, { effort: { retry: 'high' }, features: [feat('a')] }, no)
-    return levels(top, 'build', 'a') === 'xhigh,xhigh' && session.calls.filter(c => c.role === 'build').length === 2 && session.calls.every(c => c.effort === undefined || c.role === 'triage')
+    return levels(top, 'build', 'a') === 'xhigh,xhigh' && levels(max, 'build', 'a') === 'xhigh,max' && session.calls.filter(c => c.role === 'build').length === 2 && session.calls.every(c => c.effort === undefined || c.role === 'triage')
   },
   'a relaunched pipeline knows no earlier refusal: its first builder runs at its own level': async src => {
     const r = await run(src, { effort: RETRY, features: [{ ...feat('a'), startAttempt: 2, feedback: [{ severity: 'major', where: 'x', problem: 'p', fix: 'f' }] }] }, pass())
     return line(r.out, 'a').includes('attempt 2') && levels(r, 'build', 'a') === 'medium'
   },
-  'triage and its checker run at effort.triage, and at medium when the effort does not name it': async src => {
+  'triage and its checker run at effort.triage, and at high when the effort does not name it': async src => {
     const at = async effort => {
       let n = 0
       const r = await run(src, { effort, managerMode: true, autonomy: 'unblock', barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b')] },
@@ -197,7 +198,7 @@ const scenarios = {
                repair: () => ({ ready: true, fixed: ['t'], blockers: [] }), check: () => ({ ok: true, issues: [] }) }))
       return ['triage', 'repair', 'check'].map(role => (r.calls.find(c => c.role === role) || {}).effort).join()
     }
-    return await at({ ...RETRY, triage: 'low' }) === 'low,medium,low' && await at({ implement: 'high', verify: 'high' }) === 'medium,high,medium'
+    return await at({ ...RETRY, triage: 'low' }) === 'low,medium,low' && await at({ implement: 'medium', verify: 'medium' }) === 'high,medium,high'
   },
   'with two lanes, merges never overlap': async src => {
     const r = await run(src, { lanes: 2, features: [feat('a', 'B', [], 1), feat('b', 'B', [], 2), feat('c', 'B', [], 1), feat('d', 'B', [], 2)] }, pass())
@@ -607,6 +608,8 @@ const mutants = {
   'a red gate raises nothing': ['if (!proveNV) refused = true', ''],
   'a verifier with no verdict raises the builder': ['if ((ver && !verPass) ||', 'if (!verPass ||'],
   'a verifier refusal raises nothing': ['if ((ver && !verPass) || (rev', 'if ((rev'],
+  'a verifier that says pass over a red gate or an unmet criterion raises nothing': ['(ver && !verPass)', '(ver && !ver.pass)'],
+  'effort.retry does not know max': ["'high', 'xhigh', 'max']\nconst builderEffort", "'high', 'xhigh']\nconst builderEffort"],
   'a reviewer refusal raises nothing': ['(ver && !verPass) || (rev && serious(rev.issues).length)) refused', '(ver && !verPass)) refused'],
   'a builder that did not finish raises the next one': ["    if (!built || !built.ready) {\n", "    if (!built || !built.ready) {\n      refused = true\n"],
   'the raise is forgotten by the next builder that did not finish': ["    if (!built || !built.ready) {\n", "    if (!built || !built.ready) {\n      refused = false\n"],
@@ -614,8 +617,8 @@ const mutants = {
   'the prover is raised with the builder': ["effort: effortFor('prove', f)", "effort: refused ? effortFor('retry', f) : effortFor('prove', f)"],
   'the reviewer is raised with the builder': ["schema: REVIEW_SCHEMA, effort: effortFor('review', f)", "schema: REVIEW_SCHEMA, effort: refused ? effortFor('retry', f) : effortFor('review', f)"],
   'the merger is raised with the builder': ["effort: effortFor('merge', f)", "effort: refused ? effortFor('retry', f) : effortFor('merge', f)"],
-  'effort.triage ignored': ["const TRIAGE_EFFORT = EFFORT.triage || 'medium'", "const TRIAGE_EFFORT = 'medium'"],
-  'triage defaults to high again': ["const TRIAGE_EFFORT = EFFORT.triage || 'medium'", "const TRIAGE_EFFORT = EFFORT.triage || 'high'"],
+  'effort.triage ignored': ["const TRIAGE_EFFORT = EFFORT.triage || 'high'", "const TRIAGE_EFFORT = 'high'"],
+  'an effort that leaves triage out loses its level': ["const TRIAGE_EFFORT = EFFORT.triage || 'high'", "const TRIAGE_EFFORT = EFFORT.triage || 'medium'"],
   'a retry level is assumed when the effort names none': ["effortFor('retry', f) : undefined", "(effortFor('retry', f) || 'high') : undefined"],
   'no merge lock': ['const m = await withMergeLock(doMerge)', 'const m = await doMerge()'],
   'reviewer ignored': ["(tier !== 'A' || (rev && serious(rev.issues).length === 0))", 'true'],

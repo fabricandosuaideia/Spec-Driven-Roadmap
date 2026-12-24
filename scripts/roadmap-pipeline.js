@@ -151,8 +151,8 @@ const effortFor = (role, f) => {
   const e = EFFORT[role]
   return (e && typeof e === 'object') ? e[tierOf(f)] : e
 }
-// `effort.retry`: the level of a feature's builder once the prover's gate, the verifier or the reviewer has refused an attempt of it in THIS run (a
-// relaunch starts at attempt 1 with no refusal known to it, so at the role's own level). It only ever raises: a `retry` that is absent, or not above the
+// `effort.retry`: the level of a feature's builder once the prover's step (the gate, bringing the main branch in, or a git failure), the verifier or the
+// reviewer has refused an attempt of it in THIS run (a relaunch knows no earlier refusal, whatever `startAttempt` or `feedback` says, so it starts at the role's own level). It only ever raises: a `retry` that is absent, or not above the
 // role's own level, changes nothing, and neither does one beside an `implement` that is not named (that builder runs at the session's level, unknown here).
 const EFFORT_RANK = ['low', 'medium', 'high', 'xhigh', 'max']
 const builderEffort = (f, refused) => {
@@ -613,8 +613,8 @@ if (A.barrierGate && A.barrierPending && A.barrierPending.base) {
   sinceBarrier = [EARLIER]
   mergedAt[EARLIER] = { before: A.barrierPending.base, after: A.barrierPending.head }
 }
-// the level of plan-pipeline.py's own default, for an `effort` of the project's that does not name `triage`
-const TRIAGE_EFFORT = EFFORT.triage || 'medium'
+// plan-pipeline.py's defaults name `triage` (medium); an `effort` of the project's own that leaves it out keeps the level it has always had here
+const TRIAGE_EFFORT = EFFORT.triage || 'high'
 
 // #46: gate-run's own last line ("gate-run: RED on tree <hex> (<kind>, <s>s)") is the summary of the red, not a failing test. It is dropped from the
 // list the triage classifies when anything else remains; alone, it stays and stops the run as before. Only an item that is the WHOLE line is dropped

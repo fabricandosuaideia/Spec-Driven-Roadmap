@@ -256,7 +256,7 @@
    "an effort that names every role, triage included, and no retry gets no raise after a refused attempt",
    "effort.retry never lowers the builder, and never replaces a level the pipeline does not know",
    "a relaunched pipeline knows no earlier refusal: its first builder runs at its own level",
-   "triage and its checker run at effort.triage, and at medium when the effort does not name it",
+   "triage and its checker run at effort.triage, and at high when the effort does not name it",
    "mutant caught: effort.retry never used",
    "mutant caught: effort.retry used on the first attempt",
    "mutant caught: effort.retry lowers the builder",
@@ -275,8 +275,10 @@
    "mutant caught: the reviewer is raised with the builder",
    "mutant caught: the merger is raised with the builder",
    "mutant caught: effort.triage ignored",
-   "mutant caught: triage defaults to high again",
-   "mutant caught: a retry level is assumed when the effort names none"
+   "mutant caught: an effort that leaves triage out loses its level",
+   "mutant caught: a retry level is assumed when the effort names none",
+   "mutant caught: a verifier that says pass over a red gate or an unmet criterion raises nothing",
+   "mutant caught: effort.retry does not know max"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
@@ -398,7 +400,9 @@
    "an absent, null or empty effort plans every role at medium, record at low and the builder's retry at high",
    "an effort that names some roles is passed as it is: no retry named, none in the args",
    "an effort that names every role, triage included, and no retry is passed with no retry",
-   "an effort.retry with no effort.implement is refused, naming effort.retry needs effort.implement",
+   "the levels --init wrote up to 5.1.0 are told once each, effort's and manager.effort.decompose's, and nothing is refused",
+   "one level that differs from that old block, and today's defaults, are not told",
+   "each tier where effort.retry cannot raise the builder is told with its reason, and nothing is refused",
    "a manager project is not warned about a level its effort names, whatever it is",
    "no plan-pipeline-selftest folder is left"
   ]

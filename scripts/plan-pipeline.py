@@ -796,6 +796,10 @@ MODEL_ROLES = ("build", "prove", "verify", "review", "merge", "record", "triage"
 # `retry` is not a role: the level of the builder's next attempt after a refused one (roadmap-pipeline.js, builderEffort).
 EFFORT_ROLES = ("implement", "prove", "verify", "review", "merge", "record", "triage", "retry")
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+# What --init wrote into every pipeline.json up to 5.1.0 (the same block in every public tag, 4.0.1 to 5.1.0): a file that still holds
+# it was given these levels by the skill, not by a person who chose them.
+OLD_DEFAULT_EFFORT = {"implement": {"A": "xhigh", "B": "xhigh", "C": "xhigh"}, "verify": {"A": "xhigh", "B": "xhigh", "C": "xhigh"}, "review": "xhigh"}
+OLD_DEFAULT_DECOMPOSE = "xhigh"
 # Every key of pipeline.json this version reads. A key outside the list used to be ignored, which is how a setting
 # that does nothing gets trusted: a project's `postMerge` lived only in a local patch of the skill and a reinstall
 # would have dropped it without a word.
@@ -813,6 +817,34 @@ MANAGER_EFFORT_KEYS = ("decompose", "plan", "final")
 
 def _whole(n, least):
     return isinstance(n, int) and not isinstance(n, bool) and n >= least
+
+
+def effort_warnings(cfg):
+    """What --check-config says of the levels in the file, in any project (it changes no exit code): levels an earlier version's --init wrote, and
+    each tier where a named effort.retry cannot raise the builder (the rule of builderEffort in roadmap-pipeline.js). config_problems judges the types."""
+    out = []
+    ef = cfg.get("effort") if isinstance(cfg.get("effort"), dict) else {}
+    mgr = cfg.get("manager") if isinstance(cfg.get("manager"), dict) else {}
+    mef = mgr.get("effort") if isinstance(mgr.get("effort"), dict) else {}
+    if all(ef.get(k) == v for k, v in OLD_DEFAULT_EFFORT.items()):
+        out.append("effort holds the levels --init wrote up to 5.1.0 (implement, verify and review at xhigh at every tier): an earlier version's defaults, used as they are. "
+                   "Today's defaults are medium, with effort.retry high for the builder after a refused attempt; to take them delete the effort key, or edit those three levels "
+                   "and add \"retry\": \"high\"; to keep these, change nothing")
+    if mef.get("decompose") == OLD_DEFAULT_DECOMPOSE:
+        out.append("manager.effort.decompose is xhigh, what --init wrote up to 5.1.0: an earlier version's default, used as it is. Today's is medium; to take it delete that key "
+                   "or write \"medium\"; to keep this one, change nothing")
+    if ef.get("retry") is not None:
+        at = lambda key, tier: ef[key].get(tier) if isinstance(ef.get(key), dict) else ef.get(key)
+        for tier in TIERS:
+            own, up = at("implement", tier), at("retry", tier)
+            if any(x is not None and x not in EFFORT_LEVELS for x in (own, up)):
+                continue  # a PROBLEM line names it
+            why = ("effort.retry names no level for it" if up is None
+                   else "effort.implement names no level for it, and the session's cannot be compared" if own is None
+                   else "it is not above effort.implement (%s)" % own if EFFORT_LEVELS.index(up) <= EFFORT_LEVELS.index(own) else "")
+            if why:
+                out.append("effort.retry raises nothing at tier %s: %s" % (tier, why))
+    return out
 
 
 def config_problems(cfg):
@@ -865,10 +897,6 @@ def config_problems(cfg):
                 out.append("effort.%s names a tier that is not A, B or C" % role)
             elif any(x not in EFFORT_LEVELS for x in levels):
                 out.append("effort.%s takes %s (or an object by tier A, B, C of them); not: %r" % (role, ", ".join(EFFORT_LEVELS), lv))
-        own = ef.get("implement")
-        if "retry" in ef and (own is None or isinstance(own, dict) and set(own) < set(TIERS)):
-            out.append("effort.retry needs effort.implement at every tier: a builder with no level of its own runs at the session's, which the "
-                       "pipeline cannot compare with it, so the raise would be silently ignored")
     ma = cfg.get("maxAttempts")
     if ma is not None and not (isinstance(ma, dict) and all(k in TIERS and _whole(v, 1) for k, v in ma.items())):
         out.append("maxAttempts takes a whole number of at least 1 for A, B and C; not: %r" % (ma,))
@@ -1800,8 +1828,6 @@ x
                 ("an effort for a role that does not exist", {"effort": {"implementer": "high"}}, "implementer"),
                 ("an effort.retry level that does not exist", {"effort": {"implement": "medium", "retry": "ultra"}}, "effort.retry takes"),
                 ("an effort.retry by a tier that does not exist", {"effort": {"implement": "medium", "retry": {"Z": "high"}}}, "effort.retry names a tier"),
-                ("an effort.retry with no effort.implement", {"effort": {"verify": "medium", "retry": "high"}}, "effort.retry needs effort.implement"),
-                ("an effort.retry with a tier of effort.implement left out", {"effort": {"implement": {"A": "medium", "B": "medium"}, "retry": "high"}}, "effort.retry needs effort.implement"),
                 ("an effort level that does not exist", {"effort": {"prove": "ultra"}}, "effort.prove"),
                 ("an effort by a tier that does not exist", {"effort": {"verify": {"A": "high", "Z": "low"}}}, "effort.verify"),
                 ("maxAttempts as a bare number", {"maxAttempts": 5}, "maxAttempts"), ("maxAttempts with a tier D", {"maxAttempts": {"D": 3}}, "maxAttempts"),
@@ -2145,6 +2171,22 @@ x
         expect("a role or tier the effort leaves out is told (it runs at the session's effort), and a review left out at tier B or C is not (the reviewer runs at A only)",
                code == 0 and "effort.verify is not set for B" in out and "effort.verify is not set for C" in out and "effort.review" not in out
                and "effort.implement" not in out and "xhigh" not in out)
+        old = {"implement": {t: "xhigh" for t in TIERS}, "prove": "medium", "verify": {t: "xhigh" for t in TIERS}, "review": "xhigh", "merge": "medium", "record": "low"}
+        off = dict(mw["manager"], delegation="")  # no manager mode: these lines are for any project
+        code, out = check_with({"manager": dict(off, effort={"decompose": "xhigh", "plan": "low", "final": "medium"}), "effort": old})
+        expect("the levels --init wrote up to 5.1.0 are told once each, effort's and manager.effort.decompose's, and nothing is refused",
+               code == 0 and out.count("WARNING  effort") == 1 and out.count("WARNING  manager.effort.decompose") == 1 and "--init wrote up to 5.1.0" in out
+               and "delete the effort key" in out)
+        said = [check_with({"manager": dict(off, effort={"decompose": "high"}), "effort": e})[1]
+                for e in (dict(old, verify={"A": "xhigh", "B": "xhigh", "C": "high"}), dict(old, review="max"), dict(old, implement="high"), DEFAULT_CONFIG["effort"])]
+        said.append(check_with({"effort": DEFAULT_CONFIG["effort"], "manager": DEFAULT_CONFIG["manager"]})[1])
+        expect("one level that differs from that old block, and today's defaults, are not told", not any("WARNING  effort" in o or "WARNING  manager.effort" in o for o in said))
+        code, out = check_with({"manager": off, "effort": {"implement": {"A": "high", "B": "medium"}, "retry": "high"}})
+        code2, out2 = check_with({"manager": off, "effort": {"implement": "medium", "retry": {"A": "low", "B": "max"}}})
+        expect("each tier where effort.retry cannot raise the builder is told with its reason, and nothing is refused",
+               code == code2 == 0 and out.count("WARNING  effort.retry") == 2 and "tier A: it is not above effort.implement (high)" in out
+               and "tier C: effort.implement names no level" in out and out2.count("WARNING  effort.retry") == 2
+               and "tier A: it is not above effort.implement (medium)" in out2 and "tier C: effort.retry names no level" in out2)
         code, out = check_with({"manager": dict(mw["manager"]), "effort": {}})
         expect("an empty effort plans with the defaults and is not warned about", code == 0 and "WARNING  effort" not in out)
         code, out = check_with({"manager": dict(mw["manager"], delegation=""), "effort": partial})
@@ -2499,6 +2541,9 @@ def check_config(root, cfg_path, roadmap_rel=None):
                     WARNED[0] += 1
                     print("WARNING  effort.%s is not set for %s: it runs at the session's effort, whatever that is (an effort that names some roles is not merged with "
                           "the defaults)" % (role, tier))
+    for ln in effort_warnings(cfg):
+        WARNED[0] += 1
+        print("WARNING  " + ln)
     for ln in hwarn:
         WARNED[0] += 1
         print(ln)
