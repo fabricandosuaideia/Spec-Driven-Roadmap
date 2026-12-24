@@ -272,6 +272,9 @@ question:
 5. **It requires a capability no feature provides.** "Auth through an external IdP" needs config and
    secrets handling no feature's objective or scope-units deliver. `uncovered: none` is now false.
 
+Report all five in the final message, one line each, `none` included: a category you do not report was
+not tested.
+
 **Categories 4 and 5 arrive looking identical** — both read as *"something has to exist before X"*.
 Tell them apart on the **coverage table**, never on the dependency graph. Name the capability the
 answer requires, then look for its owner:
@@ -366,9 +369,6 @@ through point 5, whose re-run of Steps 2-6 is what promotes any of these that re
 the seed's blocker, so Step 10's blocker branch reports the question instead of handing
 over a command. An uncapped fixpoint is how a check designed to protect an unattended run becomes an
 unattended run of its own.
-
-Report all five in the final message, one line each, `none` included: a category you do not report was
-not tested.
 
 **5. Recompute the seed if anything moved.** Closing a question can discharge a question-only feature
 (Step 2's exception), which changes the target and the remaining order — and it clears the Step 6

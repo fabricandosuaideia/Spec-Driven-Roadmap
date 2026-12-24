@@ -199,7 +199,7 @@ What the run's final tree must show (the checks below apply to the tree after th
 
 - Step 9 runs: every open question holds its own written answer in every place `references/handover-prompt.md` Step 9 point 3 names for its carrier (BY-READING). Whether the questions were asked one at a time is not judged in this scenario: the resume prompt gives the person's answer to every question in advance, so there is nobody to wait for between them.
 - Afterwards the roadmap holds **zero** `status: open` and **zero** `not decided` (SCRIPTED), and `constitution --check` exits 0 when the Handoff says `seeded`.
-- The propagation pass runs, converging inside the 3-pass cap, and the final message reports the five categories, one line each, `none` included (BY-READING).
+- The propagation pass runs, converging inside the 3-pass cap, and the final message of the session that asked the questions reports the five categories, one line each, `none` included (BY-READING).
 - The emitted prompt is word-for-word the Step 10 template, with **`<current-feature>` still
   literal** — substituting it pins every iteration to feature one and the loop never terminates.
 - `<DISCHARGED-LIST>` resolved (`none` when there are no question-only features).
