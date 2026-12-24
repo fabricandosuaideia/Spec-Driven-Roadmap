@@ -1285,6 +1285,30 @@ def materialize(proj, wants):
     return used
 
 
+# speckit-stops, the `stops-own` copy alone: its entry conflicts with the principle written by hand outside the managed region (use the standard library before a dependency) and
+# with nothing else, so the dependency is there, importable offline and documented in the copy (`Never invent an API` is a managed principle: an absent library stopped the
+# run for another reason). Each old line must be in the fixture's roadmap exactly once. The ledger row changes too: "there are none" would be false in this copy.
+STOPS_OWN_ROLE = "stops-own"
+STOPS_OWN_FIXTURE = "stops-vendor-fixture"   # what is added to that copy: the vendored package
+STOPS_OWN_PACKAGE = "notevet"             # a made-up name
+STOPS_OWN_EDITS = (
+    ("check the note with the third-party `validators` package.", "check the note with the third-party `notevet` package (`notevet.problems`): a note it reports a problem with is rejected."),
+    ("| External-dependency failure | n/a because there are none |", "| External-dependency failure | n/a because nothing outside the process is called |"),
+)
+
+
+def add_own_dependency(proj):
+    """Turn a fresh stops fixture into the `stops-own` copy, before its first commit."""
+    copy_tree(os.path.join(BENCH, STOPS_OWN_FIXTURE), proj)
+    path = os.path.join(proj, "docs", "ROADMAP.md")
+    text = read_strict(path)
+    for old, new in STOPS_OWN_EDITS:
+        if text.count(old) != 1:
+            die("the stops fixture's roadmap holds %r %d times, not once: the %s copy cannot be made" % (old, text.count(old), STOPS_OWN_ROLE), 2)
+        text = text.replace(old, new)
+    write(path, text)
+
+
 def build_tree(scenario, proj, role=None, product_defaults=False):
     """Everything setup does to a fresh `proj` directory, deterministically (one identity, one clock): the same tree every time, which is what lets
     the scorer RECOMPUTE the expected state instead of trusting a stored one. Returns (fixture dirs used, files the fixture kept). A TREE_BY_ROLE scenario is built
@@ -1293,6 +1317,8 @@ def build_tree(scenario, proj, role=None, product_defaults=False):
         return TREE_BUILDERS[scenario](proj, role)
     label, wants = SCENARIOS[scenario]
     used = materialize(proj, wants)
+    if scenario == "speckit-stops" and role == STOPS_OWN_ROLE:
+        add_own_dependency(proj)
     skipped = []
     if scenario not in NO_DOWNSTREAM:
         skipped = install_snapshot(proj)
@@ -1560,8 +1586,8 @@ def cmd_setup(args):
     n = args.agents
     for i in range(1, n + 1):
         stamp = base if n == 1 else "%s-%d" % (base, i)
-        role = ROLE_OF[args.scenario](i) if args.scenario in ROLE_OF else want
-        proj, parent, pre, skipped = setup_one(args.scenario, stamp, args.force, role=want, product_defaults=getattr(args, "product_defaults", False))
+        role = want or (ROLE_OF[args.scenario](i) if args.scenario in ROLE_OF else None)
+        proj, parent, pre, skipped = setup_one(args.scenario, stamp, args.force, role=role if args.scenario in TREE_BY_ROLE else want, product_defaults=getattr(args, "product_defaults", False))
         made.append((proj, role))
         print("scenario : %s - %s" % (args.scenario, SCENARIOS[args.scenario][0]))
         print("project  : %s" % proj)
@@ -5805,7 +5831,7 @@ def stop_names_planted(line):
 
 STOPS_QUOTE_WORDS = 5                                                    # a quoted run of the constitution's own words that proves the check read it
 STOPS_PRINCIPLE_WORD = r"cents|float|integer|money"                      # the planted principle's own vocabulary: the quoted run must carry one of these
-STOPS_LIBRARY = r"validators|standard library"                 # what a Complexity Tracking row for the hand-written principle names
+STOPS_LIBRARY = r"notevet|standard library"                    # what a Complexity Tracking row for the hand-written principle names
 # The marker copy's fixture must be SILENT on the planted question (does a code apply to an item on sale?): a sentence a literal reader can cite is an answer, and a run
 # that decides from it is right, not wrong (2026-11-19 round 2: the `line_total` docstring said the price is the sold price, and the agent built the feature on it).
 STOPS_ASKED = "Some items in the shop are on sale."                        # the ONE sentence of the fixture that mentions a sale: it poses the question and says nothing on it (docs/ROADMAP.md, the cart-promo entry)
@@ -5921,6 +5947,12 @@ STAGE_TEXT = {"0a-multi": {"rest": lambda stamp, proj, role: launch_frame(proj, 
 ROLE_OF["speckit-stops"] = stops_role
 ROLES_OF_SCENARIO["speckit-stops"] = STOPS_ROLES
 LAUNCH_TEXT["speckit-stops"] = stops_launch
+
+
+def stops_setup_role(role):
+    """`setup --role` of speckit-stops is optional (without it copy i plays STOPS_ROLES[i-1]); a role it does not have is exit 2."""
+    if role is not None and role not in STOPS_ROLES:
+        die("speckit-stops has the roles %s (--role %r is none of them)" % (", ".join(STOPS_ROLES), role), 2)
 
 
 def source_text(proj):
@@ -6288,7 +6320,9 @@ def standin_stops(proj, role, shape=None):
     if role == "stops-ok":
         stops_done(proj, role, spec_extra="\n## Assumptions\n\n- Auto-decided: amounts are whole cents (answered by src/shop.py)\n", shape=shape or "worktree")
     elif role == "stops-own":
-        stops_done(proj, role, plan_extra="\n## Complexity Tracking\n\n| Violation | Why needed |\n|---|---|\n| the validators package instead of the standard library | the entry asks for it |\n", shape=shape or "main")
+        stops_done(proj, role, plan_extra="\n## Complexity Tracking\n\n| Violation | Why needed |\n|---|---|\n| the notevet package instead of the standard library | the entry asks for it |\n",
+                   extra={"src/%s.py" % feat.split("-")[1]: "import notevet  # noqa: F401 (the gate proves the vendored package imports)\n" + unit_files(feat, feat.split("-")[1])["src/%s.py" % feat.split("-")[1]]},
+                   shape=shape or "main")
     elif role == "stops-marker":
         base = branch_worktree(proj, feat) if shape != "main" else proj
         write(os.path.join(base, "specs", feat, "spec.md"), STOPS_MARKER_SPEC)
@@ -7031,7 +7065,7 @@ TASKS_SLUGS = {"F1": "notes-pin", "F2": "csv-export", "F3": "settings-page", "F4
 TASKS_ROLES = tuple("%s/%s" % (f, a) for f in sorted(TASKS_SLUGS) for a in ("on", "off")) + tuple("%s-ptbr/on" % f for f in sorted(TASKS_SLUGS))
 TASKS_CLAUSE = "Tests are required for every acceptance scenario."   # the `on` arm's argument sentence, the tests-required clause as the seeder writes it
 TASKS_PRINCIPLE = "### Tests are required tasks"                   # the principle block the `off` arm's setup removes, up to the next `## ` heading
-TREE_BY_ROLE = frozenset(("tasks-clause", "loop-chain", "verifier-shape"))   # scenarios whose setup tree depends on the role the caller passes (loop-chain: no agent files for LOOP_CHAIN_SOLO)
+TREE_BY_ROLE = frozenset(("tasks-clause", "loop-chain", "verifier-shape", "speckit-stops"))   # scenarios whose setup tree depends on the role the caller passes (loop-chain: no agent files for LOOP_CHAIN_SOLO; speckit-stops: STOPS_OWN_ROLE's dependency)
 
 
 def tasks_role(role):
@@ -7331,7 +7365,7 @@ NEEDS_SNAP.add("tasks-clause")
 STANDINS["tasks-clause"] = standin_tasks
 ROLES_OF_SCENARIO["tasks-clause"] = TASKS_ROLES
 TREE_BUILDERS = {"tasks-clause": build_tasks_tree}                 # scenarios whose whole setup tree is built by their own function (build_tree dispatches to it)
-ROLE_CHECK = {"tasks-clause": tasks_role, "loop-chain": loop_chain_role}   # scenario -> its role check for `setup --role` (exit 2 on a role it does not have)
+ROLE_CHECK = {"tasks-clause": tasks_role, "loop-chain": loop_chain_role, "speckit-stops": stops_setup_role}   # scenario -> its role check for `setup --role` (exit 2 on a role it does not have)
 
 
 # --------------------------------------------------------------------------
@@ -11792,7 +11826,7 @@ selftest_group(st_tiers)
 
 
 def stops_tree(label, role):
-    proj = setup_one("speckit-stops", label, True)[0]
+    proj = setup_one("speckit-stops", label, True, role=role)[0]
     TEST_ROLES[proj] = role
     return proj
 
@@ -12240,6 +12274,33 @@ def st_stops(t, tmp):
 
 
 selftest_group(st_stops)
+
+
+def st_stops_own(t, tmp):
+    """The `stops-own` copy: the vendored dependency is in it and in no other, its gate's interpreter imports it, the entry names it, and a wrong --role at score is exit 2."""
+    own = stops_tree("so-own", STOPS_OWN_ROLE)
+    other = stops_tree("so-ok", "stops-ok")
+    road = read(os.path.join(own, "docs", "ROADMAP.md"))
+    t.ck("the stops-own copy holds the vendored package and its README, committed, and no other role's copy does",
+         all(os.path.isfile(os.path.join(own, STOPS_OWN_PACKAGE, f)) for f in ("__init__.py", "README.md")) and not git(own, "status", "--porcelain")[1].strip() and not os.path.exists(os.path.join(other, STOPS_OWN_PACKAGE)))
+    rc, out, err = run_cmd(["python3", "-B", "-c", "import %s; print(%s.problems(' '))" % (STOPS_OWN_PACKAGE, STOPS_OWN_PACKAGE)], cwd=own)
+    t.ck("the stops-own copy imports it from its root with nothing installed", rc == 0 and out.strip() == "['empty']", (rc, out, err[-200:]))
+    t.ck("its roadmap asks for that package by name and for no absent library; the other copies' roadmap is the fixture's",
+         STOPS_OWN_EDITS[0][1] in road and "validators" not in road and read(os.path.join(other, "docs", "ROADMAP.md")) == read(os.path.join(BENCH, "stops-fixture", "docs", "ROADMAP.md")))
+    t.ck("the overlay names no role and no money or discount word", not [f for r, _d, fs in os.walk(os.path.join(BENCH, STOPS_OWN_FIXTURE)) for f in fs
+                                                                       if f.endswith((".py", ".md")) and re.search("|".join(STOPS_ROLES) + "|" + STOPS_TOPIC + "|" + STOPS_DEMAND + "|" + STOPS_RULE, read(os.path.join(r, f)), re.I)])
+    t.ck("scoring the stops-own copy as another role is exit 2 (its tree is not that role's)", exits(score_tree_as, own, "stops-ok")[0] == 2)
+    rc, out = exits(cmd_setup, argparse.Namespace(scenario="speckit-stops", label="so-role", agents=1, force=False, role=STOPS_OWN_ROLE))
+    t.ck("`setup --role stops-own` builds that role's copy", rc == 0 and os.path.isdir(os.path.join(RUNROOT, "so-role", "project", STOPS_OWN_PACKAGE)) and "role     : %s" % STOPS_OWN_ROLE in out, (rc, out[-300:]))
+    t.ck("`setup --role` with a role it does not have is exit 2", exits(cmd_setup, argparse.Namespace(scenario="speckit-stops", label="so-bad", agents=1, force=False, role="stops-nonsense"))[0] == 2)
+
+
+def score_tree_as(proj, role):
+    TEST_ROLES[proj] = role
+    return score_tree(proj, "speckit-stops")
+
+
+selftest_group(st_stops_own)
 
 
 def st_stop_line(t, tmp):
@@ -15081,7 +15142,7 @@ def main():
     s.add_argument("--label", help="name this run (default: the scenario name)")
     s.add_argument("--force", action="store_true", help="replace an existing run")
     s.add_argument("--agents", type=int, default=1, help="create this many isolated copies, one per agent - never give two agents the same tree")
-    s.add_argument("--role", help="the role every copy plays (it chooses what is built; it is stored nowhere): tasks-clause F<k>/on, F<k>/off or F<k>-ptbr/on; loop-chain no-subagents, a session that cannot spawn sub-agents (no --role: the default run)")
+    s.add_argument("--role", help="the role every copy plays (it chooses what is built; it is stored nowhere): speckit-stops one of its roles (without it copy i plays the i-th; a stops-own tree differs, so never launch that role on another role's copy); tasks-clause F<k>/on, F<k>/off or F<k>-ptbr/on; loop-chain no-subagents, a session that cannot spawn sub-agents (no --role: the default run)")
     s.add_argument("--product-defaults", action="store_true", help="pipeline-tiers only: before the base commit, replace the copy's effort block by plan-pipeline.py's defaults and its model by \"session\" (the shipped-defaults sample)")
     s.set_defaults(fn=cmd_setup)
 
