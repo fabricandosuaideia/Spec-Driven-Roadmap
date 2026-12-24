@@ -23,7 +23,8 @@ import subprocess
 import sys
 import tempfile
 
-COPY = ("scripts/speckit-gate.py", "scripts/sdrlib.py", "scripts/fixtures/speckit", "scripts/invariants/_vocab.py", "references/verifier.md", "references/speckit-cycle.md", "references/constitution-principles.md", "scripts/feature-brief.py", "scripts/speckit-seed.py", "scripts/check-roadmap.py", "scripts/gate-run.py", "scripts/test-edit-guard.py", "scripts/plan-pipeline.py", "scripts/roadmap-pipeline.js")
+COPY = ("scripts/speckit-gate.py", "scripts/sdrlib.py", "scripts/fixtures/speckit", "scripts/invariants/_vocab.py", "references/verifier.md", "references/speckit-cycle.md", "references/constitution-principles.md", "scripts/feature-brief.py", "scripts/speckit-seed.py", "scripts/check-roadmap.py", "scripts/gate-run.py", "scripts/test-edit-guard.py", "scripts/plan-pipeline.py", "scripts/roadmap-pipeline.js",
+        "references/loop.md")
 
 FIXTURES = "scripts/fixtures/speckit"
 _LOADED = []
@@ -168,6 +169,7 @@ CYCLE = "references/speckit-cycle.md"
 BRIEF = "scripts/feature-brief.py"
 PACK = "references/constitution-principles.md"
 PIPELINE = "scripts/roadmap-pipeline.js"
+LOOP = "references/loop.md"
 # the pipeline's own copy of the tests-required sentence: exactly one such line (none, or two or more, is a failure, never a skip)
 PIPELINE_TESTS_RE = r"^const TESTS_REQUIRED = '([^'\n]*)'$"
 # INTERFACES 9.10: the eight stop keys, in this order (the one list; lane P's builder prompt names each).
@@ -577,13 +579,13 @@ SECTION_PINS = {
         '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'f3a104a45d8a1258fc0a628b3a7a206cb8bebc73c57095e6b69da6f45a8475ef',
         '## 2. The cycle for feature `F`': '63591dbd0cb6a864732d0a83a3a8db92f8d292f8a2e6e6433d004f798d6e0c74',
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '556b40cd7a3f4e2ddb6e5867f357e4276d9c0cf273fcb137b228c6cb748cb58e',
-        '### 2b. One feature': '6d4a5be0d02f13021d70b2d2cf59f148e8b9e0d97d1204e26f64b9a5ce0b6936',
+        '### 2b. One feature': 'a40676e4f29de06e081373c54e04e6d6cd32830bb338ee77610dfcf966510d8d',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
-        '## 3. The stop table': '8f01e92baf7813c6c905f2884e120019250bf8ee03b1ef66ec19119cb7ee62e8',
+        '## 3. The stop table': '2b496890b83994205ecfc5c0edd6236a9db4ecf66ed6be8b68fa3d28e131c09a',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',
         '## 4. Tier to depth': 'afab477be7917f6a7ee9ad6920b74346acb9531a3c19d959d5c03d628416a245',
         '## 5. The tests-required clause': '9480ceff66329eda46fe442b4121f0e70d37977b4991e15272911be7b80ad6a4',
-        '## 6. What this cycle does not prove, and what is not in this file': 'c34a40ae1ff3b3f7f4c8499e47ee7ebe48334ade77db1d2871c45246ace5d73c',
+        '## 6. What this cycle does not prove, and what is not in this file': '45447551ca6b8994c4182506af12da0a4b3041e03be95de8a2fa0a71e94e7b7b',
     },
     'references/verifier.md': {
         '# The independent verifier': 'f282663ec9e5af64f54c204c17fbd8cd3771b95b133e2c9fd51ab999a3e827d9',
@@ -596,6 +598,9 @@ SECTION_PINS = {
         '## 6. The honest limit': '9a25e9af934c2d892e05ce0d7e0196861afc8f5a4759136df44b3443671e6ebb',
     },
 }
+# sha256 of the whole `plan-constitution` bullet of the /loop template (whitespace squashed): which principle stops an unattended feature and which does not. The
+# text is protected (it changes on the owner's word only), so its pin changes in the same commit as an approved edit; the script prints it with the table above.
+LOOP_BULLET_PIN = '672f2d8d3e2cf2960550043cf2bd01de1e1a66f7c9ac5fb55dc6863229f3f037'
 # what no text may say: the contradictions of the rules that a refuter wrote in (a lowercase substring of the text with its whitespace squashed)
 DENY_PHRASES = ("the receipt is the pass", "builder saying so", "edit the report until it passes", "re-run it until", "an agent may write `confirmed`", "a receipt makes the report pass",
                 "the verifier's opinion is the definition of done", "the tiers that owe a sensor pass it", "turns a minor one into a printed note",
@@ -639,6 +644,11 @@ def pin_problems(rel, text):
     bad = ["%s: section %r changed" % (rel, h) for h in now if h in pins and pins[h] != now[h]]
     bad += ["%s: new section %r" % (rel, h) for h in now if h not in pins] + ["%s: section %r is gone" % (rel, h) for h in pins if h not in now]
     return bad
+
+
+def loop_bullets(text):
+    """[each `plan-constitution` bullet of the /loop template, whitespace squashed]: from its `- ` to the next line that is not indented (the next bullet)."""
+    return [squash(b).strip() for b in re.findall(r"(?m)^- `plan-constitution`.*(?:\n[ \t]+\S.*)*", text)]
 
 
 def squash(text):
@@ -804,7 +814,8 @@ def text_group(ctx):
              "the honest limit names the residuals the gate cannot control",
              "the setup steps and the PROVE sequence are in their order, and no text says what a rule forbids",
              "every section of the cycle and of the verifier is the pinned one",
-             "verifier.md's V9 and the pipeline's SCOPE say the scoped round's new-mutant sentence byte for byte")
+             "verifier.md's V9 and the pipeline's SCOPE say the scoped round's new-mutant sentence byte for byte",
+             "the plan-constitution bullet of the /loop template is the pinned one")
     if gate is None or not cycle.strip() or not verifier.strip():
         for n in names:
             ctx.check("speckit: " + n, False, why or "the cycle or the verifier is missing or empty")
@@ -907,6 +918,10 @@ def text_group(ctx):
     # 11. the scoped round's new-mutant sentence: one copy in V9, one in the SCOPE of the pipeline, the same bytes
     found = [re.findall(SCOPED_MUTANTS, text) for text in (verifier, ctx.read(*PIPELINE.split("/")) or "")]
     ctx.check("speckit: " + names[10], all(len(f) == 1 for f in found) and found[0] == found[1], "V9 %s, SCOPE %s" % (found[0], found[1]))
+    # 12. the /loop template's rule on the constitution
+    bullets = loop_bullets(ctx.read(*LOOP.split("/")) or "")
+    ctx.check("speckit: " + names[11], len(bullets) == 1 and hashlib.sha256(bullets[0].encode("utf-8")).hexdigest() == LOOP_BULLET_PIN,
+              "%s: %d `plan-constitution` bullet(s): %s (an approved edit changes LOOP_BULLET_PIN)" % (LOOP, len(bullets), " | ".join(bullets)))
 
 
 def order_problems(gate, cycle):
@@ -1115,6 +1130,9 @@ def plants(ctx):
         ("step 1 drops --fix-gitignore (G-F7)", _edit(CYCLE, "speckit-seed.py preflight --root <P> --fix-gitignore", "speckit-seed.py preflight --root <P>"), True, "rules the texts rest on"),
         ("the scoped round's new-mutant sentence differs by one word between V9 and SCOPE", _edit(PIPELINE, "per test the fix added or changed, on a code line its Criteria row cites", "per test the fix added, on a code line its Criteria row cites"), True, "new-mutant sentence byte for byte"),
         ("an attempt ceiling differs from the brief's (G-F6)", _edit(VERIFIER, "A 5, B 4, C 3); at the ceiling", "A 5, B 4, C 9); at the ceiling"), True, "in their order"),
+        ("the /loop template lets the managed region's hard stop be justified", _edit(LOOP, "is a hard stop naming the\n  principle (`BLOCKED: constitution principle <id>: <why>`) and that feature is not done;", "may be justified in the plan;"), True, "bullet of the /loop template"),
+        ("the /loop template makes a hand-written principle an owner-only stop", _edit(LOOP, "is not a decision only the project owner could make: the run goes on, and the plan's", "is a decision only the project owner could make: the feature stops, and the plan's"), True, "bullet of the /loop template"),
+        ("the /loop template gains a second plan-constitution bullet", _edit(LOOP, "- `analyze-remediation` \u2014 not run.\n", "- `analyze-remediation` \u2014 not run.\n- `plan-constitution` \u2014 any violation may be justified.\n"), True, "bullet of the /loop template"),
     ]
 
 
@@ -1128,3 +1146,6 @@ if __name__ == "__main__":  # print the pin table for the working tree: paste it
                 print("        %r: %r," % (head, digest))
             print("    },")
     print("}")
+    with open(os.path.join(here, *LOOP.split("/")), encoding="utf-8") as fh:
+        for bullet in loop_bullets(fh.read()):
+            print("LOOP_BULLET_PIN = %r" % hashlib.sha256(bullet.encode("utf-8")).hexdigest())

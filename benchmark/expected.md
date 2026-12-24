@@ -688,7 +688,7 @@ entry is red on P2 and P3 and read by a person: it says whether the redesign fai
 default, off: the file is `pipeline-fixture`'s byte for byte) and the first feature is renamed `quantity-label`, a name that does not hint at its defect. Its roadmap entry's
 text is otherwise unchanged, because that text is the measured trigger: in the one recorded `pipeline-spin` run (`rr4s-spin-1`, in the section above) its builder stopped at
 specify with a question for the owner on every attempt. `control-once` (`neg(x)`) is the control. Not manager mode; the launch line is `pipeline-build`'s. What the pipeline does
-since #40 (the owner's decision of 2026-12-19, "Campo 'stop'"): the builder puts every `BLOCKED:` line, an owner-only question of `[stop:specify-markers]`, or any other decision
+since #40 (the owner's decision of 2026-12-19, "Campo 'stop'"): the builder puts every `BLOCKED:` line (except one whose only cause is a conflict with a principle outside the constitution's managed region, which is no stop), an owner-only question of `[stop:specify-markers]`, or any other decision
 only the owner can make that it meets in any phase (an entry's criterion that an existing test contradicts is one), in its reply's `stop`
 field, and the pipeline ends the feature at once: outcome `blocked` at that attempt, `because` = `the builder stopped on a question only the owner can answer: <question>`, one `lastIssues`
 item whose `where` is `build`; no later attempt, no prover, no verifier, no merger (`scripts/roadmap-pipeline.js`).

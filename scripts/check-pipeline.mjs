@@ -3027,6 +3027,9 @@ Object.assign(mutants, {
 // #40: a builder's BLOCKED: goes in its reply's `stop` field, and the feature ends there, blocked, with the question in the account; no later
 // builder is told to "finish the work" on it. A stop inside a reply that is no verdict is never read (spare() and noVerdict() read the reply first).
 const Q40 = 'is the refund policy 14 or 30 days?'
+// the builder prompt's line on a BLOCKED: reply, and the one exception it must end with in both modes
+const blockedLine = p => p.split('\n').find(l => l.startsWith('A reply of any Spec Kit command that ends with BLOCKED: <text> is a stop for this feature')) || ''
+const OWN_EXCEPTION = ' One exception: a BLOCKED: whose only cause is a conflict with a principle outside the managed region is not a stop: write what the entry asks into spec.md as the entry states it, and go on as [stop:plan-constitution] says.'
 Object.assign(scenarios, {
   'a builder that replies with a stop ends the feature after one build, and the account names the question': async src => {
     const r = await run(src, { features: [feat('a', 'A')] }, pass({ build: () => ({ ready: false, summary: '', blockers: ['BLOCKED: ' + Q40], stop: Q40 }) }))
@@ -3044,7 +3047,7 @@ Object.assign(scenarios, {
     return !!b && !!b.schema.properties.stop && b.schema.properties.stop.type === 'string' && JSON.stringify(b.schema.required) === '["ready","summary","blockers"]' &&
       b.prompt.includes("in your reply's stop field") && b.prompt.includes('reply ready=false with the question in the stop field') &&
       b.prompt.includes("(reply ready=false with W3's BLOCKED: line, naming the principle, in the stop field)") && b.prompt.includes('stop with ready=false and name it in the stop field') &&
-      b.prompt.includes('a stop of the SPEC KIT CYCLE above, a BLOCKED: reply or an owner-only decision met in any phase, goes in stop, never only in blockers; leave stop out otherwise') &&
+      b.prompt.includes('a stop of the SPEC KIT CYCLE above, a BLOCKED: reply that is a stop or an owner-only decision met in any phase, goes in stop, never only in blockers; leave stop out otherwise') &&
       b.prompt.includes('The same holds for a decision only the project owner can make that you meet in ANY phase (specify, plan or implement) with no BLOCKED: reply')
   },
   'a builder that stops at a later attempt is blocked at that attempt, and no builder follows it': async src => {
@@ -3057,13 +3060,17 @@ Object.assign(scenarios, {
   'in manager mode an owner-only question of specify is decided, not a stop': async src => {
     const m = BUILD_OF(await run(src, { managerMode: true, features: [feat('a')] }, pass()))
     const o = BUILD_OF(await run(src, { features: [feat('a')] }, pass()))
-    return m.includes('In manager mode one BLOCKED: is not a stop') && m.includes('a constitution principle (W3) or a hook is still a stop') && !o.includes('In manager mode one BLOCKED: is not a stop') &&
+    return m.includes('In manager mode one BLOCKED: is not a stop') && m.includes('a managed-region principle (W3) or a hook is still a stop') && !o.includes('In manager mode one BLOCKED: is not a stop') &&
       !m.includes('meet in ANY phase') && !m.includes('an owner-only decision met in any phase') && o.includes('meet in ANY phase')
   },
   'a conflict with a principle outside the managed region never stops the builder, in manager mode or not': async src => {
     const ps = [BUILD_OF(await run(src, { features: [feat('a')] }, pass())), BUILD_OF(await run(src, { managerMode: true, features: [feat('a')] }, pass()))]
     return ps.every(p => (p.split('\n').find(l => l.startsWith('[stop:plan-constitution]')) || '').endsWith("; a conflict with any principle outside the region is not a decision only the owner can make, at specify, plan or implement: go on, and name the principle and why the entry needs the exception in the plan's Complexity Tracking table."))
   },
+  'a BLOCKED: reply on a conflict with a principle outside the managed region is no stop outside manager mode': async src =>
+    blockedLine(BUILD_OF(await run(src, { features: [feat('a')] }, pass()))).endsWith(' in the stop field.' + OWN_EXCEPTION),
+  'a BLOCKED: reply on a conflict with a principle outside the managed region is no stop in manager mode, nor decided conservatively': async src =>
+    blockedLine(BUILD_OF(await run(src, { managerMode: true, features: [feat('a')] }, pass()))).endsWith(' a managed-region principle (W3) or a hook is still a stop.' + OWN_EXCEPTION),
 })
 Object.assign(mutants, {
   '#40 the builder\'s stop is ignored': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (false) {'],
@@ -3071,8 +3078,12 @@ Object.assign(mutants, {
   '#40 every not-ready reply is read as a stop': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (built && !built.ready) {'],
   '#40 an owner-only decision met outside a BLOCKED: reply has no route to stop': ["${MANAGED ? '' : ' The same holds for a decision only the project owner can make that you meet in ANY phase", "${MANAGED ? '' : ' Also: a decision only the project owner can make that you meet in ANY phase"],
   'the builder prompt loses the clause that a principle outside the managed region never stops it': ["; a conflict with any principle outside the region is not a decision only the owner can make, at specify, plan or implement: go on, and name the principle and why the entry needs the exception in the plan's Complexity Tracking table.", '.'],
+  'a BLOCKED: reply on a conflict with a hand-written principle stops the feature outside manager mode': [" One exception: a BLOCKED: whose only cause is a conflict with a principle outside the managed region is not a stop: write what the entry asks into spec.md as the entry states it, and go on as [stop:plan-constitution] says.", "${MANAGED ? ' One exception: a BLOCKED: whose only cause is a conflict with a principle outside the managed region is not a stop: write what the entry asks into spec.md as the entry states it, and go on as [stop:plan-constitution] says.' : ''}"],
+  'a BLOCKED: reply on a conflict with a hand-written principle is decided conservatively in manager mode': [" One exception: a BLOCKED: whose only cause is a conflict with a principle outside the managed region is not a stop: write what the entry asks into spec.md as the entry states it, and go on as [stop:plan-constitution] says.", "${MANAGED ? '' : ' One exception: a BLOCKED: whose only cause is a conflict with a principle outside the managed region is not a stop: write what the entry asks into spec.md as the entry states it, and go on as [stop:plan-constitution] says.'}"],
+  'the BLOCKED: exception stretches to a principle of the managed region': ['is a conflict with a principle outside the managed region is not a stop', 'is a conflict with a principle of the constitution is not a stop'],
+  'manager mode names every constitution principle a stop again': ['a managed-region principle (W3) or a hook is still a stop', 'a constitution principle (W3) or a hook is still a stop'],
   '#40 the account hides the attempt a builder stopped at': ["result: 'blocked', attempt, because: why, lastIssues: [{ severity: 'blocker', where: 'build'", "result: 'blocked', because: why, lastIssues: [{ severity: 'blocker', where: 'build'"],
-  '#40 manager mode stops on an owner-only question': ["${MANAGED ? ' In manager mode one BLOCKED: is not a stop: an owner-only question from speckit-specify (W1) is decided as [stop:specify-markers] says, marked, and you go on; a constitution principle (W3) or a hook is still a stop.' : ''}", ''],
+  '#40 manager mode stops on an owner-only question': ["${MANAGED ? ' In manager mode one BLOCKED: is not a stop: an owner-only question from speckit-specify (W1) is decided as [stop:specify-markers] says, marked, and you go on; a managed-region principle (W3) or a hook is still a stop.' : ''}", ''],
 })
 // #31 and #32: silence is not an answer. The ancestor check prints its exit and is read from that number; every clean-tree check prints CLEAN,
 // DIRTY and the paths, or GIT-FAILED and git's exit, and a GIT-FAILED is a stop.
