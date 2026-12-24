@@ -272,6 +272,9 @@ question:
 5. **It requires a capability no feature provides.** "Auth through an external IdP" needs config and
    secrets handling no feature's objective or scope-units deliver. `uncovered: none` is now false.
 
+Report all five in the final message, one line each, `none` included: a category you do not report was
+not tested.
+
 **Categories 4 and 5 arrive looking identical** — both read as *"something has to exist before X"*.
 Tell them apart on the **coverage table**, never on the dependency graph. Name the capability the
 answer requires, then look for its owner:
