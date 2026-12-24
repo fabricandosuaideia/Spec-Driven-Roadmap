@@ -577,7 +577,7 @@ SECTION_PINS = {
         '## 1. Facts the cycle rests on (each measured by the spike, pinned release v1.4.1)': 'f3a104a45d8a1258fc0a628b3a7a206cb8bebc73c57095e6b69da6f45a8475ef',
         '## 2. The cycle for feature `F`': '63591dbd0cb6a864732d0a83a3a8db92f8d292f8a2e6e6433d004f798d6e0c74',
         "### 2a. Setup, once per project (the manager, or option A's session; before any builder starts)": '556b40cd7a3f4e2ddb6e5867f357e4276d9c0cf273fcb137b228c6cb748cb58e',
-        '### 2b. One feature': 'cc7b53d311ff80645a4d1718d6c84d96435aa1a5fc053265a33956854113625c',
+        '### 2b. One feature': '6d4a5be0d02f13021d70b2d2cf59f148e8b9e0d97d1204e26f64b9a5ce0b6936',
         '### 2c. The roadmap entry the brief reads': '5df4ee7cc3e5472694cb39aa0be859db81a4b2a5be72f55af9e5233335859692',
         '## 3. The stop table': '8f01e92baf7813c6c905f2884e120019250bf8ee03b1ef66ec19119cb7ee62e8',
         '### The setup stops': 'ca2d6c13a5610297edb0d01d1dc2705b4bc55997bb61c98c8e4de101ade658ce',

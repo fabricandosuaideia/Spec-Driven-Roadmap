@@ -3060,12 +3060,17 @@ Object.assign(scenarios, {
     return m.includes('In manager mode one BLOCKED: is not a stop') && m.includes('a constitution principle (W3) or a hook is still a stop') && !o.includes('In manager mode one BLOCKED: is not a stop') &&
       !m.includes('meet in ANY phase') && !m.includes('an owner-only decision met in any phase') && o.includes('meet in ANY phase')
   },
+  'a conflict with a principle outside the managed region never stops the builder, in manager mode or not': async src => {
+    const ps = [BUILD_OF(await run(src, { features: [feat('a')] }, pass())), BUILD_OF(await run(src, { managerMode: true, features: [feat('a')] }, pass()))]
+    return ps.every(p => (p.split('\n').find(l => l.startsWith('[stop:plan-constitution]')) || '').endsWith("; a conflict with any principle outside the region is not a decision only the owner can make, at specify, plan or implement: go on, and name the principle and why the entry needs the exception in the plan's Complexity Tracking table."))
+  },
 })
 Object.assign(mutants, {
   '#40 the builder\'s stop is ignored': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (false) {'],
   '#40 the stop is read before the no-verdict check': ['if (spare(built0)) { attempt--; continue }', "if (built0 && typeof built0.stop === 'string' && built0.stop.trim()) { blocked.add(f.name); outcomes.push({ name: f.name, result: 'blocked', because: 'stopped' }); return }\n      if (spare(built0)) { attempt--; continue }"],
   '#40 every not-ready reply is read as a stop': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (built && !built.ready) {'],
   '#40 an owner-only decision met outside a BLOCKED: reply has no route to stop': ["${MANAGED ? '' : ' The same holds for a decision only the project owner can make that you meet in ANY phase", "${MANAGED ? '' : ' Also: a decision only the project owner can make that you meet in ANY phase"],
+  'the builder prompt loses the clause that a principle outside the managed region never stops it': ["; a conflict with any principle outside the region is not a decision only the owner can make, at specify, plan or implement: go on, and name the principle and why the entry needs the exception in the plan's Complexity Tracking table.", '.'],
   '#40 the account hides the attempt a builder stopped at': ["result: 'blocked', attempt, because: why, lastIssues: [{ severity: 'blocker', where: 'build'", "result: 'blocked', because: why, lastIssues: [{ severity: 'blocker', where: 'build'"],
   '#40 manager mode stops on an owner-only question': ["${MANAGED ? ' In manager mode one BLOCKED: is not a stop: an owner-only question from speckit-specify (W1) is decided as [stop:specify-markers] says, marked, and you go on; a constitution principle (W3) or a hook is still a stop.' : ''}", ''],
 })

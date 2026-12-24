@@ -102,8 +102,9 @@ never wait for an answer, but never leave one silently unrecorded either:
   finish without it, record it as an open question, and end that feature as not done. Fill and tick `checklists/requirements.md` yourself.
 - `clarify` — not run; the roadmap's answered questions are already in `## Clarifications`.
 - `plan-constitution` — a violation of a principle inside the constitution's managed region is a hard stop naming the
-  principle (`BLOCKED: constitution principle <id>: <why>`) and that feature is not done; any other violation may be justified
-  in the plan's Complexity Tracking table.
+  principle (`BLOCKED: constitution principle <id>: <why>`) and that feature is not done; a conflict with any other principle,
+  noticed at any step (specify included), is not a decision only the project owner could make: the run goes on, and the plan's
+  Complexity Tracking table names the principle and why the entry needs the exception.
 - `implement-checklist` — with open items, proceed and record `Checklist override: proceeded with open checklist items` and the checklist files that had them; with none open, record nothing.
 - `analyze-remediation` — not run.
 - `hooks` and `constitution-command` — never use `/speckit-constitution`; a hook that fires anyway is a stop: report it and end the iteration.
