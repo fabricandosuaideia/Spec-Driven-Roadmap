@@ -664,7 +664,8 @@ them for an unattended run:
        stopped by something that is not the work, raises nothing; a relaunched pipeline does not know what an earlier run refused, so its first builder
        runs at its own level; and `"retry"` never lowers a level. An `"effort"` the file already names is used exactly as it is, never
        merged with the defaults: without `"retry"` in it nothing is raised (`"retry"` acts only at a tier where it is above a named `"implement"`; `--check-config` names each tier where it
-       cannot), without `"triage"` triage and its checker run at `"high"`, and any other role it leaves out runs at the session's effort. A file that `--init` wrote up to 5.1.0
+       cannot), without `"triage"` triage and its checker run at `"high"`, and any other role it leaves out runs at the session's effort.
+       After writing or changing `"effort"`, run `plan-pipeline.py --check-config` and tell the user each WARNING. A file that `--init` wrote up to 5.1.0
        names `"xhigh"` for `"implement"`, `"verify"` and `"review"` though nobody chose it: `--check-config` says so, and how to take today's defaults; the change is the user's.
        Which level is right depends on the model and the level together (the same name is not the same effort on two models). Anthropic's page on
        [effort](https://platform.claude.com/docs/en/build-with-claude/effort) says to start Opus 5.6 and Sonnet 5.6 at `medium` and test other levels on your own tasks;
