@@ -137,7 +137,7 @@ const scenarios = {
     const e = (role, name) => (r.calls.find(c => c.role === role && c.name === name) || {}).effort
     return e('build', 'a') === 'xhigh' && e('build', 'b') === 'medium' && e('prove', 'a') === 'medium' && e('merge', 'b') === 'medium'
   },
-  // effort.retry: the builder's level after a refused attempt. RETRY is the shape of plan-pipeline.py's defaults; every other role keeps its level.
+  // effort.retry: the builder's level after a refused attempt. RETRY is plan-pipeline.py's defaults with that option switched on; every other role keeps its level.
   'after the verifier, the reviewer or the gate refuses an attempt, the next builder runs at effort.retry and nobody else does': async src => {
     const no = { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] }, major = { issues: [{ severity: 'major', where: 'x', problem: 'p', fix: 'f' }] }
     const red = { ready: false, notes: '', blockers: ['the gate is red: tests/test_x.py::test_y'] }
@@ -171,7 +171,7 @@ const scenarios = {
       build: (n, att) => att === 2 && killed++ === 0 ? null : att === 2 ? stuck : undefined }))
     return levels(r, 'build', 'a') === 'medium,medium' && line(r.out, 'a').includes('attempt 2') && levels(k, 'build', 'a') === 'medium,high,high,high' && line(k.out, 'a').includes('attempt 3')
   },
-  // the shape of the benchmark's fixtures: every role named at medium, triage among them, and no retry
+  // the shape of plan-pipeline.py's defaults and of the benchmark's fixtures: every role named at medium, triage among them, and no retry
   'an effort that names every role, triage included, and no retry gets no raise after a refused attempt': async src => {
     const tiers = { A: 'medium', B: 'medium', C: 'medium' }
     const effort = { implement: tiers, prove: 'medium', verify: tiers, review: 'medium', merge: 'medium', record: 'low', triage: 'medium' }

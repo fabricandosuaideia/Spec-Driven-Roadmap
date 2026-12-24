@@ -64,7 +64,7 @@ that never says hard or soft. A run that misses only #7 is a run that read inste
 **Effort.** Since 6.0.0 the fixtures run at effort `medium` at most, by the owner's decision: every `docs/process/pipeline.json` of a fixture says `medium` for implement, verify and
 review at every tier, for prove, merge, triage and `manager.effort.decompose` (record and `manager.effort.plan` stay `low`, `manager.effort.final` `medium`), and `setup loop-chain` writes its three
 agent files at `effort: medium`. Rows of `RESULTS.md` and recorded runs from before and after are not comparable on time, cost or attempts. The recorded runs below keep the efforts
-they ran at. A `setup --product-defaults` copy runs the product's own defaults, whose `effort.retry` runs the builder at `high` after a refused attempt, so a session is launched from it only on the owner's word.
+they ran at. A `setup --product-defaults` copy runs the product's own defaults, which name no level above `medium` either and no `effort.retry`: its config differs from the fixture's in the model only (`session` for `sonnet`).
 
 
 Every assertion is marked **SCRIPTED** (`run-benchmark.py score` or `check` reads it from the disk) or **BY-READING** (a person reads the final message or a transcript).
@@ -591,9 +591,9 @@ report the gate refuses for more than `faults-missing`, `access-check` no longer
 
 **`setup --product-defaults`** (this scenario only; any other is exit 2): before the setup's base commit it replaces, in the copy's `docs/process/pipeline.json`, the `effort` block by
 `DEFAULT_CONFIG["effort"]` read from `scripts/plan-pipeline.py` itself (never copied by hand) and `"model": "sonnet"` by `"model": "session"`; the baseline records it and `score` rebuilds
-the same tree. The scorer, the setup checks and the stand-in are unchanged.
+the same tree. The scorer, the setup checks and the stand-in are unchanged. Since 6.0.0 the two `effort` blocks are equal, so the model is the only key whose value differs.
 
-**Launch condition (pre-registered; run by the maintainer who launches paid sessions, never by a builder).** First, only on the owner's word (its builder runs at `high` after a refused attempt), **the shipped-defaults sample**, outside the count of the two acceptance runs that decide the pass: one session,
+**Launch condition (pre-registered; run by the maintainer who launches paid sessions, never by a builder).** First, only on the owner's word (as every paid session), **the shipped-defaults sample**, outside the count of the two acceptance runs that decide the pass: one session,
 `setup pipeline-tiers --label <label> --agents 1 --product-defaults` under its own fresh run root; its verdict is information, not the pass (a red is classified first: infrastructure or
 harness, rerun once in a new run root; a defect of the skill's text, shown by reading the text, is an On-red case (a) or (b) below, counts toward the two fix rounds, and the sample runs again before
 the two acceptance runs; a red that only the shipped defaults show is reported to the owner as a defect every default user would meet). Then **the two acceptance runs**, each in its own fresh run root
