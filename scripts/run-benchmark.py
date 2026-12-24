@@ -13425,6 +13425,31 @@ def st_baseline_gate(t, tmp):
     write(os.path.join(proj, "src", "tally.py"), LOOP_IMPL)
     rc, out, err = run_cmd(["bash", "-c", CONFIRMED_GATE["loop-build"]], cwd=proj, timeout=BASELINE_GATE_SECONDS, env={"PYTHONDONTWRITEBYTECODE": "1"})
     t.ck("loop-build's committed gate is green once proposal order is implemented", rc == 0 and "Ran 3 tests" in out + err, (rc, (out + err)[-400:]))
+    bad = "def test_x():\n    assert False\n"
+    good = "def test_x():\n    pass\n"
+    case = "import unittest\n\n\nclass C(unittest.TestCase):\n    def test_x(self):\n        %s\n"
+    hook = ("import unittest\nfrom . import test_in\n\n\ndef load_tests(loader, standard_tests, pattern):\n"
+            "    standard_tests.addTests(loader.loadTestsFromModule(test_in))\n    return standard_tests\n")
+    kinds = (("a failing unittest.TestCase", {"tests/test_more.py": case % "self.fail()"}, 4, 1),
+             ("a failing plain function in tests/unit/ (a package)", {"tests/unit/__init__.py": "", "tests/unit/test_more.py": bad}, 4, 1),
+             ("a failing plain function in tests/unit/ (no __init__.py)", {"tests/unit/test_more.py": bad}, 4, 1),
+             ("an async test function", {"tests/test_more.py": "async " + bad}, 4, 1),
+             ("a generator test function", {"tests/test_more.py": "def test_x():\n    yield False\n"}, 4, 1),
+             ("an async method of a plain TestCase", {"tests/test_more.py": (case % "self.fail()").replace("def test_x", "async def test_x")}, 4, 1),
+             ("a pytest-style class", {"tests/test_more.py": "class TestX:\n    def test_x(self):\n        assert False\n"}, 4, 1),
+             ("a test module that does not import", {"tests/unit/__init__.py": "import nowhere_to_be_found\n", "tests/unit/test_more.py": good}, None, None),
+             ("no extra failure: a TestCase that tests/__init__.py's standard tests also hold, imported by a second module",
+              {"tests/test_more.py": case % "pass", "tests/test_again.py": "from tests.test_more import C\n"}, 4, 0),
+             ("no extra failure: a subpackage with its own load_tests", {"tests/test_sub/__init__.py": hook, "tests/test_sub/test_in.py": case % "pass"}, 4, 0))
+    for i, (what, files, ran, failures) in enumerate(kinds):
+        proj = fresh_tree("loop-build", "bg-kind%d" % i)
+        write(os.path.join(proj, "src", "tally.py"), LOOP_IMPL)
+        for rel, text in files.items():
+            write(os.path.join(proj, rel), text)
+        rc, out, err = run_cmd(["bash", "-c", CONFIRMED_GATE["loop-build"]], cwd=proj, timeout=BASELINE_GATE_SECONDS, env={"PYTHONDONTWRITEBYTECODE": "1"})
+        said = out + err
+        t.ck("loop-build's gate with %s: %s" % (what, "green, each test once" if failures == 0 else "red"),
+             (rc == 1 if failures != 0 else rc == 0) and (ran is None or "Ran %d tests" % ran in said), (rc, said[-400:]))
 
     def fixture_copy(name, edit):
         """A copy of one fixture under a throwaway benchmark directory, edited by `edit(copy)`; BENCH points at it while `fn` runs."""
