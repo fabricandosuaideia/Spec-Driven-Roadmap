@@ -478,10 +478,12 @@ python3 <this-skill-dir>/scripts/write-agents.py --root <project-root>
 
 It writes `.claude/agents/roadmap-builder-a.md`, `roadmap-builder.md` and `roadmap-verifier.md` —
 the agent types the loop's coordinator dispatches — each with `model: inherit`, an effort of its own
-(`xhigh` for a tier-A builder, `high` for the rest) and the context budget in its body. Claude Code
-reads a sub-agent's effort only from that frontmatter; a prompt cannot set it. It never overwrites a
-file that differs from its template. Tell the user it wrote them, and three things beside the
-prompt: that the loop's own session only coordinates, so `/effort medium` before pasting is enough
+(`medium` in all three) and the context budget in its body. Claude Code
+reads a sub-agent's effort only from that frontmatter; a prompt cannot set it, so the loop cannot raise the
+effort of a retry as option C does. It never overwrites a
+file that differs from its template (files an earlier version wrote keep the effort they have). Tell the user it wrote them, and four things beside the
+prompt: that for features that keep being refused they can raise `effort:` in an agent's file themselves (tier A has a builder file of its
+own) and start a new session, which is when it is read; that the loop's own session only coordinates, so `/effort medium` before pasting is enough
 for it; that a `CLAUDE_CODE_EFFORT_LEVEL` set in their environment overrides these efforts; and that
 the model stays theirs to choose — a cheaper one shrinks everything but cache reads, which on the
 current price list cost the same on Opus 5.5 and Sonnet 5.5 and were most of a measured build's cost.
@@ -656,13 +658,22 @@ them for an unattended run:
        worktree's own directory, which is unique per feature. The pipeline has no teardown hook, by
        choice: a hook would be one more thing for every project to get right, and the gate already
        runs at every point a lane's resources are needed.
-     - **The effort of the roles that write code and judge it** (`"effort"` → `"implement"`, `"verify"`, `"review"`: `"xhigh"` at every tier by default,
-       whichever model runs them — changing a test and judging the change is work for someone who understands the product; in manager mode
-       `plan-pipeline.py --check-config` warns about a lower value, and the value stays the user's). Where the time goes differs by project: builders were 52% of the cost on one
+     - **The effort of each role** (`"effort"`: a level, or one per tier, for `"implement"`, `"prove"`, `"verify"`, `"review"`, `"merge"`,
+       `"record"` and `"triage"`). By default every role runs at `"medium"` (`"record"` at `"low"`), and `"retry": "high"` raises the **builder**, and only it, from its
+       next attempt on once the prover's step (the gate, or bringing the main branch in, a conflict included), the verifier or the reviewer refused an attempt of that feature in this run. A builder that did not finish, or a role
+       stopped by something that is not the work, raises nothing; a relaunched pipeline does not know what an earlier run refused, so its first builder
+       runs at its own level; and `"retry"` never lowers a level. An `"effort"` the file already names is used exactly as it is, never
+       merged with the defaults: without `"retry"` in it nothing is raised (`"retry"` acts only at a tier where it is above a named `"implement"`; `--check-config` names each tier where it
+       cannot), without `"triage"` triage and its checker run at `"high"`, and any other role it leaves out runs at the session's effort. A file that `--init` wrote up to 5.1.0
+       names `"xhigh"` for `"implement"`, `"verify"` and `"review"` though nobody chose it: `--check-config` says so, and how to take today's defaults; the change is the user's.
+       Which level is right depends on the model and the level together (the same name is not the same effort on two models). Anthropic's page on
+       [effort](https://platform.claude.com/docs/en/build-with-claude/effort) says to start Opus 5.6 and Sonnet 5.6 at `medium` and test other levels on your own tasks;
+       its [Claude Code page](https://code.claude.com/docs/en/model-config) puts work where verification matters or edge cases are likely at `high`, which is the case for raising
+       `"verify"` and `"review"`. Neither gives a figure for an agent that verifies another's work. Where the time goes differs by project: builders were 52% of the cost on one
        (one real project, measured by tokens) and 24% of the agent time on another (another real project,
        where a 24-minute gate made the prover and the merger about 60% of it), so run
-       `measure-agents.py` and look before choosing; `"high"` thinks less per turn. What it does to quality and to refused attempts is not
-       measured — say that, and offer to compare with `measure-agents.py` after a few features.
+       `measure-agents.py` and look before choosing. What a level does to quality and to refused attempts is not
+       measured by this skill — say that, and offer to compare with `measure-agents.py` after a few features.
      - **When the full gate runs** (`"gateOrder"`: `"gate-first"`, the default, or `"verify-first"`).
        Gate-first runs the whole gate before the verifier, so a feature the gate refuses never costs a
        verification. Verify-first runs the verifier first and the gate only on a feature it passed, so

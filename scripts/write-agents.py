@@ -12,14 +12,17 @@ per-call effort. So the loop names an agent type, and this writes the types.
 Three definitions, each carrying the context budget in its own body so no
 dispatching prompt has to repeat it:
 
-  roadmap-builder-a   effort xhigh   a risk-tier A feature (where rework concentrated)
-  roadmap-builder     effort high    tiers B and C — the effort the measured
-                                     multi-agent build actually ran its builders at
-  roadmap-verifier    effort high    the judge is never the cheapest tier
+  roadmap-builder-a   effort medium   a risk-tier A feature (its own file, so its
+                                      effort can be raised alone)
+  roadmap-builder     effort medium   tiers B and C
+  roadmap-verifier    effort medium   the judge: a feature its builder did not verify
 
 `model: inherit` everywhere: a cheaper model is the user's call, not this
-script's. Those efforts are a starting point carried from one project, not a
-measured optimum — measure-agents.py shows what they cost.
+script's. Medium is a starting point, not a measured optimum — measure-agents.py
+shows what a run cost. A loop cannot raise the effort of one attempt, as the
+pipeline does after a refusal: for work that keeps being refused, the user edits
+`effort:` in the agent's file (it is then theirs, and left alone here) and starts
+a new session, which is when Claude Code reads it.
 
 Never overwrites a file that differs from what it would write: an edited agent is
 the user's. A file identical to the template is left alone.
@@ -71,11 +74,11 @@ Reply with one line — the feature, the verdict you wrote, and the report's pat
 
 AGENTS = {
     "roadmap-builder-a": ("Builds one risk-tier A roadmap feature when a spec-driven-roadmap loop prompt dispatches it by name. Not for general use.",
-                          "xhigh", BUILDER_BODY),
+                          "medium", BUILDER_BODY),
     "roadmap-builder": ("Builds one risk-tier B or C roadmap feature when a spec-driven-roadmap loop prompt dispatches it by name. Not for general use.",
-                        "high", BUILDER_BODY),
+                        "medium", BUILDER_BODY),
     "roadmap-verifier": ("Verifies one roadmap feature it did not build, when a spec-driven-roadmap loop prompt dispatches it by name. Not for general use.",
-                         "high", VERIFIER_BODY),
+                         "medium", VERIFIER_BODY),
 }
 
 
@@ -276,11 +279,12 @@ def selftest():
         expect("all three are written", rc == 0 and files == sorted(n + ".md" for n in AGENTS))
         text = open(os.path.join(tmp, ".claude", "agents", "roadmap-builder-a.md"), encoding="utf-8").read()
         expect("frontmatter opens the file", text.startswith("---\nname: roadmap-builder-a\n"))
-        expect("tier A builds at xhigh", "\neffort: xhigh\n" in text)
+        expect("the three agents run at medium", all(render(n).count("\neffort: ") == 1 and "\neffort: medium\n" in render(n) for n in AGENTS)
+               and "\neffort: medium\n" in text)
         expect("the model is inherited, never downgraded here", "\nmodel: inherit\n" in text)
         expect("the context budget is in the body", "offset and limit" in text)
         v = open(os.path.join(tmp, ".claude", "agents", "roadmap-verifier.md"), encoding="utf-8").read()
-        expect("the verifier changes no code", "you change no code" in v and "\neffort: high\n" in v)
+        expect("the verifier changes no code", "you change no code" in v)
         expect("the verifier body names verifier.md", "references/verifier.md" in v)
         # a reference an agent names must be a file of the skill this script ships in
         refs_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references")

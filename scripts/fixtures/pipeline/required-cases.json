@@ -248,7 +248,37 @@
    "mutant caught: manager merge without the guard's exit holds nothing",
    "manager mutant caught: manager: an unclean existing-test check does not stop the run",
    "every gate role is told that intermittent-red is a blocker it never works around",
-   "mutant caught: #47 the intermittent-red sentence is gone"
+   "mutant caught: #47 the intermittent-red sentence is gone",
+   "after the verifier, the reviewer or the gate refuses an attempt, the next builder runs at effort.retry and nobody else does",
+   "a refused attempt raises its own feature only, and the raise is by tier when effort.retry is",
+   "a builder, a prover or a verifier with no verdict raises nothing, spared or spent",
+   "a builder that did not finish raises nothing, and the raise of an earlier refusal outlives it",
+   "an effort that names every role, triage included, and no retry gets no raise after a refused attempt",
+   "effort.retry never lowers the builder, and never replaces a level the pipeline does not know",
+   "a relaunched pipeline knows no earlier refusal: its first builder runs at its own level",
+   "triage and its checker run at effort.triage, and at high when the effort does not name it",
+   "mutant caught: effort.retry never used",
+   "mutant caught: effort.retry used on the first attempt",
+   "mutant caught: effort.retry lowers the builder",
+   "mutant caught: effort.retry replaces a level it does not know",
+   "mutant caught: effort.retry decided by the attempt number",
+   "mutant caught: effort.retry raised by an earlier run's feedback",
+   "mutant caught: a prover with no verdict raises the builder",
+   "mutant caught: a red gate raises nothing",
+   "mutant caught: a verifier with no verdict raises the builder",
+   "mutant caught: a verifier refusal raises nothing",
+   "mutant caught: a reviewer refusal raises nothing",
+   "mutant caught: a builder that did not finish raises the next one",
+   "mutant caught: the raise is forgotten by the next builder that did not finish",
+   "mutant caught: the verifier is raised with the builder",
+   "mutant caught: the prover is raised with the builder",
+   "mutant caught: the reviewer is raised with the builder",
+   "mutant caught: the merger is raised with the builder",
+   "mutant caught: effort.triage ignored",
+   "mutant caught: an effort that leaves triage out loses its level",
+   "mutant caught: a retry level is assumed when the effort names none",
+   "mutant caught: a verifier that says pass over a red gate or an unmet criterion raises nothing",
+   "mutant caught: effort.retry does not know max"
   ],
   "needsVocabulary": [
    "no prompt names a removed downstream word"
@@ -367,6 +397,13 @@
    "a barrier record made for another branch than mainBranch cannot prove the main branch, so a barrier is owed",
    "a main branch git cannot read is refused, never read as nothing owed",
    "intermittentAccepted is accepted as a list of full shas, refused otherwise by name, and printed by --check-config",
+   "an absent, null or empty effort plans every role at medium, record at low and the builder's retry at high",
+   "an effort that names some roles is passed as it is: no retry named, none in the args",
+   "an effort that names every role, triage included, and no retry is passed with no retry",
+   "the levels --init wrote up to 5.1.0 are told once each, effort's and manager.effort.decompose's, and nothing is refused",
+   "one level that differs from that old block, and today's defaults, are not told",
+   "each tier where effort.retry cannot raise the builder is told with its reason, and nothing is refused",
+   "a manager project is not warned about a level its effort names, whatever it is",
    "no plan-pipeline-selftest folder is left"
   ]
  },
@@ -415,7 +452,8 @@
    "a link to a file is never written through whatever the file holds, and is reported as a link, not as `current`",
    "a link that appears between the plan and the write is not written through either (O_EXCL)",
    "the walk names a folder spelled in another case below the root, the exact path passes, and with no root only the file is judged (a listing that ignores case, as on Windows)",
-   "the walk names a folder whose listing is refused, never passes it (a listing that ignores case, as on Windows)"
+   "the walk names a folder whose listing is refused, never passes it (a listing that ignores case, as on Windows)",
+   "the three agents run at medium"
   ]
  },
  "release-entry": {

@@ -26,7 +26,7 @@ reports the comparison whether or not they go through with it — never the READ
 installers do not copy; anywhere else, such as a repository checkout or a path the user
 named → say where it is running from and that neither update route applies, so the comparison is
 against the repository), and that a roadmap run is best done on the strongest available model at
-the highest effort, which the user sets with `/model` and `/effort` **before** starting (SKILL.md,
+its default effort (`medium` on Opus 5.6 and Sonnet 5.6; higher only for an exceptionally hard roadmap), which the user sets with `/model` and `/effort` **before** starting (SKILL.md,
 "Version and model"). **Resolve that version exactly as that section prescribes** — it names the
 file to open and forbids filling the number from memory. Do not restate that procedure here; it is
 already in context, since `SKILL.md` is. **If the version cannot be read, announce `unknown`**

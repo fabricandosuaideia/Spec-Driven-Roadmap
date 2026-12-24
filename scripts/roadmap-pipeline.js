@@ -29,7 +29,7 @@ export const meta = {
 //
 // args (from plan-pipeline.py): { project, skillDir, specKit: { specsDir, report }, statusPath, mainBranch,
 //   gate, barrierGate?, barrierEvery?, model?, waitChunk?, testHint, setup, push, lanes, worktreeRoot,
-//   checklist, effort, maxAttempts, models?: { <role>: model }, gateOrder?, mergeGate?, postMerge?, verifier?: { sensor?: { A, B, C }, survivor?, rounds? }, selfMutate?: { A, B, C } (a cap of mutants per tier the builder breaks before it hands over; off unless set), barrierPending?: { base, head },
+//   checklist, effort: { <role>: level or { A, B, C }, retry?: the builder's level after a refused attempt }, maxAttempts, models?: { <role>: model }, gateOrder?, mergeGate?, postMerge?, verifier?: { sensor?: { A, B, C }, survivor?, rounds? }, selfMutate?: { A, B, C } (a cap of mutants per tier the builder breaks before it hands over; off unless set), barrierPending?: { base, head },
 //   hardware?, noVerdict?: { perFeature, consecutive }, gateExpect?, mainGate?: { command, kind, sha, proved }, spinStop?, lessons?,
 //   features: [{ name, roadmap, tier, dependsOn[], lane, worktree?, startAttempt?, feedback? }] }
 // `gateOrder` is 'gate-first' (the default: build, prove, verify) or 'verify-first' (build, verify, and the
@@ -150,6 +150,14 @@ const wt = f => Q(rawWt(f))
 const effortFor = (role, f) => {
   const e = EFFORT[role]
   return (e && typeof e === 'object') ? e[tierOf(f)] : e
+}
+// `effort.retry`: the level of a feature's builder once the prover's step (the gate, bringing the main branch in, or a git failure), the verifier or the
+// reviewer has refused an attempt of it in THIS run (a relaunch knows no earlier refusal, whatever `startAttempt` or `feedback` says, so it starts at the role's own level). It only ever raises: a `retry` that is absent, or not above the
+// role's own level, changes nothing, and neither does one beside an `implement` that is not named (that builder runs at the session's level, unknown here).
+const EFFORT_RANK = ['low', 'medium', 'high', 'xhigh', 'max']
+const builderEffort = (f, refused) => {
+  const own = effortFor('implement', f), up = refused ? effortFor('retry', f) : undefined
+  return EFFORT_RANK.includes(own) && EFFORT_RANK.indexOf(up) > EFFORT_RANK.indexOf(own) ? up : own
 }
 // One hash for the prover, the verifier and the merger: the gate's own subcommand (the diff-text hash is gone).
 const HASH = f => `python3 ${SKILL}/scripts/speckit-gate.py hash ${f.name} --root ${wt(f)}`
@@ -605,6 +613,7 @@ if (A.barrierGate && A.barrierPending && A.barrierPending.base) {
   sinceBarrier = [EARLIER]
   mergedAt[EARLIER] = { before: A.barrierPending.base, after: A.barrierPending.head }
 }
+// plan-pipeline.py's defaults name `triage` (medium); an `effort` of the project's own that leaves it out keeps the level it has always had here
 const TRIAGE_EFFORT = EFFORT.triage || 'high'
 
 // #46: gate-run's own last line ("gate-run: RED on tree <hex> (<kind>, <s>s)") is the summary of the red, not a failing test. It is dropped from the
@@ -709,6 +718,8 @@ const runFeature = async f => {
   }
   const tier = tierOf(f)
   let feedback = f.feedback || null
+  // a role that looked at an attempt said no (never a builder that did not finish, a reply that is no verdict, or none): read by builderEffort, kept to the end
+  let refused = false
   // #4: the signatures of this feature's spent refusals in this run (a refusal recorded by an earlier run is not compared), and the repeat that
   // ended the loop. Called only where a refused attempt is SPENT and `feedback` was just set, never on an `attempt--` path. `counted` is false
   // for a reply that is no verdict (`infrastructure`, or none) spent past the per-feature cap: whatever its blockers say, nothing looked at the code.
@@ -746,7 +757,7 @@ const runFeature = async f => {
     let built
     if (had) built = had.built
     else {
-      const built0 = await agent(IMPLEMENT(f, attempt, feedback), { phase: 'Build', label: `build:${f.name}:${attempt}`, schema: BUILD_SCHEMA, effort: effortFor('implement', f), ...modelFor('build') })
+      const built0 = await agent(IMPLEMENT(f, attempt, feedback), { phase: 'Build', label: `build:${f.name}:${attempt}`, schema: BUILD_SCHEMA, effort: builderEffort(f, refused), ...modelFor('build') })
       if (spare(built0)) { attempt--; continue }
       built = noVerdict(built0) ? null : built0
       if (built && built.stashed && !stashedBefore.includes(f.name)) stashedBefore.push(f.name)
@@ -780,6 +791,7 @@ const runFeature = async f => {
       if (VERIFY_FIRST && !noVerdict(proved) && (completionRefused(proved) || (proved.ready && !completionClean(proved)))) completionBlock = proved
       if (VERIFY_FIRST && proved && proved.ready && !noVerdict(proved)) readyProve = proved
       if (proved && proved.ready && !noVerdict(proved)) return true
+      if (!proveNV) refused = true
       feedback = ((proved && proved.blockers && proved.blockers.length) ? proved.blockers : ['the prover did not finish, or the gate failed'])
         .map(b => ({ severity: 'blocker', where: 'prove', problem: b, fix: 'make the gate pass on the tree with the main branch brought in' }))
       return false
@@ -806,8 +818,10 @@ const runFeature = async f => {
     const ver = noVerdict(ver0) ? null : ver0, rev = noVerdict(rev0) ? null : rev0
     // 3.48.0: `pass` and `notMet` are two fields of one reply, and a verifier that said pass while listing a criterion
     // not met was merged; it is refused like one whose gate exited non-zero.
-    let pass = !!(ver && ver.pass && ver.gateExit === 0 && serious(ver.issues).length === 0 && !((ver.notMet || []).length) &&
+    const verPass = !!(ver && ver.pass && ver.gateExit === 0 && serious(ver.issues).length === 0 && !((ver.notMet || []).length))
+    let pass = !!(verPass &&
       (tier !== 'A' || (rev && serious(rev.issues).length === 0)))
+    if ((ver && !verPass) || (rev && serious(rev.issues).length)) refused = true
     // verify-first: the full gate runs only now, for a feature that was passed. A refusal here leaves a PASS
     // report on the branch that the gate did not back; it is said in the run's account, not hidden.
     if (pass && VERIFY_FIRST) {

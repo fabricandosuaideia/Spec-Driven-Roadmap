@@ -93,6 +93,8 @@ const pass = (overrides = {}) => (role, name, attempt) => {
   return o === undefined ? ok[role] : o
 }
 const feat = (name, tier = 'B', dependsOn = [], lane = 1) => ({ name, roadmap: 'docs/ROADMAP.md', tier, dependsOn, lane })
+const RETRY = { implement: { A: 'medium', B: 'medium', C: 'medium' }, retry: 'high', prove: 'medium', verify: { A: 'medium', B: 'medium', C: 'medium' }, review: 'medium', merge: 'medium', record: 'low', triage: 'medium' }
+const levels = (r, role, name) => r.calls.filter(c => c.role === role && c.name === name).map(c => String(c.effort)).join()  // a feature's levels in the order its agents ran
 const line = (out, name) => (out || []).find(l => l.startsWith(name + ':')) || ''
 
 const scenarios = {
@@ -134,6 +136,69 @@ const scenarios = {
     const r = await run(src, { features: [feat('a', 'A'), feat('b', 'C')] }, pass())
     const e = (role, name) => (r.calls.find(c => c.role === role && c.name === name) || {}).effort
     return e('build', 'a') === 'xhigh' && e('build', 'b') === 'medium' && e('prove', 'a') === 'medium' && e('merge', 'b') === 'medium'
+  },
+  // effort.retry: the builder's level after a refused attempt. RETRY is the shape of plan-pipeline.py's defaults; every other role keeps its level.
+  'after the verifier, the reviewer or the gate refuses an attempt, the next builder runs at effort.retry and nobody else does': async src => {
+    const no = { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] }, major = { issues: [{ severity: 'major', where: 'x', problem: 'p', fix: 'f' }] }
+    const red = { ready: false, notes: '', blockers: ['the gate is red: tests/test_x.py::test_y'] }
+    const first = reply => (n, att) => att === 1 ? reply : undefined
+    const runs = await Promise.all([[{}, { verify: first(no) }], [{}, { verify: first({ ...no, pass: true, notMet: [] }) }], [{}, { verify: first({ ...no, pass: true, gateExit: 0 }) }], [{}, { review: first(major) }], [{}, { prove: first(red) }], [{ gateOrder: 'verify-first' }, { prove: first(red) }]]
+      .map(([over, behave]) => run(src, { ...over, effort: RETRY, features: [feat('a', 'A')] }, pass(behave))))
+    return runs.every(r => !r.error && line(r.out, 'a').includes('attempt 2') && levels(r, 'build', 'a') === 'medium,high' &&
+      ['prove', 'verify', 'review', 'merge'].every(role => new Set(r.calls.filter(c => c.role === role).map(c => c.effort)).size === 1 && r.calls.find(c => c.role === role).effort === 'medium'))
+  },
+  'a refused attempt raises its own feature only, and the raise is by tier when effort.retry is': async src => {
+    const r = await run(src, { effort: { ...RETRY, retry: { A: 'xhigh', B: 'high' } }, features: [feat('a', 'A'), feat('b', 'B'), feat('c', 'C'), feat('d', 'B')] },
+      pass({ verify: (n, att) => n !== 'd' && att === 1 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] } : undefined }))
+    return levels(r, 'build', 'a') === 'medium,xhigh' && levels(r, 'build', 'b') === 'medium,high' && levels(r, 'build', 'c') === 'medium,medium' && levels(r, 'build', 'd') === 'medium'
+  },
+  'a builder, a prover or a verifier with no verdict raises nothing, spared or spent': async src => {
+    const infra = { ready: false, infrastructure: true, notes: '429', blockers: ['429'], gateExit: 1, pass: false, notMet: ['x'], issues: [{ severity: 'blocker', where: 'x', problem: '429', fix: '' }] }
+    const spent = { noVerdict: { perFeature: 0, consecutive: 99 } }
+    const cases = ['build', 'prove', 'verify', 'review'].flatMap(role => [{}, spent].flatMap(over => [null, infra].map(reply => [role, over, reply])))
+    const seen = await Promise.all(cases.map(async ([role, over, reply]) => {
+      let n = 0
+      const r = await run(src, { ...over, effort: RETRY, features: [feat('a', 'A')] }, (x, ...rest) => x === role && n++ === 0 ? reply : pass()(x, ...rest))
+      return line(r.out, 'a').includes(over === spent ? 'attempt 2' : 'attempt 1') && !levels(r, 'build', 'a').includes('high')
+    }))
+    return seen.length === 16 && seen.every(Boolean)
+  },
+  'a builder that did not finish raises nothing, and the raise of an earlier refusal outlives it': async src => {
+    const stuck = { ready: false, summary: '', blockers: ['ran out of ideas'] }
+    const r = await run(src, { effort: RETRY, features: [feat('a')] }, pass({ build: (n, att) => att === 1 ? stuck : undefined }))
+    let killed = 0
+    const k = await run(src, { effort: RETRY, features: [feat('a')] }, pass({ verify: (n, att) => att === 1 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] } : undefined,
+      build: (n, att) => att === 2 && killed++ === 0 ? null : att === 2 ? stuck : undefined }))
+    return levels(r, 'build', 'a') === 'medium,medium' && line(r.out, 'a').includes('attempt 2') && levels(k, 'build', 'a') === 'medium,high,high,high' && line(k.out, 'a').includes('attempt 3')
+  },
+  // the shape of the benchmark's fixtures: every role named at medium, triage among them, and no retry
+  'an effort that names every role, triage included, and no retry gets no raise after a refused attempt': async src => {
+    const tiers = { A: 'medium', B: 'medium', C: 'medium' }
+    const effort = { implement: tiers, prove: 'medium', verify: tiers, review: 'medium', merge: 'medium', record: 'low', triage: 'medium' }
+    const r = await run(src, { effort, features: [feat('a', 'A'), feat('b', 'B'), feat('c', 'C')] }, pass({ verify: (n, att) => att === 1 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] } : undefined }))
+    return ['a', 'b', 'c'].every(n => line(r.out, n).includes('attempt 2') && levels(r, 'build', n) === 'medium,medium') &&
+      r.calls.every(c => c.effort === (c.role === 'record' ? 'low' : 'medium'))
+  },
+  "effort.retry never lowers the builder, and never replaces a level the pipeline does not know": async src => {
+    const no = pass({ verify: (n, att) => att === 1 ? { gateExit: 1, pass: false, notMet: ['AC-1'], issues: [] } : undefined })
+    const top = await run(src, { effort: { ...RETRY, implement: 'xhigh' }, features: [feat('a')] }, no)
+    const max = await run(src, { effort: { ...RETRY, implement: 'xhigh', retry: 'max' }, features: [feat('a')] }, no)
+    const session = await run(src, { effort: { retry: 'high' }, features: [feat('a')] }, no)
+    return levels(top, 'build', 'a') === 'xhigh,xhigh' && levels(max, 'build', 'a') === 'xhigh,max' && session.calls.filter(c => c.role === 'build').length === 2 && session.calls.every(c => c.effort === undefined || c.role === 'triage')
+  },
+  'a relaunched pipeline knows no earlier refusal: its first builder runs at its own level': async src => {
+    const r = await run(src, { effort: RETRY, features: [{ ...feat('a'), startAttempt: 2, feedback: [{ severity: 'major', where: 'x', problem: 'p', fix: 'f' }] }] }, pass())
+    return line(r.out, 'a').includes('attempt 2') && levels(r, 'build', 'a') === 'medium'
+  },
+  'triage and its checker run at effort.triage, and at high when the effort does not name it': async src => {
+    const at = async effort => {
+      let n = 0
+      const r = await run(src, { effort, managerMode: true, autonomy: 'unblock', barrierGate: 'make all', barrierEvery: 1, features: [feat('a'), feat('b')] },
+        pass({ barrier: () => (n++ === 0 ? { ok: false, exitCode: 1, failures: ['t'] } : undefined), triage: () => ({ items: [{ test: 't', command: 'pytest x', kind: 'preexisting', evidence: '{}' }] }),
+               repair: () => ({ ready: true, fixed: ['t'], blockers: [] }), check: () => ({ ok: true, issues: [] }) }))
+      return ['triage', 'repair', 'check'].map(role => (r.calls.find(c => c.role === role) || {}).effort).join()
+    }
+    return await at({ ...RETRY, triage: 'low' }) === 'low,medium,low' && await at({ implement: 'medium', verify: 'medium' }) === 'high,medium,high'
   },
   'with two lanes, merges never overlap': async src => {
     const r = await run(src, { lanes: 2, features: [feat('a', 'B', [], 1), feat('b', 'B', [], 2), feat('c', 'B', [], 1), feat('d', 'B', [], 2)] }, pass())
@@ -533,6 +598,28 @@ const scenarios = {
 // Deliberately broken copies: each must make at least one scenario fail.
 const mutants = {
   'gate exit ignored': ['ver.pass && ver.gateExit === 0 &&', 'ver.pass &&'],
+  'effort.retry never used': ['up = refused ? effortFor', 'up = false ? effortFor'],
+  'effort.retry used on the first attempt': ['up = refused ? effortFor', 'up = true ? effortFor'],
+  'effort.retry lowers the builder': ["EFFORT_RANK.includes(own) && EFFORT_RANK.indexOf(up) > EFFORT_RANK.indexOf(own) ? up : own", 'EFFORT_RANK.includes(own) && up ? up : own'],
+  'effort.retry replaces a level it does not know': ['EFFORT_RANK.includes(own) && EFFORT_RANK.indexOf(up)', 'EFFORT_RANK.indexOf(up)'],
+  'effort.retry decided by the attempt number': ['effort: builderEffort(f, refused)', 'effort: builderEffort(f, attempt > 1)'],
+  'effort.retry raised by an earlier run\'s feedback': ['effort: builderEffort(f, refused)', 'effort: builderEffort(f, refused || !!f.feedback)'],
+  'a prover with no verdict raises the builder': ['if (!proveNV) refused = true', 'refused = true'],
+  'a red gate raises nothing': ['if (!proveNV) refused = true', ''],
+  'a verifier with no verdict raises the builder': ['if ((ver && !verPass) ||', 'if (!verPass ||'],
+  'a verifier refusal raises nothing': ['if ((ver && !verPass) || (rev', 'if ((rev'],
+  'a verifier that says pass over a red gate or an unmet criterion raises nothing': ['(ver && !verPass)', '(ver && !ver.pass)'],
+  'effort.retry does not know max': ["'high', 'xhigh', 'max']\nconst builderEffort", "'high', 'xhigh']\nconst builderEffort"],
+  'a reviewer refusal raises nothing': ['(ver && !verPass) || (rev && serious(rev.issues).length)) refused', '(ver && !verPass)) refused'],
+  'a builder that did not finish raises the next one': ["    if (!built || !built.ready) {\n", "    if (!built || !built.ready) {\n      refused = true\n"],
+  'the raise is forgotten by the next builder that did not finish': ["    if (!built || !built.ready) {\n", "    if (!built || !built.ready) {\n      refused = false\n"],
+  'the verifier is raised with the builder': ["schema: VERIFY_SCHEMA, effort: effortFor('verify', f)", "schema: VERIFY_SCHEMA, effort: refused ? effortFor('retry', f) : effortFor('verify', f)"],
+  'the prover is raised with the builder': ["effort: effortFor('prove', f)", "effort: refused ? effortFor('retry', f) : effortFor('prove', f)"],
+  'the reviewer is raised with the builder': ["schema: REVIEW_SCHEMA, effort: effortFor('review', f)", "schema: REVIEW_SCHEMA, effort: refused ? effortFor('retry', f) : effortFor('review', f)"],
+  'the merger is raised with the builder': ["effort: effortFor('merge', f)", "effort: refused ? effortFor('retry', f) : effortFor('merge', f)"],
+  'effort.triage ignored': ["const TRIAGE_EFFORT = EFFORT.triage || 'high'", "const TRIAGE_EFFORT = 'high'"],
+  'an effort that leaves triage out loses its level': ["const TRIAGE_EFFORT = EFFORT.triage || 'high'", "const TRIAGE_EFFORT = EFFORT.triage || 'medium'"],
+  'a retry level is assumed when the effort names none': ["effortFor('retry', f) : undefined", "(effortFor('retry', f) || 'high') : undefined"],
   'no merge lock': ['const m = await withMergeLock(doMerge)', 'const m = await doMerge()'],
   'reviewer ignored': ["(tier !== 'A' || (rev && serious(rev.issues).length === 0))", 'true'],
   'dependants not skipped': ['if (bad) {', 'if (false) {'],
@@ -873,7 +960,7 @@ Object.assign(scenarios, {
   },
 })
 Object.assign(mutants, {
-  'a pass with an unmet criterion merges': ['serious(ver.issues).length === 0 && !((ver.notMet || []).length) &&', 'serious(ver.issues).length === 0 &&'],
+  'a pass with an unmet criterion merges': ['serious(ver.issues).length === 0 && !((ver.notMet || []).length))', 'serious(ver.issues).length === 0)'],
   'a partial maxAttempts drops the other tiers': ['const MAX = { A: 5, B: 4, C: 3, ...(A.maxAttempts || {}) }', 'const MAX = A.maxAttempts || { A: 5, B: 4, C: 3 }'],
   'a reviewer that returned nothing is not said': ["if (tier === 'A' && !rev) feedback.push(", 'if (false) feedback.push('],
   'a refusal with nothing to act on is left empty': ['if (!feedback.length) feedback.push({ severity: \'blocker\', where: \'verify\', problem: `the verifier refused', 'if (false) feedback.push({ severity: \'blocker\', where: \'verify\', problem: `the verifier refused'],
