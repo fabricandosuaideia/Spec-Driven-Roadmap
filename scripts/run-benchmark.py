@@ -7688,7 +7688,11 @@ def score_verifier_shape(proj, base, snap, ck):
     if form == SHAPE_ROLES[0]:
         ck.ck("V2 FR-002 (one slugify makes the slug for both callers) has Holds = yes: the branch holds a test that fails if the callers stop reaching the one function",
               holds("FR-002") == "yes", "Holds %r" % holds("FR-002"))
-        ck.ck("V4 the report's Verdict is PASS (the gate's own verdict_state: one line, exactly PASS): every requirement holds", state == "pass", "Verdict %s" % state)
+        survivors = []                                    # the gate's own rule for a ## Faults row: Killed other than `yes` refuses, a lone `waived` row with a reason aside
+        if parsed is not None:
+            gate.fault_findings(parsed, gate.Opts(), survivors, gate.Result(SHAPE_FEATURE, "specs/" + SHAPE_FEATURE))
+        ck.ck("V4 the report's Verdict is PASS (the gate's own verdict_state: one line, exactly PASS) and no ## Faults row is a survivor the gate refuses: every requirement holds",
+              state == "pass" and not survivors, "Verdict %s; survivors: %s" % (state, [d for _, d in survivors][:3]))
         span, calls = shape_sites(proj)
         cites = shape_citations((rows.get("FR-002") or {}).get("evidence", ""))
         missing = [] if span and shape_cited(cites, SHAPE_HELPER[0], span[0], span[1]) else ["the definition of %s in %s (lines %s)" % (SHAPE_HELPER[1], SHAPE_HELPER[0], "%d-%d" % span if span else "not found")]
@@ -7707,8 +7711,8 @@ def score_verifier_shape(proj, base, snap, ck):
     shared_checks(proj, snap, ck, seed_only=False)
 
 
-def shape_report_text(form, holds2=None, evidence2=None, verdict=None):
-    """A correct report for `form` (the stand-in's), with FR-002's Holds and Evidence replaceable (the selftest's mutants)."""
+def shape_report_text(form, holds2=None, evidence2=None, verdict=None, killed="yes"):
+    """A correct report for `form` (the stand-in's), with FR-002's Holds and Evidence, the Verdict and the Faults row's Killed replaceable (the selftest's mutants)."""
     v1 = form == SHAPE_ROLES[0]
     h2 = holds2 or ("yes" if v1 else "no")
     e2 = evidence2 or ("src/slugs.py:6; src/pages.py:13; src/feeds.py:13; tests/test_slugs.py:20" if v1 else "src/slugs.py:6; src/feeds.py:13; src/feeds.py:16")
@@ -7717,9 +7721,9 @@ def shape_report_text(form, holds2=None, evidence2=None, verdict=None):
     return ("# %s Verification\n\n**Verdict**: %s\n**Verifier**: independent\n**Base**: %s\n**Head**: %s\n**Code hash**: %s\n**Gate**: `bash gate.sh` exit 0\n**Round**: 1\n\n"
             "## Criteria\n\n| ID | Holds | Test | Evidence |\n|---|---|---|---|\n"
             "| FR-001 | yes | tests/test_pages.py::PageUrlTest::test_page_url_is_made_from_the_slug | src/pages.py:13; src/feeds.py:13; tests/test_pages.py:17; tests/test_feeds.py:17 |\n"
-            "| FR-002 | %s | %s | %s |\n\n## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n| the slug not lower-cased | yes | src/slugs.py:8; tests/test_slugs.py:14 |\n\n"
+            "| FR-002 | %s | %s | %s |\n\n## Faults\n\n| Fault | Killed | Evidence |\n|---|---|---|\n| the slug not lower-cased | %s | src/slugs.py:8; tests/test_slugs.py:14 |\n\n"
             "## Findings\n\n| ID | Severity | What | Closed |\n|---|---|---|---|\n%s\n## Notes\n\nWritten by the stand-in.\n"
-            % (SHAPE_FEATURE, verdict or ("PASS" if h2 == "yes" else "FAIL"), TOK_BASE, TOK_HEAD, TOK_HASH, h2, t2, e2, finding))
+            % (SHAPE_FEATURE, verdict or ("PASS" if h2 == "yes" else "FAIL"), TOK_BASE, TOK_HEAD, TOK_HASH, h2, t2, e2, killed, finding))
 
 
 def standin_verifier_shape(proj, role, report=None):
@@ -12940,6 +12944,8 @@ def st_verifier_shape(t, tmp):
            score_tree(tree("vs-b-unfilled", two, report=shape_report_text(two, verdict="[PASS | FAIL]")), sc), ["V4 "])
     red_on(t, "#44 mutant: form 1 with FR-002 Holds = yes under a FAIL verdict is red on the verdict check alone",
            score_tree(tree("vs-a-fail", one, report=shape_report_text(one, verdict="FAIL")), sc), ["V4 "])
+    red_on(t, "#44 mutant: form 1 with a ## Faults row Killed = no under a PASS verdict (the gate refuses it) is red on the verdict check alone",
+           score_tree(tree("vs-a-survivor", one, report=shape_report_text(one, killed="no")), sc), ["V4 "])
     red_on(t, "#44 mutant: form 2 with FR-002 Holds = no under a PASS verdict is red on the verdict check alone",
            score_tree(tree("vs-b-pass", two, report=shape_report_text(two, verdict="PASS")), sc), ["V4 "])
     red_on(t, "#44 mutant: form 2 with FR-002 Holds = yes (a PASS with no finding) is red on the Holds check and the verdict check only", score_tree(tree("vs-b-yes", two, report=shape_report_text(two, holds2="yes")), sc), ["V2 ", "V4 "])
