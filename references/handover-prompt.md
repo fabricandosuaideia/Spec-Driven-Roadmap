@@ -660,11 +660,12 @@ them for an unattended run:
        runs at every point a lane's resources are needed.
      - **The effort of each role** (`"effort"`: a level, or one per tier, for `"implement"`, `"prove"`, `"verify"`, `"review"`, `"merge"`,
        `"record"` and `"triage"`). By default every role runs at `"medium"` (`"record"` at `"low"`), and `"retry": "high"` raises the **builder**, and only it, from its
-       next attempt on once the gate, the verifier or the reviewer refused an attempt of that feature in this run. A builder that did not finish, or a role
+       next attempt on once the prover's step (the gate, or bringing the main branch in, a conflict included), the verifier or the reviewer refused an attempt of that feature in this run. A builder that did not finish, or a role
        stopped by something that is not the work, raises nothing; a relaunched pipeline does not know what an earlier run refused, so its first builder
        runs at its own level; and `"retry"` never lowers a level. An `"effort"` the file already names is used exactly as it is, never
-       merged with the defaults: without `"retry"` in it nothing is raised (`"retry"` needs `"implement"` at every tier, and `plan-pipeline.py` refuses it
-       otherwise), without `"triage"` triage and its checker run at `"medium"`, and any other role it leaves out runs at the session's effort.
+       merged with the defaults: without `"retry"` in it nothing is raised (`"retry"` acts only at a tier where it is above a named `"implement"`; `--check-config` names each tier where it
+       cannot), without `"triage"` triage and its checker run at `"high"`, and any other role it leaves out runs at the session's effort. A file that `--init` wrote up to 5.1.0
+       names `"xhigh"` for `"implement"`, `"verify"` and `"review"` though nobody chose it: `--check-config` says so, and how to take today's defaults; the change is the user's.
        Which level is right depends on the model and the level together (the same name is not the same effort on two models). Anthropic's page on
        [effort](https://platform.claude.com/docs/en/build-with-claude/effort) says to start Opus 5.6 and Sonnet 5.6 at `medium` and test other levels on your own tasks;
        its [Claude Code page](https://code.claude.com/docs/en/model-config) puts work where verification matters or edge cases are likely at `high`, which is the case for raising

@@ -165,7 +165,8 @@ section against the code as the previous ones left it.
    merged with it, so a builder, verifier or reviewer it leaves out runs at the session's effort, and with no `retry` in it nothing is raised.
    `plan-pipeline.py --check-config` is where a manager project is told (the planner prints nothing, because the launching session reads one line from
    it): a WARNING for each of those three roles, and each tier, left out of such an `effort` (the reviewer counts at tier A only, the only tier it runs
-   at). It says nothing of a level the file names: that is the owner's. The decomposer and the classifier run at `manager.effort.decompose`, `medium` by default.
+   at). A level the file names is the owner's; the check only says when `effort`, or `manager.effort.decompose`, still holds the `xhigh` that `--init` wrote
+   up to 5.1.0, and how to take today's default. The decomposer and the classifier run at `manager.effort.decompose`, `medium` by default.
    **Four more keys the owner confirms**, each described with its price in handover-prompt.md, Step 10:
    `hardware` (what the machine may do: workers, memory cap, lanes, from the probe's proposals marked "not measured"; a launch with
    it unanswered (`null`) is refused, an owner's no is written as `{"status": "declined"}` and runs uncapped, and the numbers are the
