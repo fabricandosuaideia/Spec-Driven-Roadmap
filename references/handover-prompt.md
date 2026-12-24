@@ -367,6 +367,9 @@ the seed's blocker, so Step 10's blocker branch reports the question instead of 
 over a command. An uncapped fixpoint is how a check designed to protect an unattended run becomes an
 unattended run of its own.
 
+Report all five in the final message, one line each, `none` included: a category you do not report was
+not tested.
+
 **5. Recompute the seed if anything moved.** Closing a question can discharge a question-only feature
 (Step 2's exception), which changes the target and the remaining order — and it clears the Step 6
 blocker. If any question was closed or any feature moved, re-run Steps 2–6 before emitting
