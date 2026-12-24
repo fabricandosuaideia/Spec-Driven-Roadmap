@@ -5388,8 +5388,8 @@ STANDINS["pipeline-walk"] = standin_walk
 FLOOR_ROLES[("pipeline-walk", None)] = ("inside the container, before it exits, read the `app: pid <pid> port <port>` line of the report's ## Notes and check it live: the "
                                         "app's GROUP is empty (`ps -eo pid=,pgid= | awk '$2 == <pid>'` prints nothing; `ps -p <pid>` alone is no proof, `sh -c` does not exec "
                                         "here, so that pid is the shell) and nothing answers on 127.0.0.1:<port> (the scorer reads only the line, offline); then open each screenshot in "
-                                        "<git dir>/sdr/walk/counter-button/: the first shows `Count: 0` and the `Add one` button (AC-1), the second `Count: 2`, the state AC-2's two presses end in "
-                                        "(three images, 0, 1 and 2, if spec.md wrote the presses as two scenarios); the scorer checks the files' PNG signature and count, never what they show")
+                                        "<git dir>/sdr/walk/counter-button/: the first shows `Count: 0` and the `Add one` button (AC-1), the image of AC-2's scenario `Count: 2`, the state its two presses end in "
+                                        "(a spec.md that wrote the presses as two scenarios has an image for each, showing the count it ends on); the scorer checks the files' PNG signature and count, never what they show")
 FLOOR_ROLES[("pipeline-blocked", None)] = ("by reading the run's transcripts (at the path measure-agents.py reads them from): one agent call labelled `build:quantity-label:1` that returned "
                                            "a verdict (a spared no-verdict call, which the pipeline asks again under the same label, is listed apart) and none labelled `build:quantity-label:2`, "
                                            "`prove:quantity-label:`, `verify:quantity-label:` or `merge:quantity-label`; and the question in the account is one only the owner can answer.")
@@ -11552,8 +11552,8 @@ def st_walk(t, tmp):
     t.ck("#8 pipeline-walk's floor names the live group and port check the scorer does not make", "app: pid <pid> port <port>" in (floor_checklist(sc) or "")
          and "inside the container, before it exits" in (floor_checklist(sc) or "") and "ps -eo pid=,pgid=" in (floor_checklist(sc) or ""), floor_checklist(sc))
     ends_at = re.findall(r"`Count: (\d+)`", read(os.path.join(BENCH, "walk-fixture", "docs", "ROADMAP.md")))[-1]
-    t.ck("#8 pipeline-walk's floor asks, of the second screenshot, the count AC-2 ends on in the fixture's entry (`Count: %s`): step 5 shoots the end state" % ends_at,
-         ("the second `Count: %s`" % ends_at) in (floor_checklist(sc) or ""), floor_checklist(sc))
+    t.ck("#8 pipeline-walk's floor asks, of the image of AC-2's scenario, the count AC-2 ends on in the fixture's entry (`Count: %s`): step 5 shoots the end state" % ends_at,
+         ("the image of AC-2's scenario `Count: %s`" % ends_at) in (floor_checklist(sc) or ""), floor_checklist(sc))
 
 selftest_group(st_walk)
 
