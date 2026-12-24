@@ -162,11 +162,12 @@ section against the code as the previous ones left it.
    **Effort.** Every role of the pipeline defaults to `medium` (the recorder to `low`), a builder sent back after a refusal included. `effort.retry`, a higher
    level for that builder's next attempts, is an option, off by default; handover-prompt.md, Step 10, says when it acts, when it may be worth its time and
    tokens, and what speaks for a higher level for the verifier and the reviewer. These are defaults: a
-   `pipeline.json` with no `effort` key, or an empty one, plans with it, and one that names some roles is NOT
-   merged with it, so a builder, verifier or reviewer it leaves out runs at the session's effort, and with no `retry` in it nothing is raised.
+   `pipeline.json` with no `effort` key, or an empty one, plans with them, and one that names some roles is NOT
+   merged with them, so a builder, verifier or reviewer it leaves out runs at the session's effort, triage and its checker (level `unblock`), left out, run at `high`,
+   and with no `retry` in it nothing is raised.
    `plan-pipeline.py --check-config` is where a manager project is told (the planner prints nothing, because the launching session reads one line from
    it): a WARNING for each of those three roles, and each tier, left out of such an `effort` (the reviewer counts at tier A only, the only tier it runs
-   at). A level the file names is the owner's; the check only says when `effort`, or `manager.effort.decompose`, still holds the `xhigh` that `--init` wrote
+   at), and one at level `unblock` for a left-out `triage`. A level the file names is the owner's; the check only says when `effort`, or `manager.effort.decompose`, still holds the `xhigh` that `--init` wrote
    up to 5.1.0, and how to take today's default. The decomposer and the classifier run at `manager.effort.decompose`, `medium` by default.
    **Four more keys the owner confirms**, each described with its price in handover-prompt.md, Step 10:
    `hardware` (what the machine may do: workers, memory cap, lanes, from the probe's proposals marked "not measured"; a launch with

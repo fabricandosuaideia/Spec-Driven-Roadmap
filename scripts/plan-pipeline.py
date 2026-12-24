@@ -893,10 +893,12 @@ def config_problems(cfg):
             out.append("effort has no role %s; the roles are %s (retry is the builder's next attempt after a refused one)" % (", ".join(badr), ", ".join(EFFORT_ROLES)))
         for role, lv in ef.items():
             levels = lv.values() if isinstance(lv, dict) else [lv]
-            if isinstance(lv, dict) and sorted(lv) != sorted(set(lv) & set(TIERS)):
+            if role == "triage" and isinstance(lv, dict):
+                out.append("effort.triage takes one level: a barrier covers features of several tiers; not: %r" % (lv,))
+            elif isinstance(lv, dict) and sorted(lv) != sorted(set(lv) & set(TIERS)):
                 out.append("effort.%s names a tier that is not A, B or C" % role)
             elif any(x not in EFFORT_LEVELS for x in levels):
-                out.append("effort.%s takes %s (or an object by tier A, B, C of them); not: %r" % (role, ", ".join(EFFORT_LEVELS), lv))
+                out.append("effort.%s takes %s%s; not: %r" % (role, ", ".join(EFFORT_LEVELS), "" if role == "triage" else " (or an object by tier A, B, C of them)", lv))
     ma = cfg.get("maxAttempts")
     if ma is not None and not (isinstance(ma, dict) and all(k in TIERS and _whole(v, 1) for k, v in ma.items())):
         out.append("maxAttempts takes a whole number of at least 1 for A, B and C; not: %r" % (ma,))
@@ -1018,6 +1020,9 @@ def config_problems(cfg):
                 badk = sorted(k for k in ef if k not in MANAGER_EFFORT_KEYS)
                 if badk:
                     out.append("manager.effort has no key %s; the keys are %s" % (", ".join(badk), ", ".join(MANAGER_EFFORT_KEYS)))
+                for k in MANAGER_EFFORT_KEYS:
+                    if k in ef and ef[k] not in EFFORT_LEVELS:  # a null here is not the default: it would reach the agent as no level, the session's
+                        out.append("manager.effort.%s takes %s (leave the key out for the default); not: %r" % (k, ", ".join(EFFORT_LEVELS), ef[k]))
     return out
 
 
@@ -1827,6 +1832,9 @@ x
                 ("a postMerge that is only spaces", {"postMerge": "  "}, "postMerge"), ("a postMerge that is a list", {"postMerge": ["a"]}, "postMerge"),
                 ("an effort for a role that does not exist", {"effort": {"implementer": "high"}}, "implementer"),
                 ("an effort.retry level that does not exist", {"effort": {"implement": "medium", "retry": "ultra"}}, "effort.retry takes"),
+                ("an effort.triage by tier", {"effort": {"implement": "medium", "triage": {"A": "medium", "B": "medium", "C": "medium"}}}, "effort.triage takes one level"),
+                ("a manager.effort level that does not exist", {"manager": {"effort": {"decompose": "hihg"}}}, "manager.effort.decompose takes"),
+                ("a manager.effort level that is null", {"manager": {"effort": {"plan": None}}}, "manager.effort.plan takes"),
                 ("an effort.retry by a tier that does not exist", {"effort": {"implement": "medium", "retry": {"Z": "high"}}}, "effort.retry names a tier"),
                 ("an effort level that does not exist", {"effort": {"prove": "ultra"}}, "effort.prove"),
                 ("an effort by a tier that does not exist", {"effort": {"verify": {"A": "high", "Z": "low"}}}, "effort.verify"),
@@ -2197,6 +2205,13 @@ x
                code == code2 == 0 and out.count("WARNING  effort.retry") == 2 and "tier A: it is not above effort.implement (high)" in out
                and "tier C: effort.implement names no level" in out and out2.count("WARNING  effort.retry") == 2
                and "tier A: it is not above effort.implement (medium)" in out2 and "tier C: effort.retry names no level" in out2)
+        unblock = dict(mw["manager"], autonomy="unblock")
+        named = {"implement": "medium", "verify": "medium", "review": "medium"}
+        told = [check_with({"manager": m, "effort": e}) for m, e in ((unblock, named), (unblock, dict(named, triage="medium")), (unblock, {}), (mw["manager"], named), (dict(unblock, delegation=""), named))]
+        expect("at level unblock an effort that names no triage is told once: triage and its checker run at high", told[0][0] == 0
+               and told[0][1].count("WARNING  effort") == 1 and "WARNING  effort.triage is not set: at level unblock triage and its checker run at high" in told[0][1])
+        expect("an effort that names triage, an empty one, level decide and a project with no delegation are not told about triage",
+               all(c == 0 and "WARNING  effort" not in o for c, o in told[1:]))
         code, out = check_with({"manager": dict(mw["manager"]), "effort": {}})
         expect("an empty effort plans with the defaults and is not warned about", code == 0 and "WARNING  effort" not in out)
         code, out = check_with({"manager": dict(mw["manager"], delegation=""), "effort": partial})
@@ -2551,6 +2566,10 @@ def check_config(root, cfg_path, roadmap_rel=None):
                     WARNED[0] += 1
                     print("WARNING  effort.%s is not set for %s: it runs at the session's effort, whatever that is (an effort that names some roles is not merged with "
                           "the defaults)" % (role, tier))
+        # triage and its checker run at level unblock only, and roadmap-pipeline.js gives them `high`, never the session's level, when the effort leaves them out
+        if ef and ef.get("triage") is None and mgr.get("autonomy") == "unblock":
+            WARNED[0] += 1
+            print("WARNING  effort.triage is not set: at level unblock triage and its checker run at high (an effort that names some roles is not merged with the defaults)")
     for ln in effort_warnings(cfg):
         WARNED[0] += 1
         print("WARNING  " + ln)

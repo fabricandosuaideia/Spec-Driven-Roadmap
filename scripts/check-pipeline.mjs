@@ -3123,6 +3123,21 @@ Object.assign(scenarios, {
     return !r.error && roleCount(r, 'build') === 1 && !r.calls.some(c => ['prove', 'verify', 'review', 'merge'].includes(c.role)) &&
       line(r.out, 'a') === 'a: blocked (attempt 1) — the builder stopped on a question only the owner can answer: ' + Q40 && r.out.filter(l => l.startsWith('a:')).length === 1
   },
+  'a question of 919 characters reaches the account and the record whole, its last words included': async src => {
+    const tail = ' Options: (a) 14 dias, (b) 30 dias, (c) n\u00e3o reembolsar.'
+    const q = ('\u00c9 preciso decidir a devolu\u00e7\u00e3o. '.repeat(40)).slice(0, 919 - tail.length) + tail
+    const r = await run(src, { features: [feat('a')] }, pass({ build: () => ({ ready: false, summary: '', blockers: [], stop: q }) }))
+    const said = 'the builder stopped on a question only the owner can answer: ' + q.replace(/[^\x20-\x7e]/g, c => '\\x' + c.charCodeAt(0).toString(16))
+    const p = (r.calls.find(c => c.role === 'record') || {}).prompt || ''
+    const o = JSON.parse(p.slice(p.indexOf('The account:\n') + 13)).find(x => x.name === 'a')
+    return !r.error && q.length === 919 && line(r.out, 'a') === 'a: blocked (attempt 1) \u2014 ' + said && said.endsWith('(c) n\\xe3o reembolsar.') && o.because === said && o.lastIssues[0].problem === said
+  },
+  'a question of 4000 characters is whole, and a longer one is cut there and says so': async src => {
+    const at = async n => line((await run(src, { features: [feat('a')] }, pass({ build: () => ({ ready: false, summary: '', blockers: [], stop: 'q'.repeat(n - 1) + '?' }) }))).out, 'a')
+    const head = 'a: blocked (attempt 1) \u2014 the builder stopped on a question only the owner can answer: '
+    const accents = line((await run(src, { features: [feat('a')] }, pass({ build: () => ({ ready: false, summary: '', blockers: [], stop: '\u00e9'.repeat(3999) + '?' }) }))).out, 'a')
+    return accents === head + '\\xe9'.repeat(3999) + '?' && await at(4000) === head + 'q'.repeat(3999) + '?' && await at(4001) === head + 'q'.repeat(4000) + ' [cut by the pipeline: the first 4000 of 4001 characters]'
+  },
   'a stop inside a reply that is no verdict is spared, never a stop': async src => {
     let n = 0
     const r = await run(src, { features: [feat('a')] }, pass({ build: () => (n++ === 0 ? { infrastructure: true, ready: false, summary: '', blockers: [], stop: 'x' } : undefined) }))
@@ -3160,6 +3175,10 @@ Object.assign(scenarios, {
     blockedLine(BUILD_OF(await run(src, { managerMode: true, features: [feat('a')] }, pass()))).endsWith(' a managed-region principle (W3) or a hook is still a stop.' + OWN_EXCEPTION),
 })
 Object.assign(mutants, {
+  '#40 the question is cut at 600 characters again': ['const QUESTION_MAX = 4000', 'const QUESTION_MAX = 600'],
+  '#40 the question is measured after its accents are escaped': ['const chars = Array.from(String(s))', 'const chars = Array.from(plain(s))'],
+  '#40 a cut question does not say so': [" [cut by the pipeline: the first ${QUESTION_MAX} of ${chars.length} characters]", ''],
+  '#40 a question has no limit': ['chars.length > QUESTION_MAX ?', 'false ?'],
   '#40 the builder\'s stop is ignored': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (false) {'],
   '#40 the stop is read before the no-verdict check': ['if (spare(built0)) { attempt--; continue }', "if (built0 && typeof built0.stop === 'string' && built0.stop.trim()) { blocked.add(f.name); outcomes.push({ name: f.name, result: 'blocked', because: 'stopped' }); return }\n      if (spare(built0)) { attempt--; continue }"],
   '#40 every not-ready reply is read as a stop': ["if (built && typeof built.stop === 'string' && built.stop.trim()) {", 'if (built && !built.ready) {'],
