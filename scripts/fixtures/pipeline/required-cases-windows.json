@@ -2606,7 +2606,9 @@
    "the pointer worktree holds only what the gate needs",
    "no speckit-seed-selftest folder is left",
    "owed_skips_a_roadmap_changed_only_in_its_status_block",
-   "owed_never_lists_a_nested_docs_path"
+   "owed_never_lists_a_nested_docs_path",
+   "planted OW-1",
+   "planted OW-2"
   ],
   "posixOnlyCases": {
    "on POSIX a Windows device name is still a feature name": "POSIX output",
@@ -2671,7 +2673,8 @@
    "preflight_untracked_junk_is_refused_with_its_name_and_the_choice",
    "preflight_warns_when_the_template_copy_is_unusable",
    "no speckit-seed-selftest folder is left",
-   "owed_reads_a_staged_rename_as_a_deletion_and_a_new_file"
+   "owed_reads_a_staged_rename_as_a_deletion_and_a_new_file",
+   "planted OW-4"
   ],
   "posixOnlyCases": {
    "a_rewritten_file_keeps_its_permission_bits": "POSIX permission bits",
@@ -2746,7 +2749,8 @@
    "usage_errors_are_exit_2",
    "no speckit-seed-selftest folder is left",
    "owed_outside_a_repository_is_exit_2",
-   "owed_prints_only_the_paths_on_stdout"
+   "owed_prints_only_the_paths_on_stdout",
+   "planted OW-5"
   ],
   "posixOnlyCases": {
    "constitution_refuses_unsafe_files": "fifo",
@@ -2818,7 +2822,8 @@
    "a_sharded_run_runs_each_plant_with_all_its_killers",
    "shard_refusals_are_exit_2",
    "owed_refuses_a_build_order_it_cannot_read",
-   "owed_ignores_the_callers_pathspec_variables"
+   "owed_ignores_the_callers_pathspec_variables",
+   "planted OW-6"
   ],
   "posixOnlyCases": {
    "planted P30-PD-11": "POSIX permission bits",
@@ -2826,7 +2831,9 @@
    "planted P30-PD-13": "POSIX permission bits",
    "pointer_worktree_holds_only_what_the_gate_needs_and_is_private": "POSIX permission bits",
    "owed_refuses_a_roadmap_name_with_a_control_character": "Win32 file name: tab",
-   "owed_refuses_a_roadmap_name_that_is_not_utf8": "Win32 file name: bytes that are not UTF-16"
+   "owed_refuses_a_roadmap_name_that_is_not_utf8": "Win32 file name: bytes that are not UTF-16",
+   "planted OW-8": "Win32 file name: tab",
+   "planted OW-9": "Win32 file name: bytes that are not UTF-16"
   },
   "machineDependentCases": {
    "constitution_removes_its_own_stale_temporaries_only": "symlink privilege",
@@ -2893,7 +2900,9 @@
    "no speckit-seed-selftest folder is left",
    "shards_partition_the_cases_and_the_plants",
    "owed_lists_the_install_and_the_new_roadmap_files",
-   "owed_never_rewrites_the_index"
+   "owed_never_rewrites_the_index",
+   "planted OW-3",
+   "planted OW-7"
   ],
   "posixOnlyCases": {},
   "machineDependentCases": {
