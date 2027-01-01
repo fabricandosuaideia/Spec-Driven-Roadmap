@@ -2356,11 +2356,13 @@ Object.assign(scenarios, {
         const line = r.calls.find(c => c.role === 'prove').prompt.split('\n').find(l => /^   a\) D=/.test(l))
         const out = spawnSync('bash', ['-c', line.replace(/^   a\) /, '')], { encoding: 'utf8', timeout: 120000, cwd: base }).stdout.trim().split(' ')
         let log = ''
-        for (let i = 0; i < 1200 && !fs.existsSync(path.join(out[0], 'exit')); i++) await new Promise(res => setTimeout(res, 50))
+        // the shell creates `exit` before it writes the code into it: wait for the content, not for the file (an empty read was a red of the release gate once)
+        const code = () => { try { return fs.readFileSync(path.join(out[0], 'exit'), 'utf8').trim() } catch (e) { return '' } }
+        for (let i = 0; i < 1200 && code() === ''; i++) await new Promise(res => setTimeout(res, 50))
         try { log = fs.readFileSync(path.join(out[0], 'log'), 'utf8') } catch (e) {}
         let got = {}
         try { got = JSON.parse(log) } catch (e) {}
-        if (!got.argv || got.argv[got.argv.indexOf('--root') + 1] !== dir || fs.realpathSync(got.cwd) !== fs.realpathSync(dir) || fs.readFileSync(path.join(out[0], 'exit'), 'utf8').trim() !== '0') return false
+        if (!got.argv || got.argv[got.argv.indexOf('--root') + 1] !== dir || fs.realpathSync(got.cwd) !== fs.realpathSync(dir) || code() !== '0') return false
         fs.rmSync(out[0], { recursive: true, force: true })
       }
       return true
