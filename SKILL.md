@@ -4,7 +4,7 @@ description: 'Generates a dependency-ordered feature backlog (a ROADMAP.md plus 
 license: MIT
 metadata:
   author: Fabricando Sua Ideia - github.com/fabricandosuaideia
-  version: "5.1.0"
+  version: "6.0.0"
 ---
 
 # Spec-Driven Roadmap
